@@ -133,19 +133,21 @@ impl WriterState {
             if !input.isReadyForMoreMediaData() {
                 return Ok(None);
             }
-            let first = self.session_start.is_none();
-            if first {
-                self.writer.startSessionAtSourceTime(sample.presentation_time_stamp());
-            }
+            let start = self.session_start.is_none().then(|| {
+                let pts = sample.presentation_time_stamp();
+                let seconds = pts.seconds();
+                self.writer.startSessionAtSourceTime(pts);
+                seconds
+            });
             if !input.appendSampleBuffer(sample) {
                 return Err(self.write_error(source));
             }
-            if first {
-                self.session_start = Some(sample.presentation_time_stamp().seconds());
-                return Ok(self.session_start);
+            if let Some(seconds) = start {
+                self.session_start = Some(seconds);
+                return Ok(Some(seconds));
             }
+            Ok(None)
         }
-        Ok(None)
     }
 
     fn discard(&mut self) {
@@ -242,15 +244,17 @@ impl Shared {
     }
 
     fn handle_sample(&self, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
-        let Ok(mut st) = self.state.lock() else { return };
-        if st.closed || self.failed.load(Ordering::SeqCst) {
-            return;
-        }
+        // Idle screen samples need no writer access. Keep CoreMedia and
+        // attachment lookups outside the lock shared with stop/discard.
         if kind == SCStreamOutputType::Screen {
             if !is_complete_frame(sample) {
                 return;
             }
         } else if !unsafe { sample.is_valid() } {
+            return;
+        }
+        let Ok(mut st) = self.state.lock() else { return };
+        if st.closed || self.failed.load(Ordering::SeqCst) {
             return;
         }
         let result = st.append(sample, kind);

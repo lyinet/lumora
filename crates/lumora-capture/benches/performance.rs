@@ -1,16 +1,20 @@
 //! cargo bench --locked -j 1 -p lumora-capture --bench performance
 //! Append `-- --ocr-only` for a short, platform-independent OCR and redaction run.
+//! Append `-- --recording-only` for preview and GIF processing. On macOS,
+//! set LUMORA_BENCH_MOVIE to include frame decoding and a real GIF export.
 //! Each TSV row is one operation. Fixture generation and verification are untimed.
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use lumora_core::clip::{GifEstimate, GifPlan, TrimRange, GIF_FPS, MAX_GIF_FRAMES};
 use lumora_core::history::{matching_items, FileMeta, Filter, HistoryItem, ItemKind};
 use lumora_core::lumora_doc::{temp_path_for, write_atomic};
 use lumora_core::ocr::{assemble, TextBox};
 use lumora_core::redact::{self, Category, Finding, RedactSettings};
 use lumora_core::scroll_capture::{Frame, ScrollHint, ScrollStitcher, MAX_HEIGHT};
+use lumora_core::transcript::preview::{FrameCache, FRAME_CACHE_CAP};
 use lumora_core::Rect;
 
 fn measure<I, O>(name: &str, prepare: impl Fn() -> I, run: impl Fn(I) -> O, check: impl Fn(O)) {
@@ -153,6 +157,74 @@ fn history() {
     );
 }
 
+fn recording() {
+    // Advance sixteen buckets, then scrub back and forth within the cache.
+    // A frame ID stands in for an image handle. No decoder runs here.
+    let keys: Vec<i64> =
+        (0..128).flat_map(|i| (0..16).chain((7..15).rev()).chain(8..16).map(move |k| i * 16 + k)).collect();
+    measure(
+        "recording_preview",
+        || (FrameCache::new(FRAME_CACHE_CAP), Vec::with_capacity(keys.len()), &keys),
+        |(mut cache, mut hits, keys)| {
+            for &key in keys {
+                let hit = cache.get(key);
+                if hit.is_none() {
+                    cache.insert(key, key);
+                }
+                hits.push(hit);
+            }
+            hits
+        },
+        |hits| {
+            assert_eq!(hits.len(), keys.len());
+            for (i, hit) in hits.into_iter().enumerate() {
+                assert_eq!(hit, (i % 32 >= 16).then_some(keys[i]));
+            }
+        },
+    );
+
+    let size = (640, 360);
+    let ranges: Vec<_> =
+        (0..128).map(|i| (TrimRange { start: 0.125, end: i as f64 + 0.625 }, GIF_FPS[i % GIF_FPS.len()])).collect();
+    let plans: Vec<_> = ranges.iter().map(|&(range, fps)| GifPlan::new(range, fps, size)).collect();
+    measure(
+        "gif_estimate",
+        || (&ranges, Vec::with_capacity(ranges.len())),
+        |(ranges, mut estimates)| {
+            for &(range, fps) in ranges {
+                estimates.push(GifEstimate::new(range, fps, size));
+            }
+            estimates
+        },
+        |estimates| {
+            assert_eq!(estimates.len(), plans.len());
+            for (e, p) in estimates.iter().zip(&plans) {
+                assert_eq!((e.frames, e.capped, e.bytes), (p.frames(), p.capped, p.estimated_bytes()));
+            }
+        },
+    );
+    for (metric, rate) in [("gif_plan_15", 15), ("gif_plan_20", 20)] {
+        let range = TrimRange { start: 1.125, end: 121.125 };
+        measure(
+            metric,
+            || (range, rate, size),
+            |(range, fps, size)| GifPlan::new(range, fps, size),
+            |plan| {
+                assert!(plan.capped);
+                assert_eq!((plan.width, plan.height), size);
+                assert_eq!((plan.times.len(), plan.delays_cs.len()), (MAX_GIF_FRAMES, MAX_GIF_FRAMES));
+                let mut total = 0;
+                for (i, (&time, &delay)) in plan.times.iter().zip(&plan.delays_cs).enumerate() {
+                    let seconds = range.start + i as f64 / rate as f64;
+                    assert_eq!(time, (seconds * 1000.0).round() / 1000.0);
+                    total += delay;
+                    assert_eq!(total, ((i + 1) as f64 * 100.0 / rate as f64).round() as u32);
+                }
+            },
+        );
+    }
+}
+
 fn save(name: &str, path: &Path, bytes: &[u8]) {
     measure(
         name,
@@ -199,6 +271,102 @@ fn native(path: &Path) {
     );
 }
 
+// Check the actual centiseconds on disk. A decoder can clamp short delays,
+// and decoding just the first image would miss a truncated animation.
+#[cfg(target_os = "macos")]
+fn check_gif_frames(data: &[u8], plan: &GifPlan) {
+    fn palette_bytes(flags: u8) -> usize {
+        if flags & 0x80 == 0 {
+            0
+        } else {
+            3 << ((flags & 7) + 1)
+        }
+    }
+
+    assert!(data.starts_with(b"GIF89a"));
+    let mut rest = &data[13 + palette_bytes(data[10])..];
+    let mut delay = None;
+    let mut frames = 0;
+    loop {
+        match rest[0] {
+            0x3b => {
+                assert_eq!(rest.len(), 1);
+                assert!(delay.is_none());
+                assert_eq!(frames, plan.frames());
+                return;
+            }
+            0x21 if rest[1] == 0xf9 => {
+                // Graphic control extension, associated with the next image.
+                assert_eq!((rest[2], rest[7]), (4, 0));
+                assert!(delay.is_none());
+                delay = Some(u16::from_le_bytes([rest[4], rest[5]]) as u32);
+                rest = &rest[8..];
+                continue;
+            }
+            0x21 => rest = &rest[2..], // Other extensions, including loop count.
+            0x2c => {
+                assert_eq!(delay.take(), Some(plan.delays_cs[frames]), "GIF frame {frames}");
+                frames += 1;
+                // Image descriptor, optional local palette and LZW code size.
+                rest = &rest[11 + palette_bytes(rest[9])..];
+            }
+            tag => panic!("unexpected GIF block {tag:#x}"),
+        }
+        // Skip length-prefixed sub-blocks. Compressed image bytes can also
+        // contain the markers above.
+        while rest[0] != 0 {
+            rest = &rest[1 + rest[0] as usize..];
+        }
+        rest = &rest[1..];
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn native_recording(movie: &Path) {
+    use std::cell::Cell;
+    use std::sync::atomic::AtomicBool;
+
+    use lumora_capture::{clip, image};
+    use lumora_core::clip::{gif_size, GifWidth};
+    use objc2::rc::autoreleasepool;
+
+    let info = clip::movie_info(movie).unwrap();
+    assert!(info.duration >= 1.0 && info.width > 0 && info.height > 0);
+    let size = gif_size(info.width, info.height, GifWidth::W480);
+    let plan = GifPlan::new(TrimRange::full(0.6), 15, size);
+    measure(
+        "recording_frame",
+        || movie,
+        |movie| autoreleasepool(|_| clip::frame_at(movie, 0.3, 1000.0).unwrap()),
+        |image| {
+            let (w, h) = image::pixel_size(&image);
+            assert!(w > 0 && h > 0 && w.max(h) <= 1000);
+        },
+    );
+    let dir = BenchDir::new();
+    let path = dir.0.join("export.gif");
+    let cancel = AtomicBool::new(false);
+    measure(
+        "gif_export",
+        || (movie, &path, &plan),
+        |(movie, path, plan)| {
+            autoreleasepool(|_| {
+                let updates = Cell::new((0, 0.0));
+                clip::export_gif(movie, path, plan, &cancel, &|f| updates.set((updates.get().0 + 1, f))).unwrap();
+                updates.get()
+            })
+        },
+        |updates| {
+            assert_eq!(updates, (plan.frames() + 1, 1.0));
+            let data = std::fs::read(&path).unwrap();
+            check_gif_frames(&data, &plan);
+            let (w, h) = image::pixel_size(&image::decode_image(&data).unwrap());
+            assert!(w > 0 && h > 0 && w <= size.0 as usize && h <= size.1 as usize);
+            std::fs::remove_file(&path).unwrap();
+        },
+    );
+}
+
 struct BenchDir(PathBuf);
 
 impl BenchDir {
@@ -223,12 +391,21 @@ impl BenchDir {
 impl Drop for BenchDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.output());
+        let _ = std::fs::remove_file(self.0.join("export.gif"));
         let _ = std::fs::remove_dir(&self.0);
     }
 }
 
 fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
+    if std::env::args().any(|s| s == "--recording-only") {
+        recording();
+        #[cfg(target_os = "macos")]
+        if let Some(movie) = std::env::var_os("LUMORA_BENCH_MOVIE") {
+            native_recording(Path::new(&movie));
+        }
+        return;
+    }
     if std::env::args().any(|s| s == "--ocr-only") {
         ocr();
         redact();

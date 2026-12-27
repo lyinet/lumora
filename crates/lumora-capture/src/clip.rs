@@ -4,6 +4,7 @@
 //! Everything here blocks; call it from a worker thread. Both exports check
 //! a cancel flag and report progress (0…1) through a callback.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -127,7 +128,8 @@ fn gif_err(dest: &Path, reason: &str) -> CaptureError {
 }
 
 /// Write `plan`'s frames of `movie` to `dest` as a GIF that loops forever.
-/// Removes `dest` on failure or cancel.
+/// Publish the complete file atomically. Cancellation and errors leave any
+/// existing destination untouched.
 pub fn export_gif(
     movie: &Path,
     dest: &Path,
@@ -135,23 +137,56 @@ pub fn export_gif(
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
 ) -> Result<(), CaptureError> {
-    let result = write_gif(movie, dest, plan, cancel, progress);
-    if result.is_err() {
-        let _ = std::fs::remove_file(dest);
+    // Public plans can bypass the frame cap or truncate zip(). In particular,
+    // a zero maximum size would also disable AVFoundation's downscaling.
+    if !(1..=lumora_core::clip::MAX_GIF_FRAMES).contains(&plan.frames())
+        || plan.frames() != plan.delays_cs.len()
+        || plan.width == 0
+        || plan.height == 0
+        || plan.times.iter().any(|t| !t.is_finite() || *t < 0.0)
+        || plan.delays_cs.iter().any(|&d| d == 0 || d > u16::MAX as u32)
+    {
+        return Err(CaptureError::Empty);
     }
-    result
+    publish_gif(dest, cancel, progress, |tmp| write_gif(movie, tmp, dest, plan, cancel, progress))
+}
+
+fn publish_gif(
+    dest: &Path,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(f32),
+    encode: impl FnOnce(&Path) -> Result<(), CaptureError>,
+) -> Result<(), CaptureError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CaptureError::Cancelled);
+    }
+    // Keep the original framework/cancellation error across the io::Result
+    // boundary. ImageIO can take time to finalise after the last frame.
+    let mut failure = None;
+    lumora_core::lumora_doc::write_atomic_with(dest, |tmp, _| {
+        if let Err(err) = encode(tmp) {
+            failure = Some(err);
+            return Err(std::io::ErrorKind::Other.into());
+        }
+        if cancel.load(Ordering::Relaxed) {
+            failure = Some(CaptureError::Cancelled);
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        Ok(())
+    })
+    .map_err(|err| failure.unwrap_or_else(|| gif_err(dest, &err.to_string())))?;
+    progress(1.0);
+    Ok(())
 }
 
 fn write_gif(
     movie: &Path,
+    tmp: &Path,
     dest: &Path,
     plan: &GifPlan,
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
 ) -> Result<(), CaptureError> {
-    if plan.frames() == 0 {
-        return Err(CaptureError::Empty);
-    }
     let asset = asset_for(movie)?;
     // SAFETY: plain setters on a fresh generator for a local file. A
     // tolerance of half a frame lets AVFoundation decode fewer frames.
@@ -165,7 +200,7 @@ fn write_gif(
         g.setRequestedTimeToleranceAfter(tol);
         g
     };
-    let url = CFURL::from_file_path(dest).ok_or_else(|| gif_err(dest, "invalid path"))?;
+    let url = CFURL::from_file_path(tmp).ok_or_else(|| gif_err(dest, "invalid path"))?;
     let gif = CFString::from_static_str("com.compuserve.gif");
     // SAFETY: valid URL and UTI; options may be NULL.
     let destination = unsafe { CGImageDestination::with_url(&url, &gif, plan.frames(), None) }
@@ -186,6 +221,9 @@ fn write_gif(
     unsafe { destination.set_properties(Some(file_props.as_opaque())) };
 
     let n = plan.frames();
+    // A fixed frame rate needs only one or two distinct delays. Both
+    // dictionaries are immutable and can be shared for the whole export.
+    let mut properties = BTreeMap::new();
     for (i, (&t, &delay)) in plan.times.iter().zip(&plan.delays_cs).enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(CaptureError::Cancelled);
@@ -193,9 +231,15 @@ fn write_gif(
         // SAFETY: CMTime construction has no preconditions.
         let time = unsafe { CMTime::with_seconds(t, TIMESCALE) };
         let image = crate::av_sync::image_at(&generator, time)?;
-        let seconds = CFNumber::new_f64(delay as f64 / 100.0);
-        let frame = CFDictionary::<CFString, CFType>::from_slices(&[delay_key, unclamped_key], &[&*seconds, &*seconds]);
-        let props = nested(gif_key, &frame);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CaptureError::Cancelled);
+        }
+        let props = properties.entry(delay).or_insert_with(|| {
+            let seconds = CFNumber::new_f64(delay as f64 / 100.0);
+            let frame =
+                CFDictionary::<CFString, CFType>::from_slices(&[delay_key, unclamped_key], &[&*seconds, &*seconds]);
+            nested(gif_key, &frame)
+        });
         // SAFETY: valid image and CFString-keyed properties.
         unsafe { destination.add_image(&image, Some(props.as_opaque())) };
         // Frames are ~90 % of the work; finalising (encoding) the rest.
@@ -206,7 +250,6 @@ fn write_gif(
     }
     // SAFETY: every frame was added; finalising writes the file.
     if unsafe { destination.finalize() } {
-        progress(1.0);
         Ok(())
     } else {
         Err(gif_err(dest, "encoding failed"))
@@ -217,4 +260,69 @@ fn write_gif(
 fn nested(key: &CFString, inner: &CFDictionary<CFString, CFType>) -> CFRetained<CFDictionary<CFString, CFType>> {
     let value: &CFType = inner.as_ref();
     CFDictionary::<CFString, CFType>::from_slices(&[key], &[value])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::fs;
+
+    #[test]
+    fn gif_publishes_only_after_success_and_checks_cancel_after_encoding() {
+        let dir = lumora_core::lumora_doc::temp_path_for(&std::env::temp_dir().join("gif-test"));
+        fs::create_dir(&dir).unwrap();
+        let dest = dir.join("out.gif");
+        fs::write(&dest, b"old").unwrap();
+        let cancel = AtomicBool::new(false);
+        let completed = Cell::new(0);
+        let progress = |f| {
+            assert_eq!(f, 1.0);
+            assert_eq!(fs::read(&dest).unwrap(), b"complete");
+            completed.set(completed.get() + 1);
+        };
+        let failed = publish_gif(&dest, &cancel, &progress, |tmp| {
+            fs::write(tmp, b"partial").unwrap();
+            assert_eq!(fs::read(&dest).unwrap(), b"old");
+            Err(CaptureError::Empty)
+        });
+        assert!(matches!(failed, Err(CaptureError::Empty)));
+        let cancelled = publish_gif(&dest, &cancel, &progress, |tmp| {
+            fs::write(tmp, b"cancelled").unwrap();
+            cancel.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+        assert!(matches!(cancelled, Err(CaptureError::Cancelled)));
+        assert_eq!(fs::read(&dest).unwrap(), b"old");
+        assert_eq!(completed.get(), 0);
+
+        cancel.store(false, Ordering::Relaxed);
+        let encode = |tmp: &Path| {
+            fs::write(tmp, b"complete").unwrap();
+            Ok(())
+        };
+        publish_gif(&dest, &cancel, &progress, encode).unwrap();
+        fs::remove_file(&dest).unwrap();
+        fs::create_dir(&dest).unwrap();
+        assert!(matches!(publish_gif(&dest, &cancel, &progress, encode), Err(CaptureError::Write { .. })));
+        assert_eq!(completed.get(), 1);
+        fs::remove_dir(&dest).unwrap();
+        fs::remove_dir(dir).unwrap(); // No abandoned temporary siblings.
+    }
+
+    #[test]
+    fn malformed_gif_plans_fail_before_opening_a_movie() {
+        let plan = GifPlan::new(TrimRange::full(1.0), 15, (640, 360));
+        let reject = |plan: GifPlan| {
+            let path = Path::new("");
+            let result = export_gif(path, path, &plan, &AtomicBool::new(false), &|_| panic!("unexpected progress"));
+            assert!(matches!(result, Err(CaptureError::Empty)));
+        };
+        let too_many = lumora_core::clip::MAX_GIF_FRAMES + 1;
+        reject(GifPlan { times: vec![0.0; too_many], delays_cs: vec![5; too_many], ..plan.clone() });
+        reject(GifPlan { delays_cs: vec![], ..plan.clone() });
+        reject(GifPlan { width: 0, ..plan.clone() });
+        reject(GifPlan { times: vec![f64::NAN; plan.frames()], ..plan.clone() });
+        reject(GifPlan { delays_cs: vec![0; plan.frames()], ..plan });
+    }
 }

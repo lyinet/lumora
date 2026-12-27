@@ -138,7 +138,11 @@ impl<T: Clone> FrameCache<T> {
 
     /// The frame for `key`, marking it most recently used.
     pub fn get(&mut self, key: i64) -> Option<T> {
-        let i = self.items.iter().position(|(k, _)| *k == key)?;
+        // Scrubbing back and forth usually revisits the newest frames.
+        let i = self.items.iter().rposition(|(k, _)| *k == key)?;
+        if i + 1 == self.items.len() {
+            return Some(self.items[i].1.clone());
+        }
         let item = self.items.remove(i);
         let v = item.1.clone();
         self.items.push(item);
@@ -146,11 +150,13 @@ impl<T: Clone> FrameCache<T> {
     }
 
     pub fn insert(&mut self, key: i64, value: T) {
-        self.items.retain(|(k, _)| *k != key);
-        self.items.push((key, value));
-        while self.items.len() > self.cap {
+        // Evict before pushing so a full cache never needs an extra slot.
+        if let Some(i) = self.items.iter().rposition(|(k, _)| *k == key) {
+            self.items.remove(i);
+        } else if self.items.len() == self.cap {
             self.items.remove(0);
         }
+        self.items.push((key, value));
     }
 
     pub fn len(&self) -> usize {
@@ -353,6 +359,21 @@ mod tests {
         assert_eq!(segment_at(&segs, 2.7), None); // blank segment skipped
         assert_eq!(segment_at(&segs, 11.5), Some(3));
         assert_eq!(segment_at(&segs, 13.5), None);
+    }
+
+    #[test]
+    fn frame_cache_replaces_an_older_frame_before_eviction() {
+        let mut c = FrameCache::new(3);
+        for key in 0..3 {
+            c.insert(key, key);
+        }
+        c.insert(1, 10);
+        assert_eq!(c.get(1), Some(10));
+        c.insert(3, 3);
+        assert_eq!(c.get(0), None);
+        assert_eq!(c.get(2), Some(2));
+        assert_eq!(c.get(1), Some(10));
+        assert_eq!(c.len(), 3);
     }
 
     #[test]

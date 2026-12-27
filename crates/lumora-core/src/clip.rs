@@ -212,6 +212,34 @@ pub fn gif_size(src_w: u32, src_h: u32, width: GifWidth) -> (u32, u32) {
     (w, h)
 }
 
+/// The trim window only needs totals as the handles move. Leave the two
+/// per-frame buffers for the actual export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GifEstimate {
+    pub frames: usize,
+    pub capped: bool,
+    pub bytes: u64,
+}
+
+impl GifEstimate {
+    pub fn new(range: TrimRange, fps: u32, size: (u32, u32)) -> Self {
+        let (frames, capped) = gif_frame_count(range, fps.clamp(1, 50));
+        Self { frames, capped, bytes: gif_bytes(frames, size) }
+    }
+}
+
+fn gif_frame_count(range: TrimRange, fps: u32) -> (usize, bool) {
+    let wanted = (range.len() * fps as f64).round().max(1.0) as usize;
+    (wanted.min(MAX_GIF_FRAMES), wanted > MAX_GIF_FRAMES)
+}
+
+// ImageIO writes whole frames. Allow for LZW on screen content, a local
+// colour table per frame and a small file header.
+fn gif_bytes(frames: usize, (width, height): (u32, u32)) -> u64 {
+    let px = width as f64 * height as f64;
+    (frames as f64 * (px * 0.35 + 800.0) + 1024.0) as u64
+}
+
 /// Everything needed to write one GIF.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GifPlan {
@@ -228,31 +256,38 @@ pub struct GifPlan {
 
 impl GifPlan {
     pub fn new(range: TrimRange, fps: u32, size: (u32, u32)) -> GifPlan {
-        let fps = fps.clamp(1, 50) as f64;
-        let wanted = (range.len() * fps).round().max(1.0) as usize;
-        let n = wanted.min(MAX_GIF_FRAMES);
-        let times = (0..n).map(|i| round3(range.start + i as f64 / fps)).collect();
-        // Delay i spans [round(i·100/fps), round((i+1)·100/fps)) so the
-        // centisecond rounding never accumulates; GIF readers treat a
-        // delay under 2 cs as "slow", so keep at least 2.
-        let cs = |i: usize| (i as f64 * 100.0 / fps).round() as u32;
-        let delays_cs = (0..n).map(|i| (cs(i + 1) - cs(i)).max(2)).collect();
-        GifPlan { times, delays_cs, width: size.0, height: size.1, capped: wanted > n }
+        let fps = fps.clamp(1, 50);
+        let (n, capped) = gif_frame_count(range, fps);
+        let times = (0..n).map(|i| round3(range.start + i as f64 / fps as f64)).collect();
+        // Carry the fractional centiseconds forward. Starting at half a
+        // frame rounds each *boundary* to nearest, including ties upwards.
+        // At most 50 fps guarantees a minimum delay of 2 cs.
+        let (whole, extra) = (100 / fps, 100 % fps);
+        let delays_cs = if extra == 0 {
+            vec![whole; n]
+        } else {
+            let mut remainder = fps / 2;
+            (0..n)
+                .map(|_| {
+                    remainder += extra;
+                    let carry = remainder >= fps;
+                    if carry {
+                        remainder -= fps;
+                    }
+                    whole + u32::from(carry)
+                })
+                .collect()
+        };
+        GifPlan { times, delays_cs, width: size.0, height: size.1, capped }
     }
 
     pub fn frames(&self) -> usize {
         self.times.len()
     }
 
-    /// Rough file size. ImageIO writes every frame whole (no inter-frame
-    /// optimisation) with LZW over an 8-bit palette; screen content
-    /// compresses to roughly a third of a byte per pixel, plus a local
-    /// colour table per frame.
+    /// Rough file size for the frames in this plan.
     pub fn estimated_bytes(&self) -> u64 {
-        const BYTES_PER_PIXEL: f64 = 0.35;
-        const PER_FRAME: f64 = 800.0;
-        let px = self.width as f64 * self.height as f64;
-        (self.frames() as f64 * (px * BYTES_PER_PIXEL + PER_FRAME) + 1024.0) as u64
+        gif_bytes(self.frames(), (self.width, self.height))
     }
 }
 
@@ -370,7 +405,7 @@ mod tests {
         assert_eq!(p.times[0], 1.0);
         assert!((p.times[29] - (1.0 + 29.0 / 15.0)).abs() < 1e-3);
         assert!(p.times.windows(2).all(|w| w[1] > w[0]));
-        // 15 fps → 7, 6, 7, 6, 7 … adding up to the clip length.
+        // 15 fps → 7, 6, 7 repeating, adding up to the clip length.
         assert_eq!(p.delays_cs.iter().sum::<u32>(), 200);
         assert!(p.delays_cs.iter().all(|&d| d == 6 || d == 7));
         let p = GifPlan::new(TrimRange { start: 0.0, end: 1.0 }, 20, (10, 10));
@@ -378,6 +413,40 @@ mod tests {
         assert!(!p.capped);
         // A tiny clip still gets one frame.
         assert_eq!(GifPlan::new(TrimRange { start: 0.0, end: 0.01 }, 10, (1, 1)).frames(), 1);
+    }
+
+    #[test]
+    fn gif_delays_match_rounded_boundaries_at_every_rate() {
+        let range = TrimRange { start: 3.1255, end: 2000.0 };
+        for fps in (0..=51).chain([u32::MAX]) {
+            let plan = GifPlan::new(range, fps, (480, 270));
+            let rate = fps.clamp(1, 50) as f64;
+            assert_eq!(plan.frames(), MAX_GIF_FRAMES);
+            assert_eq!(plan.delays_cs.len(), plan.frames());
+            let mut elapsed = 0;
+            for (i, (&time, &delay)) in plan.times.iter().zip(&plan.delays_cs).enumerate() {
+                assert_eq!(time, round3(range.start + i as f64 / rate));
+                assert!(delay >= 2);
+                elapsed += delay;
+                assert_eq!(elapsed, ((i + 1) as f64 * 100.0 / rate).round() as u32, "fps={fps} i={i}");
+            }
+        }
+    }
+
+    #[test]
+    fn gif_estimate_matches_export_at_rounding_and_cap_boundaries() {
+        for fps in [0, 10, 15, 20, 50, u32::MAX] {
+            for wanted in [0.0, 0.01, 1.5, 1199.49, 1200.0, 1200.49, 1200.51, 1e6] {
+                let range = TrimRange::full(wanted / fps.clamp(1, 50) as f64);
+                let size = (640, 360);
+                let estimate = GifEstimate::new(range, fps, size);
+                let plan = GifPlan::new(range, fps, size);
+                assert_eq!(estimate.frames, plan.frames());
+                assert_eq!(estimate.capped, wanted >= 1200.5);
+                assert_eq!(estimate.capped, plan.capped);
+                assert_eq!(estimate.bytes, plan.estimated_bytes());
+            }
+        }
     }
 
     #[test]

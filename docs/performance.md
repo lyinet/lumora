@@ -1,11 +1,49 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## Recording frames and GIF export · 录屏帧与 GIF 导出 · 錄影畫格與 GIF 匯出
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --recording-only
+```
+
+| H · ms | 667a3ae P50 | After P50 | 667a3ae P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `recording_preview` | 0.079390 | 0.068563 | 0.095233 | 0.088323 | 1.16× | 9/9 |
+| `gif_estimate` | 1.664782 | 0.001122 | 1.875589 | 0.001132 | 1483.76× | 9/9 |
+| `gif_plan_15` | 0.018087 | 0.006830 | 0.018128 | 0.006851 | 2.65× | 9/9 |
+| `gif_plan_20` | 0.018087 | 0.005688 | 0.018278 | 0.005718 | 3.18× | 9/9 |
+
+**English** · Medians of nine alternating pairs. The subtitle preview cache processes 4,096 frame IDs with 2,048 hits. A batch of 128 trim estimates at 10/15/20 fps now computes totals without building frame lists. Each export plan generates 1,200 timestamps and delays at 640 × 360. Checks run after timing. These results exclude UI rendering, live capture, decoding and encoding. The large estimate speedup applies only to that calculation. On macOS, set `LUMORA_BENCH_MOVIE` to a local recording of at least one second to add `recording_frame` (one preview decode) and `gif_export` (nine frames at 15 fps through file finalization).
+
+**简体中文** · 各列取九组交替配对的中位数。字幕预览缓存处理 4,096 个帧编号，命中 2,048 次。每批 128 次裁剪估算轮换 10/15/20 fps，直接计算总量，省去帧列表。每份 640 × 360 导出计划生成 1,200 个时间戳及对应延时。校验在计时后执行。结果不含界面渲染、实时采集、解码和编码，估算的大幅提速仅适用于该计算。在 macOS 上将 `LUMORA_BENCH_MOVIE` 设为至少一秒的本地录屏路径，可加测 `recording_frame`（一次预览解码）和 `gif_export`（15 fps 共九帧，直到文件写完）。
+
+**繁體中文** · 各欄取九組交替配對的中位數。字幕預覽快取處理 4,096 個畫格編號，命中 2,048 次。每批 128 次裁剪估算輪換 10/15/20 fps，直接計算總量，省去畫格清單。每份 640 × 360 匯出計畫產生 1,200 個時間戳記及對應延遲。驗證在計時後執行。結果不含介面算繪、即時擷取、解碼和編碼，估算的大幅加速僅適用於該計算。在 macOS 上將 `LUMORA_BENCH_MOVIE` 設為至少一秒的本機錄影路徑，可加測 `recording_frame`（一次預覽解碼）和 `gif_export`（15 fps 共九個畫格，直到檔案寫完）。
+
+H / H2 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 9 × (3 + 41) · isolated offline build without settings or TOML tests / 离线隔离构建，排除 settings 和 TOML 测试 / 離線隔離建置，排除 settings 和 TOML 測試
+
+H · Git blobs · `performance.rs` 8b28a6126313 · `core/clip.rs` 7068a260f309 · `transcript/preview.rs` ac90b33740c8 · `capture/recorder.rs` 5e8a6a672617 · `capture/clip.rs` 5dc60ca9a431 · `trim_window.rs` e6b64f8f9320
+
+| [H2 · ms](performance-recording-review.tsv) | 667a3ae P50 | After P50 | 667a3ae P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `recording_preview` | 0.079379 | 0.072960 | 0.100681 | 0.086200 | 1.09× | 8/9 |
+| `gif_estimate` | 1.837613 | 0.001122 | 2.164423 | 0.001142 | 1637.80× | 9/9 |
+| `gif_plan_15` | 0.018187 | 0.006851 | 0.021102 | 0.006871 | 2.65× | 9/9 |
+| `gif_plan_20` | 0.018157 | 0.005709 | 0.018217 | 0.005729 | 3.18× | 9/9 |
+
+**English** · H2 repeats the four Linux workloads with the reviewed sources and a fresh baseline. The current `run=H` script uses these sources. On macOS, GIF timing now includes syncing and atomically publishing the file. The benchmark checks frame count, dimensions and each delay after timing. Neither Linux run measures those native operations.
+
+**简体中文** · H2 使用复核后的源码重跑四项 Linux 基准，基线也重新计时。当前 `run=H` 脚本使用这版源码。在 macOS 上，GIF 计时现在包括文件同步和原子替换，计时后检查帧数、尺寸及每帧延时。两轮 Linux 数据均未测量这些原生操作。
+
+**繁體中文** · H2 使用複核後的原始碼重跑四項 Linux 基準，基準版也重新計時。目前 `run=H` 指令稿使用這版原始碼。在 macOS 上，GIF 計時現在包括檔案同步和原子替換，計時後檢查畫格數、尺寸及每個畫格的延遲。兩輪 Linux 資料均未測量這些原生操作。
+
+H2 · Git blobs · `performance.rs` 3e8a1a3b2c93 · `core/clip.rs` 7068a260f309 · `transcript/preview.rs` ac90b33740c8 · `capture/recorder.rs` f028b3794c8a · `capture/clip.rs` 33d133b82175 · `trim_window.rs` e6b64f8f9320
 
 ## OCR and Smart Redact · OCR 与智能打码 · OCR 與智能打碼
 
@@ -135,27 +173,51 @@ A 是首次測量，B 是加入影格配置驗證後的複測，各自重新測�
 
 ## Paired runs · 配对复测 · 配對複測
 
-Run from the repository root with Bash and the locked dependencies. Set `run=G` for OCR and Smart Redact against `7445926`, `run=C` for the window query (C and E), `D` for the original harness or `B` for the earlier comparison. The script writes `results.tsv` only after checking the metrics, sample counts and percentiles for all nine pairs. For Linux CPU pinning, launch Bash with `taskset -c 1 bash`.
+Run from the repository root with Bash and the locked dependencies. Use `run=H` for recording and GIF tests against `667a3ae`. The baseline adapter builds the original full plan for each estimate. Set `run=G` for OCR and Smart Redact against `7445926`, `run=C` for the window query (C and E), `D` for the original harness or `B` for the earlier comparison. The script writes `results.tsv` only after checking the metrics, sample counts and percentiles for all nine pairs. For Linux CPU pinning, launch Bash with `taskset -c 1 bash`.
 
-在仓库根目录用 Bash 和锁定依赖执行。`run=G` 与 `7445926` 对比 OCR 和智能打码，`run=C` 测窗口查询（C 和 E），`D` 使用原始基准，`B` 复测早期对比。脚本核对全部九组的指标、样本数和分位数后才生成 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
+在仓库根目录用 Bash 和锁定依赖执行。`run=H` 与 `667a3ae` 对比录屏与 GIF，基线适配器每次估算都沿用旧版的完整帧计划。`run=G` 与 `7445926` 对比 OCR 和智能打码，`run=C` 测窗口查询（C 和 E），`D` 使用原始基准，`B` 复测早期对比。脚本核对全部九组的指标、样本数和分位数后才生成 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
 
-在儲存庫根目錄用 Bash 和鎖定的相依套件執行。`run=G` 與 `7445926` 比較 OCR 和智能打碼，`run=C` 測視窗查詢（C 和 E），`D` 使用原始基準，`B` 複測早期對照。腳本核對全部九組的指標、樣本數和百分位數後才產生 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
+在儲存庫根目錄用 Bash 和鎖定的相依套件執行。`run=H` 與 `667a3ae` 比較錄影與 GIF，基準版介面每次估算都沿用舊版的完整畫格計畫。`run=G` 與 `7445926` 比較 OCR 和智能打碼，`run=C` 測視窗查詢（C 和 E），`D` 使用原始基準，`B` 複測早期對照。腳本核對全部九組的指標、樣本數和百分位數後才產生 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
 
 ```bash
 set -euo pipefail
-run=C
+run=${run:-H}
 mkdir -p target
 work=$(mktemp -d "$PWD/target/perf-pairs.XXXXXXXX")
 mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
 ref=4ae0fee
+if [[ $run == H ]]; then ref=667a3ae; fi
 if [[ $run == G ]]; then ref=7445926; fi
 git archive "$ref" | tar -x -C "$work/after"
 case "$run" in
-    G)
+    H)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
             cp "$pkg/benches/performance.rs" "$work/$tree/$pkg/benches/"
+        done
+        for file in crates/lumora-core/src/{clip,transcript/preview}.rs "$pkg"/src/{clip,recorder}.rs; do
+            cp "$file" "$work/after/$file"
+        done
+        cat >> "$work/base/crates/lumora-core/src/clip.rs" <<'RS'
+
+pub struct GifEstimate {
+    pub frames: usize,
+    pub capped: bool,
+    pub bytes: u64,
+}
+impl GifEstimate {
+    pub fn new(range: TrimRange, fps: u32, size: (u32, u32)) -> Self {
+        let plan = GifPlan::new(range, fps, size);
+        Self { frames: plan.frames(), capped: plan.capped, bytes: plan.estimated_bytes() }
+    }
+}
+RS
+        ;;
+    G)
+        git archive "$ref" | tar -x -C "$work/base"
+        for tree in base after; do
+            git show "667a3ae:$pkg/benches/performance.rs" > "$work/$tree/$pkg/benches/performance.rs"
         done
         for file in crates/lumora-core/src/{ocr.rs,redact/{mod,detect,layout}.rs}; do
             cp "$file" "$work/after/$file"
@@ -164,7 +226,7 @@ case "$run" in
     C|D)
         git archive 4ae0fee | tar -x -C "$work/base"
         cp crates/lumora-core/src/history.rs "$work/after/crates/lumora-core/src/"
-        if [[ $run == C ]]; then cp "$pkg/benches/performance.rs" "$work/after/$pkg/benches/"; fi
+        if [[ $run == C ]]; then git show "667a3ae:$pkg/benches/performance.rs" > "$work/after/$pkg/benches/performance.rs"; fi
         ;;
     B)
         git archive 250db8d | tar -x -C "$work/base"
@@ -177,6 +239,7 @@ esac
 
 run_bench() {
     local tree="$work/$1"
+    if [[ $run == H && $# == 1 ]]; then set -- "$1" -- --recording-only; fi
     if [[ ${run:-} == G && $# == 1 ]]; then set -- "$1" -- --ocr-only; fi
     TMPDIR="$work/tmp" CARGO_TARGET_DIR="$work/build-$1" \
         cargo bench --quiet --locked -j 1 --manifest-path "$tree/Cargo.toml" \
@@ -185,7 +248,12 @@ run_bench() {
 run_bench base --no-run
 run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
-if [[ ${run:-} == G ]]; then
+if [[ $run == H ]]; then
+    metrics="recording_preview gif_estimate gif_plan_15 gif_plan_20"
+    if [[ $(uname -s) == Darwin && -n ${LUMORA_BENCH_MOVIE:-} ]]; then
+        metrics+=" recording_frame gif_export"
+    fi
+elif [[ ${run:-} == G ]]; then
     metrics="ocr_assemble redact_find redact_rects redact_auto"
 elif [[ $(uname -s) == Darwin ]]; then
     metrics+=" ocr_vision encode_png save_png export_png"

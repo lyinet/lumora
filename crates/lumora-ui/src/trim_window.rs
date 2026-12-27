@@ -9,7 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use lumora_core::clip::{gif_size, time_label, GifPlan, GifWidth, TrimRange, GIF_FPS};
+use lumora_core::clip::{gif_size, time_label, GifEstimate, GifWidth, TrimRange, GIF_FPS};
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{tr, trf, Msg};
 use objc2::rc::Retained;
@@ -127,17 +127,17 @@ impl State {
         let length = trf(Msg::TrimLength, &[&time_label(r.len()), &time_label(self.duration)]);
         self.length.setStringValue(&NSString::from_str(&length));
         let size = gif_size(self.video.0, self.video.1, self.gif_width());
-        let plan = GifPlan::new(r, self.gif_fps(), size);
+        let estimate = GifEstimate::new(r, self.gif_fps(), size);
         let mut text = trf(
             Msg::GifEstimate,
             &[
-                &lumora_core::format::file_size(plan.estimated_bytes()),
-                &plan.frames(),
+                &lumora_core::format::file_size(estimate.bytes),
+                &estimate.frames,
                 &lumora_core::format::dimensions(size.0, size.1),
             ],
         );
-        if plan.capped {
-            text = format!("{text} · {}", trf(Msg::GifCapped, &[&plan.frames()]));
+        if estimate.capped {
+            text = format!("{text} · {}", trf(Msg::GifCapped, &[&estimate.frames]));
         }
         self.estimate.setStringValue(&NSString::from_str(&text));
     }
