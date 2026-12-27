@@ -14,6 +14,9 @@ pub enum Command {
     CaptureText,
     /// Start (choose area) or stop a recording.
     ToggleRecording,
+    PauseRecording,
+    ResumeRecording,
+    RecoverRecording,
     OpenFolder,
     /// The capture history window.
     ShowHistory,

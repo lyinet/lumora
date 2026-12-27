@@ -22,6 +22,9 @@ pub struct StatusBar {
     _menu: Retained<NSMenu>,
     action_items: Vec<(Action, Retained<NSMenuItem>)>,
     record_item: Retained<NSMenuItem>,
+    pause_item: Retained<NSMenuItem>,
+    resume_item: Retained<NSMenuItem>,
+    recover_item: Retained<NSMenuItem>,
     /// Items re-titled when the language changes.
     fixed_items: Vec<(Msg, Retained<NSMenuItem>)>,
     recording: std::cell::Cell<bool>,
@@ -106,6 +109,15 @@ impl StatusBar {
             action_items.push((action, mi));
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
+        let pause_item = menu_item(mtm, tr(Msg::PauseRecording), sel!(pauseRecording:), target);
+        let resume_item = menu_item(mtm, tr(Msg::ResumeRecording), sel!(resumeRecording:), target);
+        let recover_item = menu_item(mtm, tr(Msg::RecoverRecording), sel!(recoverRecording:), target);
+        pause_item.setHidden(true);
+        pause_item.setEnabled(false);
+        menu.addItem(&pause_item);
+        menu.addItem(&resume_item);
+        menu.addItem(&recover_item);
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
         let open = menu_item(mtm, Action::OpenFolder.title(), sel!(openFolder:), target);
         menu.addItem(&open);
         action_items.push((Action::OpenFolder, open));
@@ -137,7 +149,13 @@ impl StatusBar {
             _menu: menu,
             action_items,
             record_item: record_item.expect("record item exists"),
+            pause_item: pause_item.clone(),
+            resume_item: resume_item.clone(),
+            recover_item: recover_item.clone(),
             fixed_items: vec![
+                (Msg::PauseRecording, pause_item),
+                (Msg::ResumeRecording, resume_item),
+                (Msg::RecoverRecording, recover_item),
                 (Msg::OpenDocumentMenu, open_doc),
                 (Msg::MakeTutorialMenu, tutorial_item),
                 (Msg::SettingsMenu, settings_item),
@@ -193,6 +211,10 @@ impl StatusBar {
         }
     }
 
+    pub fn allow_pause(&self) {
+        self.pause_item.setEnabled(true);
+    }
+
     /// `Some(elapsed)` switches to the red-dot + timer look; `None` restores
     /// the template icon.
     pub fn set_recording(&self, elapsed: Option<f64>) {
@@ -221,6 +243,10 @@ impl StatusBar {
     /// Screenshots can't start while recording (the app ignores them), so
     /// grey their items out rather than let a click do nothing.
     fn set_captures_enabled(&self, enabled: bool) {
+        self.pause_item.setHidden(enabled);
+        self.pause_item.setEnabled(false);
+        self.resume_item.setHidden(!enabled);
+        self.recover_item.setHidden(!enabled);
         for (action, item) in &self.action_items {
             if matches!(
                 action,

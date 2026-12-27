@@ -85,6 +85,8 @@ Each style adjustment is one undo step. By default Lumora saves an editable `.lu
 
 ### From recording to tutorial
 
+- **Pause Recording** in the menu bar finishes the current segment and stops capture. Choose **Resume Recording…**, select the `.lumorarec` folder and choose a target with the same pixel dimensions. Keep the original codec, system audio and microphone settings. Stop to combine the segments into a new MP4 without the pause.
+- **Save Interrupted Recording…** opens the same folder picker after a pause or a crash. It saves the playable segments without restarting capture. A crash can lose the unfinished tail, including the entire first segment if no fragment was complete. Click logs are written at segment boundaries. Drafts live beside the output, or in the temporary folder when saving to disk is off. Temporary drafts are subject to seven-day cleanup. Native recovery still needs testing on macOS.
 - **Clicks and keystrokes.** The optional HUD is off by default. It shows shortcuts and special keys using the current keyboard layout. It skips plain typing and suppresses output during secure input. Lumora records click times, positions and apps in `<movie>.events.json`. It does not log keystrokes.
 - **Make Tutorial** turns a recording and its click log into a guide with highlighted frames and editable steps. Export Markdown or a self-contained HTML page.
 - **Trim / GIF** uses the range selected from a recording card or history. A saved video gets a trimmed copy. Temporary recordings are trimmed in place. Click times and subtitles shift with the edit. Tutorial steps do not carry over.
@@ -238,7 +240,7 @@ Deep dives: [ARCHITECTURE.md](ARCHITECTURE.md) (threading, data flow, coordinate
 | v0.7.0 prerelease | Wheel-driven scrolling capture, layout-aware keystroke labels and a live preview for burned-in subtitles. |
 | Current source | English by default, Simplified and Traditional Chinese, annotation styles, schema 2, stricter CI and tag checks. |
 | Next | Test on Apple Silicon and Intel, including macOS 14 and 15. Verify a Developer ID signed and notarized build on hardware. |
-| Later | Homebrew distribution, Sparkle updates, recording pause and resume, webcam overlay and Shortcuts integration. |
+| Later | Homebrew distribution, Sparkle updates, webcam overlay and Shortcuts integration. |
 
 - [x] **v0.1 — capture & record:** area / window / fullscreen capture on frozen frames, Quick Access, pins, screen recording, settings, onboarding
 - [x] **v0.2 — annotate:** annotation editor, OCR (Capture Text), toast HUD, zh-Hans localisation, app icon, window-only mode, multi-display areas
@@ -259,7 +261,7 @@ Deep dives: [ARCHITECTURE.md](ARCHITECTURE.md) (threading, data flow, coordinate
 **Later**
 
 - [ ] Sparkle updates, Homebrew cask
-- [ ] Editor polish, recording pause/resume and webcam bubble, the share-link app flow, Shortcuts automation
+- [ ] Editor polish, native recording recovery tests and webcam bubble, the share-link app flow, Shortcuts automation
 - [ ] Mac App Store variant, more localisations (ja, de, fr, es)
 
 Full details in [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).

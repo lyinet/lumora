@@ -15,19 +15,21 @@
 //! the input source changes), with the US table as fallback.
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lumora_capture::content::ShareableContent;
 use lumora_capture::keys::{self, KeyEvent, KeyTap};
 use lumora_capture::mic::{self, MicPermission};
+use lumora_capture::recorder::checkpoint::{self, Checkpoint};
 use lumora_capture::recorder::{RecordOptions, Recorder, RecorderEvent};
 use lumora_capture::CaptureError;
 use lumora_core::click_log::{self, AppContext, DisplayGeometry, EventLog, Modifiers, RawClick, RecordingGeometry};
-use lumora_core::filename::{render, unique_path, CaptureKind};
+use lumora_core::filename::{render, CaptureKind};
 use lumora_core::geometry::Rect;
 use lumora_core::geometry::{flip_point_y, Point};
 use lumora_core::keystroke::{HudPosition, KeyMods, KeystrokeFeed};
+use lumora_core::recording::draft::Draft;
 use lumora_core::recording::{Event, Phase};
 use lumora_core::selection::Target;
 use lumora_core::settings::Recording;
@@ -39,7 +41,7 @@ use lumora_ui::recording_hud::{RecordingBorder, StopControl};
 use lumora_ui::util;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 
-use lumora_core::i18n::{tr, Msg};
+use lumora_core::i18n::{tr, trf, Msg};
 
 use crate::app::{on_main, App, Mode, Notice, RecordTarget};
 use crate::system;
@@ -166,13 +168,82 @@ fn write_event_log(movie: &Path, data: &ClickLogData, fallback_duration: f64) {
     let duration = data.stop_host.get().map_or(fallback_duration, |stop| (stop - start).max(0.0));
     let log = EventLog::build(movie, &geometry, start, duration, &data.raw.borrow());
     let path = click_log::sidecar_path(movie);
-    match std::fs::write(&path, log.to_json()) {
+    use std::io::Write;
+    match std::fs::File::create_new(&path).and_then(|mut f| f.write_all(log.to_json().as_bytes())) {
         Ok(()) => log::info!("wrote {} ({} clicks)", path.display(), log.clicks.len()),
         Err(e) => log::warn!("could not write {}: {e}", path.display()),
     }
 }
 
 impl App {
+    /// Restoring media never restarts screen or microphone capture. Even
+    /// a same-process resume goes through the ordinary target picker.
+    pub fn choose_checkpoint(self: &Rc<Self>, resume: bool) {
+        use objc2_foundation::{NSString, NSURL};
+        if !matches!(*self.mode.borrow(), Mode::Idle) {
+            return self.notify(Notice::Warning(Msg::ToastBusy), Some(tr(Msg::ToastBusyDetail).into()));
+        }
+        let dir = {
+            let s = self.settings.borrow();
+            if s.general.save_to_disk {
+                s.save_folder(&self.home)
+            } else {
+                system::temp_dir()
+            }
+        };
+        let request = self.next_id();
+        self.set_mode(Mode::ProcessingRecording(request));
+        objc2_app_kit::NSApplication::sharedApplication(self.mtm).activate();
+        let panel = objc2_app_kit::NSOpenPanel::openPanel(self.mtm);
+        panel.setCanChooseDirectories(true);
+        panel.setCanChooseFiles(false);
+        panel.setCanCreateDirectories(false);
+        panel.setMessage(Some(&NSString::from_str(tr(Msg::ChooseRecordingDraft))));
+        panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()))));
+        let ok = panel.runModal() == objc2_app_kit::NSModalResponseOK;
+        if !matches!(*self.mode.borrow(), Mode::ProcessingRecording(r) if r == request) {
+            return;
+        }
+        self.set_mode(Mode::Idle);
+        if !ok {
+            return;
+        }
+        let Some(path) = panel.URL().and_then(|u| u.path()).map(|p| PathBuf::from(p.to_string())) else { return };
+        let pending = path.join("pending.mp4");
+        if self.finishing_movies.borrow().contains(&pending.canonicalize().unwrap_or(pending)) {
+            return self.notify(Notice::Warning(Msg::RecordingStillFinishing), None);
+        }
+        self.process_recording(
+            move || checkpoint::open(path),
+            move |app, checkpoint| {
+                if checkpoint.skipped_tail {
+                    app.notify(Notice::Warning(Msg::RecordingTailSkipped), None);
+                }
+                if resume {
+                    if !checkpoint.skipped_tail {
+                        let (w, h) = checkpoint.size;
+                        app.notify(
+                            Notice::Success(Msg::RecordingResumeTarget),
+                            Some(trf(Msg::RecordingSizeMismatch, &[&w, &h])),
+                        );
+                    }
+                    app.begin_selection(lumora_ui::events::OverlayMode::Record, false);
+                    if matches!(*app.mode.borrow(), Mode::Preparing) {
+                        app.checkpoint.replace(Some(checkpoint));
+                    }
+                } else {
+                    app.save_checkpoint(checkpoint.draft, checkpoint.elapsed, None);
+                }
+            },
+        );
+    }
+
+    pub fn pause_recording(self: &Rc<Self>) {
+        if matches!(self.session.borrow().phase(), Phase::Recording { .. }) {
+            self.finish_recording(None, true);
+        }
+    }
+
     pub fn toggle_recording(self: &Rc<Self>) {
         let state = match &*self.mode.borrow() {
             Mode::Recording { .. } => 1,
@@ -269,19 +340,21 @@ impl App {
             util::screen_under_mouse(self.mtm).map(|s| util::rect(s.visibleFrame())).unwrap_or(target.appkit_frame);
         let stop = StopControl::show(self.mtm, visible, target.appkit_frame, self.sink.clone());
         let weak = Rc::downgrade(self);
+        let offset = self.checkpoint.borrow().as_ref().map_or(0.0, |c| c.elapsed);
+        stop.set_elapsed(offset);
         let timer = util::schedule_timer(0.25, true, move || {
             let Some(app) = weak.upgrade() else { return false };
             if !app.session.borrow().is_current(generation) {
                 return false;
             }
-            let elapsed = app.session.borrow().elapsed(util::now());
+            let elapsed = offset + app.session.borrow().elapsed(util::now());
             let mode = app.mode.borrow();
             let Mode::Recording { stop, .. } = &*mode else { return false };
             stop.set_elapsed(elapsed);
             app.status.set_recording(Some(elapsed));
             true
         });
-        self.status.set_recording(Some(0.0));
+        self.status.set_recording(Some(offset));
         let recording = self.settings.borrow().recording.clone();
         let mut clicks = Box::new(ClickSession::start(self.mtm, recording.show_clicks));
         if recording.keystroke_hud {
@@ -334,7 +407,7 @@ impl App {
                 && app.session.borrow().phase() == Phase::Starting;
             if stalled {
                 log::error!("recording did not receive its first screen frame within 15 s");
-                app.finish_recording(Some(CaptureError::RecordingStalled));
+                app.finish_recording(Some(CaptureError::RecordingStalled), false);
             }
             false
         });
@@ -394,10 +467,31 @@ impl App {
             .into_iter()
             .map(|d| DisplayGeometry { id: d.id, frame: d.frame, scale: d.scale })
             .collect();
-        let stem = render(&s.general.filename_template, &system::now_parts(), CaptureKind::Recording);
-        let dir = if s.general.save_to_disk { s.save_folder(&self.home) } else { system::temp_dir() };
-        let _ = std::fs::create_dir_all(&dir);
-        let output = unique_path(&dir, &stem, CaptureKind::Recording.extension(), |p| p.exists());
+        let profile = checkpoint::profile(&recording);
+        let resumed = self.checkpoint.borrow_mut().take();
+        let expected = resumed.as_ref().map(|c| c.size);
+        let checkpoint = if let Some(c) = resumed {
+            if c.draft.profile() != profile {
+                return self
+                    .report_recording_failure(CaptureError::Framework(tr(Msg::RecordingProfileMismatch).into()));
+            }
+            c
+        } else {
+            let stem = render(&s.general.filename_template, &system::now_parts(), CaptureKind::Recording);
+            let dir = if s.general.save_to_disk { s.save_folder(&self.home) } else { system::temp_dir() };
+            let draft = match std::fs::create_dir_all(&dir).and_then(|_| Draft::create(&dir, &stem, profile)) {
+                Ok(d) => d,
+                Err(e) => {
+                    return self.report_recording_failure(CaptureError::Write {
+                        path: dir.display().to_string(),
+                        reason: e.to_string(),
+                    })
+                }
+            };
+            Checkpoint { draft, elapsed: 0.0, size: (0, 0), skipped_tail: false }
+        };
+        let output = checkpoint.draft.pending();
+        self.checkpoint.replace(Some(checkpoint));
         let opts = RecordOptions {
             display_id: target.display_id,
             window_id: target.window_id,
@@ -406,8 +500,9 @@ impl App {
             output,
             allow_windows,
         };
-        match Recorder::start(&content, opts, move |event| on_main(move |app| app.on_recorder_event(generation, event)))
-        {
+        match Recorder::start_segment(&content, opts, expected, move |event| {
+            on_main(move |app| app.on_recorder_event(generation, event))
+        }) {
             Ok(r) => {
                 if let Mode::Recording { recorder, clicks, .. } = &mut *self.mode.borrow_mut() {
                     let (video_width, video_height) = r.video_size();
@@ -431,6 +526,7 @@ impl App {
         }
         match event {
             RecorderEvent::Started { host_time } => {
+                self.status.allow_pause();
                 let _ = self.session.borrow_mut().apply(Event::Started { now: util::now() });
                 if let Mode::Recording { clicks, .. } = &*self.mode.borrow() {
                     clicks.log.start_host.set(Some(host_time));
@@ -441,16 +537,16 @@ impl App {
             }
             RecorderEvent::Failed(e) => {
                 log::error!("recording stopped: {e}");
-                self.finish_recording(Some(e));
+                self.finish_recording(Some(e), false);
             }
         }
     }
 
     pub fn stop_recording(self: &Rc<Self>) {
-        self.finish_recording(None);
+        self.finish_recording(None, false);
     }
 
-    fn finish_recording(self: &Rc<Self>, failure: Option<CaptureError>) {
+    fn finish_recording(self: &Rc<Self>, failure: Option<CaptureError>, pause: bool) {
         // The log and any failure belong only to this finalisation. Replacing
         // the mode (including on timeout) drops them together.
         let click_log = match &*self.mode.borrow() {
@@ -459,7 +555,7 @@ impl App {
         };
         let now = util::now();
         click_log.stop_host.set(Some(now));
-        let finishing = Mode::Finishing { click_log, failure };
+        let finishing = Mode::Finishing { click_log, failure, pause };
         let Mode::Recording { recorder, target, timer, clicks, .. } = self.mode.replace(finishing) else {
             return;
         };
@@ -477,7 +573,17 @@ impl App {
         match recorder {
             Some(r) => {
                 self.arm_recording_finish_watchdog(generation);
-                r.stop(move |res| on_main(move |app| app.on_recording_finished(generation, res, target, duration)))
+                // The finish watchdog restores the rest of the app after a
+                // timeout. Keep this specific draft busy until AVFoundation
+                // has really stopped writing, even for a stale callback.
+                let path = r.path().canonicalize().unwrap_or_else(|_| r.path().to_owned());
+                self.finishing_movies.borrow_mut().insert(path.clone());
+                r.stop(move |res| {
+                    on_main(move |app| {
+                        app.finishing_movies.borrow_mut().remove(&path);
+                        app.on_recording_finished(generation, res, target, duration);
+                    })
+                })
             }
             None => self.on_recording_finished(generation, Err(CaptureError::Cancelled), target, duration),
         }
@@ -495,29 +601,68 @@ impl App {
             return;
         }
         let _ = self.session.borrow_mut().apply(Event::Finished);
-        let Mode::Finishing { click_log, failure } = self.mode.replace(Mode::Idle) else { return };
+        let Mode::Finishing { click_log, failure, pause } = self.mode.replace(Mode::Idle) else { return };
+        let checkpoint = self.checkpoint.borrow_mut().take();
         let path = match res {
             Ok(p) => p,
-            Err(CaptureError::Cancelled) if failure.is_none() => return,
-            Err(e) => return self.report_recording_failure(failure.unwrap_or(e)),
+            Err(e) => {
+                if let Some(c) = checkpoint {
+                    if c.draft.pending().exists() {
+                        return self.notify(Notice::Warning(Msg::RecordingDraftKept), None);
+                    }
+                    if c.draft.paths().len() == 0 {
+                        c.draft.clean();
+                    }
+                }
+                if e != CaptureError::Cancelled || failure.is_some() {
+                    self.report_recording_failure(failure.unwrap_or(e));
+                }
+                return;
+            }
         };
-        log::info!("recorded {} ({duration:.1}s)", path.display());
-        self.history_note(path.clone());
-        write_event_log(&path, &click_log, duration);
-        let s = self.settings.borrow().clone();
-        if s.general.copy_to_clipboard {
-            lumora_capture::clipboard::copy_file(&path);
+        let Some(mut c) = checkpoint else { return };
+        if path != c.draft.pending() {
+            return self.notify(Notice::Error(Msg::RecordingDraftKept), None);
         }
-        let frame: Rect = target.area.unwrap_or_else(|| util::flip(target.appkit_frame, self.mtm));
-        let temp = !s.general.save_to_disk;
-        // Poster frame off the main thread, then show the card.
-        self.show_recording_card(path, temp, Some(frame), duration);
-        if failure.is_some() {
-            self.notify(Notice::Warning(Msg::ToastRecordingPartial), Some(tr(Msg::ToastRecordingPartialDetail).into()));
+        let Ok(segment) = c.draft.seal() else {
+            return self.notify(Notice::Error(Msg::RecordingDraftKept), None);
+        };
+        write_event_log(&segment, &click_log, duration);
+        if pause || failure.is_some() {
+            let name = c.draft.dir().file_name().unwrap_or_default().to_string_lossy();
+            let notice =
+                if pause { Notice::Success(Msg::RecordingPaused) } else { Notice::Warning(Msg::RecordingDraftKept) };
+            self.notify(notice, Some(trf(Msg::RecordingPausedDetail, &[&name])));
+            return;
         }
+        let frame = target.area.unwrap_or_else(|| util::flip(target.appkit_frame, self.mtm));
+        self.save_checkpoint(c.draft, c.elapsed + duration, Some(frame));
+    }
+
+    fn save_checkpoint(self: &Rc<Self>, draft: Draft, elapsed: f64, frame: Option<Rect>) {
+        self.process_recording(
+            move || checkpoint::save(draft, elapsed),
+            move |app, (path, duration)| {
+                let temp = path.parent() == Some(system::temp_dir().as_path());
+                if frame.is_none() {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    app.notify(Notice::Success(Msg::RecordingRecovered), Some(name));
+                }
+                app.history_note(path.clone());
+                if app.settings.borrow().general.copy_to_clipboard {
+                    lumora_capture::clipboard::copy_file(&path);
+                }
+                app.show_recording_card(path, temp, frame, duration);
+            },
+        );
     }
 
     fn report_recording_failure(self: &Rc<Self>, error: CaptureError) {
+        if let Some(c) = self.checkpoint.borrow_mut().take() {
+            if c.draft.paths().len() == 0 && !c.draft.pending().exists() {
+                c.draft.clean();
+            }
+        }
         self.status.set_recording(None);
         let _ = self.session.borrow_mut().apply(Event::Cancel);
         self.fail_with(Msg::ToastRecordingFailed, error);

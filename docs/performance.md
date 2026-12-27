@@ -7,6 +7,28 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Recording recovery · 录屏恢复与断点续录 · 錄影復原與斷點續錄
+
+**AA** · [TSV](performance-recording-recovery.tsv) · Linux x86_64 · CPU 1 · rustc 1.99.1 · aaf8fbf + draft recovery
+
+```sh
+mkdir -p target/perf-tmp
+TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-core --bench recording_recovery
+cargo test --locked -j 1 -p lumora-core --lib recording:: -- --test-threads=1
+```
+
+| AA | Bytes read / 读取字节 / 讀取位元組 | P50 µs | P95 µs | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+|---|---:|---:|---:|---:|---:|
+| short · 4 × 256 KiB | 1,048,700 → 96 | 264.076 → 71.617 | 306.530 → 87.432 | 3.69× | 5/5 |
+| dense · 128 × 64 KiB | 8,391,212 → 2,080 | 3,015.746 → 1,206.210 | 3,795.457 → 1,291.398 | 2.50× | 5/5 |
+| large · 16 × 1 MiB | 16,777,580 → 288 | 4,197.290 → 163.495 | 4,991.532 → 184.818 | 25.67× | 5/5 |
+
+**English** · Both paths run the new prefix parser. The streaming reference reads past payloads in 64 KiB chunks. The production path seeks between box headers. Each warm file contains the listed number of complete synthetic fragments and one torn payload. Five pairs alternate order, with three warmups and 21 samples per path. Values are medians of the five P50s and five P95s. Every sample checks the boundary and bytes returned by reads. Timing covers scanning only. It excludes repair copies, decoding, composition, disk durability and UI. The previous release lacked recovery.
+
+**简体中文** · 两条路径共用新增的前缀解析器。顺序对照每次读取最多 64 KiB，实际路径按文件头标明的长度跳过载荷。文件已预热，含表中数量的完整合成片段和一段被截断的载荷。5 组交替顺序，各预热 3 次、采样 21 次，分别取各组 P50 和 P95 的中位数。逐次核对边界和读取字节数。只计扫描，排除修复复制、解码、合并、落盘和界面。旧版没有恢复功能。
+
+**繁體中文** · 兩條路徑共用新增的前綴解析器。循序對照每次讀取最多 64 KiB，實際路徑依標頭長度跳過資料。檔案已預熱，含表中數量的完整合成片段及一段截斷資料。5 組交替順序，各預熱 3 次、取樣 21 次，分別取各組 P50 和 P95 的中位數。逐次核對邊界和讀取位元組數。僅計掃描，排除修復複製、解碼、合併、寫入磁碟和介面。舊版沒有復原功能。
+
 ## OCR and Smart Redact, second pass · OCR 与智能打码第二轮 · OCR 與智能打碼第二輪
 
 [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · 0.7.0 · `5b7128e` → Z · `run=Z`

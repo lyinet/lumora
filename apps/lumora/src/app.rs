@@ -10,7 +10,7 @@
 //!   its own callback.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -114,9 +114,12 @@ pub enum Mode {
     },
     /// The writer is finalising the file.
     Finishing {
+        pause: bool,
         click_log: crate::record_flow::ClickLogData,
         failure: Option<lumora_capture::CaptureError>,
     },
+    /// Opening or exporting a recording draft, without a live stream.
+    ProcessingRecording(u64),
     /// Scrolling capture: frames are being taken and stitched.
     Scrolling(Box<crate::scroll_flow::ScrollSession>),
 }
@@ -133,6 +136,7 @@ impl Mode {
             Mode::Countdown { .. } => "countdown",
             Mode::Recording { .. } => "recording",
             Mode::Finishing { .. } => "finishing",
+            Mode::ProcessingRecording(_) => "processing recording",
             Mode::Scrolling(_) => "scrolling",
         }
     }
@@ -242,6 +246,9 @@ pub struct App {
     prepare_gen: Cell<u64>,
     next_id: Cell<u64>,
     pub session: RefCell<RecordingSession>,
+    pub checkpoint: RefCell<Option<lumora_capture::recorder::checkpoint::Checkpoint>>,
+    /// A timed-out writer may still own pending.mp4 until its callback.
+    pub finishing_movies: RefCell<HashSet<PathBuf>>,
     /// Running AI writing requests, by editor (capture) id.
     pub ai_jobs: RefCell<HashMap<u64, crate::ai_write_flow::AiJob>>,
     /// The Capture Text result panel (created on first use).
@@ -345,6 +352,8 @@ impl App {
                 prepare_gen: Cell::new(0),
                 next_id: Cell::new(1),
                 session: RefCell::new(RecordingSession::default()),
+                checkpoint: RefCell::new(None),
+                finishing_movies: RefCell::new(HashSet::new()),
                 ai_jobs: RefCell::new(HashMap::new()),
                 text_panel: RefCell::new(None),
                 text_job: RefCell::new(None),
@@ -453,6 +462,48 @@ impl App {
         self.toasts.show(kind, title, detail);
     }
 
+    /// File inspection and passthrough export can block. Keep them out of
+    /// the native writer watchdog and reject callbacks after shutdown.
+    pub(crate) fn process_recording<T: Send + 'static>(
+        self: &Rc<Self>,
+        work: impl FnOnce() -> Result<T, lumora_capture::CaptureError> + Send + 'static,
+        done: impl FnOnce(&Rc<Self>, T) + Send + 'static,
+    ) {
+        use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
+        let request = self.next_id();
+        self.set_mode(Mode::ProcessingRecording(request));
+        let weak = Rc::downgrade(self);
+        lumora_ui::util::schedule_timer(0.25, false, move || {
+            if let Some(app) = weak.upgrade() {
+                if matches!(*app.mode.borrow(), Mode::ProcessingRecording(r) if r == request) {
+                    app.toasts.show_for(
+                        lumora_ui::toast::ToastKind::Progress,
+                        tr(Msg::RecordingProcessing),
+                        None,
+                        60.0,
+                    );
+                }
+            }
+            false
+        });
+        DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::UserInitiated)).exec_async(
+            move || {
+                let result = work();
+                on_main(move |app| {
+                    if !matches!(*app.mode.borrow(), Mode::ProcessingRecording(r) if r == request) {
+                        return;
+                    }
+                    app.toasts.clear_progress();
+                    app.set_mode(Mode::Idle);
+                    match result {
+                        Ok(value) => done(app, value),
+                        Err(e) => app.fail_with(Msg::ToastRecordingFailed, e),
+                    }
+                });
+            },
+        );
+    }
+
     /// Finish only the active scroll export, leaving any later warning visible.
     pub(crate) fn end_scroll_export(&self) -> bool {
         if !matches!(*self.mode.borrow(), Mode::ExportingScroll) {
@@ -464,9 +515,12 @@ impl App {
     }
 
     pub fn shutdown(&self) {
-        // Finalise an in-flight recording synchronously is not possible
-        // here; dropping the recorder cancels it cleanly.
-        self.mode.replace(Mode::Idle);
+        // Do not cancel a writer with committed fragments on quit. If the
+        // process exits before completion, the draft still holds pending.mp4.
+        if let Mode::Recording { recorder: Some(recorder), timer, .. } = self.mode.replace(Mode::Idle) {
+            timer.invalidate();
+            recorder.stop(|_| {});
+        }
         self.quick.dismiss_all();
         self.editors.borrow_mut().clear();
     }
@@ -480,6 +534,11 @@ impl App {
     /// Replace the mode, dropping the old one *after* the borrow ends (its
     /// destructors may close windows that re-enter the app).
     pub fn set_mode(&self, mode: Mode) {
+        if matches!(mode, Mode::Idle) {
+            // Esc, selection timeout and failed starts must not attach this
+            // checkpoint to a subsequent, unrelated recording.
+            self.checkpoint.borrow_mut().take();
+        }
         let old = self.mode.replace(mode);
         drop(old);
     }
@@ -494,6 +553,9 @@ impl App {
             Command::CaptureFullscreen => self.capture_fullscreen(),
             Command::CaptureText => self.begin_selection(lumora_ui::events::OverlayMode::Text, false),
             Command::ToggleRecording => self.toggle_recording(),
+            Command::PauseRecording => self.pause_recording(),
+            Command::ResumeRecording => self.choose_checkpoint(true),
+            Command::RecoverRecording => self.choose_checkpoint(false),
             Command::OpenFolder => {
                 let folder = self.settings.borrow().save_folder(&self.home);
                 system::open_folder(&folder);

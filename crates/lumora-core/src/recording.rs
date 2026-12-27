@@ -7,6 +7,8 @@
 
 use thiserror::Error;
 
+pub mod draft;
+
 /// Times are seconds on a monotonic clock supplied by the caller.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Phase {

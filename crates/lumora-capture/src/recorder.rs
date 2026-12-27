@@ -24,6 +24,7 @@
 //! `AVCaptureSession` ([`crate::mic`]) delivers it on the same serial queue,
 //! retimed from its synchronisation clock to the host clock SC uses.
 
+pub mod checkpoint;
 mod video_retry;
 
 use std::path::{Path, PathBuf};
@@ -171,7 +172,9 @@ impl WriterState {
                 self.writer.cancelWriting();
             }
         }
-        let _ = std::fs::remove_file(&self.output);
+        if self.session_start.is_none() {
+            let _ = std::fs::remove_file(&self.output);
+        }
     }
 }
 
@@ -431,6 +434,10 @@ fn build_writer(path: &Path, width: u32, height: u32, s: &Recording) -> Result<W
             .map_err(|e| CaptureError::Framework(e.localizedDescription().to_string()))?;
         let mut cleanup = WriterSetupCleanup { writer: Some(writer.clone()), path: path.to_path_buf() };
 
+        // Periodic movie fragments leave complete media before a torn
+        // tail. Request the same cadence as the key-frame interval.
+        writer.setMovieFragmentInterval(CMTime::with_seconds(2.0, 600));
+
         let codec = match s.codec {
             Codec::H264 => constant(AVVideoCodecTypeH264, "AVVideoCodecTypeH264")?,
             Codec::Hevc => constant(AVVideoCodecTypeHEVC, "AVVideoCodecTypeHEVC")?,
@@ -535,6 +542,17 @@ impl Recorder {
         opts: RecordOptions,
         on_event: impl Fn(RecorderEvent) + Send + Sync + 'static,
     ) -> Result<Recorder, CaptureError> {
+        Self::start_segment(content, opts, None, on_event)
+    }
+
+    /// Resume only after checking the actual output dimensions, before
+    /// creating a writer or starting the stream.
+    pub fn start_segment(
+        content: &ShareableContent,
+        opts: RecordOptions,
+        expected: Option<(u32, u32)>,
+        on_event: impl Fn(RecorderEvent) + Send + Sync + 'static,
+    ) -> Result<Recorder, CaptureError> {
         let (filter, display_frame, frame, scale) = if let Some(window_id) = opts.window_id {
             let window = content.sc_window(window_id).ok_or(CaptureError::TargetGone("window"))?;
             // A desktop-independent filter keeps the selected window's own
@@ -568,6 +586,12 @@ impl Recorder {
         let (width, height) = (even(pw), even(ph));
         let s = &opts.settings;
 
+        if let Some((w, h)) = expected {
+            if (w, h) != (width, height) {
+                use lumora_core::i18n::{trf, Msg};
+                return Err(CaptureError::Framework(trf(Msg::RecordingSizeMismatch, &[&w, &h])));
+            }
+        }
         let state = build_writer(&opts.output, width, height, s)?;
         let queue = DispatchQueue::new("com.lumora.recorder", None);
         let shared = Arc::new(Shared {
@@ -761,7 +785,7 @@ fn finish(shared: &Shared, path: PathBuf, completion: impl FnOnce(Result<PathBuf
                 cb(Ok(path.clone()));
             } else {
                 let reason = writer.error().map(|e| e.localizedDescription().to_string()).unwrap_or_default();
-                let _ = std::fs::remove_file(&path);
+                // The writer may already have committed playable fragments.
                 cb(Err(CaptureError::Write { path: path.display().to_string(), reason }));
             }
         });

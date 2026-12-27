@@ -102,6 +102,21 @@ define_class!(
             post_command(Command::ToggleRecording);
         }
 
+        #[unsafe(method(pauseRecording:))]
+        fn pause_recording(&self, _sender: Option<&AnyObject>) {
+            post_command(Command::PauseRecording);
+        }
+
+        #[unsafe(method(resumeRecording:))]
+        fn resume_recording(&self, _sender: Option<&AnyObject>) {
+            post_command(Command::ResumeRecording);
+        }
+
+        #[unsafe(method(recoverRecording:))]
+        fn recover_recording(&self, _sender: Option<&AnyObject>) {
+            post_command(Command::RecoverRecording);
+        }
+
         #[unsafe(method(openFolder:))]
         fn open_folder(&self, _sender: Option<&AnyObject>) {
             post_command(Command::OpenFolder);

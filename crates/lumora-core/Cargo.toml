@@ -20,3 +20,7 @@ workspace = true
 [[bench]]
 name = "share_upload"
 harness = false
+
+[[bench]]
+name = "recording_recovery"
+harness = false

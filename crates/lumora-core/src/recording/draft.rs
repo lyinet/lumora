@@ -1,0 +1,572 @@
+//! A recording is a directory of independently playable MP4s until publication.
+//! Only the last, unsealed file can have a torn tail. No paths from disk are
+//! deserialised. A crash during assembly leaves the original segments in place.
+
+use crate::click_log::{sidecar_path, EventLog, SCHEMA_VERSION};
+use crate::filename::unique_path;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+const EXT: &str = "lumorarec";
+const MAGIC: &[u8] = b"Lumora recording 1\n";
+
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "incomplete recording")
+}
+
+/// Locate the last complete media payload without loading encoded frames.
+/// Classic MP4s need both moov and mdat. Fragmented files need the init
+/// segment and at least one complete moof/mdat pair. A zero-sized box
+/// extends to EOF, so its completeness cannot be established after a crash.
+/// This is a structural bound; the media reader must still validate the clip.
+pub fn complete_prefix(input: &mut (impl Read + Seek)) -> io::Result<u64> {
+    let len = input.seek(SeekFrom::End(0))?;
+    let (mut pos, mut end) = (0, 0);
+    let (mut moov, mut data, mut fragment, mut fragmented) = (false, false, false, false);
+    while len - pos >= 8 {
+        input.seek(SeekFrom::Start(pos))?;
+        let mut head = [0; 8];
+        input.read_exact(&mut head)?;
+        let mut size = u32::from_be_bytes(head[..4].try_into().unwrap()) as u64;
+        if size == 1 {
+            if len - pos < 16 {
+                break;
+            }
+            let mut extended = [0; 8];
+            input.read_exact(&mut extended)?;
+            size = u64::from_be_bytes(extended);
+            if size < 16 {
+                break;
+            }
+        }
+        if size < 8 || size > len - pos {
+            break;
+        }
+        pos += size;
+        match &head[4..] {
+            b"ftyp" if pos == size => continue,
+            _ if pos == size => break,
+            b"moov" if !moov => moov = true,
+            b"moof" if moov && !fragment => {
+                fragment = true;
+                fragmented = true;
+            }
+            b"mdat" if fragment => {
+                fragment = false;
+                data = true;
+            }
+            b"mdat" if !fragmented => data = true,
+            b"moov" | b"moof" | b"mdat" | b"ftyp" => break,
+            _ => {}
+        }
+        if moov && data && !fragment {
+            end = pos;
+        }
+    }
+    if end == 0 {
+        Err(invalid())
+    } else {
+        Ok(end)
+    }
+}
+
+fn regular(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => Ok(true),
+        Ok(_) => Err(invalid()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Publish without overwriting a file that appeared after the name check.
+/// Hard-linking also keeps the ordinary, one-segment stop independent of
+/// recording length. Copy exclusively on volumes without hard links.
+pub fn publish(source: &Path, destination: &Path) -> io::Result<()> {
+    if !regular(source)? {
+        return Err(invalid());
+    }
+    match fs::hard_link(source, destination) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => {
+            let mut input = File::open(source)?;
+            let mut output = File::create_new(destination)?;
+            let result = io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
+            if result.is_err() {
+                let _ = fs::remove_file(destination);
+            }
+            result
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Draft {
+    dir: PathBuf,
+    profile: u8,
+    segments: usize,
+}
+
+impl Draft {
+    /// Profile bits identify codec, system sound and microphone, never the
+    /// device name, target window, click contents or any credentials.
+    pub fn create(parent: &Path, stem: &str, profile: u8) -> io::Result<Self> {
+        if Path::new(stem).file_name() != Some(stem.as_ref()) || profile > 7 {
+            return Err(invalid());
+        }
+        let dir = unique_path(parent, stem, EXT, |p| p.symlink_metadata().is_ok());
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
+        let draft = Self { dir, profile, segments: 0 };
+        let result = (|| -> io::Result<()> {
+            let mut file = File::create_new(draft.dir.join("profile"))?;
+            file.write_all(MAGIC)?;
+            file.write_all(&[profile])?;
+            file.sync_all()
+        })();
+        if let Err(e) = result {
+            draft.clean();
+            return Err(e);
+        }
+        Ok(draft)
+    }
+
+    pub fn open(dir: PathBuf) -> io::Result<Self> {
+        if !dir.extension().is_some_and(|e| e == EXT) || !dir.symlink_metadata()?.is_dir() {
+            return Err(invalid());
+        }
+        let path = dir.join("profile");
+        if !regular(&path)? || path.metadata()?.len() != MAGIC.len() as u64 + 1 {
+            return Err(invalid());
+        }
+        let mut header = [0; MAGIC.len() + 1];
+        File::open(path)?.read_exact(&mut header)?;
+        if !header.starts_with(MAGIC) || header[MAGIC.len()] > 7 {
+            return Err(invalid());
+        }
+        let mut draft = Self { dir, profile: header[MAGIC.len()], segments: 0 };
+        for entry in fs::read_dir(&draft.dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with("segment-") && name.ends_with(".mp4") {
+                draft.segments += 1;
+            }
+        }
+        // A missing middle segment must never silently shorten the movie.
+        for path in draft.paths() {
+            if !regular(&path)? {
+                return Err(invalid());
+            }
+        }
+        Ok(draft)
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn profile(&self) -> u8 {
+        self.profile
+    }
+
+    pub fn pending(&self) -> PathBuf {
+        self.dir.join("pending.mp4")
+    }
+
+    fn segment(&self, index: usize) -> PathBuf {
+        self.dir.join(format!("segment-{index:08}.mp4"))
+    }
+
+    pub fn paths(&self) -> impl ExactSizeIterator<Item = PathBuf> + '_ {
+        (0..self.segments).map(|i| self.segment(i))
+    }
+
+    pub fn destination(&self) -> PathBuf {
+        let stem = self.dir.file_stem().unwrap_or_default().to_string_lossy();
+        unique_path(self.dir.parent().unwrap_or(Path::new(".")), &stem, "mp4", |p| {
+            p.symlink_metadata().is_ok() || sidecar_path(p).symlink_metadata().is_ok()
+        })
+    }
+
+    /// Seal only after the writer has completed successfully.
+    pub fn seal(&mut self) -> io::Result<PathBuf> {
+        let dest = self.segment(self.segments);
+        if !regular(&self.pending())? || regular(&dest)? {
+            return Err(invalid());
+        }
+        fs::rename(self.pending(), &dest)?;
+        self.segments += 1;
+        Ok(dest)
+    }
+
+    /// Validate a crashed writer's prefix in isolation. Never truncate the
+    /// original, including when a decoder rejects the recovered bytes.
+    pub fn recover(&mut self, playable: impl FnOnce(&Path) -> bool) -> io::Result<bool> {
+        let pending = self.pending();
+        if !regular(&pending)? {
+            return Ok(false);
+        }
+        let mut file = File::open(&pending)?;
+        let len = file.metadata()?.len();
+        let end = complete_prefix(&mut file)?;
+        let unchanged = || -> io::Result<()> {
+            if pending.metadata()?.len() != len {
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, "recording is still changing"));
+            }
+            Ok(())
+        };
+        if end == len {
+            let valid = playable(&pending);
+            unchanged()?;
+            if !valid {
+                return Err(invalid());
+            }
+            self.seal()?;
+        } else {
+            let tmp = unique_path(&self.dir, "prefix", "mp4", |p| p.symlink_metadata().is_ok());
+            file.rewind()?;
+            let mut output = File::create_new(&tmp)?;
+            let result = (|| {
+                if io::copy(&mut file.take(end), &mut output)? != end {
+                    return Err(invalid());
+                }
+                output.sync_all()?;
+                drop(output);
+                let valid = playable(&tmp);
+                unchanged()?;
+                if !valid {
+                    return Err(invalid());
+                }
+                // Replace the pending file atomically, then seal. A crash in
+                // between cannot cause the same segment to play twice.
+                fs::rename(&tmp, &pending)?;
+                self.seal().map(|_| ())
+            })();
+            if result.is_err() {
+                let _ = fs::remove_file(tmp);
+            }
+            result?;
+        }
+        Ok(true)
+    }
+
+    /// Leave a rejected, unsealed take available for manual inspection.
+    /// Only valid when an earlier checkpoint can still be saved.
+    pub fn keep_rejected_tail(&self) -> io::Result<()> {
+        if self.segments == 0 || !regular(&self.pending())? {
+            return Err(invalid());
+        }
+        let dest = unique_path(&self.dir, "incomplete", "mp4", |p| p.symlink_metadata().is_ok());
+        if regular(&dest)? {
+            return Err(invalid());
+        }
+        fs::rename(self.pending(), dest)
+    }
+
+    /// Merge already-mapped clicks using the exact insertion boundaries of
+    /// the composition. A crashed take may not have a click log at all.
+    pub fn event_log(&self, dest: &Path, boundaries: &[f64]) -> Option<EventLog> {
+        if boundaries.len() != self.segments + 1
+            || boundaries.first() != Some(&0.0)
+            || boundaries.windows(2).any(|p| !p[1].is_finite() || p[1] < p[0])
+        {
+            return None;
+        }
+        let mut merged: Option<EventLog> = None;
+        for (path, range) in self.paths().zip(boundaries.windows(2)) {
+            let side = sidecar_path(&path);
+            if !regular(&side).unwrap_or(false) {
+                continue;
+            }
+            let Ok(json) = fs::read_to_string(side) else { continue };
+            let Ok(mut log) = EventLog::from_json(&json) else { continue };
+            if log.schema_version != SCHEMA_VERSION {
+                continue;
+            }
+            log.clicks.retain_mut(|click| {
+                if !(0.0..=range[1] - range[0]).contains(&click.t) {
+                    return false;
+                }
+                click.t += range[0];
+                true
+            });
+            if let Some(first) = &mut merged {
+                first.clicks.extend(log.clicks);
+            } else {
+                merged = Some(log);
+            }
+        }
+        let mut log = merged?;
+        log.recording.movie = dest.file_name()?.to_string_lossy().into_owned();
+        log.recording.duration = *boundaries.last()?;
+        Some(log)
+    }
+
+    /// Cleanup is deliberately non-recursive. Never delete unrelated files
+    /// or an unsealed pending movie, even when the last segment failed.
+    pub fn clean(self) {
+        for path in self.paths() {
+            let _ = fs::remove_file(sidecar_path(&path));
+            let _ = fs::remove_file(path);
+        }
+        if !self.pending().exists() {
+            let _ = fs::remove_file(self.dir.join("profile"));
+            let _ = fs::remove_dir(self.dir);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::click_log::{AppContext, Modifiers, MouseButton, RawClick, RecordingGeometry};
+    use crate::geometry::{Point, Rect};
+    use std::io::Cursor;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("lumora-draft-{}-{id}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn draft(&self) -> Draft {
+            Draft::create(&self.0, "Movie 录屏", 3).unwrap()
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn boxes(kinds: &[&[u8; 4]]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for kind in kinds {
+            bytes.extend(12u32.to_be_bytes());
+            bytes.extend_from_slice(*kind);
+            bytes.extend([0; 4]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn every_cut_point_ends_at_a_complete_fragment() {
+        let bytes = boxes(&[b"ftyp", b"moov", b"moof", b"mdat", b"moof", b"mdat", b"moof", b"mdat"]);
+        for n in 0..=bytes.len() {
+            let end = complete_prefix(&mut Cursor::new(&bytes[..n])).ok();
+            let expected = match n {
+                0..48 => None,
+                48..72 => Some(48),
+                72..96 => Some(72),
+                _ => Some(96),
+            };
+            assert_eq!(end, expected, "cut at {n}");
+        }
+    }
+
+    #[test]
+    fn classic_and_extended_sizes_require_complete_payloads() {
+        for kinds in [[b"ftyp", b"mdat", b"moov"], [b"ftyp", b"moov", b"mdat"]] {
+            let bytes = boxes(&kinds);
+            assert_eq!(complete_prefix(&mut Cursor::new(bytes)).unwrap(), 36);
+        }
+        let mut bytes = boxes(&[b"ftyp", b"moov", b"moof"]);
+        bytes.extend(1u32.to_be_bytes());
+        bytes.extend(b"mdat");
+        for size in [0, 3, 15, 21, u64::MAX] {
+            let mut broken = bytes.clone();
+            broken.extend(size.to_be_bytes());
+            broken.extend([0; 4]);
+            assert!(complete_prefix(&mut Cursor::new(broken)).is_err());
+        }
+        bytes.extend(20u64.to_be_bytes());
+        bytes.extend([0; 4]);
+        assert_eq!(complete_prefix(&mut Cursor::new(bytes)).unwrap(), 56);
+    }
+
+    #[test]
+    fn malformed_boxes_never_advance_or_loop() {
+        for kinds in
+            [&[b"moov", b"mdat"][..], &[b"ftyp", b"moof", b"mdat"], &[b"ftyp", b"moov", b"moof", b"moof", b"mdat"]]
+        {
+            assert!(complete_prefix(&mut Cursor::new(boxes(kinds))).is_err());
+        }
+        for size in [0, 1, 2, 7, u32::MAX] {
+            let mut bytes = boxes(&[b"ftyp", b"moov", b"moof", b"mdat", b"free"]);
+            bytes[48..52].copy_from_slice(&size.to_be_bytes());
+            assert_eq!(complete_prefix(&mut Cursor::new(bytes)).unwrap(), 48);
+        }
+    }
+
+    #[test]
+    fn reopening_and_retrying_a_torn_write_is_idempotent() {
+        let scratch = Scratch::new();
+        let mut d = scratch.draft();
+        fs::write(d.pending(), b"first").unwrap();
+        let first = d.seal().unwrap();
+        let mut bytes = boxes(&[b"ftyp", b"moov", b"moof", b"mdat", b"moof", b"mdat"]);
+        bytes.pop();
+        fs::write(d.pending(), &bytes).unwrap();
+        let mut reopened = Draft::open(d.dir.clone()).unwrap();
+        assert_eq!(reopened.profile(), 3);
+        assert!(reopened.recover(|_| false).is_err());
+        assert_eq!(fs::read(d.pending()).unwrap(), bytes);
+        assert!(reopened.recover(|p| fs::metadata(p).unwrap().len() == 48).unwrap());
+        assert!(!reopened.recover(|_| unreachable!()).unwrap());
+        let paths = Draft::open(d.dir.clone()).unwrap().paths().collect::<Vec<_>>();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0], first);
+        assert_eq!(fs::read(&paths[1]).unwrap(), bytes[..48]);
+    }
+
+    #[test]
+    fn a_late_writer_cannot_be_sealed_or_classed_as_a_broken_tail() {
+        let scratch = Scratch::new();
+        let mut d = scratch.draft();
+        for cut in [false, true] {
+            let pending = d.pending();
+            let mut bytes = boxes(&[b"ftyp", b"moov", b"moof", b"mdat"]);
+            if cut {
+                bytes.push(0);
+            }
+            fs::write(&pending, &bytes).unwrap();
+            let error = d
+                .recover(|_| {
+                    bytes.push(1);
+                    fs::write(&pending, &bytes).unwrap();
+                    true
+                })
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+            assert_eq!(fs::read(pending).unwrap(), bytes);
+            assert_eq!(d.paths().len(), 0);
+        }
+    }
+
+    #[test]
+    fn complete_pending_is_validated_and_sealed_once() {
+        let scratch = Scratch::new();
+        let mut d = scratch.draft();
+        fs::write(d.pending(), boxes(&[b"ftyp", b"moov", b"mdat"])).unwrap();
+        assert!(d.recover(|_| false).is_err());
+        let pending = d.pending();
+        assert!(d.recover(|path| path == pending).unwrap());
+        assert_eq!(d.paths().len(), 1);
+        assert!(d.seal().is_err());
+    }
+
+    #[test]
+    fn reject_missing_segment_and_unrelated_folder() {
+        let scratch = Scratch::new();
+        assert!(Draft::create(&scratch.0, "../movie", 0).is_err());
+        assert!(Draft::open(scratch.0.clone()).is_err());
+        let d = scratch.draft();
+        fs::write(d.segment(1), b"second").unwrap();
+        assert!(Draft::open(d.dir.clone()).is_err());
+        fs::write(d.dir.join("profile"), b"not a recording").unwrap();
+        assert!(Draft::open(d.dir.clone()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reject_symlinks_and_leave_the_target_alone() {
+        let scratch = Scratch::new();
+        let mut d = scratch.draft();
+        let other = scratch.0.join("elsewhere");
+        fs::write(&other, b"unchanged").unwrap();
+        std::os::unix::fs::symlink(&other, d.pending()).unwrap();
+        assert!(d.recover(|_| true).is_err());
+        assert!(d.seal().is_err());
+        assert_eq!(fs::read(other).unwrap(), b"unchanged");
+    }
+
+    #[test]
+    fn rejected_tail_and_unrelated_files_survive_cleanup() {
+        let scratch = Scratch::new();
+        let mut d = scratch.draft();
+        fs::write(d.pending(), b"bad").unwrap();
+        assert!(d.keep_rejected_tail().is_err());
+        fs::write(d.pending(), b"good").unwrap();
+        d.seal().unwrap();
+        fs::write(d.pending(), b"bad").unwrap();
+        d.keep_rejected_tail().unwrap();
+        let dir = d.dir.clone();
+        fs::write(dir.join("mine"), b"extra").unwrap();
+        d.clean();
+        assert_eq!(fs::read(dir.join("incomplete.mp4")).unwrap(), b"bad");
+        assert!(dir.join("mine").exists());
+    }
+
+    #[test]
+    fn name_collision_and_late_race_cannot_clobber_existing_files() {
+        let scratch = Scratch::new();
+        let mut d = scratch.draft();
+        fs::write(d.pending(), b"good").unwrap();
+        let source = d.seal().unwrap();
+        let old = d.destination();
+        fs::write(&old, b"old").unwrap();
+        let orphan = sidecar_path(&d.destination());
+        fs::write(&orphan, b"old events").unwrap();
+        let race = d.destination();
+        fs::write(&race, b"race").unwrap();
+        assert!(publish(&source, &race).is_err());
+        assert_eq!(fs::read(&race).unwrap(), b"race");
+        let dest = d.destination();
+        publish(&source, &dest).unwrap();
+        d.clean();
+        assert_eq!(fs::read(old).unwrap(), b"old");
+        assert_eq!(fs::read(orphan).unwrap(), b"old events");
+        assert_eq!(fs::read(dest).unwrap(), b"good");
+    }
+
+    #[test]
+    fn click_offsets_skip_missing_logs_and_clip_at_actual_boundaries() {
+        let scratch = Scratch::new();
+        let mut d = scratch.draft();
+        let geometry = RecordingGeometry {
+            displays: vec![],
+            display_id: 1,
+            capture_frame: Rect::new(0.0, 0.0, 50.0, 50.0),
+            video_width: 100,
+            video_height: 100,
+        };
+        for i in 0..3 {
+            fs::write(d.pending(), b"video").unwrap();
+            let segment = d.seal().unwrap();
+            if i != 1 {
+                let clicks = [0.25, 2.0].map(|host_time| RawClick {
+                    host_time,
+                    point: Point::new(2.0, 3.0),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    modifiers: Modifiers::default(),
+                    app: AppContext::default(),
+                });
+                let log = EventLog::build(&segment, &geometry, 0.0, 3.0, &clicks);
+                fs::write(sidecar_path(&segment), log.to_json()).unwrap();
+            }
+        }
+        let dest = d.destination();
+        for bad in [&[0.0][..], &[0.0, 1.0, 0.0, 2.0], &[0.0, 1.0, f64::NAN, 3.0]] {
+            assert!(d.event_log(&dest, bad).is_none());
+        }
+        let merged = d.event_log(&dest, &[0.0, 1.0, 3.5, 4.5]).unwrap();
+        assert_eq!(merged.recording.duration, 4.5);
+        assert_eq!(merged.recording.movie, "Movie 录屏.mp4");
+        assert_eq!(merged.clicks.iter().map(|c| c.t).collect::<Vec<_>>(), [0.25, 3.75]);
+    }
+}
