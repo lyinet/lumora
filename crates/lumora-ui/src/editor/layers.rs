@@ -1,5 +1,5 @@
 //! Layer reuse for one editor and its document. Keep the cache in paint
-//! order so a drag only compares corresponding entries, without id searches.
+//! order so a drag can address the edited layer by index.
 
 use std::collections::HashMap;
 
@@ -9,6 +9,16 @@ pub(super) struct Cached<L> {
     pub item: Annotation,
     pub step: Option<u32>,
     pub layer: L,
+}
+
+pub(super) enum LayerUpdate<L> {
+    Unchanged,
+    /// Keep the previous layer alive until its native parent replaces it.
+    Replace {
+        index: usize,
+        old: L,
+    },
+    Reload,
 }
 
 pub(super) struct Layers<L> {
@@ -27,8 +37,20 @@ impl<L> Layers<L> {
         &self.entries
     }
 
-    /// Returns whether the native sublayer array needs replacing. Editing
-    /// text can hide or reveal a layer without changing the document.
+    fn replacement_index(&self, doc: &Document, text_scale: f64, editing: Option<AnnotationId>) -> Option<usize> {
+        if text_scale != self.text_scale || editing != self.editing || self.entries.len() != doc.items().len() {
+            return None;
+        }
+        let index = doc.replacement_since(self.revision?)?;
+        let item = &doc.items()[index];
+        let cached = &self.entries[index];
+        // Changing badge membership can renumber other layers.
+        (cached.item.id == item.id && cached.step.is_some() == matches!(item.shape, Shape::Step { .. }))
+            .then_some(index)
+    }
+
+    /// A single in-place edit preserves paint order and needs no new
+    /// sublayer array. All other changes use the full reconciliation path.
     pub fn sync(
         &mut self,
         doc: &Document,
@@ -36,7 +58,36 @@ impl<L> Layers<L> {
         editing: Option<AnnotationId>,
         mut build: impl FnMut(&Annotation, Option<u32>) -> L,
         mut hide: impl FnMut(&L, bool),
-    ) -> bool {
+    ) -> LayerUpdate<L> {
+        let Some(index) = self.replacement_index(doc, text_scale, editing) else {
+            return self.sync_all(doc, text_scale, editing, build, hide);
+        };
+        let item = &doc.items()[index];
+        let cached = &mut self.entries[index];
+        // Finishing a live drag may only record its undo step.
+        if cached.item == *item {
+            self.revision = Some(doc.revision());
+            return LayerUpdate::Unchanged;
+        }
+        let layer = build(item, cached.step);
+        if editing == Some(item.id) {
+            hide(&layer, true);
+        }
+        cached.item = item.clone();
+        self.revision = Some(doc.revision());
+        LayerUpdate::Replace { index, old: std::mem::replace(&mut cached.layer, layer) }
+    }
+
+    /// Reconcile all entries after a structural change, scale change or
+    /// missed revision. Text visibility is independent of the revision.
+    pub fn sync_all(
+        &mut self,
+        doc: &Document,
+        text_scale: f64,
+        editing: Option<AnnotationId>,
+        mut build: impl FnMut(&Annotation, Option<u32>) -> L,
+        mut hide: impl FnMut(&L, bool),
+    ) -> LayerUpdate<L> {
         let mut changed = false;
         let rescaled = text_scale != self.text_scale;
         if self.revision != Some(doc.revision()) || rescaled {
@@ -81,7 +132,11 @@ impl<L> Layers<L> {
             }
             self.editing = editing;
         }
-        changed
+        if changed {
+            LayerUpdate::Reload
+        } else {
+            LayerUpdate::Unchanged
+        }
     }
 }
 
@@ -91,6 +146,49 @@ mod tests {
     use lumora_core::annotate::Style;
     use lumora_core::{Point, Rect, Size};
     use std::cell::Cell;
+
+    #[test]
+    fn replacement_keeps_paint_position_and_creation_number() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let badge = Shape::Step { center: Point::ZERO };
+        let ids = doc.add_many(vec![badge.clone(); 3], Style::default());
+        doc.send_to_back(ids[2]);
+        let mut cache = Layers::new();
+        let mut serial = 0;
+        let mut sync = |doc: &Document, scale| {
+            let update = cache.sync(
+                doc,
+                scale,
+                None,
+                |_, step| {
+                    serial += 1;
+                    (serial, step)
+                },
+                |_, _| unreachable!(),
+            );
+            for (cached, item) in cache.entries().iter().zip(doc.items()) {
+                assert_eq!(&cached.item, item);
+                assert_eq!(cached.layer.1, doc.step_number(item.id));
+            }
+            update
+        };
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Reload));
+        doc.update(ids[0], |a| a.style.opacity = 45);
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Replace { index: 1, old: (2, Some(1)) }));
+        assert!(doc.undo());
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Replace { index: 1, old: (4, Some(1)) }));
+        assert!(doc.redo());
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Replace { index: 1, old: (5, Some(1)) }));
+        doc.update(ids[0], |a| a.shape = Shape::Line { start: Point::ZERO, end: Point::new(1.0, 1.0) });
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Reload));
+        doc.update(ids[0], |a| a.shape = badge);
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Reload));
+        doc.update(ids[1], |a| a.style.opacity = 31);
+        doc.update(ids[2], |a| a.style.opacity = 42);
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Reload));
+        doc.update(ids[1], |a| a.style.opacity = 32);
+        assert!(matches!(sync(&doc, 2.0), LayerUpdate::Reload));
+    }
 
     #[test]
     fn drag_reorder_and_undo_only_rebuild_stale_layers() {
@@ -112,7 +210,7 @@ mod tests {
                 },
                 |_, _| panic!("no text edit"),
             );
-            assert_eq!(actual, changed);
+            assert_eq!(!matches!(actual, LayerUpdate::Unchanged), changed);
             assert_eq!(cache.entries().len(), doc.items().len());
             for (c, item) in cache.entries().iter().zip(doc.items()) {
                 assert_eq!(&c.item, item);
@@ -151,7 +249,7 @@ mod tests {
         let mut cache = Layers::new();
         let mut check = |doc: &Document, editing, changed, expected| {
             let actual = cache.sync(doc, 2.0, editing, |_, _| Cell::new(false), Cell::set);
-            assert_eq!(actual, changed);
+            assert_eq!(!matches!(actual, LayerUpdate::Unchanged), changed);
             let hidden = [cache.entries()[0].layer.get(), cache.entries()[1].layer.get()];
             assert_eq!(hidden, expected);
         };
@@ -172,7 +270,7 @@ mod tests {
         let mut cache = Layers::new();
         let mut built = 0;
         let mut sync = |doc: &Document| {
-            assert!(cache.sync(
+            let update = cache.sync(
                 doc,
                 1.0,
                 None,
@@ -181,7 +279,8 @@ mod tests {
                     (built, step.unwrap())
                 },
                 |_, _| panic!("no text edit"),
-            ));
+            );
+            assert!(matches!(update, LayerUpdate::Reload));
             cache.entries().iter().map(|entry| entry.layer).collect::<Vec<_>>()
         };
         assert_eq!(sync(&doc), [(1, 1), (2, 2), (3, 3)]);

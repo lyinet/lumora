@@ -1,10 +1,17 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench editor
 //! Append `-- --undo-redo` to time history traversal alone.
 //! Times the shared Rust work separately from the macOS bitmap compositor.
+//! Pass `-- --layers` for a short paired live layer comparison.
+
+// Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
+#[allow(unused_imports)]
+#[path = "../src/editor/layers.rs"]
+mod layers;
 
 use std::hint::black_box;
 use std::time::Instant;
 
+use layers::{LayerUpdate, Layers};
 use lumora_core::annotate::{Annotation, Document, Editor, Effect, Fill, Input, Key, RedactMode, Shape, Style};
 use lumora_core::{Point, Rect, Size};
 
@@ -95,6 +102,71 @@ fn editor(count: usize) {
         },
         |n| assert_eq!(n, op_count),
     );
+}
+
+// Use the same drawing ops as the live builder, without creating native
+// objects. Time reconciliation and preparing the parent update only.
+fn layer_pass(count: usize, incremental: bool, check_each: bool) -> f64 {
+    let mut doc = fixture(count);
+    let canvas = doc.canvas();
+    let build = |item: &Annotation, step| lumora_core::annotate::render::render(item, canvas, step);
+    let mut cache = Layers::new();
+    cache.sync_all(&doc, 2.0, None, build, |_, _| unreachable!());
+    let mut elapsed = std::time::Duration::ZERO;
+    const EDITS: usize = 32;
+    for tick in 0..EDITS {
+        let index = tick * 37 % count;
+        let mut item = doc.items()[index].clone();
+        item.shape = item.shape.translated(1.0, 2.0);
+        doc.set_untracked(item);
+        let start = Instant::now();
+        let update = if incremental {
+            cache.sync(black_box(&doc), 2.0, None, build, |_, _| unreachable!())
+        } else {
+            cache.sync_all(black_box(&doc), 2.0, None, build, |_, _| unreachable!())
+        };
+        let replaced = match update {
+            LayerUpdate::Reload => {
+                black_box(cache.entries().iter().map(|c| &c.layer).collect::<Vec<_>>());
+                None
+            }
+            LayerUpdate::Replace { index, old } => {
+                black_box((&old, &cache.entries()[index].layer));
+                Some(index)
+            }
+            LayerUpdate::Unchanged => panic!("missed edit"),
+        };
+        elapsed += start.elapsed();
+        assert_eq!(replaced, incremental.then_some(index));
+        assert_eq!(cache.entries().len(), count);
+        assert_eq!(cache.entries()[index].item, doc.items()[index]);
+        // Verify every intermediate frame in the warmup and correctness run.
+        // Avoid allocating a complete display list between timed edits.
+        if check_each || tick + 1 == EDITS {
+            for (c, (id, ops)) in cache.entries().iter().zip(doc.render_all()) {
+                assert_eq!(c.item.id, id);
+                assert_eq!(c.layer, ops);
+            }
+        }
+    }
+    elapsed.as_secs_f64() * 1_000.0
+}
+
+fn live_layers(count: usize) {
+    let (warmup, samples) = if std::env::args().any(|s| s == "--bench") { (1, 9) } else { (0, 1) };
+    let mut full = Vec::new();
+    let mut single = Vec::new();
+    for i in 0..warmup + samples {
+        let first = i % 2 == 0;
+        for incremental in [first, !first] {
+            let ms = layer_pass(count, incremental, i == 0);
+            if i >= warmup {
+                if incremental { &mut single } else { &mut full }.push(ms);
+            }
+        }
+    }
+    report(&format!("layers_full_{count}"), full);
+    report(&format!("layers_single_{count}"), single);
 }
 
 // Traverse the same history in both directions. Keep fixture construction,
@@ -222,6 +294,10 @@ fn native() {
 
 fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
+    if std::env::args().any(|s| s == "--layers") {
+        live_layers(32);
+        return live_layers(1024);
+    }
     if std::env::args().any(|s| s == "--undo-redo") {
         return undo_redo();
     }

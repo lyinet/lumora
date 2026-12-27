@@ -129,11 +129,22 @@ pub struct Document {
     history: History,
     /// Bumped on every change, so views can cheaply tell they're stale.
     revision: u64,
+    /// (revision, paint index) for the most recent in-place edit. Other
+    /// mutations invalidate the hint simply by advancing the revision.
+    last_replacement: Option<(u64, usize)>,
 }
 
 impl Document {
     pub fn new(size: Size) -> Self {
-        Document { size, items: Vec::new(), crop: None, next_id: 1, history: History::default(), revision: 0 }
+        Document {
+            size,
+            items: Vec::new(),
+            crop: None,
+            next_id: 1,
+            history: History::default(),
+            revision: 0,
+            last_replacement: None,
+        }
     }
 
     /// A document restored from saved state (e.g. a `.lumora` file):
@@ -147,7 +158,7 @@ impl Document {
             return None;
         }
         let next_id = ids.last().map_or(1, |m| m.saturating_add(1)).max(1);
-        let mut doc = Document { size, items, crop: None, next_id, history: History::default(), revision: 0 };
+        let mut doc = Document { items, next_id, ..Self::new(size) };
         doc.crop = crop.and_then(|r| r.normalized().intersection(&doc.canvas()));
         Some(doc)
     }
@@ -180,6 +191,19 @@ impl Document {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Index of the only annotation that may have changed in place since
+    /// `revision` of this document. A change to or from a step badge can
+    /// also affect other badges' numbers. Missed revisions require a rescan.
+    pub fn replacement_since(&self, revision: u64) -> Option<usize> {
+        let (at, index) = self.last_replacement?;
+        (at == self.revision && revision.checked_add(1) == Some(at)).then_some(index)
+    }
+
+    fn mark_replaced(&mut self, index: usize) {
+        self.revision += 1;
+        self.last_replacement = Some((self.revision, index));
     }
 
     pub fn history(&self) -> &History {
@@ -335,6 +359,8 @@ impl Document {
                     *index = current;
                 }
                 std::mem::swap(&mut self.items[*index], other);
+                self.mark_replaced(*index);
+                return true;
             }
             Step::Tail { start, ids, detached } => {
                 // Later commands have already been undone. The group is
@@ -396,7 +422,8 @@ impl Document {
             Command::Replace { before, after } => match self.index_of(before.id) {
                 Some(i) if before.id == after.id => {
                     self.items[i] = after.clone();
-                    true
+                    self.mark_replaced(i);
+                    return true;
                 }
                 _ => false,
             },
@@ -483,7 +510,7 @@ impl Document {
         }
         let other = std::mem::replace(&mut self.items[index], after);
         self.history.push(Step::Replace { index, other });
-        self.revision += 1;
+        self.mark_replaced(index);
         true
     }
 
@@ -492,7 +519,7 @@ impl Document {
         let Some(index) = self.index_of(before.id) else { return };
         if self.items[index] != before {
             self.history.push(Step::Replace { index, other: before });
-            self.revision += 1;
+            self.mark_replaced(index);
         }
     }
 
@@ -544,7 +571,7 @@ impl Document {
         if let Some(i) = self.index_of(item.id) {
             if self.items[i] != item {
                 self.items[i] = item;
-                self.revision += 1;
+                self.mark_replaced(i);
             }
         }
     }
@@ -568,6 +595,38 @@ mod tests {
 
     fn doc() -> Document {
         Document::new(Size::new(200.0, 100.0))
+    }
+
+    #[test]
+    fn replacement_hint_requires_one_in_place_revision() {
+        let mut d = doc();
+        let ids = d.add_many(vec![rect_shape(0.0), rect_shape(20.0)], Style::default());
+        let start = d.revision();
+        assert_eq!(d.replacement_since(start - 1), None);
+        let before = d.items()[1].clone();
+        let mut after = before.clone();
+        after.shape = rect_shape(30.0);
+        d.set_untracked(after.clone());
+        assert_eq!(d.replacement_since(start), Some(1));
+        d.set_untracked(after.clone());
+        assert_eq!(d.replacement_since(d.revision()), None);
+        d.record_change(before.clone());
+        assert_eq!(d.replacement_since(start), None);
+        assert_eq!(d.replacement_since(start + 1), Some(1));
+        // Compact history must use the current position after an untracked deletion.
+        d.remove_untracked(ids[0]).unwrap();
+        assert_eq!(d.replacement_since(d.revision() - 1), None);
+        assert!(d.undo());
+        assert_eq!(d.replacement_since(d.revision() - 1), Some(0));
+        assert_eq!(d.items()[0], before);
+        let replace = Command::Replace { before, after };
+        assert!(d.execute(replace.clone()));
+        assert_eq!(d.replacement_since(d.revision() - 1), Some(0));
+        assert!(d.execute(Command::Batch(vec![replace.inverse()])));
+        assert_eq!(d.replacement_since(d.revision() - 1), None);
+        assert!(d.update(ids[1], |a| a.style.opacity = 35));
+        assert!(d.set_crop(Some(Rect::new(0.0, 0.0, 50.0, 50.0))));
+        assert_eq!(d.replacement_since(d.revision() - 1), None);
     }
 
     #[test]

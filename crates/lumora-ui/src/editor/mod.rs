@@ -67,7 +67,7 @@ use objc2_quartz_core::{CAGradientLayer, CALayer, CAShapeLayer, CATransaction, C
 use self::beautify_panel::{cg_rgba, choose_background_image, set_gradient, BeautifyPanel, PanelEvent, PanelHandler};
 use crate::ai_sheet::{AiSheet, Phase, SheetEvent, SheetHandler};
 
-use self::layers::Layers;
+use self::layers::{LayerUpdate, Layers};
 use self::render::{annotation_font, build_layer, flatten, LayerContext, RedactionCache};
 pub use self::toolbar::ToolbarAction;
 use self::toolbar::{Toolbar, ToolbarHandler};
@@ -1158,17 +1158,29 @@ impl State {
                     text_scale,
                     redactions: &mut redactions,
                 };
-                let changed = cache.sync(
+                let update = cache.sync(
                     doc,
                     text_scale,
                     editing,
                     |item, step| build_layer(&render_ops(item, canvas, step), &mut ctx),
                     |layer, hidden| layer.setHidden(hidden),
                 );
-                if changed {
-                    let layers: Vec<_> = cache.entries().iter().map(|c| &*c.layer).collect();
-                    // SAFETY: an array of CALayers is a valid `sublayers` value.
-                    unsafe { self.annotations.setSublayers(Some(&NSArray::from_slice(&layers))) };
+                match update {
+                    LayerUpdate::Unchanged => {}
+                    LayerUpdate::Replace { index, old } => {
+                        let new = &*cache.entries()[index].layer;
+                        // SAFETY: -[CALayer replaceSublayer:with:] takes two CALayers
+                        // and returns void. The old child is still attached and the
+                        // freshly built container has no parent.
+                        unsafe {
+                            let _: () = objc2::msg_send![&*self.annotations, replaceSublayer: &*old, with: new];
+                        }
+                    }
+                    LayerUpdate::Reload => {
+                        let layers: Vec<_> = cache.entries().iter().map(|c| &*c.layer).collect();
+                        // SAFETY: an array of CALayers is a valid `sublayers` value.
+                        unsafe { self.annotations.setSublayers(Some(&NSArray::from_slice(&layers))) };
+                    }
                 }
             });
             if let Some(id) = inserted {

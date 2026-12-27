@@ -1,11 +1,36 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## Live editor layers, second pass · 编辑器图层合成第二轮 · 編輯器圖層合成第二輪
+
+[X · TSV](performance-editor-layers.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layers
+```
+
+| X · ms / 32 edits | Full P50 | Single P50 | Full P95 | Single P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 0.034242 | 0.009327 | 0.051607 | 0.010186 | 3.67× | 5/5 |
+| 1,024 | 0.882032 | 0.010808 | 0.965629 | 0.013535 | 81.61× | 5/5 |
+
+**English** · Each sample sums 32 single-layer moves in a warm cache of 32 or 1,024 mixed layers. The same binary compares a full cache scan and child array rebuild with replacing one child at its existing index. Both paths build drawing commands for the changed layer. Badge membership changes and skipped revisions still trigger a full scan.
+
+Five runs alternate the two paths, with one warmup and nine samples per path in each run. The table reports medians of the five P50 and P95 values. Each P95 is the slowest of nine. Warmup checks every frame against a full render. Measured samples check every edited slot and the final frame outside timing. The isolated Linux build measures Rust synchronization and parent update preparation. It excludes document edits, native composition, display latency and export.
+
+**简体中文** · 每个样本在预热过的 32 层或 1,024 层混合文档上，累计 32 次单层移动的耗时。同一程序对照全量扫描缓存并重建子图层数组与原位替换单层。两条路径都为变动层生成绘制指令。编号徽章增减或跨过多次修订时仍全量扫描。
+
+共五组，每组两条路径交替运行，各预热一次、采样九次。表中为五组 P50 和 P95 的中位数，每组 P95 为九次中的最大值。预热时逐帧对照完整绘制，正式采样在计时外检查每次变动的位置和最后一帧。Linux 隔离构建仅计 Rust 同步与父层更新准备，不含文档修改、原生合成、显示延迟和导出。
+
+**繁體中文** · 每個樣本在預熱過的 32 層或 1,024 層混合文件上，累計 32 次單層移動的耗時。同一程式比較完整掃描快取並重建子圖層陣列與原位替換單層。兩條路徑都為變動層產生繪製指令。編號徽章增減或跨過多次修訂時仍完整掃描。
+
+共五組，每組兩條路徑交替執行，各預熱一次、取樣九次。表中為五組 P50 與 P95 的中位數，每組 P95 為九次中的最大值。預熱時逐幀對照完整繪製，正式取樣在計時外檢查每次變動的位置和最後一幀。Linux 隔離建置僅計 Rust 同步與父層更新準備，不含文件修改、原生合成、顯示延遲和匯出。
 
 ## Screenshot preview, second pass · 捕获首帧第二轮 · 擷取首幀第二輪
 
@@ -650,11 +675,11 @@ A 是首次測量，B 是加入影格配置驗證後的複測，各自重新測�
 
 ## Paired runs · 配对复测 · 配對複測
 
-Set `run=P` for undo and redo against `ff72ebc`. Both builds use the current editor benchmark. The older rendering run `I` uses the benchmark and optimized document from `ff72ebc`.
+Set `run=P` for undo and redo against `ff72ebc`. Both builds use the editor benchmark from `5399b50`. The older rendering run `I` uses the benchmark and optimized document from `ff72ebc`.
 
-设置 `run=P` 与 `ff72ebc` 对比撤销和重做，两版都使用当前编辑器基准。旧渲染组 `I` 使用 `ff72ebc` 的基准与优化后文档实现。
+设置 `run=P` 与 `ff72ebc` 对比撤销和重做，两版都使用 `5399b50` 的编辑器基准。旧渲染组 `I` 使用 `ff72ebc` 的基准与优化后文档实现。
 
-設定 `run=P` 與 `ff72ebc` 比較復原和重做，兩版都使用目前的編輯器基準。舊繪製組 `I` 使用 `ff72ebc` 的基準與最佳化後的文件實作。
+設定 `run=P` 與 `ff72ebc` 比較復原和重做，兩版都使用 `5399b50` 的編輯器基準。舊繪製組 `I` 使用 `ff72ebc` 的基準與最佳化後的文件實作。
 
 Set `run=O` for batch Smart Redact against `0602d62`. Both builds use the current benchmark. Set `run=N` to replay batch OCR with the benchmark and optimized sources from `0602d62` against `3b2043d`.
 
@@ -696,10 +721,10 @@ case "$run" in
     P)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
-            cp "$pkg/benches/editor.rs" "$work/$tree/$pkg/benches/"
+            git show "5399b50:$pkg/benches/editor.rs" > "$work/$tree/$pkg/benches/editor.rs"
         done
         for file in crates/lumora-core/src/annotate/{document,editor}.rs; do
-            cp "$file" "$work/after/$file"
+            git show "5399b50:$file" > "$work/after/$file"
         done
         ;;
     O)
