@@ -1,11 +1,42 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## History thumbnails and search · 历史缩略图与搜索 · 歷史縮圖與搜尋
+
+```sh
+mkdir -p target/perf-tmp
+export TMPDIR="$PWD/target/perf-tmp"
+cargo bench --locked -j 1 -p lumora-capture --bench history -- --baseline
+cargo bench --locked -j 1 -p lumora-capture --bench history
+```
+
+| [K · ms](performance-history-browse.tsv) | Baseline P50 | After P50 | Baseline P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `history_open` | 2.585557 | 0.016144 | 2.844506 | 0.016525 | 160.16× | 9/9 |
+| `history_cold` | 1.450941 | 1.429690 | 1.570431 | 1.589710 | 1.01× | 7/9 |
+| `history_typing` | 9.377958 | 2.599618 | 11.367489 | 2.851777 | 3.61× | 9/9 |
+| `history_more` | 1.461527 | 0.034452 | 1.777852 | 0.043916 | 42.42× | 9/9 |
+| `history_thumb_payload` | 5.058004 | 0.277066 | 5.850636 | 0.340632 | 18.26× | 9/9 |
+
+**English** · The [short benchmark](../crates/lumora-capture/benches/history.rs) replays the `e993fb0` behavior with `--baseline` in the same executable. It clones the snapshot on open, copies each match on every search and page change, and reads an owned PNG. The window now shares a snapshot, keeps ordered positions, narrows prior matches when safe and reuses unchanged cells. Reopening can reuse up to 600 decoded images. A new image goes to the display queue before encoding and atomic cache writes.
+
+Of 5,000 captures, 250 match `lumora 截图 NEEDLE`. Open prepares 120 keys. Cold runs the full query once. Its P95 rose slightly. Typing runs six prefixes from N to NEEDLE, including the initial 5,000 matches for N in .png. More prepares 240 keys for the existing query. Both paths verify counts and key order even when the UI could skip a redraw. Payload measures a warm file read and validated access to 4 MiB of synthetic PNG-signature data. The Linux build excludes settings and TOML tests. These timings exclude indexing, AppKit, cache writes and image decoding. On macOS, `history_thumb_imageio` adds a real 1,600 × 900 embedded PNG downsampled to 480 × 270. Use `run=K` below for nine pairs.
+
+**简体中文** · [短基准](../crates/lumora-capture/benches/history.rs) 在同一程序中用 `--baseline` 复现 `e993fb0` 的行为。原版打开时复制快照，搜索和翻页时复制所有命中项，读取文档时复制 PNG。现在窗口共享快照，按顺序保存命中位置，能确认结果只会减少时缩小搜索范围，内容不变时复用卡片。重开窗口可复用最多 600 张已解码图像。新图先排队显示，再编码并原子写入缓存。
+
+5,000 条记录中有 250 条命中 `lumora 截图 NEEDLE`。首屏准备 120 个键。首次查询完整执行一次，P95 略升。连续输入测 N 到 NEEDLE 六次变化，初始 N 会命中全部 5,000 个 .png 文件名。翻页沿用现有查询，准备 240 个键。即使界面能跳过重绘，基准两边都核对总数和键顺序。文档项测热缓存读文件与校验后访问 4 MiB 带 PNG 签名的模拟数据。Linux 构建排除设置模块和 TOML 测试。数据不含索引、AppKit、写缓存和图像解码。macOS 另测 `history_thumb_imageio`，把真实内嵌 PNG 从 1,600 × 900 缩至 480 × 270。下方设 `run=K` 复测九组。
+
+**繁體中文** · [短基準](../crates/lumora-capture/benches/history.rs) 在同一程式中用 `--baseline` 重現 `e993fb0` 的行為。原版開啟時複製快照，搜尋和翻頁時複製所有符合項目，讀取文件時複製 PNG。現在視窗共用快照，依序保存符合項目的位置，能確認結果只會減少時縮小搜尋範圍，內容不變時沿用卡片。重新開啟視窗可沿用最多 600 張已解碼影像。新圖先排入顯示佇列，再編碼並以原子方式寫入快取。
+
+5,000 筆記錄中有 250 筆符合 `lumora 截图 NEEDLE`。首屏準備 120 個鍵。首次查詢完整執行一次，P95 略升。連續輸入測 N 到 NEEDLE 六次變化，初始 N 會符合全部 5,000 個 .png 檔名。翻頁沿用現有查詢，準備 240 個鍵。即使介面能跳過重繪，基準兩邊都核對總數和鍵順序。文件項測暖快取讀檔與驗證後存取 4 MiB 帶 PNG 簽章的模擬資料。Linux 建置排除設定模組和 TOML 測試。資料不含索引、AppKit、寫入快取和影像解碼。macOS 另測 `history_thumb_imageio`，把真實內嵌 PNG 從 1,600 × 900 縮至 480 × 270。下方設 `run=K` 複測九組。
+
+**K** · Linux x86_64 · CPU 1 · Btrfs · rustc 1.99.1 · 9 × (3 warm-ups + 41 samples) · SHA-256 prefixes / 前缀 / 前綴 · `history.rs b854778ece56` · `browse.rs cd015aaf1515` · `lumora_doc.rs ca548fbb6130` · `benches/history.rs b415c4730771` · `history_flow.rs 43a36542089d` · `history_window.rs 36bf8e4498ac`
 
 ## Screenshot to Quick Access · 截图到快速访问预览 · 截圖到快速取用預覽
 
@@ -256,12 +287,19 @@ mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
 bench=performance
 ref=4ae0fee
+if [[ $run == K ]]; then ref=e993fb0; bench=history; fi
 if [[ $run == J ]]; then ref=7cdbd7b; pkg=crates/lumora-ui; bench=preview; fi
 if [[ $run == I ]]; then ref=2e7aae4; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == H ]]; then ref=667a3ae; fi
 if [[ $run == G ]]; then ref=7445926; fi
 git archive "$ref" | tar -x -C "$work/after"
 case "$run" in
+    K)
+        mkdir -p "$work/after/crates/lumora-core/src/history"
+        for file in crates/lumora-core/src/{history.rs,history/browse.rs,lumora_doc.rs} "$pkg"/{Cargo.toml,benches/history.rs}; do
+            cp "$file" "$work/after/$file"
+        done
+        ;;
     J)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
@@ -366,20 +404,28 @@ RS
 esac
 
 run_bench() {
-    local tree="$work/$1"
+    local tree="$work/$1" build="$work/build-$1"
+    if [[ $run == K ]]; then
+        tree="$work/after"
+        build="$work/build-after"
+        if [[ $1 == base && $# == 1 ]]; then set -- "$1" -- --baseline; fi
+    fi
     if [[ $run == I && $(uname -s) == Darwin && $# == 1 ]]; then
         local -x LUMORA_BENCH_EDITOR_PIXELS="$work/tmp/$pair-$1.bgra"
     fi
     if [[ $run == H && $# == 1 ]]; then set -- "$1" -- --recording-only; fi
     if [[ ${run:-} == G && $# == 1 ]]; then set -- "$1" -- --ocr-only; fi
-    TMPDIR="$work/tmp" CARGO_TARGET_DIR="$work/build-$1" \
+    TMPDIR="$work/tmp" CARGO_TARGET_DIR="$build" \
         cargo bench --quiet --locked -j 1 --manifest-path "$tree/Cargo.toml" \
         -p "${pkg#crates/}" --bench "$bench" "${@:2}"
 }
 run_bench base --no-run
 run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
-if [[ $run == J ]]; then
+if [[ $run == K ]]; then
+    metrics="history_open history_cold history_typing history_more history_thumb_payload"
+    if [[ $(uname -s) == Darwin ]]; then metrics+=" history_thumb_imageio"; fi
+elif [[ $run == J ]]; then
     metrics="preview_path preview_layout_128"
     if [[ $(uname -s) == Darwin && ${LUMORA_BENCH_PREVIEW:-} == 1 ]]; then metrics+=" preview_card_entry"; fi
 elif [[ $run == I ]]; then

@@ -27,6 +27,9 @@ use thiserror::Error;
 
 use crate::i18n::Msg;
 
+mod browse;
+pub use browse::{HistorySearch, ThumbnailCache};
+
 /// Current `history.json` schema.
 pub const SCHEMA_VERSION: u32 = 1;
 /// The index file inside the support folder.

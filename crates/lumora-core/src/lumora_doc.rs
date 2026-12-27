@@ -524,6 +524,13 @@ impl LumoraDoc {
 
     /// Parse a `.lumora` container, migrating older schemas.
     pub fn decode(bytes: &[u8]) -> Result<LumoraDoc, DocError> {
+        let (header, png) = Self::decode_parts(bytes)?;
+        Ok(LumoraDoc { header, png: png.to_vec() })
+    }
+
+    /// Validate the same container as [`Self::decode`] while borrowing the
+    /// payload. Thumbnail decoders can read the PNG directly from the file buffer.
+    fn decode_parts(bytes: &[u8]) -> Result<(Header, &[u8]), DocError> {
         if bytes.len() < MAGIC.len() {
             return if MAGIC.starts_with(bytes) { Err(DocError::Truncated) } else { Err(DocError::BadMagic) };
         }
@@ -547,8 +554,7 @@ impl LumoraDoc {
         if !png.starts_with(&PNG_SIGNATURE) {
             return Err(DocError::NotPng);
         }
-        let header = parse_header(json)?;
-        Ok(LumoraDoc { header, png: png.to_vec() })
+        Ok((parse_header(json)?, png))
     }
 }
 
@@ -723,6 +729,14 @@ pub fn read(path: &Path) -> Result<LumoraDoc, DocError> {
     LumoraDoc::decode(&bytes)
 }
 
+/// Read a validated document for a decoder that only needs its PNG.
+/// Keep the file buffer alive through the call without copying the payload.
+pub fn with_png<T>(path: &Path, decode: impl FnOnce(&[u8]) -> T) -> Result<T, DocError> {
+    let bytes = std::fs::read(path).map_err(|e| DocError::Io(e.to_string()))?;
+    let (_, png) = LumoraDoc::decode_parts(&bytes)?;
+    Ok(decode(png))
+}
+
 /// Read only the JSON header of a `.lumora` file (not the embedded PNG):
 /// enough for the history window's dimensions and dates.
 pub fn read_header(path: &Path) -> Result<Header, DocError> {
@@ -824,6 +838,22 @@ mod tests {
             .map(|a| serde_json::to_value(&a.shape).unwrap()["kind"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(kinds.len(), KNOWN_KINDS.len(), "every kind exercised");
+    }
+
+    #[test]
+    fn thumbnail_borrows_the_validated_payload() {
+        let doc = sample();
+        let mut bytes = doc.encode();
+        let (header, png) = LumoraDoc::decode_parts(&bytes).unwrap();
+        assert_eq!(header, doc.header);
+        assert_eq!(png, doc.png);
+        let offset = bytes.len() - png.len();
+        assert_eq!(png.as_ptr(), bytes[offset..].as_ptr());
+        bytes[offset] = 0;
+        assert!(matches!(LumoraDoc::decode_parts(&bytes), Err(DocError::NotPng)));
+        bytes[PREFIX_LEN] = 0;
+        bytes[offset] = PNG_SIGNATURE[0];
+        assert!(matches!(LumoraDoc::decode_parts(&bytes), Err(DocError::Json(_))));
     }
 
     #[test]

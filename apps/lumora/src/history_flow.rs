@@ -10,7 +10,7 @@
 //!
 //! Deleting only ever moves files to the Trash, after a confirmation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,7 +21,7 @@ use lumora_core::history::{self, FileClass, FileMeta, HistoryIndex, HistoryItem,
 use lumora_core::i18n::{tr, trf, Msg};
 use lumora_core::lumora_doc;
 use lumora_ui::events::{HistoryAction, ThumbRequest};
-use lumora_ui::history_window::HistoryWindow;
+use lumora_ui::history_window::{HistoryThumbnails, HistoryWindow};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGImage;
 
@@ -30,8 +30,6 @@ use crate::system;
 
 /// Images OCR'd per backfill batch before the window is updated.
 const OCR_BATCH: usize = 12;
-/// Thumbnails kept in memory.
-const THUMB_MEMORY: usize = 600;
 
 /// The index, shared with background work. `None` until first loaded.
 type SharedIndex = Arc<Mutex<Option<HistoryIndex>>>;
@@ -40,12 +38,12 @@ type SharedIndex = Arc<Mutex<Option<HistoryIndex>>>;
 pub struct HistoryState {
     window: Option<HistoryWindow>,
     /// What the window shows (newest first).
-    snapshot: Vec<HistoryItem>,
+    snapshot: Rc<Vec<HistoryItem>>,
     index: SharedIndex,
     /// Bumped whenever the window closes, so late thumbnails / OCR batches
     /// for a closed window are dropped.
     generation: Arc<AtomicU64>,
-    thumbs: HashMap<String, CFRetained<CGImage>>,
+    thumbs: HistoryThumbnails,
     ocr_running: bool,
     refresh_running: bool,
     refresh_again: bool,
@@ -108,28 +106,32 @@ fn item_for(path: &Path) -> Option<HistoryItem> {
 }
 
 /// Render a thumbnail for `req`, from the disk cache when it is there.
-fn make_thumbnail(req: &ThumbRequest, cache_dir: &Path) -> Option<CFRetained<CGImage>> {
+/// A path in the result means we still need to populate the disk cache.
+fn make_thumbnail(req: &ThumbRequest, cache_dir: &Path) -> Option<(CFRetained<CGImage>, Option<PathBuf>)> {
     let cached = cache_dir.join(format!("{}.png", req.key));
     if let Some(img) = lumora_capture::image::thumbnail_file(&cached, history::THUMB_MAX_PX) {
-        return Some(img);
+        return Some((img, None));
     }
     let max = history::THUMB_MAX_PX;
     let img = match req.kind {
         ItemKind::Screenshot => lumora_capture::image::thumbnail_file(&req.path, max),
         ItemKind::Document => {
-            lumora_doc::read(&req.path).ok().and_then(|d| lumora_capture::image::thumbnail_data(&d.png, max))
+            lumora_doc::with_png(&req.path, |png| lumora_capture::image::thumbnail_data(png, max)).ok()?
         }
         ItemKind::Recording => lumora_capture::recorder::thumbnail(&req.path, f64::from(max)),
     }?;
-    match lumora_capture::image::png_bytes(&img, 1.0) {
+    Some((img, Some(cached)))
+}
+
+fn save_thumbnail(cached: &Path, img: &CGImage) {
+    match lumora_capture::image::png_bytes(img, 1.0) {
         Ok(png) => {
-            if let Err(e) = lumora_doc::write_atomic(&cached, &png) {
+            if let Err(e) = lumora_doc::write_atomic(cached, &png) {
                 log::debug!("thumbnail cache write failed: {e}");
             }
         }
         Err(e) => log::debug!("thumbnail encode failed: {e}"),
     }
-    Some(img)
 }
 
 /// The full image of a screenshot or document, for OCR.
@@ -157,7 +159,8 @@ impl App {
             w.focus();
             return;
         }
-        let window = HistoryWindow::show(self.mtm, self.sink.clone());
+        let cache = self.history.borrow().thumbs.clone();
+        let window = HistoryWindow::show_with_cache(self.mtm, self.sink.clone(), cache);
         self.history.borrow_mut().window = Some(window);
         self.refresh_history();
     }
@@ -233,10 +236,11 @@ impl App {
         let retention = self.settings.borrow().history.retention;
         let expired = history::expired(&items, system::unix_now(), retention).len();
         let days = retention.days().unwrap_or(0);
+        let items = Rc::new(items);
         {
             let h = self.history.borrow();
             if let Some(w) = h.window.as_ref() {
-                w.set_items(items.clone(), expired, days);
+                w.set_snapshot(items.clone(), expired, days);
             }
         }
         self.history.borrow_mut().snapshot = items;
@@ -382,48 +386,38 @@ impl App {
     }
 
     fn history_thumbnails(self: &Rc<Self>, reqs: Vec<ThumbRequest>) {
-        let mut todo = Vec::new();
-        {
+        let generation = {
             let h = self.history.borrow();
-            let Some(w) = h.window.as_ref() else { return };
-            for r in reqs {
-                match h.thumbs.get(&r.key) {
-                    Some(img) => w.set_thumbnail(&r.key, img),
-                    None => todo.push(r),
-                }
+            if h.window.is_none() || reqs.is_empty() {
+                return;
             }
-        }
-        if todo.is_empty() {
-            return;
-        }
-        let generation = self.history.borrow().generation.clone();
+            h.generation.clone()
+        };
         let gen = generation.load(Ordering::SeqCst);
         let cache_dir = history::thumbnail_dir(&self.home);
         user_initiated().exec_async(move || {
-            for req in todo {
+            for req in reqs {
                 if generation.load(Ordering::SeqCst) != gen {
                     return;
                 }
-                let img = make_thumbnail(&req, &cache_dir);
+                let result = make_thumbnail(&req, &cache_dir);
+                // Queue display before PNG encoding, sync and atomic rename.
+                let image = result.as_ref().map(|(img, _)| img.clone());
                 on_main(move |app| {
-                    let mut h = app.history.borrow_mut();
-                    match img {
-                        Some(img) => {
-                            if h.thumbs.len() >= THUMB_MEMORY {
-                                h.thumbs.clear();
-                            }
-                            if let Some(w) = h.window.as_ref() {
-                                w.set_thumbnail(&req.key, &img);
-                            }
-                            h.thumbs.insert(req.key, img);
-                        }
-                        None => {
-                            if let Some(w) = h.window.as_ref() {
-                                w.thumbnail_failed(&req.key);
-                            }
+                    let h = app.history.borrow();
+                    if h.generation.load(Ordering::SeqCst) != gen {
+                        return;
+                    }
+                    if let Some(w) = h.window.as_ref() {
+                        match image {
+                            Some(img) => w.set_thumbnail(&req.key, &img),
+                            None => w.thumbnail_failed(&req.key),
                         }
                     }
                 });
+                if let Some((img, Some(path))) = result {
+                    save_thumbnail(&path, &img);
+                }
             }
         });
     }

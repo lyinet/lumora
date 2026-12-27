@@ -19,7 +19,7 @@ use std::rc::{Rc, Weak};
 
 use lumora_core::format;
 use lumora_core::geometry::Rect;
-use lumora_core::history::{matching_items, Filter, Grid, HistoryItem, ItemKind};
+use lumora_core::history::{Filter, Grid, HistoryItem, HistorySearch, ItemKind, ThumbnailCache};
 use lumora_core::i18n::{tr, trf, Msg};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -127,6 +127,10 @@ impl WindowDelegate {
     }
 }
 
+/// Decoded images reusable on subsequent opens, confined to the main thread.
+#[derive(Clone, Default)]
+pub struct HistoryThumbnails(Rc<RefCell<ThumbnailCache<Retained<NSImage>>>>);
+
 struct State {
     mtm: MainThreadMarker,
     sink: EventSink,
@@ -142,9 +146,7 @@ struct State {
     empty_detail: Retained<NSTextField>,
     banner: Retained<NSView>,
     banner_label: Retained<NSTextField>,
-    items: RefCell<Vec<HistoryItem>>,
-    filter: Cell<Filter>,
-    query: RefCell<String>,
+    search: RefCell<HistorySearch>,
     selected: RefCell<HashSet<PathBuf>>,
     /// Cells shown (a multiple of [`PAGE`]).
     limit: Cell<usize>,
@@ -153,7 +155,10 @@ struct State {
     expired: Cell<(usize, u64)>,
     /// Last layout's width and content height, before filling the viewport.
     grid_content: Cell<CGSize>,
-    thumbs: RefCell<HashMap<String, Retained<NSImage>>>,
+    cache: HistoryThumbnails,
+    // Retain only images in the current grid, including pages past the
+    // cache bound. Filtering must not pin every image ever displayed.
+    displayed: RefCell<HashMap<String, Retained<NSImage>>>,
     requested: RefCell<HashSet<String>>,
     /// Thumbnail buttons by thumbnail key, for late images.
     thumb_buttons: RefCell<HashMap<String, Vec<Retained<NSButton>>>>,
@@ -209,11 +214,6 @@ impl State {
         (self.sink)(UiEvent::History(action));
     }
 
-    /// The items that pass the filter and the search, newest first.
-    fn visible(&self) -> Vec<HistoryItem> {
-        matching_items(&self.items.borrow(), self.filter.get(), &self.query.borrow()).cloned().collect()
-    }
-
     fn selected_paths(&self) -> Vec<PathBuf> {
         let mut paths: Vec<PathBuf> = self.selected.borrow().iter().cloned().collect();
         paths.sort();
@@ -263,10 +263,11 @@ impl State {
         )));
     }
 
-    fn update_selection_controls(&self, visible: &[HistoryItem]) {
+    fn update_selection_controls(&self, visible: &HistorySearch) {
         let selected = self.selected.borrow();
         let selected_count = selected.len();
-        let all_visible = !visible.is_empty() && visible.iter().all(|item| selected.contains(&item.path));
+        let all_visible =
+            !visible.is_empty() && selected_count > 0 && visible.iter().all(|item| selected.contains(&item.path));
         drop(selected);
         self.selection_label.setStringValue(&NSString::from_str(&trf(Msg::HistorySelectedCount, &[&selected_count])));
         self.select_all.setTitle(&NSString::from_str(tr(if all_visible {
@@ -280,31 +281,43 @@ impl State {
         self.update_layout();
     }
 
+    fn update_query(self: &Rc<Self>, query: &str) {
+        let changed = self.search.borrow_mut().set_query(query);
+        let was_paged = self.limit.replace(PAGE) != PAGE;
+        let had_selection = !self.selected.borrow().is_empty();
+        if changed || was_paged || had_selection {
+            self.selected.borrow_mut().clear();
+            self.rebuild();
+        }
+    }
+
     fn toggle_selection(self: &Rc<Self>, path: PathBuf, selected: bool) {
         if selected {
             self.selected.borrow_mut().insert(path);
         } else {
             self.selected.borrow_mut().remove(&path);
         }
-        self.rebuild();
+        // AppKit already changed this checkbox. Keep the cells and targets.
+        self.update_selection_controls(&self.search.borrow());
     }
 
     fn toggle_select_all_visible(self: &Rc<Self>) {
-        let visible = self.visible();
+        let visible = self.search.borrow();
         let all_visible = {
             let selected = self.selected.borrow();
             !visible.is_empty() && visible.iter().all(|item| selected.contains(&item.path))
         };
         let mut selected = self.selected.borrow_mut();
         if all_visible {
-            for item in &visible {
+            for item in visible.iter() {
                 selected.remove(&item.path);
             }
         } else {
             selected.extend(visible.iter().map(|item| item.path.clone()));
         }
         drop(selected);
-        self.rebuild_visible(&visible);
+        drop(visible);
+        self.rebuild();
     }
 
     fn meta_line(&self, item: &HistoryItem) -> String {
@@ -346,11 +359,8 @@ impl State {
 
     /// Lay the cells out again from the items, filter and search.
     fn rebuild(self: &Rc<Self>) {
-        self.rebuild_visible(&self.visible());
-    }
-
-    fn rebuild_visible(self: &Rc<Self>, visible: &[HistoryItem]) {
-        self.update_selection_controls(visible);
+        let visible = self.search.borrow();
+        self.update_selection_controls(&visible);
         let mtm = self.mtm;
         for v in self.grid.subviews().iter() {
             v.removeFromSuperview();
@@ -373,9 +383,9 @@ impl State {
         if empty {
             let (title, detail) = if self.loading.get() {
                 (tr(Msg::HistoryLoading), "")
-            } else if self.items.borrow().is_empty() {
+            } else if !visible.has_items() {
                 (tr(Msg::HistoryEmptyTitle), tr(Msg::HistoryEmptyDetail))
-            } else if self.query.borrow().trim().is_empty() {
+            } else if !visible.has_query() {
                 (tr(Msg::HistoryNoFilterMatches), "")
             } else {
                 (tr(Msg::HistoryNoMatches), "")
@@ -387,6 +397,8 @@ impl State {
             self.empty_detail.setHidden(true);
         }
 
+        let previous = self.displayed.take();
+        let mut displayed = HashMap::with_capacity(shown);
         let mut wanted = Vec::new();
         let thumb_h = grid.thumb_height();
         for (i, item) in visible.iter().take(shown).enumerate() {
@@ -430,12 +442,14 @@ impl State {
             });
             let open_tip = if item.is_editable() { tr(Msg::HistoryReopen) } else { tr(Msg::HistoryPlay) };
             let key = item.thumb_key();
-            let image = self
-                .thumbs
-                .borrow()
-                .get(&key)
-                .cloned()
-                .or_else(|| crate::util::symbol(kind_symbol(item.kind), open_tip));
+            let cached = self.cache.0.borrow_mut().get(&key).cloned().or_else(|| previous.get(&key).cloned());
+            let loaded = cached.is_some();
+            let image = if let Some(image) = cached {
+                displayed.insert(key.clone(), image.clone());
+                Some(image)
+            } else {
+                crate::util::symbol(kind_symbol(item.kind), open_tip)
+            };
             let thumb = match image {
                 // SAFETY: target kept alive in `cell_targets`.
                 Some(img) => unsafe {
@@ -469,7 +483,7 @@ impl State {
             // corner instead of the thumbnail's open action.
             cell.addSubview(&checkbox);
             targets.push(open);
-            if !self.thumbs.borrow().contains_key(&key) {
+            if !loaded {
                 if self.requested.borrow_mut().insert(key.clone()) {
                     wanted.push(ThumbRequest { key: key.clone(), path: item.path.clone(), kind: item.kind });
                 }
@@ -567,6 +581,7 @@ impl State {
             self.grid.addSubview(&b);
             targets.push(t);
         }
+        *self.displayed.borrow_mut() = displayed;
         *self.cell_targets.borrow_mut() = targets;
         if !wanted.is_empty() {
             self.emit(HistoryAction::NeedThumbnails(wanted));
@@ -577,6 +592,11 @@ impl State {
 impl HistoryWindow {
     /// Open the window (empty, "Loading…" until [`Self::set_items`]).
     pub fn show(mtm: MainThreadMarker, sink: EventSink) -> Self {
+        Self::show_with_cache(mtm, sink, HistoryThumbnails::default())
+    }
+
+    /// Open using the same decoded-image cache as previous windows.
+    pub fn show_with_cache(mtm: MainThreadMarker, sink: EventSink, cache: HistoryThumbnails) -> Self {
         let visible = screen_under_mouse(mtm).map(|s| s.visibleFrame()).map(crate::util::rect);
         let (w, h) = match visible {
             Some(v) => (WIDTH.min(v.width() * 0.9), HEIGHT.min(v.height() * 0.9)),
@@ -607,7 +627,7 @@ impl HistoryWindow {
             let Some(s) = slot.borrow().upgrade() else { return };
             if let Some(seg) = sender.downcast_ref::<NSSegmentedControl>() {
                 let i = seg.selectedSegment().max(0) as usize;
-                s.filter.set(Filter::ALL[i.min(Filter::ALL.len() - 1)]);
+                s.search.borrow_mut().set_filter(Filter::ALL[i.min(Filter::ALL.len() - 1)]);
                 s.selected.borrow_mut().clear();
                 s.limit.set(PAGE);
                 s.rebuild();
@@ -657,10 +677,7 @@ impl HistoryWindow {
         let search_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
             let Some(s) = slot.borrow().upgrade() else { return };
             if let Some(f) = sender.downcast_ref::<NSSearchField>() {
-                *s.query.borrow_mut() = f.stringValue().to_string();
-                s.selected.borrow_mut().clear();
-                s.limit.set(PAGE);
-                s.rebuild();
+                s.update_query(&f.stringValue().to_string());
             }
         });
         // SAFETY: the target is kept alive by the window state.
@@ -826,15 +843,14 @@ impl HistoryWindow {
             empty_detail,
             banner,
             banner_label,
-            items: RefCell::new(Vec::new()),
-            filter: Cell::new(Filter::All),
-            query: RefCell::new(String::new()),
+            search: RefCell::new(HistorySearch::default()),
             selected: RefCell::new(HashSet::new()),
             limit: Cell::new(PAGE),
             loading: Cell::new(true),
             expired: Cell::new((0, 0)),
             grid_content: Cell::new(CGSize::new(0.0, 0.0)),
-            thumbs: RefCell::new(HashMap::new()),
+            cache,
+            displayed: RefCell::new(HashMap::new()),
             requested: RefCell::new(HashSet::new()),
             thumb_buttons: RefCell::new(HashMap::new()),
             cell_targets: RefCell::new(Vec::new()),
@@ -872,18 +888,27 @@ impl HistoryWindow {
     /// Show `items` (newest first). `expired` = how many are older than the
     /// retention setting's `days` (0 hides the banner).
     pub fn set_items(&self, items: Vec<HistoryItem>, expired: usize, days: u64) {
+        self.set_snapshot(Rc::new(items), expired, days);
+    }
+
+    /// Share the main thread's snapshot, including its OCR strings.
+    pub fn set_snapshot(&self, items: Rc<Vec<HistoryItem>>, expired: usize, days: u64) {
         let s = &self.state;
         s.loading.set(false);
-        *s.items.borrow_mut() = items;
-        let visible = s.visible();
+        let changed = s.search.borrow_mut().replace_items(items, s.limit.get());
         if !s.selected.borrow().is_empty() {
-            let paths: HashSet<_> = visible.iter().map(|item| &item.path).collect();
+            let search = s.search.borrow();
+            let paths: HashSet<_> = search.iter().map(|item| &item.path).collect();
             s.selected.borrow_mut().retain(|path| paths.contains(path));
         }
         s.expired.set((expired, days));
         s.update_banner();
-        // Scroll position survives a refresh (rebuild keeps the doc origin).
-        s.rebuild_visible(&visible);
+        if changed {
+            s.rebuild();
+        } else {
+            s.update_selection_controls(&s.search.borrow());
+            s.relayout_if_needed();
+        }
     }
 
     /// A thumbnail arrived: show it on every cell using `key`.
@@ -891,12 +916,14 @@ impl HistoryWindow {
         let s = &self.state;
         let (pw, ph) = lumora_capture::image::pixel_size(image);
         let ns = NSImage::initWithCGImage_size(NSImage::alloc(), image, CGSize::new(pw as f64, ph as f64));
+        s.requested.borrow_mut().remove(key);
         if let Some(buttons) = s.thumb_buttons.borrow_mut().remove(key) {
+            s.displayed.borrow_mut().insert(key.to_string(), ns.clone());
             for b in buttons {
                 b.setImage(Some(&ns));
             }
         }
-        s.thumbs.borrow_mut().insert(key.to_string(), ns);
+        s.cache.0.borrow_mut().insert(key.to_string(), ns);
     }
 
     /// A thumbnail couldn't be made: keep the placeholder, don't ask again.
