@@ -1,0 +1,16 @@
+group	metric	samples	p50_ms	p95_ms
+1	preview_path	9	0.004697	0.005739
+1	preview_tick_128	9	0.026430	0.029614
+1	preview_initial_128	9	0.000811	0.000861
+2	preview_path	9	0.004546	0.005709
+2	preview_tick_128	9	0.026530	0.026540
+2	preview_initial_128	9	0.000811	0.000821
+3	preview_path	9	0.004717	0.006049
+3	preview_tick_128	9	0.026800	0.048003
+3	preview_initial_128	9	0.001222	0.001652
+4	preview_path	9	0.004827	0.006100
+4	preview_tick_128	9	0.026430	0.044477
+4	preview_initial_128	9	0.000811	0.000831
+5	preview_path	9	0.004617	0.005688
+5	preview_tick_128	9	0.026260	0.026841
+5	preview_initial_128	9	0.000811	0.000832

@@ -46,23 +46,23 @@ impl WindowSpring {
         }
     }
 
+    /// Start a new card on the original off-screen trajectory. The actual
+    /// panel may already be at a rounded sample partway through the slide.
+    pub(crate) fn slide_in(&self, from_x: f64, slot: lumora_core::Rect, lead: f64) {
+        let start = now() - lead;
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.x = Some(SpringAnimator::new(motion::CARD, from_x, slot.min_x(), start));
+            inner.y = Some(SpringAnimator::new(motion::CARD, slot.min_y(), slot.min_y(), start));
+            inner.alpha = Some(SpringAnimator::new(motion::CARD, 1.0, 1.0, start));
+        }
+        self.ensure_timer();
+    }
+
     /// Spring the window's origin (AppKit global points) and alpha to the
     /// targets. In-flight animations are retargeted, keeping velocity.
     /// `on_done` replaces any pending completion.
     pub fn animate(&self, origin: (f64, f64), alpha: f64, spring: Spring, on_done: Option<Box<dyn FnOnce()>>) {
-        self.animate_with_lead(origin, alpha, spring, 0.0, on_done);
-    }
-
-    /// Skip a hidden prefix on entry. Retarget at real time so an in-flight
-    /// card never jumps backwards or loses its velocity.
-    pub(crate) fn animate_with_lead(
-        &self,
-        origin: (f64, f64),
-        alpha: f64,
-        spring: Spring,
-        lead: f64,
-        on_done: Option<Box<dyn FnOnce()>>,
-    ) {
         let t = now();
         {
             let mut inner = self.inner.borrow_mut();
@@ -70,7 +70,7 @@ impl WindowSpring {
             let current_alpha = inner.window.alphaValue();
             let step = |slot: &mut Option<SpringAnimator>, current: f64, target: f64| match slot {
                 Some(a) => a.retarget_with(spring, target, t),
-                None => *slot = Some(SpringAnimator::new(spring, current, target, t - lead)),
+                None => *slot = Some(SpringAnimator::new(spring, current, target, t)),
             };
             step(&mut inner.x, frame.origin.x, origin.0);
             step(&mut inner.y, frame.origin.y, origin.1);

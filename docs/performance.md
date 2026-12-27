@@ -1,11 +1,39 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## Screenshot preview, second pass · 捕获首帧第二轮 · 擷取首幀第二輪
+
+[W · TSV](performance-first-frame.tsv) · [Rust](../crates/lumora-ui/benches/preview.rs)
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench preview -- --first-frame
+# macOS · AppKit
+LUMORA_BENCH_PREVIEW=1 cargo bench --locked -j 1 -p lumora-ui --bench preview -- --first-frame
+```
+
+| W · ms | P50 | P95 |
+| --- | ---: | ---: |
+| `preview_tick_128` · c8498ff | 0.026430 | 0.029614 |
+| `preview_initial_128` | 0.000811 | 0.000832 |
+| `preview_path` | 0.004697 | 0.005739 |
+
+**English** · Quick Access opens screenshots at the first visible point on the existing spring. At an ideal 120 Hz this removes one timer wait (8.33 ms). A controlled clock replay matched all 120 visible positions from `c8498ff`. Recordings retain the full slide. Real display latency is unmeasured.
+
+**简体中文** · 快速访问截图卡片首次显示时就位于原弹簧曲线的首个可见点。按理想 120 Hz 计算，省去一次定时器等待（8.33 ms）。可控时钟回放与 `c8498ff` 的 120 个可见位置逐点一致。录屏卡片保留完整滑入动画。尚未实测屏幕显示延迟。
+
+**繁體中文** · 快速取用截圖卡片首次顯示時就位於原彈簧曲線的首個可見點。按理想 120 Hz 計算，省去一次計時器等待（8.33 ms）。可控時鐘回放與 `c8498ff` 的 120 個可見位置逐點一致。錄影卡片保留完整滑入動畫。尚未實測螢幕顯示延遲。
+
+**W** · Linux x86_64 · CPU 1 · rustc 1.99.1 · `-O -Clto=thin -Ccodegen-units=1` · 5 × (1 + 9)
+
+- The first two rows time 128 placements. The benchmark replays the previous x/y calculation with a runtime tick interval, then uses a fixed initial spring sample and stationary y. It checks each rounded frame outside the timer. The path row times one filename and collision check. Each column is the median of five runs with one warmup and nine samples each (P95 is the maximum). The offline build used production geometry, layout, spring, naming, collision and motion code. On Mac, keep the pointer away from the lower left. The optional check requires thumbnail entry before advancing the run loop.
+- 前两行各计时 128 次定位，先用运行时的采样间隔复算旧版横纵坐标，再用固定的首帧采样和不变的纵坐标。计时外逐项核对取整后的窗口位置和尺寸。路径一行计时一次命名与重名检查。各列取五组中位数，每组预热一次、计时九次（P95 即最大值）。离线构建使用项目实际的几何、布局、弹簧、命名、重名检查与动画代码。Mac 上请将鼠标移离左下角。可选检查要求运行循环推进前缩略图已进入工作区。
+- 前兩列各計時 128 次定位，先用執行時的取樣間隔重算舊版橫縱座標，再用固定的首幀取樣和不變的縱座標。計時外逐項核對取整後的視窗位置和尺寸。路徑一列計時一次命名與同名檢查。各欄取五組中位數，每組預熱一次、計時九次（P95 即最大值）。離線建置使用專案實際的幾何、版面、彈簧、命名、同名檢查與動畫程式碼。Mac 上請將滑鼠移離左下角。可選檢查要求執行迴圈推進前縮圖已進入工作區。
 
 ## GIF export size and time · GIF 导出体积与耗时 · GIF 匯出大小與耗時
 
@@ -709,11 +737,11 @@ RS
     J)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
-            cp "$pkg/Cargo.toml" "$work/$tree/$pkg/"
-            cp "$pkg/benches/preview.rs" "$work/$tree/$pkg/benches/"
+            git show "e993fb0:$pkg/Cargo.toml" > "$work/$tree/$pkg/Cargo.toml"
+            git show "e993fb0:$pkg/benches/preview.rs" > "$work/$tree/$pkg/benches/preview.rs"
         done
         for file in crates/lumora-core/src/{filename,layout}.rs "$pkg"/src/{anim,quick_access,tokens}.rs; do
-            cp "$file" "$work/after/$file"
+            git show "e993fb0:$file" > "$work/after/$file"
         done
         cat >> "$work/base/crates/lumora-core/src/layout.rs" <<'RS'
 

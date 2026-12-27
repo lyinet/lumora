@@ -180,9 +180,15 @@ pub mod motion {
     pub const SELECTION: Spring = Spring::SNAPPY;
     /// Quick Access card slide-in (stiffness 300, damping 26).
     pub const CARD: Spring = Spring::CARD;
-    /// At 120 Hz the first three positions are still entirely off-screen.
-    /// Start the screenshot spring here so its first tick exposes the image.
-    pub const SCREENSHOT_LEAD: f64 = 3.0 * FRAME_TICK;
+    /// The first sample with visible thumbnail pixels on the 120 Hz slide.
+    pub const SCREENSHOT_LEAD: f64 = 4.0 * FRAME_TICK;
+
+    /// Place the panel at the first visible sample before ordering it front.
+    /// Only x moves on entry. Match WindowSpring's whole-point rounding.
+    pub fn screenshot_frame(off: lumora_core::Rect, slot: lumora_core::Rect) -> lumora_core::Rect {
+        let x = off.min_x() + (slot.min_x() - off.min_x()) * CARD.value(SCREENSHOT_LEAD);
+        lumora_core::Rect::new(x.round(), slot.min_y().round(), slot.width(), slot.height())
+    }
     /// Card stack reflow and slide-out.
     pub const REFLOW: Spring = Spring::SMOOTH;
     /// Shutter thumbnail flight into the card.
@@ -244,13 +250,13 @@ mod tests {
     }
 
     #[test]
-    fn screenshot_skips_only_hidden_ticks() {
+    fn screenshot_opens_at_first_visible_sample() {
         use lumora_core::layout::{first_card_frame, offscreen_left};
         use lumora_core::spring::SpringAnimator;
         use lumora_core::{Rect, Size};
 
-        for left in [-1920.0, 0.0, 44.0] {
-            let screen = Rect::new(left, 0.0, 1440.0, 900.0);
+        for left in [-1920.0, -1919.5, 0.0, 44.0, 1440.5] {
+            let screen = Rect::new(left, -20.5, 1440.0, 900.0);
             let slot = first_card_frame(screen, Size::new(size::CARD_WIDTH, 130.5), size::CARD_MARGIN);
             let start = offscreen_left(slot, screen);
             let make = |lead: f64| SpringAnimator::new(motion::CARD, start.min_x(), slot.min_x(), -lead);
@@ -260,10 +266,14 @@ mod tests {
             for tick in 0..=3 {
                 assert!(right(original.value(tick as f64 * motion::FRAME_TICK)) <= left);
             }
-            assert!(right(entry.value(motion::FRAME_TICK)) - size::CARD_INSET > left);
-            for tick in 1..=120 {
+            let initial = motion::screenshot_frame(start, slot);
+            assert_eq!(initial.size, slot.size);
+            assert_eq!(initial.min_y(), slot.min_y().round());
+            assert_eq!(initial.min_x(), original.value(4.0 * motion::FRAME_TICK).round());
+            assert!(initial.max_x() - size::CARD_INSET > left);
+            for tick in 0..=120 {
                 let t = tick as f64 * motion::FRAME_TICK;
-                let old_t = t + 3.0 * motion::FRAME_TICK;
+                let old_t = t + 4.0 * motion::FRAME_TICK;
                 assert_eq!(entry.value(t), original.value(old_t));
                 assert_eq!(entry.velocity(t), original.velocity(old_t));
             }

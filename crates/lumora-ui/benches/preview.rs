@@ -1,4 +1,5 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench preview
+//! Add -- --first-frame for a short path and card entry check.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
 //! The native endpoint is AppKit window geometry, not display scanout.
 
@@ -10,12 +11,18 @@ use lumora_core::filename::{render, unique_path, CaptureKind, DateTimeParts, DEF
 use lumora_core::layout::{card_size, first_card_frame, offscreen_left, stack_slots};
 use lumora_core::lumora_doc::pair_taken;
 use lumora_core::{Rect, Size};
-use lumora_ui::tokens::size;
+use lumora_ui::tokens::{motion, size};
 
 const DATE: DateTimeParts = DateTimeParts { year: 2026, month: 12, day: 27, hour: 8, minute: 9, second: 7 };
 
 fn measure(name: &str, mut run: impl FnMut() -> Duration) {
-    let (warmup, samples) = if std::env::args().any(|s| s == "--bench") { (3, 41) } else { (0, 1) };
+    let (warmup, samples) = if std::env::args().any(|s| s == "--first-frame") {
+        (1, 9)
+    } else if std::env::args().any(|s| s == "--bench") {
+        (3, 41)
+    } else {
+        (0, 1)
+    };
     let mut times = Vec::with_capacity(samples);
     for i in 0..warmup + samples {
         let elapsed = run();
@@ -31,6 +38,44 @@ fn measure(name: &str, mut run: impl FnMut() -> Duration) {
 fn screenshot_path(dir: &Path) -> PathBuf {
     let stem = render(black_box(DEFAULT_TEMPLATE), black_box(&DATE), CaptureKind::Screenshot);
     unique_path(dir, &stem, CaptureKind::Screenshot.extension(), |p| pair_taken(p, Path::exists))
+}
+
+// c8498ff: the first timer callback evaluated x and y one tick after a
+// three-tick lead. Compare only the work needed to derive the visible rect.
+fn first_frame() {
+    use lumora_core::spring::SpringAnimator;
+
+    let inputs: [_; 128] = std::array::from_fn(|i| {
+        let left = [-1920.0, -1919.5, 0.0, 44.0][i % 4];
+        let screen = Rect::new(left, 20.0, 1920.0, 1060.0);
+        let height = [size::CARD_MIN_HEIGHT, 130.5, size::CARD_MAX_HEIGHT][i % 3];
+        let slot = first_card_frame(screen, Size::new(size::CARD_WIDTH, height), size::CARD_MARGIN);
+        (offscreen_left(slot, screen), slot, motion::FRAME_TICK)
+    });
+    let previous = |off: Rect, slot: Rect, elapsed: f64| {
+        let sample = |a, b| SpringAnimator::new(motion::CARD, a, b, -3.0 * motion::FRAME_TICK).value(elapsed).round();
+        Rect::new(sample(off.min_x(), slot.min_x()), sample(off.min_y(), slot.min_y()), slot.width(), slot.height())
+    };
+    let expected = inputs.map(|(off, slot, tick)| {
+        let rect = previous(off, slot, tick);
+        let left = slot.min_x() - size::CARD_MARGIN;
+        assert!(previous(off, slot, 0.0).max_x() <= left);
+        assert!(rect.max_x() - size::CARD_INSET > left);
+        rect
+    });
+    let time = |place: fn(Rect, Rect, f64) -> Rect| {
+        let mut frames = [Rect::ZERO; 128];
+        let start = Instant::now();
+        for (out, &(off, slot, tick)) in frames.iter_mut().zip(black_box(&inputs)) {
+            *out = place(off, slot, tick);
+        }
+        black_box(&frames);
+        let elapsed = start.elapsed();
+        assert_eq!(frames, expected);
+        elapsed
+    };
+    measure("preview_tick_128", || time(previous));
+    measure("preview_initial_128", || time(|off, slot, _| motion::screenshot_frame(off, slot)));
 }
 
 // One new card and two existing cards. Batch only the very short layout
@@ -62,11 +107,11 @@ fn layout() {
 }
 
 #[cfg(target_os = "macos")]
-fn native(dir: &Path) {
+fn native(dir: &Path, first_frame: bool) {
     use std::rc::Rc;
 
     use lumora_ui::quick_access::{CardContent, QuickAccess};
-    use lumora_ui::util::screen_under_mouse;
+    use lumora_ui::util::{rect, screen_under_mouse};
     use objc2::{rc::autoreleasepool, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSStatusWindowLevel};
     use objc2_foundation::{NSDate, NSRunLoop};
@@ -81,7 +126,8 @@ fn native(dir: &Path) {
     measure("preview_card_entry", || {
         autoreleasepool(|_| {
             let quick = QuickAccess::new(mtm, Rc::new(|_| {}), 5.0);
-            let left = screen_under_mouse(mtm).expect("interactive display").visibleFrame().origin.x;
+            let visible = rect(screen_under_mouse(mtm).expect("interactive display").visibleFrame());
+            let left = visible.min_x();
             let mut landing = None;
             let start = Instant::now();
             quick.push_capture(
@@ -95,30 +141,38 @@ fn native(dir: &Path) {
                 },
                 |slot| landing = Some(slot),
             );
-            let window = app
-                .windows()
+            let windows = app.windows();
+            let window = windows
                 .iter()
                 .find(|w| w.isVisible() && w.level() == NSStatusWindowLevel && w.frame().size.width == size::CARD_WIDTH)
                 .expect("Quick Access panel");
-            // Let the real WindowSpring timer run. Wait for the thumbnail, not
-            // the panel's shadow or glass border, to enter the visible frame.
+            // Check thumbnail geometry at presentation, before pumping the
+            // run loop. Keep polling available for older implementations.
             let hidden = || window.frame().origin.x + size::CARD_WIDTH - size::CARD_INSET <= left;
-            assert!(hidden(), "panel must start off-screen");
-            while hidden() {
-                assert!(start.elapsed() < Duration::from_secs(2), "card did not enter");
-                run_loop.runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.0005));
+            if first_frame {
+                assert!(!hidden());
+            } else {
+                while hidden() {
+                    assert!(start.elapsed() < Duration::from_secs(2), "card did not enter");
+                    run_loop.runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.0005));
+                }
             }
             let elapsed = start.elapsed();
             window.orderOut(None);
             let slot = landing.unwrap();
             assert_eq!(slot.min_x(), left + size::CARD_MARGIN);
             assert!((window.frame().origin.y - slot.min_y()).abs() <= 1.0);
+            if first_frame {
+                let expected = motion::screenshot_frame(offscreen_left(slot, visible), slot);
+                assert!((window.frame().origin.x - expected.min_x()).abs() <= 1.0);
+            }
             elapsed
         })
     });
 }
 
 fn main() {
+    let short = std::env::args().any(|s| s == "--first-frame");
     println!("metric\tsamples\tp50_ms\tp95_ms");
     let dir = std::env::temp_dir().join(format!("lumora-preview-{}", std::process::id()));
     std::fs::create_dir(&dir).expect("exclusive empty fixture");
@@ -130,10 +184,14 @@ fn main() {
         assert_eq!(path, expected);
         elapsed
     });
-    layout();
+    if short {
+        first_frame();
+    } else {
+        layout();
+    }
     #[cfg(target_os = "macos")]
     if std::env::var("LUMORA_BENCH_PREVIEW").as_deref() == Ok("1") {
-        native(&dir);
+        native(&dir, short);
     }
     std::fs::remove_dir(dir).unwrap();
 }

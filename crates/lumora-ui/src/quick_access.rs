@@ -321,15 +321,15 @@ impl QuickAccess {
 
     /// Show a new card (newest at the bottom).
     pub fn push(&self, content: CardContent) {
-        self.push_inner(content, 0.0, |_| {});
+        self.push_inner(content, false, |_| {});
     }
 
     /// Use the same screen snapshot and slot for the shutter and the new card.
     pub fn push_capture(&self, content: CardContent, start_shutter: impl FnOnce(Rect)) {
-        self.push_inner(content, motion::SCREENSHOT_LEAD, start_shutter);
+        self.push_inner(content, true, start_shutter);
     }
 
-    fn push_inner(&self, content: CardContent, lead: f64, start_shutter: impl FnOnce(Rect)) {
+    fn push_inner(&self, content: CardContent, screenshot: bool, start_shutter: impl FnOnce(Rect)) {
         let inner = &self.inner;
         let mtm = inner.mtm;
         let visible = self.current_visible();
@@ -343,7 +343,9 @@ impl QuickAccess {
             QaInner::dismiss(inner, id, false);
         }
 
-        let start = offscreen_left(frame, visible);
+        let off = offscreen_left(frame, visible);
+        let (start, lead) =
+            if screenshot { (motion::screenshot_frame(off, frame), motion::SCREENSHOT_LEAD) } else { (off, 0.0) };
         let panel = make_panel(
             mtm,
             cg_rect(start),
@@ -389,7 +391,6 @@ impl QuickAccess {
         thumb.setWantsLayer(true);
         view.addSubview(&thumb);
 
-        let scale = panel.backingScaleFactor();
         if let Some(d) = content.video_duration {
             let badge = CALayer::new();
             let text = format!("▶  {}", lumora_core::format::elapsed(d));
@@ -398,17 +399,12 @@ impl QuickAccess {
             badge.setFrame(cg_rect(Rect::new(8.0, 8.0, w, 20.0)));
             badge.setBackgroundColor(Some(&cg_color(color::PILL_BG)));
             badge.setCornerRadius(10.0);
-            let label = text_layer(&font, typography::CAPTION, color::PILL_TEXT, scale);
+            let label = text_layer(&font, typography::CAPTION, color::PILL_TEXT, panel.backingScaleFactor());
             label.setFrame(cg_rect(Rect::new(0.0, 3.0, w, 15.0)));
             set_text(&label, &text);
             badge.addSublayer(&label);
             thumb_layer.addSublayer(&badge);
         }
-
-        panel.setContentView(Some(&view));
-        panel.setAlphaValue(1.0);
-        panel.orderFrontRegardless();
-        panel.invalidateShadow();
 
         let window: Retained<objc2_app_kit::NSWindow> = Retained::into_super(panel.clone());
         let card = Rc::new(Card {
@@ -467,7 +463,16 @@ impl QuickAccess {
 
         inner.cards.borrow_mut().insert(0, card.clone());
         QaInner::arm_timer(inner, &card);
-        QaInner::reflow(inner, Some((content.id, lead)));
+        // A screenshot can already be under the pointer when ordered front.
+        // Install tracking and the dismiss timer before AppKit can enter it.
+        card.panel.setContentView(Some(&view));
+        card.panel.setAlphaValue(1.0);
+        card.panel.orderFrontRegardless();
+        card.panel.invalidateShadow();
+        card.spring.slide_in(off.min_x(), frame, lead);
+        if inner.cards.borrow().len() > 1 {
+            QaInner::reflow(inner, Some(content.id));
+        }
     }
 
     /// Animate a card away (button actions, drag-out, timeout).
@@ -484,18 +489,14 @@ impl QuickAccess {
 }
 
 impl QaInner {
-    /// Move every live card to its stack slot. The new card (if any) slides in on
-    /// the card spring; the rest reflow on the smoother spring.
-    fn reflow(this: &Rc<QaInner>, new_card: Option<(u64, f64)>) {
+    /// The new card occupies the first slot and already has its entry spring.
+    fn reflow(this: &Rc<QaInner>, new_card: Option<u64>) {
         let live: Vec<Rc<Card>> = this.cards.borrow().iter().filter(|c| !c.dismissing.get()).cloned().collect();
         let frames =
             stack_slots(this.visible.get(), live.iter().map(|c| c.size), size::CARD_MARGIN, size::CARD_SPACING);
         for (card, frame) in live.iter().zip(frames) {
-            let origin = (frame.min_x(), frame.min_y());
-            if let Some((_, lead)) = new_card.filter(|(id, _)| *id == card.id) {
-                card.spring.animate_with_lead(origin, 1.0, motion::CARD, lead, None);
-            } else {
-                card.spring.animate(origin, 1.0, motion::REFLOW, None);
+            if Some(card.id) != new_card {
+                card.spring.animate((frame.min_x(), frame.min_y()), 1.0, motion::REFLOW, None);
             }
         }
     }
