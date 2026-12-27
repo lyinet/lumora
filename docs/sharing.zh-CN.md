@@ -23,12 +23,20 @@ Lumora 目前只写入本地文件系统或剪贴板。
 - `ShareOptions` 携带隐私开关和可选的秒数期限。默认值是隐私开关关闭、七天后过期的公开链接。`None` 表示永不过期，界面应把它作为明确选择。
 - `ShareLink` 记录不透明 ID、URL、对象键、隐私、创建时间和过期时间。测试可以传入时间检查 `is_expired`。
 - `ShareAdapter` 提供 `publish` 和幂等的 `revoke`。它不暴露凭据。
-- `S3CompatibleStore` 是自托管 BYO 传输契约。未来的 S3 或 R2 客户端提供 `put_file`、`delete_object` 和 `share_url`，凭据、签名、HTTP、重试与端点配置留在 `lumora-core` 之外。
+- `S3CompatibleStore` 是自托管 BYO 传输契约。未来的 S3 或 R2 客户端提供 `put_file`、`delete_object` 和 `share_url`，凭据、签名、HTTP、服务错误分类与端点配置留在 `lumora-core` 之外。
 - `S3CompatibleShareAdapter` 增加带命名空间的对象键，并把 `ShareOptions` 转成对象元数据和 URL 请求。上传完成后生成 URL 失败时，它会尝试删除刚上传的对象。
 
 私密 S3/R2 链接必须使用签名 URL 或等效的网关保护。公开链接依赖已配置的存储桶或网关策略。Lumora 不会修改存储桶 ACL。公开对象如果设置了期限，存储层或网关必须用签名 URL、生命周期规则或请求时策略执行过期。
 
 撤销会删除对象。对象存储看到删除后，后续读取会失败，通常已发出的 URL 也会失效。已经被其他人下载的副本无法召回。
+
+## 分片上传与重试
+
+存储实现 `MultipartStore` 并从 `S3CompatibleStore::multipart` 返回 `Some(self)` 即可开启分片。默认走整文件 PUT。开启后，8 MiB 及以下文件仍走单次 PUT，更大的文件按顺序复用一个 8 MiB 缓冲区，开始前检查 10,000 片上限。发布返回前请保持导出文件不变。长度检查可以发现大小变化，无法识别所有原地改写。
+
+`begin_multipart` 接收对象键、元数据与文件长度。返回的 `MultipartUpload` 管理上传会话和按序排列的回执。重试使用缓冲区内相同数据，覆盖同一片号，片号从 1 开始。读取、分片写入或合并失败时尝试中止一次。合并成功后才生成链接，生成失败时尝试删除已完成的对象。若合并响应丢失，传输层需核实远端状态。
+
+整文件或每片 PUT 各自最多尝试三次。`retry_delay` 默认仅对超时、连接重置、连接中止和管道断开重试，依次等待 50、100 毫秒。存储可覆盖该方法分类传输错误，也可返回 `None` 避免重复重试。同步调用应放在界面线程之外。创建、合并、中止和生成链接各至多执行一次。见[短基准 T](performance.md#share-upload-retries--分享上传重试--分享上傳重試)。
 
 ## 本地适配器
 

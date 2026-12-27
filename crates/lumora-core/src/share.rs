@@ -16,10 +16,15 @@ use std::fs::File;
 #[cfg(unix)]
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+mod upload;
+#[cfg(test)]
+mod upload_tests;
+pub use upload::{MultipartStore, MultipartUpload, PART_BYTES};
 
 /// Seven days is the safe default for a newly-created link.
 pub const DEFAULT_EXPIRATION_SECS: u64 = 7 * 24 * 60 * 60;
@@ -221,11 +226,32 @@ pub trait ShareAdapter: Send + Sync {
 }
 
 /// The small transport contract a future S3 or Cloudflare R2 client must
-/// implement. Credential handling, HTTP, retries and signing stay outside
-/// `lumora-core`.
+/// implement. Credential handling, HTTP, service-specific error classification
+/// and signing stay in the transport.
 pub trait S3CompatibleStore: Send + Sync {
     /// Upload `source` under `key` and preserve the supplied metadata.
+    /// Retries overwrite the same key. Keep the export immutable until publish returns.
     fn put_file(&self, key: &str, source: &ShareSource, metadata: &ShareObjectMetadata) -> Result<(), ShareError>;
+
+    /// Opt in to sequential uploads of up to 10,000 parts of [`PART_BYTES`].
+    /// Smaller files that fit in one part and stores returning `None` use `put_file`.
+    fn multipart(&self) -> Option<&dyn MultipartStore> {
+        None
+    }
+
+    /// Called only after a failed file or part PUT, with 50 then 100 ms backoff.
+    /// Return `None` for permanent failures or if the transport already retries.
+    /// The default retries a small set of transport I/O failures. An HTTP
+    /// implementation can classify its own errors here without parsing text in core.
+    fn retry_delay(&self, error: &ShareError, backoff: Duration) -> Option<Duration> {
+        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, TimedOut};
+        match error {
+            ShareError::Io(e) if matches!(e.kind(), TimedOut | ConnectionReset | ConnectionAborted | BrokenPipe) => {
+                Some(backoff)
+            }
+            _ => None,
+        }
+    }
 
     /// Delete an object. The method should treat an already-missing object as
     /// success so `ShareAdapter::revoke` remains idempotent.
@@ -283,7 +309,7 @@ impl<S: S3CompatibleStore> S3CompatibleShareAdapter<S> {
             created_at: now,
             expires_at,
         };
-        self.store.put_file(&object_key, source, &metadata)?;
+        upload::put(&self.store, &object_key, source, &metadata)?;
         let url = match self.store.share_url(&object_key, options.privacy, expires_at) {
             Ok(url) => url,
             Err(error) => {
@@ -671,6 +697,22 @@ mod tests {
         fn share_url(&self, key: &str, privacy: SharePrivacy, expires_at: Option<u64>) -> Result<String, ShareError> {
             Ok(format!("https://example.invalid/{key}?privacy={privacy:?}&expires={expires_at:?}"))
         }
+    }
+
+    #[test]
+    fn default_retry_policy_only_accepts_transient_io() {
+        use std::io::{Error, ErrorKind};
+        let store = MockStore::default();
+        let delay = Duration::from_millis(50);
+        for kind in
+            [ErrorKind::TimedOut, ErrorKind::ConnectionReset, ErrorKind::ConnectionAborted, ErrorKind::BrokenPipe]
+        {
+            assert_eq!(store.retry_delay(&Error::from(kind).into(), delay), Some(delay));
+        }
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::NotFound, ErrorKind::InvalidData] {
+            assert_eq!(store.retry_delay(&Error::from(kind).into(), delay), None);
+        }
+        assert_eq!(store.retry_delay(&ShareError::Backend("timeout".into()), delay), None);
     }
 
     #[test]

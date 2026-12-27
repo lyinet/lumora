@@ -1,11 +1,41 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## Share upload retries · 分享上传重试 · 分享上傳重試
+
+[T · TSV](performance-share-upload.tsv) · [Rust](../crates/lumora-core/benches/share_upload.rs) · Lumora 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- share:: i18n:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-core --bench share_upload
+```
+
+| Case / 场景 / 情境 | Faults / 故障次数 / 故障次數 | PUTs | Sent bytes / 发送字节 / 傳送位元組 | P50 ms | Faster groups / 更快组数 / 較快組數 |
+|---|---:|---:|---:|---:|---:|
+| clean | 0 | 1 → 5 | 33,619,968 → 33,619,968 | 3.991573 → 4.023121 | 1/3 |
+| middle | 1 | 2 → 6 | 58,785,792 → 42,008,576 | 7.127620 → 4.128789 | 3/3 |
+| tail | 1 | 2 → 6 | 67,239,936 → 33,685,504 | 7.658969 → 4.039646 | 3/3 |
+| twice | 2 | 3 → 7 | 100,859,904 → 33,751,040 | 12.003523 → 4.142019 | 3/3 |
+| exhausted | 3 | 3 → 7 | 100,859,904 → 33,751,040 | 12.986011 → 4.400158 | 3/3 |
+| small | 0 | 1 → 1 | 65,536 → 65,536 | 0.017647 → 0.019990 | 0/3 |
+
+**English** · Whole PUT → multipart enabled, using the same retry budget. This compares two modes of the new adapter. The previous contract left retry handling to each store. The input has four 8 MiB blocks and a 64 KiB tail. The small case has only 64 KiB and takes a single PUT in both modes. The simulated store reports a reset after receiving block 3 (middle) or the tail (tail, twice, exhausted). Three failures exhaust the budget. Only the multipart path has a session to abort. PUT counts exclude begin, complete and abort, which the TSV lists separately.
+
+One warm-up and nine timed publishes per mode in each of three groups, alternating order. The table reports the median of group P50s and how often multipart was faster. The timer includes local file reads and the adapter. The sink counts bytes without HTTP, signing, network latency or retry sleeps. One tail fault resends 64 KiB instead of 32 MiB + 64 KiB. Clean uploads add requests and the small path adds a file metadata lookup. These timings cannot predict cloud throughput. The Linux run used an isolated manifest with the real share code and locked dependency versions because the workspace lacked offline `toml`.
+
+**简体中文** · 整文件 PUT → 启用分片，两种模式的重试预算一致，均运行新版适配器。旧接口由各存储自行处理重试。输入是 4 个 8 MiB 块加 64 KiB 尾片。小文件只有 64 KiB，两种模式都只发一次 PUT。模拟存储在收完第 3 块（middle）或尾片（tail、twice、exhausted）后报告连接重置。连续失败三次即耗尽预算，只有分片路径需要中止上传会话。PUT 次数不含创建、合并和中止，TSV 单独列出这些调用。
+
+每组每种模式预热 1 次、计时 9 次，交替先后顺序。表中列出三组 P50 的中位数和分片更快的组数。计时包括本地文件读取和适配器，模拟存储统计字节，不含 HTTP、签名、网络延迟和重试等待。尾片失败一次，重传量从 32 MiB 加 64 KiB 降至 64 KiB。无故障时分片增加请求，小文件多一次文件元数据查询。结果不能外推云端吞吐量。Linux 工作区离线缺少 `toml`，实测使用隔离清单、实际分享代码和锁定版本的相关依赖。
+
+**繁體中文** · 整檔 PUT → 啟用分段，兩種模式的重試次數上限相同，均執行新版適配器。舊介面由各儲存服務自行處理重試。輸入為 4 個 8 MiB 區塊加 64 KiB 尾段。小檔案只有 64 KiB，兩種模式都只送一次 PUT。模擬儲存服務在收完第 3 塊（middle）或尾段（tail、twice、exhausted）後回報連線重設。連續失敗三次即達上限，只有分段路徑需要中止上傳工作階段。PUT 次數不含建立、合併與中止，TSV 另列這些呼叫。
+
+每組每種模式暖身 1 次、計時 9 次，交替先後順序。表中列出三組 P50 的中位數與分段較快的組數。計時包括本機檔案讀取與適配器，模擬儲存服務統計位元組，不含 HTTP、簽章、網路延遲與重試等待。尾段失敗一次，重傳量從 32 MiB 加 64 KiB 降至 64 KiB。無故障時分段增加請求，小檔案多一次檔案中繼資料查詢。結果無法推估雲端吞吐量。Linux 工作區離線缺少 `toml`，實測使用隔離清單、實際分享程式碼及鎖定版本的相關相依套件。
 
 ## Recording frame drops and memory · 录屏丢帧与内存 · 錄影掉格與記憶體
 
