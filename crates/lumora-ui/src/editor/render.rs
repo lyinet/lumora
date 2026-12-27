@@ -8,13 +8,16 @@
 //! * **Export** — replayed into a `CGBitmapContext` at the capture's
 //!   native scale, cropped, for ⌘C / ⌘S / drag-out.
 //!
+//! Blend modes match too: a multiply op gets `compositingFilter =
+//! multiplyBlendMode` live and `kCGBlendModeMultiply` on export.
+//!
 //! Both work in document points with y down; the export context is flipped
 //! and scaled once so the ops need no conversion.
 
 use std::cell::OnceCell;
 
 use lumora_core::annotate::document::Document;
-use lumora_core::annotate::render::{LineCap, Paint, RenderOp, ShapeOp, TextOp};
+use lumora_core::annotate::render::{Blend, LineCap, Paint, RenderOp, ShapeOp, TextOp};
 use lumora_core::annotate::shape::RedactMode;
 use lumora_core::geometry::Rect;
 use objc2::rc::Retained;
@@ -22,13 +25,13 @@ use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSFont, NSGraphicsContext, NSStringDrawing};
 use objc2_core_foundation::{CFRetained, CGSize};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGBlendMode, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
     CGImageByteOrderInfo, CGInterpolationQuality, CGLineCap, CGLineJoin,
 };
 use objc2_core_image::{
     kCIInputCenterKey, kCIInputImageKey, kCIInputRadiusKey, kCIInputScaleKey, CIContext, CIFilter, CIImage, CIVector,
 };
-use objc2_foundation::{NSDictionary, NSNumber, NSObjectNSKeyValueCoding, NSString};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSObjectNSKeyValueCoding, NSString};
 use objc2_quartz_core::{
     kCAAlignmentCenter, kCAAlignmentLeft, kCAFillRuleEvenOdd, kCAFillRuleNonZero, kCALineCapButt, kCALineCapRound,
     kCALineJoinRound, CALayer, CAShapeLayer, CATextLayer,
@@ -159,10 +162,14 @@ fn shape_layer(op: &ShapeOp, canvas: Rect) -> Retained<CAShapeLayer> {
     l.setFrame(cg_rect(canvas));
     l.setPath(Some(&cg_path(&op.path)));
     match op.paint {
-        Paint::Stroke { width, cap } => {
+        Paint::Stroke { width, cap, dash } => {
             l.setFillColor(None);
             l.setStrokeColor(Some(&cg_rgb8(op.color, 1.0)));
             l.setLineWidth(width);
+            if let Some((on, off)) = dash {
+                let pattern = [NSNumber::numberWithDouble(on), NSNumber::numberWithDouble(off)];
+                l.setLineDashPattern(Some(&NSArray::from_retained_slice(&pattern)));
+            }
             // SAFETY: valid static CA constants.
             unsafe {
                 l.setLineCap(match cap {
@@ -182,6 +189,13 @@ fn shape_layer(op: &ShapeOp, canvas: Rect) -> Retained<CAShapeLayer> {
     l.setOpacity(op.alpha as f32);
     if op.shadow {
         apply_shadow(&l);
+    }
+    if op.blend == Blend::Multiply {
+        // Core Animation's built-in multiply compositing (a CIFilter name);
+        // composites against the base image layer behind the annotation.
+        let name = NSString::from_str("multiplyBlendMode");
+        // SAFETY: an NSString filter name is a documented compositingFilter value.
+        unsafe { l.setCompositingFilter(Some(&name)) };
     }
     l
 }
@@ -209,6 +223,7 @@ fn text_layer(op: &TextOp, scale: f64) -> Retained<CATextLayer> {
         unsafe { t.setAlignmentMode(kCAAlignmentLeft) };
     }
     t.setFrame(cg_rect(frame));
+    t.setOpacity(op.alpha as f32);
     // SAFETY: NSString is a valid `string`.
     unsafe { t.setString(Some(&NSString::from_str(&op.text))) };
     if op.shadow {
@@ -249,6 +264,9 @@ pub fn build_layer(ops: &[RenderOp], ctx: &mut LayerContext<'_>) -> Retained<CAL
 fn draw_shape(ctx: &CGContext, op: &ShapeOp, scale: f64) {
     CGContext::save_g_state(Some(ctx));
     CGContext::set_alpha(Some(ctx), op.alpha);
+    if op.blend == Blend::Multiply {
+        CGContext::set_blend_mode(Some(ctx), CGBlendMode::Multiply);
+    }
     if op.shadow {
         // Shadow geometry is in device space (pixels, y up), unaffected by
         // the flipped, scaled CTM.
@@ -261,9 +279,14 @@ fn draw_shape(ctx: &CGContext, op: &ShapeOp, scale: f64) {
     }
     CGContext::add_path(Some(ctx), Some(&cg_path(&op.path)));
     match op.paint {
-        Paint::Stroke { width, cap } => {
+        Paint::Stroke { width, cap, dash } => {
             CGContext::set_stroke_color_with_color(Some(ctx), Some(&cg_rgb8(op.color, 1.0)));
             CGContext::set_line_width(Some(ctx), width);
+            if let Some((on, off)) = dash {
+                let lengths = [on, off];
+                // SAFETY: `lengths` outlives the call; count matches.
+                unsafe { CGContext::set_line_dash(Some(ctx), 0.0, lengths.as_ptr(), lengths.len()) };
+            }
             CGContext::set_line_cap(Some(ctx), if cap == LineCap::Round { CGLineCap::Round } else { CGLineCap::Butt });
             CGContext::set_line_join(Some(ctx), CGLineJoin::Round);
             CGContext::stroke_path(Some(ctx));
@@ -314,12 +337,17 @@ fn draw_text(ctx: &CGContext, op: &TextOp, scale: f64) {
     } else {
         rect = Rect::new(rect.min_x(), rect.min_y(), rect.width() + 2.0, rect.height() + 2.0);
     }
+    // The annotation's opacity applies to glyphs and their shadow alike, as
+    // the live layer's `opacity` does.
+    CGContext::save_g_state(Some(ctx));
+    CGContext::set_alpha(Some(ctx), op.alpha);
     let gc = NSGraphicsContext::graphicsContextWithCGContext_flipped(ctx, true);
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&gc));
     // SAFETY: attributes dictionary built above.
     unsafe { NSString::from_str(&op.text).drawInRect_withAttributes(cg_rect(rect), Some(&attrs)) };
     NSGraphicsContext::restoreGraphicsState_class();
+    CGContext::restore_g_state(Some(ctx));
 }
 
 /// Flatten the document: base image + annotations, cropped, at the

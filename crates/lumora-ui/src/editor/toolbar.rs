@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use lumora_core::annotate::editor::{Tool, ToolOptions};
 use lumora_core::annotate::shape::RedactMode;
-use lumora_core::annotate::style::{StrokeWidth, Style, PALETTE};
+use lumora_core::annotate::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style, OPACITY_MAX, OPACITY_MIN, PALETTE};
 use lumora_core::color::Rgb8;
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{tr, Msg};
@@ -24,9 +24,9 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSButton, NSColor,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSButton, NSColor, NSControlSize,
     NSControlStateValueOff, NSControlStateValueOn, NSImage, NSImageSymbolConfiguration, NSMenu, NSMenuItem,
-    NSSegmentSwitchTracking, NSSegmentedControl, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSSegmentSwitchTracking, NSSegmentedControl, NSSlider, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
     NSVisualEffectState, NSVisualEffectView,
 };
 use objc2_foundation::{NSArray, NSString};
@@ -43,6 +43,13 @@ pub enum ToolbarAction {
     Color(Rgb8),
     CustomColor,
     Width(StrokeWidth),
+    /// Opacity in percent (10–100), from the slider on mouse-up.
+    Opacity(u8),
+    /// Pop up the shape-style menu (fill, …).
+    ShapeStyleMenu,
+    Fill(Fill),
+    Heads(ArrowHeads),
+    Dash(Dash),
     /// The contextual checkbox (curved / rounded / background).
     Toggle(bool),
     Redact(RedactMode),
@@ -69,6 +76,9 @@ enum SlotKind {
     Swatch(Rgb8),
     Custom,
     Widths,
+    Opacity,
+    /// The shape-style menu button (fill, …).
+    ShapeStyle,
     /// The active tool's options (checkbox, redaction mode, crop buttons).
     Options,
 }
@@ -124,6 +134,8 @@ pub struct Toolbar {
     swatches: Vec<(Rgb8, Retained<NSButton>)>,
     custom: Retained<NSButton>,
     widths: Retained<NSSegmentedControl>,
+    opacity: Retained<NSSlider>,
+    shape_style: Retained<NSButton>,
     toggle: Retained<NSButton>,
     redact: Retained<NSSegmentedControl>,
     apply_crop: Retained<NSButton>,
@@ -147,6 +159,8 @@ pub struct Toolbar {
     /// Last synced state, for the overflow menu's check marks.
     last: Cell<Option<(Tool, Style, ToolOptions)>>,
     last_has_selection: Cell<bool>,
+    /// What the style bar styles: the selection's kind, else the tool.
+    last_target: Cell<Tool>,
     menu_targets: RefCell<Vec<Retained<ActionTarget>>>,
 }
 
@@ -329,7 +343,47 @@ impl Toolbar {
         view.addSubview(&widths);
         slot(SlotKind::Widths, vec![as_view(&widths)], x);
         targets.push(target);
-        x += wf.size.width + 12.0;
+        x += wf.size.width + 10.0;
+
+        // Opacity. Not continuous: one undo step per adjustment, not one per
+        // pixel of slider travel.
+        let h = on.clone();
+        let target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+            if let Some(s) = sender.downcast_ref::<NSSlider>() {
+                h(ToolbarAction::Opacity(s.doubleValue().round().clamp(0.0, 100.0) as u8));
+            }
+        });
+        // SAFETY: target kept alive by the toolbar.
+        let opacity = unsafe {
+            NSSlider::sliderWithValue_minValue_maxValue_target_action(
+                f64::from(OPACITY_MAX),
+                f64::from(OPACITY_MIN),
+                f64::from(OPACITY_MAX),
+                Some(&target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        opacity.setControlSize(NSControlSize::Small);
+        opacity.setContinuous(false);
+        opacity.setToolTip(Some(&NSString::from_str(&opacity_tip(OPACITY_MAX))));
+        let ow = 64.0;
+        opacity.setFrame(cg_rect(Rect::new(x, (size::EDITOR_TOOLBAR_HEIGHT - 20.0) / 2.0, ow, 20.0)));
+        view.addSubview(&opacity);
+        slot(SlotKind::Opacity, vec![as_view(&opacity)], x);
+        targets.push(target);
+        x += ow + 8.0;
+
+        // Shape style (fill, …): a menu, so new looks don't widen the bar.
+        let h = on.clone();
+        let target = ActionTarget::new(mtm, move |_| h(ToolbarAction::ShapeStyleMenu));
+        let shape_style =
+            glyph_button(mtm, symbol("slider.horizontal.3", tr(Msg::ShapeStyle)), tr(Msg::ShapeStyle), &target);
+        shape_style.setFrame(cg_rect(Rect::new(x, y, bh, bh)));
+        view.addSubview(&shape_style);
+        slot(SlotKind::ShapeStyle, vec![as_view(&shape_style)], x);
+        targets.push(target);
+        x += bh + 12.0;
 
         // Contextual options: one checkbox, the redaction mode, or crop buttons.
         let h = on.clone();
@@ -496,6 +550,8 @@ impl Toolbar {
             swatches,
             custom,
             widths,
+            opacity,
+            shape_style,
             toggle,
             redact,
             apply_crop,
@@ -516,6 +572,7 @@ impl Toolbar {
             trailing_width,
             last: Cell::new(None),
             last_has_selection: Cell::new(false),
+            last_target: Cell::new(Tool::default()),
             menu_targets: RefCell::new(Vec::new()),
         };
         toolbar.fit(width);
@@ -662,6 +719,21 @@ impl Toolbar {
                     w.setEnabled(!crop && tool != Tool::Redact && tool != Tool::Spotlight);
                     menu.addItem(&w);
                 }
+                SlotKind::ShapeStyle => {
+                    for (title, entries) in style_sections(self.last_target.get(), style) {
+                        let items = entries.into_iter().map(|(m, checked, a)| item(tr(m), None, checked, a)).collect();
+                        menu.addItem(&submenu(tr(title), items));
+                    }
+                }
+                SlotKind::Opacity => {
+                    let items = OPACITY_PRESETS
+                        .iter()
+                        .map(|p| item(&format!("{p}%"), None, style.opacity == *p, ToolbarAction::Opacity(*p)))
+                        .collect();
+                    let o = submenu(tr(Msg::ToolbarOpacity), items);
+                    o.setEnabled(colorful);
+                    menu.addItem(&o);
+                }
                 SlotKind::Options => {
                     if section || !colors.is_empty() {
                         menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -713,6 +785,62 @@ impl Toolbar {
         menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(&self.more));
     }
 
+    /// Pop up the shape-style menu under its button: a disabled header per
+    /// section, then its choices with a check mark on the current one.
+    pub fn show_style_menu(&self) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some((_, style, _)) = self.last.get() else { return };
+        let sections = style_sections(self.last_target.get(), style);
+        if sections.is_empty() {
+            return;
+        }
+        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(tr(Msg::ShapeStyle)));
+        menu.setAutoenablesItems(false);
+        let mut targets = Vec::new();
+        for (i, (title, entries)) in sections.into_iter().enumerate() {
+            if i > 0 {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+            }
+            // SAFETY: plain menu item without an action.
+            let header = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(tr(title)),
+                    None,
+                    &NSString::new(),
+                )
+            };
+            header.setEnabled(false);
+            menu.addItem(&header);
+            for (m, checked, action) in entries {
+                let h = self.on.clone();
+                let target = ActionTarget::new(mtm, move |_| h(action));
+                // SAFETY: the target is kept alive in `menu_targets`.
+                let it = unsafe {
+                    NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(mtm),
+                        &NSString::from_str(tr(m)),
+                        Some(ActionTarget::action()),
+                        &NSString::new(),
+                    )
+                };
+                unsafe { it.setTarget(Some(&target)) };
+                it.setIndentationLevel(1);
+                it.setState(if checked { NSControlStateValueOn } else { NSControlStateValueOff });
+                targets.push(target);
+                menu.addItem(&it);
+            }
+        }
+        *self.menu_targets.borrow_mut() = targets;
+        let b = self.shape_style.bounds();
+        let at = if self.shape_style.isFlipped() {
+            objc2_core_foundation::CGPoint::new(0.0, b.size.height + 4.0)
+        } else {
+            objc2_core_foundation::CGPoint::new(0.0, -4.0)
+        };
+        menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(&self.shape_style));
+    }
+
     /// Beautify button: accent glyph while beautify is on, a soft pill while
     /// its panel is open.
     pub fn set_beautify_state(&self, open: bool, enabled: bool) {
@@ -749,6 +877,7 @@ impl Toolbar {
 
     /// Reflect the editor's state. Animates the tool pill when the tool
     /// changed.
+    #[allow(clippy::too_many_arguments)] // one flat snapshot of editor state
     pub fn sync(
         &self,
         tool: Tool,
@@ -757,9 +886,11 @@ impl Toolbar {
         can_undo: bool,
         can_redo: bool,
         has_selection: bool,
+        target: Tool,
     ) {
         self.last.set(Some((tool, style, options)));
         self.last_has_selection.set(has_selection);
+        self.last_target.set(target);
         if self.active.replace(Some(tool)) != Some(tool) {
             if let Some((_, b)) = self.tools.iter().find(|(t, _)| *t == tool) {
                 let f = b.frame();
@@ -787,6 +918,8 @@ impl Toolbar {
         let tint = if custom_selected { crate::util::ns_rgb8(style.color) } else { NSColor::labelColor() };
         self.custom.setContentTintColor(Some(&tint));
         self.widths.setSelectedSegment(style.width.index() as isize);
+        self.opacity.setDoubleValue(f64::from(style.opacity));
+        self.opacity.setToolTip(Some(&NSString::from_str(&opacity_tip(style.opacity))));
 
         let colorful = tool.uses_color() || has_selection;
         let crop = tool == Tool::Crop;
@@ -796,9 +929,47 @@ impl Toolbar {
         }
         self.custom.setEnabled(colorful && !crop);
         self.widths.setEnabled(!crop && tool != Tool::Redact && tool != Tool::Spotlight);
+        self.opacity.setEnabled(colorful && !crop);
+        self.shape_style.setEnabled(!style_sections(target, style).is_empty());
         self.undo.setEnabled(can_undo);
         self.redo.setEnabled(can_redo);
     }
+}
+
+/// One section of the shape-style menu: its title and (title, checked,
+/// action) entries.
+type StyleSection = (Msg, Vec<(Msg, bool, ToolbarAction)>);
+
+/// The shape-style options for annotations of kind `target` (the selection's
+/// kind, else the tool). Empty when the kind has none (the button is
+/// disabled). Shared by the pop-up menu and the "…" overflow menu.
+fn style_sections(target: Tool, style: Style) -> Vec<StyleSection> {
+    let mut out = Vec::new();
+    if target.uses_fill() {
+        let msgs = [Msg::FillNone, Msg::FillSolid, Msg::FillTranslucent];
+        let entries = Fill::ALL.iter().zip(msgs).map(|(f, m)| (m, style.fill == *f, ToolbarAction::Fill(*f))).collect();
+        out.push((Msg::SectionFill, entries));
+    }
+    if target == Tool::Arrow {
+        let msgs = [Msg::HeadsNone, Msg::HeadsFilled, Msg::HeadsOpen, Msg::HeadsBoth];
+        let entries =
+            ArrowHeads::ALL.iter().zip(msgs).map(|(h, m)| (m, style.heads == *h, ToolbarAction::Heads(*h))).collect();
+        out.push((Msg::SectionHeads, entries));
+    }
+    if target.uses_dash() {
+        let msgs = [Msg::DashSolid, Msg::DashDashed, Msg::DashDotted];
+        let entries = Dash::ALL.iter().zip(msgs).map(|(d, m)| (m, style.dash == *d, ToolbarAction::Dash(*d))).collect();
+        out.push((Msg::SectionLine, entries));
+    }
+    out
+}
+
+/// Opacity steps offered when the slider is in the "…" menu.
+const OPACITY_PRESETS: [u8; 4] = [100, 75, 50, 25];
+
+/// "Opacity: 60%".
+fn opacity_tip(percent: u8) -> String {
+    lumora_core::i18n::trf(Msg::OpacityTip, &[&percent])
 }
 
 /// The contextual checkbox for `tool`: its title and state.

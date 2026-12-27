@@ -69,16 +69,124 @@ impl StrokeWidth {
     }
 }
 
-/// Colour + width, shared by every annotation kind.
+/// Lowest opacity the style bar offers, in percent (fully invisible ink
+/// would be a trap: you couldn't see what to select).
+pub const OPACITY_MIN: u8 = 10;
+/// Fully opaque, in percent.
+pub const OPACITY_MAX: u8 = 100;
+
+/// Clamp an opacity percentage into [`OPACITY_MIN`]…[`OPACITY_MAX`].
+pub fn clamp_opacity(percent: u8) -> u8 {
+    percent.clamp(OPACITY_MIN, OPACITY_MAX)
+}
+
+/// The inside of a rectangle or ellipse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Fill {
+    /// Outline only (the classic look).
+    #[default]
+    None,
+    /// Filled with the ink colour.
+    Solid,
+    /// Filled with the ink colour at [`FILL_TRANSLUCENT_ALPHA`].
+    Translucent,
+}
+
+/// Alpha of a translucent fill (before the annotation's opacity).
+pub const FILL_TRANSLUCENT_ALPHA: f64 = 0.3;
+
+impl Fill {
+    pub const ALL: [Fill; 3] = [Fill::None, Fill::Solid, Fill::Translucent];
+
+    /// Alpha of the fill paint, or `None` for no fill.
+    pub fn alpha(self) -> Option<f64> {
+        match self {
+            Fill::None => None,
+            Fill::Solid => Some(1.0),
+            Fill::Translucent => Some(FILL_TRANSLUCENT_ALPHA),
+        }
+    }
+}
+
+/// Arrowheads of an arrow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ArrowHeads {
+    /// No head: a plain shaft.
+    None,
+    /// A filled swallowtail head at the end (the classic Lumora arrow,
+    /// tapered shaft).
+    #[default]
+    Filled,
+    /// An open chevron at the end.
+    Open,
+    /// Filled heads at both ends.
+    Both,
+}
+
+impl ArrowHeads {
+    pub const ALL: [ArrowHeads; 4] = [ArrowHeads::None, ArrowHeads::Filled, ArrowHeads::Open, ArrowHeads::Both];
+}
+
+/// Stroke pattern of lines, arrows, rectangles and ellipses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Dash {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl Dash {
+    pub const ALL: [Dash; 3] = [Dash::Solid, Dash::Dashed, Dash::Dotted];
+
+    /// `(on, off)` lengths for a stroke `width` points wide, or `None` for
+    /// solid. Proportional to the width so thick dashes keep their rhythm.
+    /// Dots are zero-length dashes drawn with round caps (one `width`-wide
+    /// dot every two widths).
+    pub fn pattern(self, width: f64) -> Option<(f64, f64)> {
+        match self {
+            Dash::Solid => None,
+            Dash::Dashed => Some((width * 3.0, width * 2.0)),
+            Dash::Dotted => Some((0.0, width * 2.0)),
+        }
+    }
+}
+
+/// Colour, width, opacity and the per-kind looks, shared by every
+/// annotation kind. Fields a kind doesn't use are ignored by it (a pen
+/// stroke has no fill).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Style {
     pub color: Rgb8,
     pub width: StrokeWidth,
+    /// Opacity of the whole annotation in percent, 10–100. Redactions
+    /// ignore it (a see-through redaction would leak what it hides).
+    pub opacity: u8,
+    /// Rectangles and ellipses only.
+    pub fill: Fill,
+    /// Arrows only.
+    pub heads: ArrowHeads,
+    /// Lines, arrows, rectangles and ellipses.
+    pub dash: Dash,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Style { color: PALETTE[0], width: StrokeWidth::Medium }
+        Style::new(PALETTE[0], StrokeWidth::Medium)
+    }
+}
+
+impl Style {
+    /// A style with `color` and `width` and every other field at its
+    /// default (opaque, unfilled …).
+    pub const fn new(color: Rgb8, width: StrokeWidth) -> Style {
+        Style { color, width, opacity: OPACITY_MAX, fill: Fill::None, heads: ArrowHeads::Filled, dash: Dash::Solid }
+    }
+
+    /// Opacity as a 0.1–1.0 multiplier (clamped, so a bad value from a
+    /// file can't make ink vanish).
+    pub fn alpha(&self) -> f64 {
+        f64::from(clamp_opacity(self.opacity)) / 100.0
     }
 }
 
@@ -106,5 +214,37 @@ mod tests {
         assert!(PALETTE.iter().any(|c| c.prefers_dark_text()));
         assert!(PALETTE.iter().any(|c| !c.prefers_dark_text()));
         assert_eq!(Style::default().color, PALETTE[0]);
+    }
+
+    #[test]
+    fn opacity_is_clamped_into_its_range() {
+        assert_eq!(Style::default().alpha(), 1.0);
+        assert_eq!(Style::new(PALETTE[1], StrokeWidth::Thin).opacity, 100);
+        let mut s = Style { opacity: 0, ..Style::default() };
+        assert_eq!(s.alpha(), 0.1);
+        s.opacity = 255;
+        assert_eq!(s.alpha(), 1.0);
+        s.opacity = 55;
+        assert!((s.alpha() - 0.55).abs() < 1e-12);
+        assert_eq!(clamp_opacity(5), OPACITY_MIN);
+        assert_eq!(clamp_opacity(70), 70);
+    }
+
+    #[test]
+    fn dash_patterns_scale_with_width() {
+        assert_eq!(Dash::Solid.pattern(4.0), None);
+        assert_eq!(Dash::Dashed.pattern(4.0), Some((12.0, 8.0)));
+        assert_eq!(Dash::Dashed.pattern(8.0), Some((24.0, 16.0)));
+        assert_eq!(Dash::Dotted.pattern(2.0), Some((0.0, 4.0)));
+        assert_eq!(Style::default().dash, Dash::Solid);
+        assert_eq!(Style::default().heads, ArrowHeads::Filled);
+    }
+
+    #[test]
+    fn fills() {
+        assert_eq!(Style::default().fill, Fill::None);
+        assert_eq!(Fill::None.alpha(), None);
+        assert_eq!(Fill::Solid.alpha(), Some(1.0));
+        assert!(Fill::Translucent.alpha().unwrap() < 0.5);
     }
 }
