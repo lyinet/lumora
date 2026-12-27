@@ -31,4 +31,4 @@
 - Confirmed: the onboarding window was created but hidden behind other apps (it appeared after `osascript … activate`). Fixed with deferred show, floating level, activateIgnoringOtherApps + orderFrontRegardless; visibility logged.
 - Confirmed: launched from a terminal, the TCC prompt names the terminal (XTerminal) and the grant goes to it. Documented; launch warning logged.
 - Confirmed: with permission granted the menu-bar icon is visible; the "app doesn't open" report was the silent menu-bar start. Fixed with a launch toast + reopen handler.
-- Unverified on hardware: TCC registration via the SCK probe at launch / Grant Access, App Translocation move-to-Applications flow, login-item launch detection, hidden-status-item heuristic (occlusion), 5 s Preparing watchdog, stale-grant guidance on -3801 with preflight true, file log + panic hook.
+- Unverified on hardware: TCC registration via the SCK probe after an explicit Request Access action, App Translocation move-to-Applications flow, login-item launch detection, hidden-status-item heuristic (occlusion), 5 s Preparing watchdog, stale-grant guidance on -3801 with preflight true, file log + panic hook.

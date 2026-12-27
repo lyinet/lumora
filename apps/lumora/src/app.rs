@@ -19,7 +19,9 @@ use dispatch2::DispatchQueue;
 use lumora_capture::content::ShareableContent;
 use lumora_capture::permission;
 use lumora_core::geometry::Rect;
+use lumora_core::hotkey::Hotkey;
 use lumora_core::i18n::{tr, Msg};
+use lumora_core::onboarding::{Launch, Step};
 use lumora_core::recording::RecordingSession;
 use lumora_core::settings::Settings;
 use lumora_ui::countdown::Countdown;
@@ -32,7 +34,6 @@ use lumora_ui::quick_access::{open_file, QuickAccess};
 use lumora_ui::recording_hud::{RecordingBorder, StopControl};
 use lumora_ui::settings_window::SettingsWindow;
 use lumora_ui::toast::{ToastCenter, ToastKind};
-use lumora_ui::util::ActionTarget;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
@@ -239,8 +240,7 @@ pub struct App {
     hotkey_failures: RefCell<Vec<lumora_core::Action>>,
     pub settings_window: RefCell<Option<SettingsWindow>>,
     onboarding: RefCell<Option<Onboarding>>,
-    onboarding_target: RefCell<Option<Retained<ActionTarget>>>,
-    permission_poll: RefCell<Option<Retained<NSTimer>>>,
+    onboarding_pending: Cell<bool>,
     /// Bumped every time a capture starts preparing; the watchdog only
     /// resets the generation it was armed for.
     prepare_gen: Cell<u64>,
@@ -302,7 +302,7 @@ impl App {
         self.history_note_ocr(file, text);
     }
 
-    /// `at_login`: launched as a login item (no launch toast then).
+    /// Login items skip the permission check, guide and launch toast.
     pub fn start(mtm: MainThreadMarker, delegate: &AppDelegate, at_login: bool) -> Rc<App> {
         let home = system::home_dir();
         let settings_path = Settings::default_path();
@@ -317,7 +317,6 @@ impl App {
             crate::logger::log_path(),
             objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersionString(),
         );
-        log::info!("screen recording preflight: {}", permission::has_screen_recording());
         if let Some(term) = system::launched_from_terminal() {
             log::warn!(
                 "launched from a terminal ({term}): macOS attributes Screen Recording requests to the terminal, \
@@ -351,8 +350,7 @@ impl App {
                 hotkey_failures: RefCell::new(Vec::new()),
                 settings_window: RefCell::new(None),
                 onboarding: RefCell::new(None),
-                onboarding_target: RefCell::new(None),
-                permission_poll: RefCell::new(None),
+                onboarding_pending: Cell::new(false),
                 prepare_gen: Cell::new(0),
                 next_id: Cell::new(1),
                 session: RefCell::new(RecordingSession::default()),
@@ -377,26 +375,25 @@ impl App {
         system::clean_temp_dir(app.settings.borrow().save_folder(&app.home));
         app.start_share_cleanup();
 
-        if !permission::has_screen_recording() {
-            // Ask macOS right away, without depending on any window: the
-            // request plus a real ScreenCaptureKit query make TCC list
-            // Lumora under Screen & System Audio Recording and show its
-            // prompt (macOS 15/26).
-            let requested = permission::request_screen_recording();
-            log::info!("screen recording not granted; CGRequestScreenCaptureAccess -> {requested}; probing SCK");
-            permission::probe_screen_capture(|ok| log::info!("launch SCK probe finished (ok: {ok})"));
-            // Show the onboarding once launching has fully finished.
-            let weak = Rc::downgrade(&app);
-            lumora_ui::util::schedule_timer(0.3, false, move || {
-                if let Some(app) = weak.upgrade() {
-                    app.dispatch(Command::ShowOnboarding);
-                }
-                false
-            });
-        } else if !at_login {
-            // Lumora has no window and no Dock icon: without this a launch
-            // with permission granted looks like "nothing happened".
-            app.schedule_launch_feedback();
+        // Finish launching before activating any window. Pass the silent
+        // preflight through to the panel, and never request access on launch.
+        match Launch::decide(at_login, permission::has_screen_recording) {
+            Launch::Quiet => {}
+            Launch::Guide => {
+                // Give the menu-bar app time to activate. A capture or menu
+                // command in the meantime takes precedence over this guide.
+                let weak = Rc::downgrade(&app);
+                app.onboarding_pending.set(true);
+                lumora_ui::util::schedule_timer(0.3, false, move || {
+                    if let Some(app) = weak.upgrade() {
+                        if app.onboarding_pending.replace(false) {
+                            app.present_onboarding(false);
+                        }
+                    }
+                    false
+                });
+            }
+            Launch::Feedback => app.schedule_launch_feedback(),
         }
         app
     }
@@ -441,7 +438,7 @@ impl App {
             self.show_settings();
             NSApplication::sharedApplication(self.mtm).activate();
         } else {
-            self.show_onboarding();
+            self.present_onboarding(false);
         }
     }
 
@@ -589,9 +586,7 @@ impl App {
             return true;
         }
         log::info!("capture refused: Screen Recording permission missing (preflight false)");
-        // Registers the app in the privacy list if it is not there yet.
-        permission::probe_screen_capture(|_| {});
-        self.show_onboarding();
+        self.present_onboarding(false);
         self.notify(Notice::Warning(Msg::ToastPermissionMissing), Some(tr(Msg::ToastPermissionMissingDetail).into()));
         false
     }
@@ -754,7 +749,7 @@ impl App {
             UiEvent::SettingsChanged(s) => self.apply_settings(*s),
             UiEvent::BeautifyChanged { from, style } => self.on_beautify_changed(from, *style),
             UiEvent::ShortcutRecording(on) => self.hotkeys.borrow_mut().suspend(on),
-            UiEvent::Onboarding(action) => self.on_onboarding(action),
+            UiEvent::Onboarding(id, action) => self.on_onboarding(id, action),
             UiEvent::TextResult(action) => self.on_text_result(action),
             UiEvent::Tutorial { id, action } => self.on_tutorial(id, action),
             UiEvent::Transcript { id, action } => self.on_transcript(id, action),
@@ -951,6 +946,9 @@ impl App {
         if language_changed {
             self.apply_language();
         }
+        if let Some(guide) = self.onboarding.borrow().as_ref() {
+            guide.update(guide.step(), self.onboarding_shortcut());
+        }
         // Save folder, file-name template or retention may have changed.
         if self.history_open() {
             self.refresh_history();
@@ -1024,84 +1022,104 @@ impl App {
 
     // -- onboarding -----------------------------------------------------------
 
-    fn show_onboarding(self: &Rc<Self>) {
-        if let Some(o) = self.onboarding.borrow().as_ref() {
-            // Never return silently: the panel may be behind other apps.
-            log::info!("onboarding already open (visible: {}); bringing it to the front", o.is_visible());
-            o.bring_to_front(self.mtm);
-            log::info!("onboarding shown, {}", o.diagnostics(self.mtm));
-            return;
-        }
-        let granted = permission::has_screen_recording();
-        log::info!("showing onboarding (granted: {granted})");
-        let onboarding = Onboarding::show(self.mtm, self.sink.clone(), granted);
-        log::info!("onboarding shown, {}", onboarding.diagnostics(self.mtm));
-        *self.onboarding.borrow_mut() = Some(onboarding);
-        // Re-check once things settle; if the window still isn't up, push
-        // it to the front again and say so in the log.
-        let weak = Rc::downgrade(self);
-        lumora_ui::util::schedule_timer(1.0, false, move || {
-            if let Some(app) = weak.upgrade() {
-                if let Some(o) = app.onboarding.borrow().as_ref() {
-                    if !o.is_visible() {
-                        log::warn!("onboarding not visible after 1 s; ordering front again");
-                        o.bring_to_front(app.mtm);
-                    }
-                    log::info!("onboarding after 1 s: {}", o.diagnostics(app.mtm));
-                }
-            }
-            false
-        });
-        if let Some(t) = self.permission_poll.borrow_mut().take() {
-            t.invalidate();
-        }
-        // Poll so the panel flips to "Relaunch" as soon as access is granted.
-        let weak = Rc::downgrade(self);
-        let timer = lumora_ui::util::schedule_timer(1.0, true, move || {
-            let Some(app) = weak.upgrade() else { return false };
-            if app.onboarding.borrow().is_none() {
-                return false;
-            }
-            if permission::has_screen_recording() {
-                let t = app.onboarding.borrow().as_ref().and_then(|o| o.set_granted(app.mtm, app.sink.clone()));
-                if t.is_some() {
-                    *app.onboarding_target.borrow_mut() = t;
-                }
-                return false;
-            }
-            true
-        });
-        *self.permission_poll.borrow_mut() = Some(timer);
+    fn onboarding_shortcut(&self) -> Option<Hotkey> {
+        let action = lumora_core::Action::CaptureArea;
+        self.settings.borrow().shortcuts.get(action).filter(|_| !self.hotkey_failures.borrow().contains(&action))
     }
 
-    fn on_onboarding(self: &Rc<Self>, action: OnboardingAction) {
+    fn show_onboarding(&self) {
+        self.present_onboarding(permission::has_screen_recording());
+    }
+
+    pub(crate) fn present_onboarding(&self, allowed: bool) {
+        self.onboarding_pending.set(false);
+        let shortcut = self.onboarding_shortcut();
+        if let Some(guide) = self.onboarding.borrow().as_ref() {
+            guide.update(guide.step().checked(allowed), shortcut);
+            guide.bring_to_front(self.mtm);
+            return;
+        }
+        let guide = Onboarding::show(self.mtm, self.sink.clone(), self.next_id(), Step::open(allowed), shortcut);
+        log::info!("onboarding shown, {}", guide.diagnostics(self.mtm));
+        let id = guide.id();
+        *self.onboarding.borrow_mut() = Some(guide);
+        // One visibility retry for menu-bar launches. Never poll TCC or
+        // bring a replacement window forward on an old timer.
+        lumora_ui::util::schedule_timer(1.0, false, move || {
+            with_app(|app| {
+                if let Some(guide) = app.onboarding.borrow().as_ref().filter(|g| g.id() == id) {
+                    if !guide.is_visible() {
+                        guide.bring_to_front(app.mtm);
+                    }
+                }
+            });
+            false
+        });
+    }
+
+    // Events are queued, and the system request can run a nested event
+    // loop. Neither a closing window nor its callbacks own the next guide.
+    fn onboarding_step(&self, id: u64) -> Option<Step> {
+        self.onboarding.borrow().as_ref().filter(|g| g.id() == id).map(Onboarding::step)
+    }
+
+    fn update_onboarding(&self, id: u64, step: Step) {
+        if let Some(guide) = self.onboarding.borrow().as_ref().filter(|g| g.id() == id) {
+            guide.update(step, self.onboarding_shortcut());
+        }
+    }
+
+    fn on_onboarding(&self, id: u64, action: OnboardingAction) {
+        let Some(step) = self.onboarding_step(id) else { return };
         match action {
             OnboardingAction::RequestAccess => {
-                if permission::request_screen_recording() {
-                    log::info!("screen recording already granted");
+                if step != Step::Intro {
                     return;
                 }
-                // CGRequestScreenCaptureAccess alone may neither prompt nor
-                // list the app on macOS 15/26: also ask ScreenCaptureKit for
-                // content so TCC registers Lumora, then open the pane.
-                log::info!("requesting screen recording access");
-                permission::probe_screen_capture(|ok| {
-                    on_main(move |_| {
-                        if !ok {
-                            system::open_url(permission::SCREEN_RECORDING_SETTINGS_URL);
+                self.update_onboarding(id, Step::Requesting);
+                // Never hold a RefCell borrow across a system dialog.
+                let granted = permission::request_screen_recording();
+                if self.onboarding_step(id) != Some(Step::Requesting) {
+                    return;
+                }
+                if granted {
+                    self.update_onboarding(id, Step::Requesting.resolved(true));
+                    return;
+                }
+                // Some builds need one actual SCK query for TCC to list
+                // Lumora. Never open System Settings from a late callback.
+                permission::probe_screen_capture(move |ok| {
+                    on_main(move |app| {
+                        if app.onboarding_step(id) == Some(Step::Requesting) {
+                            // Capture uses preflight as its gate even if SCK
+                            // returned content. Keep the guide consistent.
+                            log::info!("onboarding capture probe finished (ok: {ok})");
+                            let allowed = permission::has_screen_recording();
+                            app.update_onboarding(id, Step::Requesting.resolved(allowed));
                         }
-                    })
+                    });
                 });
             }
+            OnboardingAction::Returned | OnboardingAction::CheckAgain => {
+                let allowed = permission::has_screen_recording();
+                // Explicit refresh also lets the user recover from a
+                // stalled probe. A focus event alone must not cancel it.
+                let next = if action == OnboardingAction::CheckAgain && step == Step::Requesting {
+                    step.resolved(allowed)
+                } else {
+                    step.checked(allowed)
+                };
+                self.update_onboarding(id, next);
+            }
             OnboardingAction::OpenSystemSettings => system::open_url(permission::SCREEN_RECORDING_SETTINGS_URL),
-            OnboardingAction::Relaunch => system::relaunch(self.mtm),
-            OnboardingAction::Dismiss => {
-                log::info!("onboarding dismissed");
-                if let Some(t) = self.permission_poll.borrow_mut().take() {
-                    t.invalidate();
+            OnboardingAction::Relaunch => {
+                if matches!(step, Step::Granted | Step::Settings) {
+                    system::relaunch(self.mtm);
                 }
-                let o = self.onboarding.borrow_mut().take();
-                drop(o);
+            }
+            OnboardingAction::Dismiss => {
+                let guide = self.onboarding.borrow_mut().take();
+                drop(guide);
             }
         }
     }

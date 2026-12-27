@@ -473,7 +473,7 @@ impl App {
                     Notice::Warning(Msg::ToastPermissionMissing),
                     Some(tr(Msg::ToastPermissionMissingDetail).into()),
                 );
-                self.dispatch(crate::command::Command::ShowOnboarding);
+                self.present_onboarding(false);
             }
         } else {
             self.notify(Notice::Error(title), Some(error_text(&e)));

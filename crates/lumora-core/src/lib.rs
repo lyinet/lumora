@@ -33,6 +33,7 @@ pub mod keystroke;
 pub mod layout;
 pub mod lumora_doc;
 pub mod ocr;
+pub mod onboarding;
 pub mod recording;
 pub mod redact;
 pub mod scroll_capture;

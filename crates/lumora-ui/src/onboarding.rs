@@ -1,32 +1,35 @@
-//! First-run onboarding: explains why Lumora needs Screen Recording access,
-//! asks for it, and offers a relaunch once granted (macOS only applies the
-//! permission to new processes).
+//! Screen Recording guide. Only explicit button presses ask for access.
+//! Recheck when this window regains focus, without an idle polling timer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSBezelStyle, NSButton, NSFont, NSImageView, NSTextAlignment, NSTextField, NSVisualEffectBlendingMode,
+    NSBezelStyle, NSButton, NSColor, NSFont, NSImageView, NSTextField, NSVisualEffectBlendingMode,
     NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
     NSWindowTitleVisibility,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
 
-use lumora_core::i18n::{tr, trf, Msg};
+use lumora_core::hotkey::Hotkey;
+use lumora_core::i18n::{language, tr, Msg};
+use lumora_core::onboarding::{Presentation, Step};
 
 use crate::events::{EventSink, OnboardingAction, UiEvent};
 use crate::tokens::typography;
 use crate::util::{cg_rect, weight, ActionTarget};
 use lumora_core::geometry::Rect;
 
-const W: f64 = 440.0;
-const H: f64 = 400.0;
+const W: f64 = 580.0;
+const H: f64 = 456.0;
 
 struct DelegateIvars {
+    id: u64,
     sink: RefCell<Option<EventSink>>,
+    lost_focus: Cell<bool>,
 }
 
 define_class!(
@@ -41,19 +44,38 @@ define_class!(
     unsafe impl NSObjectProtocol for WindowDelegate {}
 
     unsafe impl NSWindowDelegate for WindowDelegate {
+        #[unsafe(method(windowDidResignKey:))]
+        fn resigned(&self, _notification: &NSNotification) {
+            self.ivars().lost_focus.set(true);
+        }
+
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn focused(&self, _notification: &NSNotification) {
+            let ivars = self.ivars();
+            if ivars.lost_focus.replace(false) {
+                if let Some(sink) = ivars.sink.borrow().clone() {
+                    sink(UiEvent::Onboarding(ivars.id, OnboardingAction::Returned));
+                }
+            }
+        }
+
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _notification: &NSNotification) {
             let sink = self.ivars().sink.borrow().clone();
             if let Some(sink) = sink {
-                sink(UiEvent::Onboarding(OnboardingAction::Dismiss));
+                sink(UiEvent::Onboarding(self.ivars().id, OnboardingAction::Dismiss));
             }
         }
     }
 );
 
 impl WindowDelegate {
-    fn new(mtm: MainThreadMarker, sink: EventSink) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(DelegateIvars { sink: RefCell::new(Some(sink)) });
+    fn new(mtm: MainThreadMarker, id: u64, sink: EventSink) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(DelegateIvars {
+            id,
+            sink: RefCell::new(Some(sink)),
+            lost_focus: Cell::new(false),
+        });
         // SAFETY: NSObject's designated initialiser.
         unsafe { msg_send![super(this), init] }
     }
@@ -63,29 +85,29 @@ impl WindowDelegate {
 pub struct Onboarding {
     window: Retained<NSWindow>,
     delegate: Retained<WindowDelegate>,
+    id: u64,
+    rendered: Cell<Option<Presentation>>,
+    menu: Retained<NSTextField>,
+    labels: Vec<(Msg, Retained<NSTextField>)>,
+    heading: Retained<NSTextField>,
     body: Retained<NSTextField>,
-    primary: Retained<NSButton>,
-    secondary: Retained<NSButton>,
+    hint: Retained<NSTextField>,
+    request: Retained<NSButton>,
+    check: Retained<NSButton>,
+    settings: Retained<NSButton>,
+    relaunch: Retained<NSButton>,
+    dismiss: Retained<NSButton>,
     _targets: Vec<Retained<ActionTarget>>,
-    granted: std::cell::Cell<bool>,
 }
 
 impl std::fmt::Debug for Onboarding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Onboarding").field("granted", &self.granted.get()).finish()
+        f.debug_struct("Onboarding").field("step", &self.step()).finish()
     }
 }
 
-fn body_ask() -> &'static str {
-    tr(Msg::OnboardingAsk)
-}
-
-fn body_done() -> String {
-    trf(Msg::OnboardingDone, &[&lumora_core::Action::CaptureArea.default_shortcut()])
-}
-
 impl Onboarding {
-    pub fn show(mtm: MainThreadMarker, sink: EventSink, granted: bool) -> Self {
+    pub fn show(mtm: MainThreadMarker, sink: EventSink, id: u64, step: Step, shortcut: Option<Hotkey>) -> Self {
         let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::FullSizeContentView;
         let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(W, H));
         // Esc closes it like ⌘W.
@@ -94,112 +116,135 @@ impl Onboarding {
         window.setTitlebarAppearsTransparent(true);
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         window.setMovableByWindowBackground(true);
-        window.setTitle(&NSString::from_str(tr(Msg::WelcomeTitle)));
 
         let bg = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), frame);
         bg.setMaterial(NSVisualEffectMaterial::UnderWindowBackground);
         bg.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
         bg.setState(NSVisualEffectState::FollowsWindowActiveState);
 
-        let mark = NSImageView::imageViewWithImage(&crate::icon::app_mark(96.0), mtm);
-        mark.setFrame(cg_rect(Rect::new((W - 96.0) / 2.0, H - 60.0 - 96.0, 96.0, 96.0)));
+        let mark = NSImageView::imageViewWithImage(&crate::icon::app_mark(64.0), mtm);
+        mark.setFrame(cg_rect(Rect::new(24.0, H - 96.0, 64.0, 64.0)));
         bg.addSubview(&mark);
 
-        let title = NSTextField::labelWithString(&NSString::from_str(tr(Msg::WelcomeTitle)), mtm);
-        title.setFont(Some(&NSFont::systemFontOfSize_weight(typography::TITLE, weight::BOLD)));
-        title.setAlignment(NSTextAlignment::Center);
-        title.setFrame(cg_rect(Rect::new(20.0, H - 196.0, W - 40.0, 30.0)));
-        bg.addSubview(&title);
-
-        let body = NSTextField::wrappingLabelWithString(
-            &NSString::from_str(&if granted { body_done() } else { body_ask().to_string() }),
-            mtm,
-        );
-        body.setFont(Some(&NSFont::systemFontOfSize_weight(typography::BODY, weight::REGULAR)));
-        body.setAlignment(NSTextAlignment::Center);
-        body.setFrame(cg_rect(Rect::new(44.0, 92.0, W - 88.0, 100.0)));
-        bg.addSubview(&body);
+        // Frames are in points from the top, in reading order. Reserve room
+        // for wrapped text so changing language doesn't resize the panel.
+        let label = |x: f64, top: f64, height: f64, size: f64, weight: f64| {
+            let field = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
+            field.setFont(Some(&NSFont::systemFontOfSize_weight(size, weight)));
+            field.setFrame(cg_rect(Rect::new(x, H - top - height, W - x - 26.0, height)));
+            bg.addSubview(&field);
+            field
+        };
+        let title = label(100.0, 28.0, 30.0, typography::TITLE, weight::BOLD);
+        let menu = label(100.0, 60.0, 40.0, typography::BODY, weight::REGULAR);
+        menu.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let heading = label(28.0, 115.0, 23.0, 16.0, weight::SEMIBOLD);
+        let body = label(28.0, 143.0, 56.0, typography::BODY, weight::REGULAR);
+        let hint = label(28.0, 200.0, 38.0, typography::BODY, weight::REGULAR);
+        hint.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let optional = label(28.0, 249.0, 23.0, 16.0, weight::SEMIBOLD);
+        let mut labels = vec![(Msg::WelcomeTitle, title), (Msg::OnboardingOptional, optional)];
+        for (index, key) in [Msg::OnboardingMic, Msg::OnboardingSpeech, Msg::OnboardingInput, Msg::OnboardingKeychain]
+            .into_iter()
+            .enumerate()
+        {
+            labels.push((key, label(28.0, 278.0 + index as f64 * 25.0, 23.0, typography::BODY, weight::REGULAR)));
+        }
 
         let mut targets = Vec::new();
-        let mut button = |title: &str, x: f64, w: f64, action: OnboardingAction, primary: bool| {
+        let mut button = |x: f64, width: f64, action: OnboardingAction| {
             let sink = sink.clone();
-            let t = ActionTarget::new(mtm, move |_| sink(UiEvent::Onboarding(action)));
-            // SAFETY: target kept alive in `targets`.
+            let t = ActionTarget::new(mtm, move |_| sink(UiEvent::Onboarding(id, action)));
+            // SAFETY: the guide retains all its targets until it closes.
             let b = unsafe {
                 NSButton::buttonWithTitle_target_action(
-                    &NSString::from_str(title),
+                    &NSString::from_str(""),
                     Some(&t),
                     Some(ActionTarget::action()),
                     mtm,
                 )
             };
             b.setBezelStyle(NSBezelStyle::Push);
-            b.setFrame(cg_rect(Rect::new(x, 36.0, w, 32.0)));
-            if primary {
-                b.setKeyEquivalent(&NSString::from_str("\r"));
-            }
+            b.setFrame(cg_rect(Rect::new(x, 23.0, width, 32.0)));
             bg.addSubview(&b);
             targets.push(t);
             b
         };
-        let (primary_action, primary_title) = if granted {
-            (OnboardingAction::Relaunch, tr(Msg::Relaunch))
-        } else {
-            (OnboardingAction::RequestAccess, tr(Msg::GrantAccess))
-        };
-        let secondary = button(tr(Msg::OpenSystemSettings), 40.0, 180.0, OnboardingAction::OpenSystemSettings, false);
-        let primary = button(primary_title, W - 40.0 - 180.0, 180.0, primary_action, true);
-        let later_sink = sink.clone();
-        let later = ActionTarget::new(mtm, move |_| later_sink(UiEvent::Onboarding(OnboardingAction::Dismiss)));
-        let later_btn = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(tr(Msg::NotNow)),
-                Some(&later),
-                Some(ActionTarget::action()),
-                mtm,
-            )
-        };
-        later_btn.setBordered(false);
-        later_btn.setFrame(cg_rect(Rect::new((W - 100.0) / 2.0, 8.0, 100.0, 24.0)));
-        bg.addSubview(&later_btn);
-        targets.push(later);
+        let settings = button(20.0, 188.0, OnboardingAction::OpenSystemSettings);
+        let relaunch = button(210.0, 102.0, OnboardingAction::Relaunch);
+        let dismiss = button(314.0, 102.0, OnboardingAction::Dismiss);
+        let request = button(418.0, 142.0, OnboardingAction::RequestAccess);
+        let check = button(418.0, 142.0, OnboardingAction::CheckAgain);
 
         window.setContentView(Some(&bg));
-        let delegate = WindowDelegate::new(mtm, sink.clone());
+        let delegate = WindowDelegate::new(mtm, id, sink);
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         window.center();
-        // Float above other apps' windows: Lumora has no Dock icon, so a
-        // panel left behind the frontmost app is as good as invisible.
         window.setLevel(objc2_app_kit::NSFloatingWindowLevel);
-        crate::util::force_activate(mtm);
-        window.makeKeyAndOrderFront(None);
-        window.orderFrontRegardless();
-        Onboarding {
+        let guide = Self {
             window,
             delegate,
+            id,
+            rendered: Cell::new(None),
+            menu,
+            labels,
+            heading,
             body,
-            primary,
-            secondary,
+            hint,
+            request,
+            check,
+            settings,
+            relaunch,
+            dismiss,
             _targets: targets,
-            granted: std::cell::Cell::new(granted),
-        }
+        };
+        guide.update(step, shortcut);
+        guide.bring_to_front(mtm);
+        guide
     }
 
-    /// Switch to the "granted — relaunch" state.
-    pub fn set_granted(&self, mtm: MainThreadMarker, sink: EventSink) -> Option<Retained<ActionTarget>> {
-        if self.granted.replace(true) {
-            return None;
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn step(&self) -> Step {
+        self.rendered.get().expect("guide has been presented").step
+    }
+
+    pub fn update(&self, step: Step, shortcut: Option<Hotkey>) {
+        let next = Presentation::new(step, language(), shortcut);
+        if self.rendered.replace(Some(next)) == Some(next) {
+            return;
         }
-        self.body.setStringValue(&NSString::from_str(&body_done()));
-        self.primary.setTitle(&NSString::from_str(tr(Msg::Relaunch)));
-        let t = ActionTarget::new(mtm, move |_| sink(UiEvent::Onboarding(OnboardingAction::Relaunch)));
-        // SAFETY: the caller keeps the returned target alive.
-        unsafe {
-            self.primary.setTarget(Some(&t));
-            self.primary.setAction(Some(ActionTarget::action()));
+        self.menu.setStringValue(&NSString::from_str(&next.menu_hint()));
+        self.window.setTitle(&NSString::from_str(tr(Msg::WelcomeTitle)));
+        for (key, field) in &self.labels {
+            field.setStringValue(&NSString::from_str(tr(*key)));
         }
-        self.secondary.setHidden(true);
-        Some(t)
+        let (heading, body) = step.labels();
+        self.heading.setStringValue(&NSString::from_str(tr(heading)));
+        self.body.setStringValue(&NSString::from_str(tr(body)));
+        self.hint.setStringValue(&NSString::from_str(&next.action_hint()));
+        let intro = step == Step::Intro;
+        let allowed = step.allowed();
+        self.request.setTitle(&NSString::from_str(tr(Msg::GrantAccess)));
+        self.settings.setTitle(&NSString::from_str(tr(Msg::OpenSystemSettings)));
+        self.relaunch.setTitle(&NSString::from_str(tr(Msg::Relaunch)));
+        self.dismiss.setTitle(&NSString::from_str(tr(if allowed { Msg::OnboardingFinish } else { Msg::NotNow })));
+        self.check.setTitle(&NSString::from_str(tr(Msg::OnboardingCheck)));
+        self.request.setHidden(!intro);
+        self.check.setHidden(intro || allowed);
+        self.relaunch.setHidden(!matches!(step, Step::Settings | Step::Granted));
+        self.dismiss.setFrame(cg_rect(if allowed {
+            Rect::new(418.0, 23.0, 142.0, 32.0)
+        } else {
+            Rect::new(314.0, 23.0, 102.0, 32.0)
+        }));
+        // Return never relaunches the app. Hidden controls lose their key equivalent.
+        for (button, active) in [(&self.request, intro), (&self.check, !intro && !allowed), (&self.dismiss, allowed)] {
+            button.setKeyEquivalent(&NSString::from_str(if active { "\r" } else { "" }));
+        }
+        self.window.recalculateKeyViewLoop();
     }
 
     /// Show the window again (it may have been closed with its close button

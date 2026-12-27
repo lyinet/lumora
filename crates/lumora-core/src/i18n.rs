@@ -213,9 +213,27 @@ messages! {
 
     // -- onboarding ---------------------------------------------------------------
     WelcomeTitle => "Welcome to Lumora", "欢迎使用 Lumora", "歡迎使用 Lumora";
-    OnboardingAsk => "Lumora captures your screen only when you ask it to — a shortcut, the menu bar, or a recording you start. macOS requires you to allow Screen Recording once.\n\nClick Grant Access, then switch Lumora on in System Settings.", "Lumora 只会在你需要时截取屏幕——按下快捷键、使用菜单栏或开始录制时。macOS 需要你授予一次“屏幕录制”权限。\n\n点击“授予权限”，然后在“系统设置”中打开 Lumora。", "Lumora 僅會在你需要時擷取螢幕——按下快速鍵、使用選單列或開始錄製時。macOS 需要你授予一次“螢幕錄製”權限。\n\n點擊“授予權限”，然後在“系統設定”中開啟 Lumora。";
-    OnboardingDone => "Screen Recording is allowed. Relaunch Lumora so macOS applies it, then press {0} to capture an area.", "已允许屏幕录制。请重新启动 Lumora 使其生效，然后按 {0} 截取区域。", "已允許螢幕錄製。請重新啟動 Lumora 使其生效，然後按 {0} 擷取區域。";
-    GrantAccess => "Grant Access", "授予权限", "授予權限";
+    OnboardingMenu => "Lumora runs in the menu bar. Choose “{0}” to return here.", "Lumora 在菜单栏中运行。选择“{0}”可回到这里。", "Lumora 在選單列中執行。選擇「{0}」可回到這裡。";
+    OnboardingRequired => "Screen Recording · Required for capture", "屏幕录制 · 截图与录屏必需", "螢幕錄製 · 截圖與錄影必需";
+    OnboardingAsk => "macOS needs your permission for screenshots, text capture and recording. Choose Request Access to start, or Not Now to keep using saved files.", "截图、提取屏幕文字和录屏都需要 macOS 授权。选择“请求权限”开始，或选“以后再说”继续使用已保存的文件。", "截圖、擷取螢幕文字和錄影都需要 macOS 授權。選擇「要求權限」開始，或選「以後再說」繼續使用已儲存的檔案。";
+    OnboardingWaiting => "Waiting for macOS…", "正在等待 macOS…", "正在等待 macOS…";
+    OnboardingPrompt => "Respond to the macOS prompt. If no prompt appears, open System Settings and enable Lumora under Privacy & Security → Screen & System Audio Recording.", "请回应 macOS 提示。如果没有提示，打开系统设置，在“隐私与安全性 → 屏幕与系统音频录制”中启用 Lumora。", "請回應 macOS 提示。若沒有提示，請開啟系統設定，在「隱私權與安全性 → 螢幕與系統音訊錄製」中啟用 Lumora。";
+    OnboardingMissing => "Screen Recording · Access not detected", "屏幕录制 · 尚未检测到权限", "螢幕錄製 · 尚未偵測到權限";
+    OnboardingSettings => "In System Settings → Privacy & Security → Screen & System Audio Recording, turn on Lumora. Return here to check again. If already on, relaunch Lumora.", "前往“系统设置 → 隐私与安全性 → 屏幕与系统音频录制”，启用 Lumora 后返回这里重新检查。若已开启，请重新启动 Lumora。", "前往「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」，啟用 Lumora 後回到這裡重新檢查。若已開啟，請重新啟動 Lumora。";
+    OnboardingAllowed => "Screen Recording · Allowed", "屏幕录制 · 已允许", "螢幕錄製 · 已允許";
+    OnboardingDone => "Screen Recording is now allowed. If capture still fails, relaunch Lumora.", "已允许屏幕录制。若仍无法截图或录屏，请重新启动 Lumora。", "已允許螢幕錄製。若仍無法截圖或錄影，請重新啟動 Lumora。";
+    OnboardingReady => "You can take screenshots, capture text and record your screen. You can change access in System Settings.", "现在可以截图、提取屏幕文字和录屏。你可以在系统设置中更改权限。", "現在可以截圖、擷取螢幕文字和錄影。你可以在系統設定中變更權限。";
+    OnboardingShortcut => "Try it from the menu bar with {0}, or press {1}.", "从菜单栏选择“{0}”，或按 {1} 试试。", "從選單列選擇「{0}」，或按 {1} 試試。";
+    OnboardingNoShortcut => "To try it, choose {0} from the Lumora menu.", "从 Lumora 菜单中选择“{0}”即可开始。", "從 Lumora 選單中選擇「{0}」即可開始。";
+    OnboardingFinder => "If Lumora is missing from the list, open it from Finder and request access again.", "如果列表中没有 Lumora，请从访达打开应用后重新请求权限。", "若清單中沒有 Lumora，請從 Finder 開啟應用程式後再次要求權限。";
+    OnboardingOptional => "Optional access by feature", "按功能选用的权限", "依功能選用的權限";
+    OnboardingMic => "Microphone · Include your voice in a recording.", "麦克风 · 录屏时录入你的声音。", "麥克風 · 錄影時錄下你的聲音。";
+    OnboardingSpeech => "Speech Recognition · Generate subtitles with Apple Speech.", "语音识别 · 使用 Apple 语音识别生成字幕。", "語音辨識 · 使用 Apple 語音辨識產生字幕。";
+    OnboardingInput => "Input Monitoring · Show keystrokes while recording.", "输入监控 · 录屏时显示按键。", "輸入監控 · 錄影時顯示按鍵。";
+    OnboardingKeychain => "Keychain · Save and read your AI provider credentials.", "钥匙串 · 保存和读取 AI 服务凭据。", "鑰匙圈 · 儲存和讀取 AI 服務憑證。";
+    GrantAccess => "Request Access", "请求权限", "要求權限";
+    OnboardingCheck => "Check Again", "重新检查", "重新檢查";
+    OnboardingFinish => "Done", "完成", "完成";
     OpenSystemSettings => "Open System Settings", "打开系统设置", "開啟系統設定";
     Relaunch => "Relaunch", "重新启动", "重新啟動";
     NotNow => "Not Now", "以后再说", "以後再說";
@@ -232,7 +250,7 @@ messages! {
     ToastCaptureStalled => "Screen capture didn’t respond", "屏幕捕获没有响应", "螢幕擷取沒有響應";
     ToastCaptureStalledDetail => "If this keeps happening, reset the Screen Recording permission.", "如果反复出现，请重置“屏幕录制”权限。", "如果反複出現，請重置“螢幕錄製”權限。";
     ToastPermissionMissing => "Screen Recording permission is needed", "需要“屏幕录制”权限", "需要“螢幕錄製”權限";
-    ToastPermissionMissingDetail => "Allow Lumora in the window that just opened.", "请在刚打开的窗口中允许 Lumora。", "請在剛開啟的視窗中允許 Lumora。";
+    ToastPermissionMissingDetail => "Follow the steps in the permissions window.", "请按权限窗口中的说明操作。", "請依照權限視窗中的說明操作。";
     ResetPermissionTitle => "macOS blocked the screen capture", "macOS 阻止了屏幕捕获", "macOS 阻止了螢幕擷取";
     ResetPermissionBody => "Lumora shows as allowed, but macOS still refuses to capture. This happens when the permission belongs to an older build of Lumora (each unsigned update counts as a new app).\n\nTo fix it: in System Settings → Privacy & Security → Screen & System Audio Recording, select Lumora and remove it with “–”, then add it again with “+” (or run tccutil reset ScreenCapture com.lumora.app in Terminal), and relaunch Lumora.", "Lumora 显示为已允许，但 macOS 仍拒绝捕获屏幕。这通常是因为该权限属于旧版本的 Lumora（每次未签名的更新都会被视为新应用）。\n\n解决方法：在“系统设置”→“隐私与安全性”→“屏幕与系统录音”中选中 Lumora，用“–”删除，再用“+”重新添加（或在“终端”中运行 tccutil reset ScreenCapture com.lumora.app），然后重新启动 Lumora。", "Lumora 顯示為已允許，但 macOS 仍拒絕捕獲螢幕。這通常是因為該權限屬於舊版本的 Lumora（每次未簽名的更新都會被視為新應用程式）。\n\n解決方法：在“系統設定”→“隱私權與安全性”→“螢幕與系統錄音”中選中 Lumora，用“–”刪除，再用“+”重新添加（或在“終端”中運行 tccutil reset ScreenCapture com.lumora.app），然後重新啟動 Lumora。";
     ResetPermissionClose => "Close", "关闭", "關閉";

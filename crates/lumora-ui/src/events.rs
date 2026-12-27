@@ -265,6 +265,8 @@ pub enum HistoryAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnboardingAction {
     RequestAccess,
+    CheckAgain,
+    Returned,
     OpenSystemSettings,
     Relaunch,
     Dismiss,
@@ -309,7 +311,7 @@ pub enum UiEvent {
     /// The Shortcuts tab started/stopped recording a key combo; the app
     /// suspends global hotkeys meanwhile so the combo reaches the field.
     ShortcutRecording(bool),
-    Onboarding(OnboardingAction),
+    Onboarding(u64, OnboardingAction),
     /// The Capture Text result panel.
     TextResult(TextResultAction),
     /// A tutorial window (`id` from `TutorialWindow::show`).

@@ -158,7 +158,7 @@ Quick Access and Capture History can copy a local file link. Choose private or p
 
 ### Permissions
 
-Lumora uses the following macOS permissions.
+On first launch without Screen Recording access, Lumora explains what needs it. Choose **Request Access** to ask macOS or **Not Now** to work with saved files. Reopen the [permission guide](docs/onboarding.md#english) from **Lumora → Screen Recording Permission…** in the menu bar. Login launches stay quiet.
 
 | Permission | Needed for |
 |---|---|

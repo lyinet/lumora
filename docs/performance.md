@@ -7,6 +7,28 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## First launch and permissions · 首次引导与权限 · 首次引導與權限
+
+**AE** · [TSV](performance-onboarding.tsv) · [Guide / 引导 / 引導](onboarding.md) · [Rust](../crates/lumora-core/benches/onboarding.rs) · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- onboarding:: i18n:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-core --bench onboarding
+```
+
+| Refresh · 刷新 · 重新整理 | Formats · 格式化次数 · 格式化次數 | A · P50 ns | B · P50 ns |
+| --- | ---: | ---: | ---: |
+| Intro · 未授权 · 未授權 | 256 → 1 | 477.199 → 8.840 (53.98×) | 267.707 → 6.105 (43.85×) |
+| Ready · 已授权 · 已授權 | 256 → 1 | 1178.016 → 16.273 (72.39×) | 797.562 → 10.445 (76.36×) |
+| Language every 8 · 每 8 次换语言 · 每 8 次換語言 | 256 → 32 | 1309.621 → 174.363 (7.51×) | 762.434 → 102.930 (7.41×) |
+| Language every time · 每次换语言 · 每次換語言 | 256 → 256 | 762.707 → 766.773 (0.99×) | 808.285 → 762.512 (1.06×) |
+
+**EN** · Two runs of the same optimized, isolated build with cached dependencies. Compare formatting both hints on every refresh with doing so only when the visible state changes. Each run uses three pairs in alternating order, one warm-up and seven timed samples per strategy per pair. Each sample starts cold with 256 synthetic events. The table shows the median of three per-event P50s. P95 in the TSV is the maximum of seven samples. No stable gain when every event changes the language. This measures Rust formatting only, excluding AppKit, macOS permission services and launch latency.
+
+**简** · 用缓存依赖隔离构建，同一优化版本跑两次。比较每次格式化两条提示与仅在显示内容变化时格式化。每轮三组交替顺序，各策略每组预热一次、计时七次。每个样本从空状态回放 256 次合成刷新，表中为三组单次刷新 P50 的中位数，TSV 中 P95 为七个样本中的最大值。每次都换语言时无稳定收益。只测 Rust 文案格式化，排除 AppKit、系统授权与启动耗时。
+
+**繁** · 使用快取相依套件隔離建置，同一最佳化版本跑兩次。比較每次格式化兩則提示與僅在顯示內容變更時格式化。每輪三組交替順序，各策略每組預熱一次、計時七次。每個樣本從空狀態重播 256 次合成更新，表中為三組單次更新 P50 的中位數，TSV 中 P95 為七個樣本中的最大值。每次都換語言時無穩定收益。只測 Rust 文案格式化，排除 AppKit、系統授權與啟動耗時。
+
 ## History selection · 历史选择 · 歷史選取
 
 **AD** · [TSV](performance-history-selection.tsv) · [Keyboard / 键盘 / 鍵盤](history-keyboard.md) · Linux x86_64 · CPU 1 · rustc 1.99.1 · 4786ef7 + history keyboard changes
