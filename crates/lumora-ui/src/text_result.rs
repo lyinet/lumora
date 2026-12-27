@@ -188,7 +188,7 @@ impl TextResultPanel {
 
     /// Show the recognised `text` (and its runs) near the top of the screen
     /// under the mouse, replacing whatever the panel showed.
-    pub fn show(&self, text: &str, boxes: Vec<TextBox>, ai_enabled: bool) {
+    pub fn show(&self, text: &str, boxes: Vec<TextBox>, ai_enabled: bool, copied: bool) {
         let s = &self.state;
         s.cancel();
         *s.text.borrow_mut() = text.to_string();
@@ -197,7 +197,11 @@ impl TextResultPanel {
         self.set_ai_enabled(ai_enabled);
         s.sheet.set_csv_visible(false);
         s.sheet.set_monospace(false);
-        s.sheet.show_result(tr(Msg::TextResultTitle), text, tr(Msg::AiCopied));
+        s.sheet.show_result(
+            tr(Msg::TextResultTitle),
+            text,
+            tr(if copied { Msg::AiCopied } else { Msg::TextCopyFailed }),
+        );
         s.sheet.show_now();
         if !s.open.replace(true) {
             if let Some(screen) = screen_under_mouse(s.mtm) {
@@ -272,10 +276,7 @@ impl State {
 
     fn copy_text(this: &Rc<State>) {
         let text = this.text.borrow().clone();
-        if !text.trim().is_empty() {
-            lumora_capture::clipboard::copy_text(&text);
-            this.sheet.note(tr(Msg::AiCopied));
-        }
+        this.sheet.copy_and_report(&text);
     }
 
     /// Run `kind`: the on-device result first, then AI (when on).
@@ -355,18 +356,11 @@ impl State {
                     this.sheet.show_result(tr(Msg::TextResultTitle), &text, "");
                 }
             },
-            SheetEvent::Copy => {
-                let text = this.sheet.text();
-                if !text.trim().is_empty() {
-                    lumora_capture::clipboard::copy_text(&text);
-                    this.sheet.note(tr(Msg::AiCopied));
-                }
-            }
+            SheetEvent::Copy => this.sheet.copy_and_report(&this.sheet.text()),
             SheetEvent::CopyCsv => {
                 let text = this.sheet.text();
                 if !text.trim().is_empty() {
-                    lumora_capture::clipboard::copy_text(&table_csv(&text));
-                    this.sheet.note(tr(Msg::AiCopied));
+                    this.sheet.copy_and_report(&table_csv(&text));
                 }
             }
             SheetEvent::OpenSettings => this.emit(TextResultAction::OpenAiSettings),

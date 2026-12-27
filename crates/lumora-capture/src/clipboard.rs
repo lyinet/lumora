@@ -69,12 +69,12 @@ pub fn copy_file(path: &Path) {
     pb.writeObjects(&NSArray::from_retained_slice(&items));
 }
 
-/// Put plain text (e.g. a hex colour) on the pasteboard.
-pub fn copy_text(text: &str) {
+/// Put plain text on the pasteboard. Only report success if AppKit accepted it.
+pub fn copy_text(text: &str) -> bool {
     let pb = NSPasteboard::generalPasteboard();
     pb.clearContents();
     // SAFETY: NSPasteboardTypeString is a valid static.
-    unsafe { pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) };
+    unsafe { pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) }
 }
 
 /// `file://` URL for a path.

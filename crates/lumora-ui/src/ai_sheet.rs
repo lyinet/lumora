@@ -404,9 +404,13 @@ impl AiSheet {
         self.set_status(tr(Msg::AiStopped), false);
     }
 
-    /// A short grey note in the header ("Copied to the clipboard").
-    pub fn note(&self, s: &str) {
-        self.set_status(s, false);
+    /// Keep the result on screen for a retry if the pasteboard rejects it.
+    pub fn copy_and_report(&self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let copied = lumora_capture::clipboard::copy_text(text);
+        self.set_status(tr(if copied { Msg::AiCopied } else { Msg::TextCopyFailed }), !copied);
     }
 
     pub fn hide(&self) {

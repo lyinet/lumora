@@ -32,6 +32,7 @@ use objc2_core_graphics::CGImage;
 use lumora_core::i18n::{tr, trf, Msg};
 
 use crate::app::{on_main, App, CaptureRecord, Editable, Mode, Notice};
+use crate::redact_flow::Detection;
 use crate::system;
 
 /// Write already-encoded PNG bytes to `path` (creating its folder).
@@ -202,17 +203,32 @@ impl App {
     /// OCR an image and put the text on the clipboard, with a toast and
     /// the Capture Text panel (Summarize, Translate, As Table, …).
     pub fn recognize(self: &Rc<Self>, image: CFRetained<CGImage>) {
-        lumora_capture::ocr::recognize_text_boxes(image, |res| {
+        let request = self.begin_recognition(Msg::RecognizingText, Msg::ToastTextFailed);
+        lumora_capture::ocr::recognize_text_boxes(image, move |res| {
             let res = res.map(|boxes| (lumora_core::ocr::assemble(&boxes), boxes));
-            on_main(move |app| match res {
-                Ok((text, boxes)) if !text.trim().is_empty() => {
-                    lumora_capture::clipboard::copy_text(&text);
-                    let preview = lumora_core::ocr::preview(&text, 60);
-                    app.notify(Notice::Success(Msg::ToastTextCopied), Some(preview));
-                    app.show_text_result(&text, boxes);
+            on_main(move |app| {
+                if !app.end_recognition(request) {
+                    return;
                 }
-                Ok(_) => app.notify(Notice::Warning(Msg::ToastNoText), Some(tr(Msg::ToastNoTextDetail).to_string())),
-                Err(e) => app.fail_with(Msg::ToastTextFailed, e),
+                match res {
+                    Ok((text, boxes)) if !text.trim().is_empty() => {
+                        let copied = lumora_capture::clipboard::copy_text(&text);
+                        if copied {
+                            // notify_text logs only the title, never the OCR preview.
+                            let preview = lumora_core::ocr::preview(&text, 60);
+                            app.notify_text(ToastKind::Success, tr(Msg::ToastTextCopied), Some(&preview));
+                        } else {
+                            app.notify(Notice::Warning(Msg::TextCopyFailed), Some(tr(Msg::TextCopyRetry).into()));
+                        }
+                        app.show_text_result(&text, boxes, copied);
+                    }
+                    Ok(_) => {
+                        app.notify(Notice::Warning(Msg::ToastNoText), Some(tr(Msg::ToastNoTextDetail).to_string()))
+                    }
+                    Err(_) => {
+                        app.notify(Notice::Error(Msg::ToastTextFailed), Some(tr(Msg::TextRecognitionRetry).into()))
+                    }
+                }
             })
         });
     }
@@ -249,45 +265,58 @@ impl App {
     pub fn finish_capture(self: &Rc<Self>, image: CFRetained<CGImage>, scale: f64, frame: Rect) {
         let redact = self.settings.borrow().redact.clone();
         if !redact.auto_redact {
-            return self.finish_capture_with(image, scale, frame, Vec::new(), None);
+            return self.finish_capture_with(image, scale, frame, None);
         }
+        let request = self.begin_recognition(Msg::ToolSmartRedactBusy, Msg::AutoRedactStopped);
         background().exec_async(move || {
-            let (rects, ocr) = match crate::redact_flow::detect_sync(&image, scale, &redact, None, None) {
-                Ok(d) => (d.rects, d.recognised),
-                Err(e) => {
-                    log::warn!("auto-redaction failed: {e}");
-                    (Vec::new(), None)
+            let result = crate::redact_flow::detect_auto(&image, scale, &redact);
+            on_main(move |app| {
+                if !app.end_recognition(request) {
+                    return;
                 }
-            };
-            on_main(move |app| app.finish_capture_with(image, scale, frame, rects, ocr));
+                match result {
+                    Ok(d) => app.finish_capture_with(image, scale, frame, Some((d, redact.mode))),
+                    Err(reason) => app.notify(Notice::Error(Msg::AutoRedactStopped), Some(tr(reason).into())),
+                }
+            });
         });
     }
 
     /// Name, shutter, Quick Access card, background PNG encode, then
-    /// clipboard. `redactions` (points) are flattened into what is shown,
+    /// clipboard. Redactions (points) are flattened into what is shown,
     /// saved and copied, and kept as annotations for re-editing.
     fn finish_capture_with(
         self: &Rc<Self>,
         original: CFRetained<CGImage>,
         scale: f64,
         frame: Rect,
-        redactions: Vec<Rect>,
-        ocr: Option<Arc<Vec<lumora_core::ocr::TextBox>>>,
+        detection: Option<(Detection, lumora_core::annotate::RedactMode)>,
     ) {
         let id = self.next_id();
         let s = self.settings.borrow().clone();
         let mut document = None;
         let mut image = original.clone();
-        if !redactions.is_empty() {
-            let (pw, ph) = lumora_capture::image::pixel_size(&original);
-            let mut doc = Document::new(Size::new(pw as f64 / scale, ph as f64 / scale));
-            let mode = s.redact.mode;
-            let shapes = redactions.iter().map(|&rect| Shape::Redact { rect, mode }).collect();
-            let n = doc.add_many(shapes, Style::default()).len();
-            if let Some(flat) = lumora_ui::editor::flatten_document(&original, scale, &doc) {
+        let mut ocr = None;
+        if let Some((d, mode)) = detection {
+            ocr = d.recognised;
+            if !d.rects.is_empty() {
+                let (pw, ph) = lumora_capture::image::pixel_size(&original);
+                let mut doc = Document::new(Size::new(pw as f64 / scale, ph as f64 / scale));
+                let shapes = d.rects.iter().map(|&rect| Shape::Redact { rect, mode }).collect();
+                let n = doc.add_many(shapes, Style::default()).len();
+                let Some(flat) = lumora_ui::editor::flatten_document(&original, scale, &doc) else {
+                    self.notify(Notice::Error(Msg::AutoRedactStopped), Some(tr(Msg::RedactRenderFailed).into()));
+                    return;
+                };
                 image = flat;
                 document = Some(doc);
-                self.notify_text(ToastKind::Success, &trf(Msg::ToastAutoRedacted, &[&n]), None);
+                if n == 1 {
+                    self.notify(Notice::Success(Msg::ToastAutoRedactedOne), None);
+                } else {
+                    self.notify_text(ToastKind::Success, &trf(Msg::ToastAutoRedacted, &[&n]), None);
+                }
+            } else {
+                self.notify(Notice::Warning(Msg::ToastRedactNothing), Some(tr(Msg::RedactCheckBeforeSharing).into()));
             }
         }
         let stem = render(&s.general.filename_template, &system::now_parts(), CaptureKind::Screenshot);

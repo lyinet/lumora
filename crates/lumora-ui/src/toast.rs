@@ -14,8 +14,8 @@ use lumora_core::geometry::Rect;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSColor, NSFont, NSImageSymbolConfiguration, NSImageView, NSLineBreakMode, NSPanel, NSPopUpMenuWindowLevel,
-    NSTextField, NSView,
+    NSColor, NSControlSize, NSFont, NSImageSymbolConfiguration, NSImageView, NSLineBreakMode, NSPanel,
+    NSPopUpMenuWindowLevel, NSProgressIndicator, NSProgressIndicatorStyle, NSTextField, NSView,
 };
 use objc2_foundation::{NSString, NSTimer};
 
@@ -29,6 +29,7 @@ use crate::util::{
 /// What kind of news a toast carries (picks glyph and tint).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
+    Progress,
     Success,
     Warning,
     Error,
@@ -37,6 +38,7 @@ pub enum ToastKind {
 impl ToastKind {
     fn symbol(self) -> &'static str {
         match self {
+            ToastKind::Progress => "hourglass",
             ToastKind::Success => "checkmark.circle.fill",
             ToastKind::Warning => "exclamationmark.triangle.fill",
             ToastKind::Error => "xmark.octagon.fill",
@@ -45,6 +47,7 @@ impl ToastKind {
 
     fn tint(self) -> crate::tokens::Rgba {
         match self {
+            ToastKind::Progress => color::ACCENT,
             ToastKind::Success => color::SUCCESS,
             ToastKind::Warning => color::WARNING,
             ToastKind::Error => color::ERROR,
@@ -60,6 +63,7 @@ impl ToastKind {
 }
 
 struct Toast {
+    kind: ToastKind,
     panel: Retained<NSPanel>,
     spring: WindowSpring,
     timer: Option<Retained<NSTimer>>,
@@ -105,6 +109,13 @@ impl ToastCenter {
         self.show_for(kind, title, detail, kind.duration());
     }
 
+    /// Completion must not dismiss a later, unrelated warning.
+    pub fn clear_progress(&self) {
+        if self.current.borrow().as_ref().is_some_and(|t| t.kind == ToastKind::Progress) {
+            drop(self.current.borrow_mut().take());
+        }
+    }
+
     /// Like [`show`](Self::show) but stays up for `seconds` (the launch
     /// toast needs longer to read).
     pub fn show_for(&self, kind: ToastKind, title: &str, detail: Option<&str>, seconds: f64) {
@@ -135,7 +146,15 @@ impl ToastCenter {
         let glass = glass_view(mtm, cg_rect(local), radius::TOAST.min(h / 2.0));
         root.addSubview(&glass);
 
-        if let Some(img) = symbol(kind.symbol(), title) {
+        if kind == ToastKind::Progress {
+            let frame = Rect::new(pad + 2.0, (h - 16.0) / 2.0, 16.0, 16.0);
+            let spinner = NSProgressIndicator::initWithFrame(NSProgressIndicator::alloc(mtm), cg_rect(frame));
+            spinner.setStyle(NSProgressIndicatorStyle::Spinning);
+            spinner.setControlSize(NSControlSize::Small);
+            root.addSubview(&spinner);
+            // SAFETY: the view is retained by the panel on the main thread.
+            unsafe { spinner.startAnimation(None) };
+        } else if let Some(img) = symbol(kind.symbol(), title) {
             let cfg = NSImageSymbolConfiguration::configurationWithPointSize_weight(17.0, weight::SEMIBOLD);
             let img = img.imageWithSymbolConfiguration(&cfg).unwrap_or(img);
             let iv = NSImageView::imageViewWithImage(&img, mtm);
@@ -173,7 +192,7 @@ impl ToastCenter {
             }
             false
         });
-        *self.current.borrow_mut() = Some(Toast { panel, spring, timer: Some(timer) });
+        *self.current.borrow_mut() = Some(Toast { kind, panel, spring, timer: Some(timer) });
     }
 
     /// Float up and fade out, then release.

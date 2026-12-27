@@ -36,6 +36,8 @@ mod views;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use lumora_core::ai::{
     clean_output, error_opens_settings, plan_insert, text_of, wrap, AiError, AiTaskKind, InsertPlan,
@@ -141,9 +143,46 @@ pub(crate) struct State {
     ai_job: RefCell<Option<AiJob>>,
     /// Targets of the AI menu's items (rebuilt each time it opens).
     ai_menu_targets: RefCell<Vec<Retained<ActionTarget>>>,
-    /// Id of the running smart-redaction request (0 = none).
-    redact_request: Cell<u64>,
-    redact_next: Cell<u64>,
+    redact_job: RefCell<Option<RedactJob>>,
+}
+
+struct RedactJob {
+    cancel: Arc<AtomicBool>,
+    revision: u64,
+}
+
+/// An owned result lets the app release its editor-map borrow before an
+/// alert runs a nested event loop. Dropping it cancels without editing.
+pub struct RedactionReview {
+    state: Rc<State>,
+    revision: u64,
+}
+
+impl RedactionReview {
+    pub fn is_current(&self) -> bool {
+        !self.state.closed.get()
+            && self.state.text.borrow().is_none()
+            && self.state.editor.borrow().document().revision() == self.revision
+    }
+
+    /// Only called after explicit confirmation. Recheck after the modal loop.
+    pub fn apply(self, rects: &[Rect], mode: RedactMode) -> Option<usize> {
+        if !self.is_current() || rects.is_empty() {
+            return None;
+        }
+        let s = &self.state;
+        let (n, effect) = s.editor.borrow_mut().add_redactions(rects, mode);
+        State::apply(s, effect);
+        s.sync(None);
+        Some(n)
+    }
+}
+
+impl Drop for RedactionReview {
+    fn drop(&mut self) {
+        self.state.redact_job.borrow_mut().take();
+        self.state.toolbar.set_smart_redact_busy(false);
+    }
 }
 
 /// An open editor. Keep it alive while the window is open; the app drops it
@@ -394,8 +433,7 @@ impl EditorWindow {
                 ai_next: Cell::new(1),
                 ai_job: RefCell::new(None),
                 ai_menu_targets: RefCell::new(Vec::new()),
-                redact_request: Cell::new(0),
-                redact_next: Cell::new(1),
+                redact_job: RefCell::new(None),
             }
         });
         *canvas.ivars().state.borrow_mut() = Rc::downgrade(&state);
@@ -453,21 +491,15 @@ impl EditorWindow {
         }
     }
 
-    /// Smart redaction `request` finished: cover `rects` (document points)
-    /// with `mode` redactions as one undo step. Returns how many were
-    /// added, or `None` for a stale request (or a closed editor).
-    pub fn smart_redact_finished(&self, request: u64, rects: &[Rect], mode: RedactMode) -> Option<usize> {
+    /// Exactly one of completion and timeout can claim this editor's job.
+    pub fn take_redaction(&self, cancel: &Arc<AtomicBool>) -> Option<RedactionReview> {
         let s = &self.state;
-        if s.closed.get() || request == 0 || request != s.redact_request.get() {
+        let pending = s.redact_job.borrow();
+        let job = pending.as_ref()?;
+        if s.closed.get() || !Arc::ptr_eq(&job.cancel, cancel) || cancel.swap(true, Ordering::Relaxed) {
             return None;
         }
-        s.redact_request.set(0);
-        s.toolbar.set_smart_redact_busy(false);
-        State::end_text_edit(s);
-        let (n, effect) = s.editor.borrow_mut().add_redactions(rects, mode);
-        State::apply(s, effect);
-        s.sync(None);
-        Some(n)
+        Some(RedactionReview { state: s.clone(), revision: job.revision })
     }
 
     /// Close the window (emits [`EditorAction::Closed`]).
@@ -478,6 +510,9 @@ impl EditorWindow {
 
 impl Drop for EditorWindow {
     fn drop(&mut self) {
+        if let Some(job) = self.state.redact_job.borrow_mut().take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
         if !self.state.closed.get() {
             self.state.closed.set(true);
             self.state.window.close();
@@ -759,7 +794,7 @@ impl State {
     }
 
     fn toolbar_action(this: &Rc<State>, action: ToolbarAction) {
-        if this.closed.get() {
+        if this.closed.get() || (matches!(action, ToolbarAction::SmartRedact) && this.redact_job.borrow().is_some()) {
             return;
         }
         if !matches!(action, ToolbarAction::Copy | ToolbarAction::Save) {
@@ -845,14 +880,18 @@ impl State {
 
     /// Ask the app to find sensitive info; ignored while one is running.
     fn smart_redact(this: &Rc<State>) {
-        if this.closed.get() || this.redact_request.get() != 0 {
+        if this.closed.get() || this.redact_job.borrow().is_some() {
             return;
         }
-        let request = this.redact_next.get();
-        this.redact_next.set(request + 1);
-        this.redact_request.set(request);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (scope, revision) = {
+            let ed = this.editor.borrow();
+            let doc = ed.document();
+            (lumora_core::redact::RedactionScope::from_document(doc), doc.revision())
+        };
+        *this.redact_job.borrow_mut() = Some(RedactJob { cancel: cancel.clone(), revision });
         this.toolbar.set_smart_redact_busy(true);
-        let req = SmartRedactRequest { request, base: this.base.clone(), scale: this.scale };
+        let req = SmartRedactRequest { cancel, scope, base: this.base.clone(), scale: this.scale };
         (this.sink)(UiEvent::Editor { id: this.id, action: EditorAction::SmartRedact(Box::new(req)) });
     }
 
@@ -982,18 +1021,11 @@ impl State {
                     State::ai_run(this, kind);
                 }
             }
-            SheetEvent::Copy => {
-                let text = this.ai_sheet.text();
-                if !text.trim().is_empty() {
-                    lumora_capture::clipboard::copy_text(&text);
-                    this.ai_sheet.note(tr(Msg::AiCopied));
-                }
-            }
+            SheetEvent::Copy => this.ai_sheet.copy_and_report(&this.ai_sheet.text()),
             SheetEvent::CopyCsv => {
                 let text = this.ai_sheet.text();
                 if !text.trim().is_empty() {
-                    lumora_capture::clipboard::copy_text(&lumora_core::ai::table_csv(&text));
-                    this.ai_sheet.note(tr(Msg::AiCopied));
+                    this.ai_sheet.copy_and_report(&lumora_core::ai::table_csv(&text));
                 }
             }
             SheetEvent::Insert => State::ai_insert(this),
@@ -1374,6 +1406,9 @@ impl State {
     fn window_closed(self: &Rc<Self>) {
         if self.closed.replace(true) {
             return;
+        }
+        if let Some(job) = self.redact_job.borrow_mut().take() {
+            job.cancel.store(true, Ordering::Relaxed);
         }
         State::end_text_edit(self);
         let ai = self.ai_request.replace(0);

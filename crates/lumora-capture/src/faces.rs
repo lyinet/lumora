@@ -26,7 +26,9 @@ pub fn detect_faces_sync(image: &CGImage) -> Result<Vec<Rect>, CaptureError> {
         .performRequests_error(&NSArray::from_slice(&[as_request]))
         .map_err(|e| CaptureError::Framework(e.localizedDescription().to_string()))?;
     // SAFETY: read after the request has finished on this thread.
-    let Some(results) = (unsafe { request.results() }) else { return Ok(Vec::new()) };
+    let results = unsafe { request.results() }.ok_or_else(|| {
+        CaptureError::Framework(lumora_core::i18n::tr(lumora_core::i18n::Msg::RedactFacesFailed).into())
+    })?;
     let (wf, hf) = (w as f64, h as f64);
     Ok(results
         .iter()

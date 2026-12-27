@@ -26,8 +26,8 @@ use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSButton, NSColor, NSControlSize,
     NSControlStateValueOff, NSControlStateValueOn, NSImage, NSImageSymbolConfiguration, NSMenu, NSMenuItem,
-    NSSegmentSwitchTracking, NSSegmentedControl, NSSlider, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView,
+    NSProgressIndicator, NSProgressIndicatorStyle, NSSegmentSwitchTracking, NSSegmentedControl, NSSlider, NSView,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
 };
 use objc2_foundation::{NSArray, NSString};
 use objc2_quartz_core::CALayer;
@@ -145,6 +145,7 @@ pub struct Toolbar {
     beautify: Retained<NSButton>,
     ai: Retained<NSButton>,
     smart_redact: Retained<NSButton>,
+    redact_spinner: Retained<NSProgressIndicator>,
     more: Retained<NSButton>,
     _drag: Retained<DragTile>,
     _targets: Vec<Retained<ActionTarget>>,
@@ -531,6 +532,14 @@ impl Toolbar {
         }
         ai.setEnabled(false);
         ai.setToolTip(Some(&NSString::from_str(tr(Msg::AiMenuDisabledTip))));
+        let spinner_frame = Rect::new(right.get() - bh / 2.0 - 8.0, y + (bh - 16.0) / 2.0, 16.0, 16.0);
+        let redact_spinner =
+            NSProgressIndicator::initWithFrame(NSProgressIndicator::alloc(mtm), cg_rect(spinner_frame));
+        redact_spinner.setStyle(NSProgressIndicatorStyle::Spinning);
+        redact_spinner.setControlSize(NSControlSize::Small);
+        redact_spinner.setDisplayedWhenStopped(false);
+        redact_spinner.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        view.addSubview(&redact_spinner);
         let smart_redact = trailing("eye.slash.circle", Msg::ToolSmartRedact, ToolbarAction::SmartRedact, &mut targets);
         if smart_redact.image().is_none() {
             if let Some(img) = symbol("eye.slash", tr(Msg::ToolSmartRedact)) {
@@ -561,6 +570,7 @@ impl Toolbar {
             beautify,
             ai,
             smart_redact,
+            redact_spinner,
             more,
             _drag: drag,
             _targets: targets,
@@ -866,8 +876,16 @@ impl Toolbar {
     /// detection runs.
     pub fn set_smart_redact_busy(&self, busy: bool) {
         self.smart_redact.setEnabled(!busy);
-        let tip = tr(if busy { Msg::ToolSmartRedactBusy } else { Msg::ToolSmartRedact });
-        self.smart_redact.setToolTip(Some(&NSString::from_str(tip)));
+        self.smart_redact.setHidden(busy);
+        self.redact_spinner.setToolTip(Some(&NSString::from_str(tr(Msg::ToolSmartRedactBusy))));
+        // SAFETY: both views remain owned by this toolbar on the main thread.
+        unsafe {
+            if busy {
+                self.redact_spinner.startAnimation(None);
+            } else {
+                self.redact_spinner.stopAnimation(None);
+            }
+        }
     }
 
     /// The AI button (the menu pops up under it).

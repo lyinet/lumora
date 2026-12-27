@@ -86,6 +86,11 @@ pub enum Mode {
     Idle,
     /// Fetching shareable content / freezing displays.
     Preparing,
+    /// Capture Text or the local check before a screenshot leaves the app.
+    Recognizing {
+        request: u64,
+        progress: Msg,
+    },
     Selecting {
         overlay: OverlayController,
         content: Arc<ShareableContent>,
@@ -120,6 +125,7 @@ impl Mode {
         match self {
             Mode::Idle => "idle",
             Mode::Preparing => "preparing",
+            Mode::Recognizing { .. } => "recognizing",
             Mode::Selecting { .. } => "selecting",
             Mode::Countdown { .. } => "countdown",
             Mode::Recording { .. } => "recording",
@@ -132,6 +138,7 @@ impl Mode {
 /// How long ScreenCaptureKit may take to answer before a capture is given
 /// up (it normally answers in well under a second).
 const PREPARE_TIMEOUT_SECS: f64 = 5.0;
+const RECOGNITION_TIMEOUT_SECS: f64 = 30.0;
 
 /// A user-visible outcome for [`App::notify`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,26 +265,27 @@ impl App {
         self.captures.borrow().get(&id)?.editable.as_ref()?.cached_ocr(base)
     }
 
-    /// Remember OCR boxes recognised on capture `id`'s image `key` (ignored
-    /// if the capture's original has since been replaced).
-    pub fn store_ocr(&self, id: u64, key: usize, boxes: Arc<Vec<lumora_core::ocr::TextBox>>) {
-        let note = {
+    /// Keep the original runs in memory. Only explicitly supplied visible
+    /// text may seed history, never the raw contents of the OCR cache.
+    pub fn store_ocr(
+        &self,
+        id: u64,
+        key: usize,
+        boxes: Arc<Vec<lumora_core::ocr::TextBox>>,
+        history_text: Option<String>,
+    ) {
+        let (file, text) = {
             let mut caps = self.captures.borrow_mut();
             let Some(rec) = caps.get_mut(&id) else { return };
-            let (file, temp) = (rec.file.clone(), rec.temp);
-            match rec.editable.as_mut() {
-                Some(ed) if Editable::ocr_key(&ed.original) == key => {
-                    // Also kept in the history index, for search.
-                    let text = (!temp).then(|| (file, lumora_core::ocr::assemble(&boxes)));
-                    ed.ocr.store(key, boxes);
-                    text
-                }
-                _ => None,
+            let Some(ed) = rec.editable.as_mut() else { return };
+            if Editable::ocr_key(&ed.original) != key {
+                return;
             }
+            ed.ocr.store(key, boxes);
+            let Some(text) = history_text.filter(|_| !rec.temp) else { return };
+            (rec.file.clone(), text)
         };
-        if let Some((file, text)) = note {
-            self.history_note_ocr(file, text);
-        }
+        self.history_note_ocr(file, text);
     }
 
     /// `at_login`: launched as a login item (no launch toast then).
@@ -419,6 +427,14 @@ impl App {
 
     /// Tell the user how something went, with a toast HUD.
     pub fn notify(&self, notice: Notice, detail: Option<String>) {
+        // Repeating a capture or recording shortcut must not replace
+        // Vision's progress with the generic "press Esc" overlay hint.
+        if notice == Notice::Warning(Msg::ToastBusy) {
+            if let Mode::Recognizing { progress, .. } = *self.mode.borrow() {
+                self.toasts.show_for(ToastKind::Progress, tr(progress), None, RECOGNITION_TIMEOUT_SECS);
+                return;
+            }
+        }
         let (kind, msg) = match notice {
             Notice::Success(m) => (ToastKind::Success, m),
             Notice::Warning(m) => (ToastKind::Warning, m),
@@ -509,6 +525,47 @@ impl App {
             return false;
         }
         log::info!("{what}: starting");
+        true
+    }
+
+    /// Vision has no reliable percentage. Hide the spinner for instant
+    /// results and keep the timeout separate from ScreenCaptureKit's.
+    pub fn begin_recognition(self: &Rc<Self>, progress: Msg, failure: Msg) -> u64 {
+        let request = self.next_id();
+        self.set_mode(Mode::Recognizing { request, progress });
+        let weak = Rc::downgrade(self);
+        lumora_ui::util::schedule_timer(0.15, false, move || {
+            if let Some(app) = weak.upgrade() {
+                if app.recognizing(request) {
+                    app.toasts.show_for(ToastKind::Progress, tr(progress), None, RECOGNITION_TIMEOUT_SECS);
+                }
+            }
+            false
+        });
+        let weak = Rc::downgrade(self);
+        lumora_ui::util::schedule_timer(RECOGNITION_TIMEOUT_SECS, false, move || {
+            if let Some(app) = weak.upgrade() {
+                if app.end_recognition(request) {
+                    app.notify(Notice::Error(failure), Some(tr(Msg::RecognitionTimedOut).into()));
+                }
+            }
+            false
+        });
+        request
+    }
+
+    fn recognizing(&self, request: u64) -> bool {
+        matches!(*self.mode.borrow(), Mode::Recognizing { request: id, .. } if id == request)
+    }
+
+    /// Consume a result at most once. A late callback cannot change the
+    /// clipboard, save a screenshot or reset a later recording.
+    pub fn end_recognition(&self, request: u64) -> bool {
+        if !self.recognizing(request) {
+            return false;
+        }
+        self.set_mode(Mode::Idle);
+        self.toasts.clear_progress();
         true
     }
 

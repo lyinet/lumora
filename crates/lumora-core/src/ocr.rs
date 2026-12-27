@@ -203,18 +203,10 @@ pub fn visible_boxes(boxes: &[TextBox], scale: f64, crop: Option<Rect>, hidden: 
         .collect()
 }
 
-/// [`visible_boxes`] for an annotation document: its crop, and its Redact
-/// shapes as the hidden rects.
+/// OCR for AI writing must follow the same privacy rules as Smart Redact.
+/// Even a small overlap can hide a word in the unedited cached line.
 pub fn visible_in_document(boxes: &[TextBox], scale: f64, doc: &crate::annotate::Document) -> Vec<TextBox> {
-    let hidden: Vec<Rect> = doc
-        .items()
-        .iter()
-        .filter_map(|a| match &a.shape {
-            crate::annotate::Shape::Redact { rect, .. } => Some(*rect),
-            _ => None,
-        })
-        .collect();
-    visible_boxes(boxes, scale, doc.crop(), &hidden)
+    crate::redact::RedactionScope::from_document(doc).for_ai(boxes, scale)
 }
 
 #[cfg(test)]
@@ -318,6 +310,19 @@ mod tests {
         // A sliver (under 10%) does not.
         let sliver = [Rect::new(0.0, 0.0, 2.0, 10.0)];
         assert_eq!(texts(&visible_boxes(&b, 2.0, None, &sliver)), ["top", "bottom"]);
+    }
+
+    #[test]
+    fn document_ocr_excludes_even_partly_hidden_runs_from_ai() {
+        use crate::annotate::{Document, Shape, Style};
+        use crate::geometry::Size;
+        let mut doc = Document::new(Size::new(200.0, 200.0));
+        // The cache holds a complete line even when one character is covered.
+        doc.add(Shape::Redact { rect: Rect::new(0.0, 0.0, 2.0, 10.0), mode: Default::default() }, Style::default());
+        assert_eq!(texts(&visible_in_document(&sample(), 2.0, &doc)), ["bottom"]);
+        doc.undo();
+        doc.set_crop(Some(Rect::new(0.0, 5.0, 200.0, 195.0)));
+        assert_eq!(texts(&visible_in_document(&sample(), 2.0, &doc)), ["bottom"]);
     }
 
     #[test]

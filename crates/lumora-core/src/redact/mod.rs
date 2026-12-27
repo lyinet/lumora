@@ -13,7 +13,7 @@ pub mod layout;
 
 use serde::{Deserialize, Serialize};
 
-use crate::annotate::RedactMode;
+use crate::annotate::{Document, RedactMode, Shape};
 use crate::geometry::Rect;
 use crate::ocr::TextBox;
 
@@ -92,6 +92,10 @@ impl Default for RedactSettings {
 }
 
 impl RedactSettings {
+    pub fn detects_text(&self) -> bool {
+        Category::TEXT.iter().any(|&c| self.enabled(c))
+    }
+
     pub fn enabled(&self, c: Category) -> bool {
         match c {
             Category::Email => self.email,
@@ -178,21 +182,84 @@ pub fn face_findings(faces: &[Rect]) -> Vec<Finding> {
         .collect()
 }
 
-/// Final redaction rectangles: findings scaled from pixels to points
-/// (`÷ scale`), clipped to `canvas`, with near-duplicates and rects inside
-/// another one dropped.
+/// The visible part of the editor when Smart Redact was invoked. Keep
+/// annotation text and undo history out of the detector request.
+#[derive(Debug, Clone)]
+pub struct RedactionScope {
+    visible: Rect,
+    covered: Vec<Rect>,
+}
+
+impl RedactionScope {
+    pub fn from_document(doc: &Document) -> Self {
+        let covered = doc
+            .items()
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Redact { rect, .. } => Some(rect.normalized()),
+                _ => None,
+            })
+            .collect();
+        Self { visible: doc.visible_rect(), covered }
+    }
+
+    /// OCR runs can span many words. Even a small overlap can hide a
+    /// sensitive word, so never send a partially visible run to the model.
+    pub fn for_ai(&self, boxes: &[TextBox], scale: f64) -> Vec<TextBox> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Vec::new();
+        }
+        boxes
+            .iter()
+            .filter(|b| {
+                let r = b.rect.normalized();
+                let rect = Rect::new(r.min_x() / scale, r.min_y() / scale, r.width() / scale, r.height() / scale);
+                rect.area() > 0.0
+                    && self.visible.contains_rect(&rect)
+                    && !self.covered.iter().any(|mask| mask.intersection(&rect).is_some())
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Local detection can still protect the visible part of a clipped
+    /// line. Count only regions that would actually be added to the image.
+    pub fn pending(&self, findings: &[Finding], scale: f64) -> Vec<Rect> {
+        let mut rects = redaction_rects(findings, scale, self.visible);
+        rects.retain(|r| !self.covered.iter().any(|mask| mask.contains_rect(r)));
+        rects
+    }
+}
+
+/// Manual review can ignore findings outside the crop.
 pub fn redaction_rects(findings: &[Finding], scale: f64, canvas: Rect) -> Vec<Rect> {
     let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    remove_contained(mapped_rects(findings, s, canvas).flatten().collect())
+}
+
+/// Automatic output is allowed only if every hit can be covered. Keep
+/// a successful empty scan distinct from a lost or too-small rectangle.
+pub fn auto_redaction_rects(findings: &[Finding], scale: f64, canvas: Rect) -> Option<Vec<Rect>> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    mapped_rects(findings, scale, canvas).collect::<Option<Vec<_>>>().map(remove_contained)
+}
+
+fn mapped_rects(findings: &[Finding], scale: f64, canvas: Rect) -> impl Iterator<Item = Option<Rect>> + '_ {
+    findings.iter().flat_map(|f| &f.rects).map(move |r| {
+        if ![r.origin.x, r.origin.y, r.width(), r.height()].iter().all(|n| n.is_finite()) {
+            return None;
+        }
+        let r = r.normalized();
+        Rect::new(r.min_x() / scale, r.min_y() / scale, r.width() / scale, r.height() / scale)
+            .intersection(&canvas)
+            .filter(|r| r.width() >= 1.0 && r.height() >= 1.0)
+    })
+}
+
+fn remove_contained(mut all: Vec<Rect>) -> Vec<Rect> {
     let mut out: Vec<Rect> = Vec::new();
-    let mut all: Vec<Rect> = findings
-        .iter()
-        .flat_map(|f| f.rects.iter())
-        .filter_map(|r| {
-            let r = r.normalized();
-            Rect::new(r.min_x() / s, r.min_y() / s, r.width() / s, r.height() / s).intersection(&canvas)
-        })
-        .filter(|r| r.width() >= 1.0 && r.height() >= 1.0)
-        .collect();
     // Biggest first so contained ones are dropped.
     all.sort_by(|a, b| b.area().total_cmp(&a.area()));
     for r in all {
@@ -209,6 +276,76 @@ mod tests {
 
     fn tb(t: &str, x: f64, y: f64, w: f64) -> TextBox {
         TextBox::new(t, Rect::new(x, y, w, 20.0))
+    }
+
+    #[test]
+    fn automatic_output_requires_all_hits_to_be_renderable() {
+        let canvas = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let mapped = |rects| auto_redaction_rects(&[Finding { category: Category::Face, rects }], 2.0, canvas);
+        assert_eq!(auto_redaction_rects(&[], 2.0, canvas), Some(vec![]));
+        let valid = Rect::new(20.0, 20.0, 30.0, 30.0);
+        assert_eq!(mapped(vec![valid, valid]), Some(vec![Rect::new(10.0, 10.0, 15.0, 15.0)]));
+        for lost in
+            [Rect::new(1.0, 1.0, 1.0, 5.0), Rect::new(250.0, 0.0, 10.0, 12.0), Rect::new(f64::NAN, 0.0, 8.0, 12.0)]
+        {
+            assert_eq!(mapped(vec![lost]), None);
+            assert_eq!(mapped(vec![valid, lost]), None);
+        }
+    }
+
+    #[test]
+    fn text_checks_are_independent_of_faces_and_optional_ai() {
+        let mut settings = RedactSettings { ai_check: true, ..Default::default() };
+        for category in Category::TEXT {
+            settings.set(category, false);
+        }
+        assert!(!settings.detects_text());
+        assert!(settings.faces);
+        for category in Category::TEXT {
+            settings.set(category, true);
+            assert!(settings.detects_text());
+            settings.set(category, false);
+        }
+    }
+
+    #[test]
+    fn review_counts_only_visible_new_regions_and_keeps_partial_runs_local() {
+        use crate::annotate::Style;
+        use crate::geometry::Size;
+        let mut doc = Document::new(Size::new(100.0, 100.0));
+        doc.set_crop(Some(Rect::new(10.0, 0.0, 80.0, 100.0)));
+        let mask = Rect::new(20.0, 0.0, 10.0, 40.0);
+        doc.add(Shape::Redact { rect: mask, mode: RedactMode::Blur }, Style::default());
+        let scope = RedactionScope::from_document(&doc);
+        let boxes = [
+            tb("outside", 0.0, 0.0, 10.0),
+            tb("partial", 15.0, 0.0, 10.0),
+            tb("covered", 42.0, 0.0, 10.0),
+            tb("overlap", 59.0, 0.0, 100.0),
+            tb("visible", 80.0, 20.0, 20.0),
+        ];
+        let ai = scope.for_ai(&boxes, 2.0);
+        assert_eq!(ai.len(), 1);
+        assert_eq!(ai[0].text, "visible");
+        let hits = [Finding { category: Category::Other, rects: boxes.iter().map(|b| b.rect).collect() }];
+        let pending = scope.pending(&hits, 2.0);
+        assert_eq!(pending.len(), 3);
+        assert!(pending.iter().all(|r| doc.visible_rect().contains_rect(r) && !mask.contains_rect(r)));
+    }
+
+    #[test]
+    fn a_second_review_skips_existing_masks_until_undo() {
+        use crate::annotate::Editor;
+        use crate::geometry::Size;
+        let mut editor = Editor::new(Size::new(160.0, 90.0));
+        let hits = face_findings(&[Rect::new(16.0, 12.0, 60.0, 48.0)]);
+        let pending = |editor: &Editor| RedactionScope::from_document(editor.document()).pending(&hits, 2.0);
+        let first = pending(&editor);
+        assert_eq!(first.len(), 1);
+        editor.add_redactions(&first, RedactMode::Pixelate);
+        assert!(pending(&editor).is_empty());
+        editor.undo();
+        assert_eq!(pending(&editor), first);
     }
 
     #[test]

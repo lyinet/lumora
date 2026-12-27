@@ -144,15 +144,16 @@ pub enum EditorAction {
     /// "Open AI Settings" in the result sheet.
     OpenAiSettings,
     /// Smart Redact: find sensitive info in the capture and answer with
-    /// `EditorWindow::smart_redact_finished` under `request.request`.
+    /// `EditorWindow::take_redaction` using the same cancellation token.
     SmartRedact(Box<SmartRedactRequest>),
 }
 
 /// A smart-redaction request from the editor. The app runs OCR, face
 /// detection and (when enabled) the AI check off the main thread.
 pub struct SmartRedactRequest {
-    /// Per-editor request id; replies with another id are stale.
-    pub request: u64,
+    /// Unique even if a capture is closed and reopened during detection.
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub scope: lumora_core::redact::RedactionScope,
     /// The unannotated capture (detection runs on this).
     pub base: CFRetained<CGImage>,
     /// Pixels per point of `base`.
@@ -161,7 +162,7 @@ pub struct SmartRedactRequest {
 
 impl std::fmt::Debug for SmartRedactRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SmartRedactRequest").field("request", &self.request).finish_non_exhaustive()
+        f.debug_struct("SmartRedactRequest").finish_non_exhaustive()
     }
 }
 

@@ -16,6 +16,11 @@ pub const MAX_LINE_CHARS: usize = 200;
 
 const SYSTEM: &str = "You are a privacy filter in Lumora, a screenshot app. You receive numbered lines of text recognised in a screenshot. Find every line that contains personal or secret information: names together with contact details, email addresses, phone numbers, postal addresses, ID or passport numbers, bank or card numbers, passwords, API keys, access tokens, private URLs, license plates or similar. Ignore ordinary UI text, dates, prices and version numbers. Reply with only a JSON array, no prose and no code fences, like [{\"line\": 3, \"category\": \"phone\"}]. Categories: email, phone, id_card, bank_card, secret, ip, url_token, address, name, other. Reply [] if nothing is sensitive.";
 
+/// Whether the numbered request will omit any of the visible text.
+pub fn input_truncated(lines: &[&str]) -> bool {
+    lines.len() > MAX_LINES || lines.iter().any(|line| line.chars().nth(MAX_LINE_CHARS).is_some())
+}
+
 /// The numbered text sent to the model.
 pub fn numbered_lines(lines: &[&str]) -> String {
     lines
@@ -71,24 +76,31 @@ fn index_of(v: &Value) -> Option<usize> {
 /// The `(line index, category)` pairs in a model reply, in range and
 /// de-duplicated (first category wins). Garbage yields an empty list.
 pub fn parse_response(text: &str, line_count: usize) -> Vec<(usize, Category)> {
+    decode_response(text, line_count, false).unwrap_or_default()
+}
+
+/// A review must distinguish an empty list from an incomplete or invalid
+/// reply, even when some other line indices were valid.
+pub fn checked_response(text: &str, line_count: usize) -> Option<Vec<(usize, Category)>> {
+    decode_response(text, line_count, true)
+}
+
+fn decode_response(text: &str, line_count: usize, strict: bool) -> Option<Vec<(usize, Category)>> {
     let t = text.trim();
-    let start = t.find(['[', '{']);
-    let end = t.rfind([']', '}']);
-    let (Some(s), Some(e)) = (start, end) else { return Vec::new() };
-    if e < s {
-        return Vec::new();
-    }
-    let Ok(v) = serde_json::from_str::<Value>(&t[s..=e]) else { return Vec::new() };
-    let items = match &v {
-        Value::Array(a) => a.clone(),
+    let s = t.find(['[', '{'])?;
+    let e = t.rfind([']', '}'])?;
+    let v = serde_json::from_str::<Value>(t.get(s..=e)?).ok()?;
+    let items: &[Value] = match &v {
+        Value::Array(a) => a,
         Value::Object(o) => match o.get("lines").or_else(|| o.get("items")).or_else(|| o.get("results")) {
-            Some(Value::Array(a)) => a.clone(),
-            _ => vec![v.clone()],
+            Some(Value::Array(a)) => a,
+            Some(_) if strict => return None,
+            _ => std::slice::from_ref(&v),
         },
-        _ => Vec::new(),
+        _ => return None,
     };
     let mut out: Vec<(usize, Category)> = Vec::new();
-    for item in &items {
+    for item in items {
         let (idx, cat) = match item {
             Value::Object(o) => (
                 o.get("line").or_else(|| o.get("index")).and_then(index_of),
@@ -96,18 +108,31 @@ pub fn parse_response(text: &str, line_count: usize) -> Vec<(usize, Category)> {
             ),
             other => (index_of(other), Category::Other),
         };
-        if let Some(i) = idx.filter(|&i| i < line_count.min(MAX_LINES)) {
-            if !out.iter().any(|(j, _)| *j == i) {
-                out.push((i, cat));
+        let Some(i) = idx.filter(|&i| i < line_count.min(MAX_LINES)) else {
+            if strict {
+                return None;
             }
+            continue;
+        };
+        if !out.iter().any(|(j, _)| *j == i) {
+            out.push((i, cat));
         }
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_partial_input_at_the_same_limits_as_the_request() {
+        let full = "文".repeat(MAX_LINE_CHARS);
+        assert!(!input_truncated(&vec![full.as_str(); MAX_LINES]));
+        assert!(input_truncated(&vec!["line"; MAX_LINES + 1]));
+        assert!(input_truncated(&[&format!("{full}x")]));
+        assert_eq!(numbered_lines(&[&format!("{full}x")]), format!("0: {full}"));
+    }
 
     #[test]
     fn request_sends_numbered_text_only() {
@@ -119,6 +144,15 @@ mod tests {
         assert!(!body.contains("image_url"));
         assert!(matches!(build_request(&cfg, &["  ", ""]), Err(AiError::EmptyInput)));
         assert_eq!(numbered_lines(&["a\nb"]), "0: a b");
+    }
+
+    #[test]
+    fn empty_is_distinct_from_an_unusable_reply() {
+        assert_eq!(checked_response("[]", 3), Some(vec![]));
+        assert_eq!(checked_response(r#"{"lines":[]}"#, 3), Some(vec![]));
+        for reply in ["", "not JSON", "] [", "{}", "[99]", "[null]", "[oops]", "[0, null]", "[1, 99]"] {
+            assert_eq!(checked_response(reply, 3), None);
+        }
     }
 
     #[test]

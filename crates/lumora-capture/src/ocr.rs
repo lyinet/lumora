@@ -58,12 +58,16 @@ pub fn recognize_boxes_sync(image: &CGImage) -> Result<Vec<TextBox>, CaptureErro
     handler
         .performRequests_error(&NSArray::from_slice(&[as_request]))
         .map_err(|e| CaptureError::Framework(e.localizedDescription().to_string()))?;
-    let Some(results) = request.results() else { return Ok(Vec::new()) };
+    // An empty array means no text. A missing result is a failed check.
+    let failed = || CaptureError::Framework(lumora_core::i18n::tr(lumora_core::i18n::Msg::ToastTextFailed).into());
+    let results = request.results().ok_or_else(failed)?;
     let (wf, hf) = (w as f64, h as f64);
-    let boxes: Vec<TextBox> = results
+    results
         .iter()
-        .filter_map(|obs| {
-            let text = obs.topCandidates(1).firstObject()?.string().to_string();
+        .map(|obs| {
+            // Dropping an observation would let auto-redaction publish a
+            // partial scan as though all text had been checked.
+            let text = obs.topCandidates(1).firstObject().ok_or_else(failed)?.string().to_string();
             // SAFETY: plain property read on a live observation.
             let b = unsafe { obs.boundingBox() };
             // Vision boxes are normalised with a bottom-left origin.
@@ -73,8 +77,12 @@ pub fn recognize_boxes_sync(image: &CGImage) -> Result<Vec<TextBox>, CaptureErro
                 b.size.width * wf,
                 b.size.height * hf,
             );
-            Some(TextBox::new(text, rect))
+            if rect.is_empty()
+                || ![rect.min_x(), rect.min_y(), rect.max_x(), rect.max_y()].iter().all(|n| n.is_finite())
+            {
+                return Err(failed());
+            }
+            Ok(TextBox::new(text, rect))
         })
-        .collect();
-    Ok(boxes)
+        .collect()
 }

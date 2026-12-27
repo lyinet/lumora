@@ -55,14 +55,14 @@ impl App {
                         log::warn!("reading the {} API key failed: {e:?}", cfg.provider.id());
                     })?;
                     cfg.check_ready(key.as_deref())?;
+                    let mut fresh = None;
                     let boxes = if kind.needs_ocr(source_text.is_some()) {
                         let all = match cached {
                             Some(b) => b,
                             None => match lumora_capture::ocr::recognize_boxes_sync(&base) {
                                 Ok(b) => {
                                     let b = Arc::new(b);
-                                    let (key, c) = (crate::app::Editable::ocr_key(&base), b.clone());
-                                    on_main(move |app| app.store_ocr(editor, key, c));
+                                    fresh = Some(b.clone());
                                     b
                                 }
                                 Err(e) => {
@@ -80,6 +80,13 @@ impl App {
                     let ocr = lumora_core::ocr::assemble(&boxes);
                     if cancel.load(Ordering::Relaxed) {
                         return Err(AiError::Cancelled);
+                    }
+                    if let Some(all) = fresh {
+                        let key = crate::app::Editable::ocr_key(&base);
+                        // If any run was hidden, let history scan the saved
+                        // image instead of indexing the unedited original.
+                        let history_text = (all.len() == boxes.len()).then(|| ocr.clone());
+                        on_main(move |app| app.store_ocr(editor, key, all, history_text));
                     }
                     let mut ctx = AiContext::from_document(&document, ocr.clone());
                     if let Some(img) = image {

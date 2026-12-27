@@ -364,6 +364,11 @@ messages! {
     ToastCopied => "Copied to clipboard", "已拷贝到剪贴板", "已複製到剪貼板";
     ToastSaved => "Saved", "已保存", "已儲存";
     ToastTextCopied => "Text copied", "文字已拷贝", "文字已複製";
+    RecognizingText => "Recognizing text on this Mac…", "正在本机识别文字…", "正在這部 Mac 上辨識文字…";
+    RecognitionTimedOut => "Recognition timed out. Try a smaller area.", "识别超时，请缩小选区后重试。", "辨識逾時，請縮小選取範圍後重試。";
+    TextRecognitionRetry => "Select a smaller area with clear text and try again.", "请选择一小块文字清晰的区域重试。", "請選取一小塊文字清晰的區域再試一次。";
+    TextCopyFailed => "Couldn’t copy text", "文字拷贝失败", "無法複製文字";
+    TextCopyRetry => "Try Copy again in the text panel.", "请在文字面板中重新拷贝。", "請在文字面板中重新複製。";
     ToastNoText => "No text found", "未识别到文字", "未辨識到文字";
     ToastNoTextDetail => "Try a larger area or higher-contrast text.", "请尝试更大的区域或对比度更高的文字。", "請嘗試更大的區域或對比度更高的文字。";
     ToastCaptureFailed => "Capture failed", "截图失败", "截圖失敗";
@@ -581,11 +586,26 @@ messages! {
     ToastRedacted => "Redacted {0} items", "已打码 {0} 处", "已打碼 {0} 處";
     ToastRedactedOne => "Redacted 1 item", "已打码 1 处", "已打碼 1 處";
     ToastRedactUndo => "Press ⌘Z to undo", "按 ⌘Z 撤销", "按 ⌘Z 復原";
-    ToastRedactNothing => "Nothing sensitive found", "未发现敏感信息", "未發現敏感資訊";
+    ToastRedactNothing => "No new sensitive areas detected", "未检测到新的敏感区域", "未偵測到新的敏感區域";
     ToastRedactNothingDetail => "Use the Pixelate / Blur tool to hide anything by hand.", "可用马赛克 / 模糊工具手动遮盖。", "可用馬賽克 / 模糊工具手動遮蓋。";
     ToastRedactFailed => "Smart redaction failed", "智能打码失败", "智能打碼失敗";
-    RedactAiFailed => "AI check failed; local results only.", "AI 检查失败，仅使用本地检测结果。", "AI 檢查失敗，僅使用本機檢測結果。";
+    RedactAiFailed => "AI check failed. Review the image manually.", "AI 检查失败，请手动检查图片。", "AI 檢查失敗，請手動檢查圖片。";
+    RedactAiLimited => "AI checked only part of the text. Review the rest manually.", "AI 只检查了部分文字，请手动检查其余内容。", "AI 只檢查了部分文字，請手動檢查其餘內容。";
+    RedactOcrFailed => "Text check failed. Check the text manually.", "文字识别失败，请手动检查文字。", "文字辨識失敗，請手動檢查文字。";
+    RedactFacesFailed => "Face detection failed. Check faces manually.", "人脸检测失败，请手动检查人脸。", "人臉偵測失敗，請手動檢查人臉。";
+    RedactChecksFailed => "Several checks failed. Review the image manually.", "多项检测失败，请手动检查图片。", "多項偵測失敗，請手動檢查圖片。";
+    RedactEnableChecks => "Enable a local check in Settings and try again.", "请在设置中启用至少一项本地检测后重试。", "請在設定中啟用至少一項本機偵測後再試。";
+    RedactConfirmOne => "Redact 1 area?", "要为 1 处区域打码吗？", "要為 1 處區域打碼嗎？";
+    RedactConfirmMany => "Redact {0} areas?", "要为 {0} 处区域打码吗？", "要為 {0} 處區域打碼嗎？";
+    RedactConfirmDetail => "Apply {0} to the detected areas. Check the image before sharing. Press ⌘Z to undo all these changes at once.", "将使用“{0}”遮盖检测到的区域。分享前请检查图片，按 ⌘Z 可一次撤销本次打码。", "將使用「{0}」遮蓋偵測到的區域。分享前請檢查圖片，按 ⌘Z 可一次復原本次打碼。";
+    RedactApply => "Apply Redactions", "应用打码", "套用打碼";
+    RedactImageChanged => "Image changed during detection", "检测期间图片已更改", "偵測期間圖片已變更";
+    RedactRunAgain => "Run Smart Redact again to check the latest edits.", "请重新运行智能打码，检查最新内容。", "請重新執行智能打碼，檢查最新內容。";
+    AutoRedactStopped => "Screenshot not copied or saved", "截图未拷贝或保存", "截圖未複製或儲存";
+    RedactRenderFailed => "Couldn’t render redactions. Try capturing again.", "无法生成打码图片，请重新截图。", "無法產生打碼圖片，請重新截圖。";
+    RedactCheckBeforeSharing => "The screenshot is unchanged. Check it before sharing.", "截图未打码，分享前请检查。", "截圖未打碼，分享前請檢查。";
     ToastAutoRedacted => "Auto-redacted {0} items", "已自动打码 {0} 处", "已自動打碼 {0} 處";
+    ToastAutoRedactedOne => "Auto-redacted 1 item", "已自动打码 1 处", "已自動打碼 1 處";
     RedactSectionLabel => "Smart redaction:", "智能打码：", "智能打碼：";
     RedactEmail => "Email addresses", "邮箱地址", "電子郵件地址";
     RedactPhone => "Phone numbers", "电话号码", "電話號碼";
@@ -787,6 +807,7 @@ mod tests {
 
     #[test]
     fn language_resolution() {
+        assert_eq!(LanguagePref::default().resolve(&["zh-Hans", "zh-Hant"]), Language::En);
         assert_eq!(Language::from_tag("zh-Hans-CN"), Some(Language::ZhHans));
         assert_eq!(Language::from_tag("zh-CN"), Some(Language::ZhHans));
         assert_eq!(Language::from_tag("zh_TW"), Some(Language::ZhHant));

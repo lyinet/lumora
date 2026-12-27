@@ -249,6 +249,10 @@ pub fn build_layer(ops: &[RenderOp], ctx: &mut LayerContext<'_>) -> Retained<CAL
                     unsafe { l.setContents(Some(cf_as_object(&*img))) };
                     // The render is in image pixels, already flipped by CG.
                     l.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResize });
+                } else {
+                    // A failed Core Image filter must never reveal the base.
+                    let black = objc2_core_graphics::CGColor::new_generic_gray(0.0, 1.0);
+                    l.setBackgroundColor(Some(&black));
                 }
                 container.addSublayer(&l);
             }
@@ -389,9 +393,15 @@ pub fn flatten(
                 RenderOp::Shape(s) => draw_shape(&ctx, s, scale),
                 RenderOp::Text(t) => draw_text(&ctx, t, scale),
                 RenderOp::Redact { rect, mode, amount } => {
+                    let Some(clipped) = rect.intersection(&canvas) else { continue };
                     if let Some(img) = redactions.get(base, scale, *rect, *mode, *amount) {
-                        let clipped = rect.intersection(&canvas).unwrap_or(*rect);
                         draw_upright(&img, clipped);
+                    } else {
+                        // Match the editor's opaque fallback, including exports.
+                        CGContext::save_g_state(Some(&ctx));
+                        CGContext::set_rgb_fill_color(Some(&ctx), 0.0, 0.0, 0.0, 1.0);
+                        CGContext::fill_rect(Some(&ctx), cg_rect(clipped));
+                        CGContext::restore_g_state(Some(&ctx));
                     }
                 }
             }

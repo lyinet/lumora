@@ -19,19 +19,20 @@ use crate::app::{on_main, App};
 
 impl App {
     /// Show (or refresh) the Capture Text panel with `text` and its runs.
-    pub fn show_text_result(self: &Rc<Self>, text: &str, boxes: Vec<TextBox>) {
+    pub fn show_text_result(self: &Rc<Self>, text: &str, boxes: Vec<TextBox>, copied: bool) {
         let (ai_enabled, panel_on) = {
             let st = self.settings.borrow();
             (st.ai.enabled, st.capture.text_actions_panel)
         };
-        if !panel_on {
+        // On pasteboard failure the panel is the only way to recover the text.
+        if !panel_on && copied {
             return;
         }
         if self.text_panel.borrow().is_none() {
             *self.text_panel.borrow_mut() = Some(TextResultPanel::new(self.mtm, self.sink.clone()));
         }
         if let Some(p) = self.text_panel.borrow().as_ref() {
-            p.show(text, boxes, ai_enabled);
+            p.show(text, boxes, ai_enabled, copied);
         }
     }
 
