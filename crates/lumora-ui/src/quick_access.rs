@@ -575,6 +575,7 @@ fn build_buttons(
     }
     let mut actions = vec![
         ("doc.on.doc", tr(Msg::Copy), CardAction::Copy),
+        ("link", tr(Msg::ShareLocal), CardAction::Share),
         ("square.and.arrow.down", tr(Msg::Save), CardAction::Save),
         ("pencil.tip.crop.circle", tr(Msg::Annotate), CardAction::Annotate),
         ("pin", tr(Msg::PinToScreen), CardAction::Pin),
@@ -595,7 +596,7 @@ fn build_buttons(
     }
     // Recordings carry a duration badge along the bottom (8 + 20 pt): keep
     // the row clear of it on short cards, and shrink the row rather than
-    // let five or six buttons run into the edges.
+    // let up to seven buttons run into the edges.
     let reserved = if is_video { 32.0 } else { 0.0 };
     let row = lumora_core::layout::button_row(
         actions.len(),

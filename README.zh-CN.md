@@ -152,7 +152,7 @@ scripts/bundle.sh
 - [CI 工作流](.github/workflows/ci.yml)在 Linux 和 macOS 上跑测试，在 macOS 上检查格式、运行 Clippy 并打包通用应用。工作流将 Actions 固定到提交 SHA，仓库权限只读。工作流和 Shell 脚本检查、依赖审计及 `lumora-core` 覆盖率详见 [English](docs/ci.md)、[简体中文](docs/ci.zh-CN.md)和[繁體中文](docs/ci.zh-TW.md)文档。
 - 分支和拉取请求构建可回退到 ad-hoc 签名。`v*` 标签构建在打包前运行[发布预检](scripts/release-preflight.sh)，必须提供完整的 Developer ID 签名凭据和一套完整的公证凭据。凭据缺失或公证失败都会阻止标签构建通过。工作流上传 DMG 构建产物，正式发布需要单独操作。详见[签名指南](docs/signing.md)。
 
-BYO 分享适配器设计见 [英文](docs/sharing.md)、[简体中文](docs/sharing.zh-CN.md) 和 [繁體中文](docs/sharing.zh-TW.md) 文档。当前先提供本地文件适配器，并定义 S3/R2 兼容的生命周期契约，不使用云账号。
+快速访问和截图历史支持拷贝本地文件链接，可选择私密或公开、1 小时或 7 天。可通过“管理本地链接”重新拷贝或撤销。实际清理前仍可直接访问文件。详见[英文](docs/sharing.md)、[简体中文](docs/sharing.zh-CN.md)和[繁體中文](docs/sharing.zh-TW.md)。
 
 ### 权限
 
@@ -261,7 +261,7 @@ Lumora 使用 Rust，通过类型化的 `objc2` 绑定调用 AppKit、Core Anima
 **以后**
 
 - [ ] Sparkle 自动更新、Homebrew cask
-- [ ] 编辑器打磨、录屏恢复实机测试与摄像头气泡、应用内分享链接、快捷指令自动化
+- [ ] 编辑器打磨、录屏恢复实机测试与摄像头气泡、云端分享链接、快捷指令自动化
 - [ ] Mac App Store 版本、更多语言（日、德、法、西）
 
 完整内容见 [ROADMAP.md](ROADMAP.md) 和 [CHANGELOG.md](CHANGELOG.md)。

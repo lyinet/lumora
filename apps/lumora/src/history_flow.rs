@@ -359,6 +359,11 @@ impl App {
             HistoryAction::NeedThumbnails(reqs) => self.history_thumbnails(reqs),
             HistoryAction::Reopen(path) => self.history_reopen(&path),
             HistoryAction::Copy(path) => self.history_copy(&path),
+            HistoryAction::Share(path) => {
+                if self.history_item(&path).is_some_and(|item| item.kind != ItemKind::Document) {
+                    self.share_capture(path);
+                }
+            }
             HistoryAction::Reveal(path) => {
                 if self.history_check_exists(&path) {
                     system::reveal_in_finder(&path);

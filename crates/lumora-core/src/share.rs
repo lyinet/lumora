@@ -1,13 +1,13 @@
 //! Share-link adapters for exported files.
 //!
 //! Sharing is deliberately separate from capture and export. Existing export
-//! code produces a local path first, then a future app flow can pass that path
+//! code produces a local path first, then the app can pass that path
 //! to a [`ShareAdapter`]. The adapter owns upload, link creation and
 //! revocation. It never receives credentials from this crate.
 //!
 //! [`S3CompatibleShareAdapter`] is the contract boundary for self-hosted S3
 //! and Cloudflare R2 implementations. This crate ships a [`LocalFileShareAdapter`]
-//! for development and tests. No cloud client or network request is included.
+//! for local copies. No cloud client or network request is included.
 
 use std::fmt;
 use std::fs;
@@ -21,6 +21,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod local;
+pub use local::LocalShare;
+#[cfg(test)]
+mod policy_tests;
 mod upload;
 #[cfg(test)]
 mod upload_tests;
@@ -74,6 +78,32 @@ impl ShareOptions {
     }
 }
 
+/// Limits configured by the publisher. The default keeps the original
+/// unrestricted adapter contract. A finite cap also disallows permanent links.
+/// Backends still have to enforce the requested permissions and expiry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SharePolicy {
+    pub require_private: bool,
+    pub max_lifetime_secs: Option<u64>,
+}
+
+impl SharePolicy {
+    /// Reject incompatible options before generating an ID or touching storage.
+    /// Successful requests keep the exact privacy and lifetime the caller chose.
+    pub fn expires_at(self, options: ShareOptions, now: u64) -> Result<Option<u64>, ShareError> {
+        let expires_at = options.expires_at(now)?;
+        if self.require_private && options.privacy == SharePrivacy::Public {
+            return Err(ShareError::PublicDisabled);
+        }
+        if let Some(limit) = self.max_lifetime_secs {
+            if !matches!(options.expires_in_secs, Some(seconds) if seconds <= limit) {
+                return Err(ShareError::LifetimeExceeded);
+            }
+        }
+        Ok(expires_at)
+    }
+}
+
 /// A local file and the metadata an object-store adapter should preserve.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShareSource {
@@ -104,12 +134,29 @@ impl ShareSource {
         Ok(Self { path, file_name, content_type })
     }
 
+    /// Limit the app's capture actions to flattened exports. Never fall back
+    /// to the original image in an editable document or follow a sidecar link.
+    pub fn from_capture(path: &Path) -> Result<Self, ShareError> {
+        if !matches!(
+            content_type_for_path(path),
+            "image/png" | "image/jpeg" | "image/gif" | "video/mp4" | "video/quicktime"
+        ) || !fs::symlink_metadata(path)?.is_file()
+        {
+            return Err(ShareError::InvalidSource("expected an exported capture".into()));
+        }
+        Self::from_file_name(path)
+    }
+
     /// Build a source from an existing export and infer its media type.
     pub fn from_path(path: &Path) -> Result<Self, ShareError> {
         let metadata = fs::metadata(path)?;
         if !metadata.is_file() {
             return Err(ShareError::InvalidSource(format!("{} is not a regular file", path.display())));
         }
+        Self::from_file_name(path)
+    }
+
+    fn from_file_name(path: &Path) -> Result<Self, ShareError> {
         let file_name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -138,10 +185,14 @@ impl ShareId {
     /// Parse an identifier received from persisted share metadata.
     pub fn from_string(value: impl Into<String>) -> Result<Self, ShareError> {
         let value = value.into();
-        if value.len() != 32 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !Self::valid(&value) {
             return Err(ShareError::InvalidLink("share id must be 32 hexadecimal characters".to_string()));
         }
         Ok(Self(value))
+    }
+
+    fn valid(value: &str) -> bool {
+        value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
     }
 
     pub fn as_str(&self) -> &str {
@@ -203,6 +254,10 @@ pub enum ShareError {
     InvalidSource(String),
     #[error("share expiration is invalid")]
     InvalidExpiration,
+    #[error("public sharing is disabled")]
+    PublicDisabled,
+    #[error("share lifetime exceeds policy")]
+    LifetimeExceeded,
     #[error("share link is invalid: {0}")]
     InvalidLink(String),
     #[error("share link has expired")]
@@ -272,11 +327,18 @@ pub trait S3CompatibleStore: Send + Sync {
 pub struct S3CompatibleShareAdapter<S> {
     store: S,
     prefix: String,
+    policy: SharePolicy,
 }
 
 impl<S> S3CompatibleShareAdapter<S> {
     pub fn new(store: S, prefix: impl Into<String>) -> Self {
-        Self { store, prefix: prefix.into().trim_matches('/').to_string() }
+        Self { store, prefix: prefix.into().trim_matches('/').to_string(), policy: SharePolicy::default() }
+    }
+
+    /// Apply a publisher policy to all whole-file and multipart requests.
+    pub fn with_policy(mut self, policy: SharePolicy) -> Self {
+        self.policy = policy;
+        self
     }
 
     pub fn store(&self) -> &S {
@@ -299,7 +361,7 @@ impl<S> S3CompatibleShareAdapter<S> {
 impl<S: S3CompatibleStore> S3CompatibleShareAdapter<S> {
     /// Deterministic-clock variant used by simulations and contract tests.
     pub fn publish_at(&self, source: &ShareSource, options: ShareOptions, now: u64) -> Result<ShareLink, ShareError> {
-        let expires_at = options.expires_at(now)?;
+        let expires_at = self.policy.expires_at(options, now)?;
         let id = new_share_id()?;
         let object_key = self.object_key(&id);
         let metadata = ShareObjectMetadata {
@@ -336,17 +398,25 @@ impl<S: S3CompatibleStore> ShareAdapter for S3CompatibleShareAdapter<S> {
 
 /// A local adapter that copies a file into a share directory.
 ///
-/// It is useful for development and as a deterministic lifecycle simulation.
+/// A direct filesystem read uses OS permissions. The adapter checks expiry
+/// on access, and the host should call `purge_expired` to remove old copies.
 /// The returned URL is a `file://` URL. Private files use owner-only mode on
 /// Unix, public files use owner/group/other-read mode, and both modes still
 /// require the local filesystem to be reachable.
 pub struct LocalFileShareAdapter {
     root: PathBuf,
+    policy: SharePolicy,
 }
 
 impl LocalFileShareAdapter {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self { root, policy: SharePolicy::default() }
+    }
+
+    /// Apply limits to new links. Existing links retain their original terms.
+    pub fn with_policy(mut self, policy: SharePolicy) -> Self {
+        self.policy = policy;
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -355,59 +425,24 @@ impl LocalFileShareAdapter {
 
     /// Deterministic-clock variant used by tests and local simulations.
     pub fn publish_at(&self, source: &ShareSource, options: ShareOptions, now: u64) -> Result<ShareLink, ShareError> {
-        let expires_at = options.expires_at(now)?;
+        let expires_at = self.policy.expires_at(options, now)?;
         let id = new_share_id()?;
         let dir = self.share_dir(&id);
-        fs::create_dir_all(&dir)?;
+        fs::create_dir_all(&self.root)?;
+        // Never reuse an existing directory. Keep the entire copy private
+        // until both the payload and the owner-only manifest are ready.
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
         let result = self.write_share(&dir, source, options, &id, now, expires_at);
         if result.is_err() {
             let _ = fs::remove_dir_all(&dir);
         }
         result
-    }
-
-    /// Read a local share while applying the same expiry and manifest checks a
-    /// remote gateway would apply. This is only a local test/development hook.
-    pub fn open_at(&self, link: &ShareLink, now: u64) -> Result<Vec<u8>, ShareError> {
-        if link.object_key != self.object_key(&link.id) {
-            return Err(ShareError::InvalidLink("link does not belong to this local adapter".to_string()));
-        }
-        if link.is_expired(now) {
-            return Err(ShareError::Expired);
-        }
-        let dir = self.share_dir(&link.id);
-        let manifest: ShareManifest = serde_json::from_slice(&fs::read(dir.join(MANIFEST_FILE_NAME))?)?;
-        if manifest.link != *link || manifest.link.is_expired(now) {
-            return Err(ShareError::InvalidLink("share metadata does not match the link".to_string()));
-        }
-        if manifest.file_name.trim().is_empty() || manifest.content_type.trim().is_empty() {
-            return Err(ShareError::InvalidLink("share metadata is incomplete".to_string()));
-        }
-        Ok(fs::read(dir.join(PAYLOAD_FILE_NAME))?)
-    }
-
-    /// Remove an expired local share. Returns the number of removed shares.
-    pub fn purge_expired(&self, now: u64) -> Result<usize, ShareError> {
-        let entries = match fs::read_dir(&self.root) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(error) => return Err(error.into()),
-        };
-        let mut removed = 0;
-        for entry in entries {
-            let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let manifest_path = entry.path().join(MANIFEST_FILE_NAME);
-            let Ok(bytes) = fs::read(&manifest_path) else { continue };
-            let Ok(manifest) = serde_json::from_slice::<ShareManifest>(&bytes) else { continue };
-            if manifest.link.is_expired(now) {
-                fs::remove_dir_all(entry.path())?;
-                removed += 1;
-            }
-        }
-        Ok(removed)
     }
 
     fn write_share(
@@ -456,14 +491,7 @@ impl ShareAdapter for LocalFileShareAdapter {
     }
 
     fn revoke(&self, link: &ShareLink) -> Result<(), ShareError> {
-        if link.object_key != self.object_key(&link.id) {
-            return Err(ShareError::InvalidLink("link does not belong to this local adapter".to_string()));
-        }
-        match fs::remove_dir_all(self.share_dir(&link.id)) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-        }
+        self.remove_link(link)
     }
 }
 
@@ -504,13 +532,17 @@ fn content_type_for_path(path: &Path) -> &'static str {
 }
 
 fn file_url(path: &Path) -> String {
-    let mut url = String::from("file://");
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let path = path.to_string_lossy();
+    let mut url = String::with_capacity(7 + path.len());
+    url.push_str("file://");
     for byte in path.as_bytes() {
         if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'.' | b'_' | b'~' | b'/') {
             url.push(*byte as char);
         } else {
-            url.push_str(&format!("%{byte:02X}"));
+            url.push('%');
+            url.push(HEX[(byte >> 4) as usize] as char);
+            url.push(HEX[(byte & 15) as usize] as char);
         }
     }
     url
@@ -557,7 +589,7 @@ fn new_share_id() -> Result<ShareId, ShareError> {
     {
         let mut bytes = [0_u8; 16];
         File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        Ok(ShareId(bytes.iter().map(|byte| format!("{byte:02x}")).collect()))
+        Ok(ShareId(format!("{:032x}", u128::from_be_bytes(bytes))))
     }
     #[cfg(not(unix))]
     {

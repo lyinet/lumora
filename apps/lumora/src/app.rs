@@ -265,6 +265,9 @@ pub struct App {
     pub transcribe_jobs: RefCell<HashMap<PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     /// Capture history: index, window and thumbnail cache.
     pub history: RefCell<crate::history_flow::HistoryState>,
+    /// Serialize local copies, cleanup and revocation without blocking AppKit.
+    pub share_busy: Cell<bool>,
+    pub next_share_cleanup: Cell<Option<u64>>,
     /// Open trim / GIF windows, by id.
     pub trims: RefCell<crate::clip_flow::Trims>,
 }
@@ -362,12 +365,15 @@ impl App {
                 transcripts: RefCell::new(HashMap::new()),
                 transcribe_jobs: RefCell::new(HashMap::new()),
                 history: RefCell::new(Default::default()),
+                share_busy: Cell::new(false),
+                next_share_cleanup: Cell::new(Some(0)),
                 trims: RefCell::new(HashMap::new()),
             }
         });
         APP.with(|a| *a.borrow_mut() = Rc::downgrade(&app));
         app.apply_hotkeys();
         system::clean_temp_dir(app.settings.borrow().save_folder(&app.home));
+        app.start_share_cleanup();
 
         if !permission::has_screen_recording() {
             // Ask macOS right away, without depending on any window: the
@@ -561,6 +567,7 @@ impl App {
                 system::open_folder(&folder);
             }
             Command::ShowHistory => self.show_history(),
+            Command::ManageShares => self.manage_shares(),
             Command::ScrollingCapture => self.toggle_scrolling_capture(),
             Command::OpenDocument => self.open_document_panel(),
             Command::MakeTutorial => self.choose_recording_for_tutorial(),
@@ -757,6 +764,13 @@ impl App {
 
     fn on_card_action(self: &Rc<Self>, id: u64, action: CardAction) {
         match action {
+            CardAction::Share => {
+                // Release the borrow before the modal picker runs its event loop.
+                let file = self.captures.borrow().get(&id).map(|rec| rec.file.clone());
+                if let Some(file) = file {
+                    self.share_capture(file);
+                }
+            }
             CardAction::Copy => {
                 if let Some(rec) = self.captures.borrow().get(&id) {
                     match (&rec.image, rec.video) {

@@ -531,6 +531,11 @@ impl State {
             if item.kind == ItemKind::Recording {
                 buttons.insert(3, ("scissors", tr(Msg::HistoryTrim), HistoryAction::Trim));
             }
+            if item.kind != ItemKind::Document {
+                buttons.insert(2, ("link", tr(Msg::ShareLocal), HistoryAction::Share));
+            }
+            // Six recording actions must fit even at the minimum cell width.
+            let step = ((cw - BUTTON - 4.0) / (buttons.len() - 1) as f64).min(BUTTON + 10.0);
             let mut bx = 0.0;
             for (symbol, tip, make) in buttons {
                 let path = item.path.clone();
@@ -544,7 +549,7 @@ impl State {
                 b.setFrame(cg_rect(Rect::new(bx, thumb_h + 44.0, BUTTON + 4.0, BUTTON)));
                 cell.addSubview(&b);
                 targets.push(t);
-                bx += BUTTON + 10.0;
+                bx += step;
             }
             self.grid.addSubview(&cell);
         }

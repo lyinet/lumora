@@ -24,3 +24,7 @@ harness = false
 [[bench]]
 name = "recording_recovery"
 harness = false
+
+[[bench]]
+name = "share_links"
+harness = false

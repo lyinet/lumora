@@ -705,6 +705,20 @@ messages! {
 
     // -- sharing ------------------------------------------------------------------
     ShareSection => "Sharing", "分享", "分享";
+    ShareLocal => "Copy Local Link…", "拷贝本地链接…", "複製本機連結…";
+    ShareManage => "Manage Local Links…", "管理本地链接…", "管理本機連結…";
+    ShareLocalDetail => "Create a separate copy of “{0}” on this Mac. Private limits access to your account. Public allows other users with folder access to read the copy. Lumora removes it after the chosen time while running or at next launch. The file link works until removal.", "在这台 Mac 上为“{0}”创建独立副本。私密副本仅限你的账户访问，公开副本可由能访问该文件夹的其他用户读取。Lumora 会在运行期间到期后或下次启动时清理，删除前文件链接仍可用。", "在這台 Mac 上為「{0}」建立獨立副本。私密副本僅限你的帳號存取，公開副本可由能存取該資料夾的其他使用者讀取。Lumora 會在執行期間到期後或下次啟動時清理，刪除前檔案連結仍可用。";
+    ShareOneHour => "1 hour", "1 小时", "1 小時";
+    ShareRemaining => "{0} min left", "剩余 {0} 分钟", "剩餘 {0} 分鐘";
+    ShareExpired => "Expired", "已过期", "已到期";
+    ShareManageDetail => "Choose a local copy to copy its link again or revoke access. Revoking deletes only that copy. The original and any copies already saved by others are unaffected.", "选择本地副本，可重新拷贝链接或撤销访问。撤销只删除该副本，不影响原文件和他人已保存的副本。", "選擇本機副本，可重新複製連結或撤銷存取。撤銷只刪除該副本，不影響原始檔和他人已儲存的副本。";
+    ShareRevokeTitle => "Revoke the local link for “{0}”?", "撤销“{0}”的本地链接？", "撤銷「{0}」的本機連結？";
+    ShareEmpty => "No local links", "暂无本地链接", "尚無本機連結";
+    ShareBusy => "A local link operation is in progress", "正在处理本地链接", "正在處理本機連結";
+    ShareUnavailable => "Couldn’t access this local copy", "无法访问该本地副本", "無法存取此本機副本";
+    ShareCopyFailed => "Copy failed. Try again in Manage Local Links.", "拷贝失败，请在“管理本地链接”中重试。", "複製失敗，請在「管理本機連結」中重試。";
+    ShareCopied => "Local link copied", "本地链接已拷贝", "本機連結已複製";
+    ShareRevokeFailed => "Couldn’t revoke the local link", "无法撤销本地链接", "無法撤銷本機連結";
     ShareLinkProvider => "Link provider:", "链接服务：", "連結服務：";
     ShareProviderLocal => "Local files", "本地文件", "本機檔案";
     ShareProviderS3 => "Self-hosted S3-compatible", "自托管 S3 兼容存储", "自託管 S3 相容儲存";

@@ -20,6 +20,7 @@ pub enum Command {
     OpenFolder,
     /// The capture history window.
     ShowHistory,
+    ManageShares,
     /// Start a scrolling capture (choose area), or finish the running one.
     ScrollingCapture,
     /// Choose `.lumora` documents to reopen in the editor.

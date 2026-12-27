@@ -1,6 +1,6 @@
 # Share links
 
-This slice adds the platform-independent share adapter layer. It gives a future app flow one place to turn an already-exported local file into a link, apply a privacy policy, set an expiry, and revoke the object.
+In Quick Access or Capture History, click the link icon on a finished capture. Choose **Private link** (initial selection) or **Public link**, then 1 hour or 7 days (initial selection). **Copy Link** creates a separate local copy and places only its `file://` URL on the clipboard. No account, server or Internet upload is involved.
 
 ## Audit of the current paths
 
@@ -13,7 +13,7 @@ Lumora currently exports to the local filesystem or clipboard.
 - `apps/lumora/src/clip_flow.rs` and `apps/lumora/src/subtitle_flow.rs` create trimmed, GIF, and subtitled recording files in background jobs.
 - `crates/lumora-core/src/lumora_doc.rs` and `crates/lumora-core/src/tutorial/export.rs` own portable serialization and export formatting.
 
-There was no upload, share URL, expiry, or revocation path before this slice. The adapter is intentionally called after one of these flows has produced a file path. It does not change capture, export, clipboard, history, or cloud transcription behavior.
+The action accepts exported PNG, JPEG, GIF, MP4 and MOV files. Wait for export to finish. Review the saved result first. Editable documents, originals embedded in them and sidecars are excluded. A link points to a snapshot. Changing or deleting the source leaves that copy in place.
 
 ## Core contract
 
@@ -52,11 +52,12 @@ The manifest keeps the link and download metadata so the test hook can verify th
 Private payloads use mode `0600` and public payloads use mode `0644` on Unix. The local URL is a `file://` URL. This adapter does not run a web server and does not use a cloud account.
 
 The tests use a temporary source file and an in-memory `MockStore`. They cover private metadata, expiry at the boundary, Unix file modes, purge, idempotent revocation, upload policy forwarding, and invalid zero-second expiry.
+## Access and cleanup
 
-## UI copy and language
+Use **Manage Local Links…** in the menu bar to copy again or revoke after restarting. Lumora stores copies under `~/Library/Application Support/Lumora/Shares`. Revocation removes the managed payload and manifest. If writing to the clipboard fails, the copy stays in the list for retry.
 
-The share keys in `lumora_core::i18n::Msg` are complete in English, Simplified Chinese, and Traditional Chinese. New installations continue to default to English through `LanguagePref::English`. The keys are ready for a later Settings or Quick Access integration. This slice does not add a network toggle or store credentials to settings.
+On this Mac, private copies use directory/file modes `0700/0600`. Public copies use `0755/0644`, so other users also need access through the parent folders. Both manifests use `0600`. A public file URL only works where the path is accessible. The app checks expiry before copying a link. A direct filesystem read can still work until removal. Lumora checks at launch and once per minute while running, scanning only when due. Sleep, quitting and filesystem errors can delay cleanup.
 
-## Deliberate follow-up
+Both adapters accept `with_policy(SharePolicy)`. `require_private` rejects public links. `max_lifetime_secs` rejects longer or unlimited lifetimes before storage work. These publish limits leave existing links unchanged. The app caps new copies at seven days. The library retains its public seven-day default. `list` restores managed links from matching manifests. `validate_at` checks identity, expiry and read access without loading the payload. See [short measurements](performance.md#share-links--分享链接--分享連結).
 
-The next app slice can add a share action to Quick Access and history. It should pass the final exported file, use the selected `ShareOptions`, copy only `ShareLink.url`, and retain the link record needed for revoke. A concrete S3/R2 client can then implement `S3CompatibleStore` without changing capture or export code.
+The interface ships in English (default), Simplified Chinese and Traditional Chinese. Language settings persist. S3/R2 remains a transport interface for a future client.

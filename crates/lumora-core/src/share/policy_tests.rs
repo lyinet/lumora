@@ -1,0 +1,203 @@
+use super::*;
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("lumora-copy-{}", new_share_id().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn adapter(&self) -> LocalFileShareAdapter {
+        LocalFileShareAdapter::new(self.0.join("分享 #1"))
+    }
+    fn source(&self) -> ShareSource {
+        let path = self.0.join("画面.PNG");
+        fs::write(&path, b"flat export").unwrap();
+        ShareSource::from_capture(&path).unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+const PRIVATE: ShareOptions = ShareOptions { privacy: SharePrivacy::Private, expires_in_secs: Some(60) };
+const LIMIT: SharePolicy = SharePolicy { require_private: true, max_lifetime_secs: Some(60) };
+
+#[test]
+fn policy_boundaries_and_default_compatibility() {
+    for privacy in [SharePrivacy::Private, SharePrivacy::Public] {
+        for seconds in [None, Some(0), Some(1), Some(60), Some(61), Some(u64::MAX)] {
+            let options = ShareOptions { privacy, expires_in_secs: seconds };
+            for now in [0, 100, u64::MAX] {
+                assert_eq!(SharePolicy::default().expires_at(options, now).ok(), options.expires_at(now).ok());
+                let allowed = privacy == SharePrivacy::Private && matches!(seconds, Some(1..=60)) && now != u64::MAX;
+                assert_eq!(LIMIT.expires_at(options, now).is_ok(), allowed);
+            }
+        }
+    }
+    assert_eq!(LIMIT.expires_at(PRIVATE, 10).unwrap(), Some(70));
+    assert!(matches!(LIMIT.expires_at(PRIVATE, u64::MAX), Err(ShareError::InvalidExpiration)));
+}
+
+struct NoUpload;
+impl S3CompatibleStore for NoUpload {
+    fn put_file(&self, _: &str, _: &ShareSource, _: &ShareObjectMetadata) -> Result<(), ShareError> {
+        panic!("unexpected upload")
+    }
+    fn delete_object(&self, _: &str) -> Result<(), ShareError> {
+        panic!("unexpected cleanup")
+    }
+    fn share_url(&self, _: &str, _: SharePrivacy, _: Option<u64>) -> Result<String, ShareError> {
+        panic!("unexpected URL")
+    }
+    fn multipart(&self) -> Option<&dyn MultipartStore> {
+        panic!("unexpected multipart probe")
+    }
+}
+
+#[test]
+fn denied_before_local_or_remote_io() {
+    let f = Fixture::new();
+    let local = f.adapter().with_policy(LIMIT);
+    let remote = S3CompatibleShareAdapter::new(NoUpload, "captures").with_policy(LIMIT);
+    let source = f.source();
+    for options in [ShareOptions::default(), ShareOptions { expires_in_secs: None, ..PRIVATE }] {
+        for result in [local.publish(&source, options), remote.publish(&source, options)] {
+            if options.privacy == SharePrivacy::Public {
+                assert!(matches!(result, Err(ShareError::PublicDisabled)));
+            } else {
+                assert!(matches!(result, Err(ShareError::LifetimeExceeded)));
+            }
+        }
+    }
+    assert!(!local.root().exists());
+}
+
+#[test]
+fn restart_recovers_links_without_source_and_honors_deadline() {
+    let f = Fixture::new();
+    assert!(f.adapter().list().unwrap().is_empty());
+    let source = f.source();
+    let a = f.adapter().with_policy(LIMIT).publish_at(&source, PRIVATE, 5).unwrap();
+    let b = f.adapter().publish_at(&source, ShareOptions { expires_in_secs: None, ..PRIVATE }, 10).unwrap();
+    fs::remove_file(source.path()).unwrap();
+    let adapter = f.adapter();
+    let list = adapter.list().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].link, b);
+    assert_eq!(list[1].link, a);
+    assert_eq!(list[1].file_name, "画面.PNG");
+    assert!(a.url.contains("%E5%88%86%E4%BA%AB%20%231/"));
+    adapter.validate_at(&a, 64).unwrap();
+    assert!(matches!(adapter.validate_at(&a, 65), Err(ShareError::Expired)));
+    assert_eq!(adapter.purge_expired(65).unwrap(), 1);
+    assert!(adapter.validate_at(&a, 64).is_err());
+    assert_eq!(adapter.open_at(&b, u64::MAX).unwrap(), b"flat export");
+    adapter.revoke(&b).unwrap();
+    adapter.revoke(&b).unwrap();
+    assert!(adapter.list().unwrap().is_empty());
+}
+
+#[test]
+fn reject_mismatched_links_and_keep_unrelated_files() {
+    let f = Fixture::new();
+    let store = f.adapter();
+    let a = store.publish_at(&f.source(), PRIVATE, 1).unwrap();
+    for change in 0..3 {
+        let mut bad = a.clone();
+        match change {
+            0 => bad.url.push('x'),
+            1 => bad.privacy = SharePrivacy::Public,
+            _ => bad.expires_at = None,
+        }
+        assert!(store.validate_at(&bad, 2).is_err());
+        assert!(store.revoke(&bad).is_err());
+    }
+    let dir = store.share_dir(&a.id);
+    let copied = store.share_dir(&new_share_id().unwrap());
+    fs::create_dir(&copied).unwrap();
+    fs::copy(dir.join(MANIFEST_FILE_NAME), copied.join(MANIFEST_FILE_NAME)).unwrap();
+    fs::write(copied.join(PAYLOAD_FILE_NAME), b"unrelated").unwrap();
+    fs::write(dir.join("keep"), b"keep").unwrap();
+    assert_eq!(store.list().unwrap().len(), 1);
+    assert_eq!(store.purge_expired(61).unwrap(), 1);
+    assert!(copied.join(PAYLOAD_FILE_NAME).exists());
+    assert!(dir.join("keep").exists());
+    store.revoke(&a).unwrap();
+    assert!(store.list().unwrap().is_empty());
+}
+
+#[test]
+fn editable_and_non_media_files_are_excluded() {
+    let f = Fixture::new();
+    for name in ["image.lumora", "movie.json", "draft.lumorarec", "image.png.txt", "no-extension"] {
+        let file = f.0.join(name);
+        fs::write(&file, b"sidecar").unwrap();
+        assert!(ShareSource::from_capture(&file).is_err());
+    }
+    for name in ["image.png", "image.JpG", "clip.gif", "clip.mp4", "clip.MOV"] {
+        let file = f.0.join(name);
+        fs::write(&file, b"export").unwrap();
+        assert!(ShareSource::from_capture(&file).is_ok());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_do_not_substitute_for_a_copy_or_metadata() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let f = Fixture::new();
+    let store = f.adapter();
+    let source = f.source();
+    let alias = f.0.join("alias.png");
+    symlink(source.path(), &alias).unwrap();
+    assert!(ShareSource::from_capture(&alias).is_err());
+    let link = store.publish_at(&source, PRIVATE, 1).unwrap();
+    let dir = store.share_dir(&link.id);
+    assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    let manifest = dir.join(MANIFEST_FILE_NAME);
+    assert_eq!(fs::metadata(&manifest).unwrap().permissions().mode() & 0o777, 0o600);
+    let payload = dir.join(PAYLOAD_FILE_NAME);
+    fs::remove_file(&payload).unwrap();
+    symlink(source.path(), &payload).unwrap();
+    assert!(store.validate_at(&link, 3).is_err());
+    let saved = f.0.join("saved");
+    fs::rename(&manifest, &saved).unwrap();
+    symlink(saved, manifest).unwrap();
+    assert!(store.list().unwrap().is_empty());
+    assert_eq!(store.purge_expired(100).unwrap(), 0);
+    assert!(store.revoke(&link).is_err());
+    assert!(source.path().exists());
+}
+
+#[test]
+fn sweep_returns_the_next_deadline_and_ignores_permanent_links() {
+    let f = Fixture::new();
+    let adapter = f.adapter();
+    let source = f.source();
+    for now in [60, 20, 10, 20] {
+        adapter.publish_at(&source, PRIVATE, now).unwrap();
+    }
+    adapter.publish_at(&source, ShareOptions { expires_in_secs: None, ..PRIVATE }, 5).unwrap();
+    for (now, expected) in [(1, (0, Some(70))), (70, (1, Some(80))), (80, (2, Some(120))), (121, (1, None))] {
+        assert_eq!(adapter.purge_and_next(now).unwrap(), expected);
+    }
+    assert_eq!(adapter.list().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn widened_private_file_cannot_be_recopied_but_can_be_revoked() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let store = f.adapter();
+    let link = store.publish_at(&f.source(), PRIVATE, 10).unwrap();
+    let payload = store.share_dir(&link.id).join(PAYLOAD_FILE_NAME);
+    fs::set_permissions(&payload, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(store.validate_at(&link, 11).is_err());
+    assert!(store.open_at(&link, 11).is_err());
+    store.revoke(&link).unwrap();
+    assert!(!payload.exists());
+}

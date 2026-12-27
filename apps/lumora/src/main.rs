@@ -36,6 +36,8 @@ mod relocate;
 #[cfg(target_os = "macos")]
 mod scroll_flow;
 #[cfg(target_os = "macos")]
+mod share_flow;
+#[cfg(target_os = "macos")]
 mod status;
 #[cfg(target_os = "macos")]
 mod subtitle_flow;

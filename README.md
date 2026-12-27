@@ -152,7 +152,7 @@ The local bundle uses ad-hoc signing by default on an untagged checkout. Open `d
 - The [CI workflow](.github/workflows/ci.yml) runs tests on Linux and macOS, checks formatting and Clippy for the Mac build, and packages a universal app. Actions are pinned to commit SHAs with read-only repository permissions. Workflow and shell lint, dependency audits and `lumora-core` coverage are documented in [English](docs/ci.md), [简体中文](docs/ci.zh-CN.md) and [繁體中文](docs/ci.zh-TW.md).
 - Branch and pull request builds can fall back to ad-hoc signing. For `v*` tags, [release preflight](scripts/release-preflight.sh) requires complete Developer ID signing credentials and one complete notarization method before packaging. Missing credentials or failed notarization stop the tag build. The workflow uploads a DMG artifact. Publishing a release is a separate step. See the [signing guide](docs/signing.md).
 
-The BYO sharing adapter design is documented in [English](docs/sharing.md), [简体中文](docs/sharing.zh-CN.md), and [繁體中文](docs/sharing.zh-TW.md). It starts with a local-file adapter and defines the S3/R2-compatible lifecycle without using a cloud account.
+Quick Access and Capture History can copy a local file link. Choose private or public access for 1 hour or 7 days. Manage Local Links lets you copy again or revoke. Direct file access lasts until cleanup. See [English](docs/sharing.md), [简体中文](docs/sharing.zh-CN.md) and [繁體中文](docs/sharing.zh-TW.md).
 
 ### Permissions
 
@@ -261,7 +261,7 @@ Deep dives: [ARCHITECTURE.md](ARCHITECTURE.md) (threading, data flow, coordinate
 **Later**
 
 - [ ] Sparkle updates, Homebrew cask
-- [ ] Editor polish, native recording recovery tests and webcam bubble, the share-link app flow, Shortcuts automation
+- [ ] Editor polish, native recording recovery tests and webcam bubble, cloud share links, Shortcuts automation
 - [ ] Mac App Store variant, more localisations (ja, de, fr, es)
 
 Full details in [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).

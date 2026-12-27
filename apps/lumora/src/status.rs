@@ -124,6 +124,8 @@ impl StatusBar {
         let history = menu_item(mtm, tr(Msg::CaptureHistoryMenu), sel!(showHistory:), target);
         menu.addItem(&history);
         action_items.push((Action::History, history));
+        let shares = menu_item(mtm, tr(Msg::ShareManage), sel!(manageShares:), target);
+        menu.addItem(&shares);
         let open_doc = menu_item(mtm, tr(Msg::OpenDocumentMenu), sel!(openLumoraDocument:), target);
         open_doc.setKeyEquivalent(&NSString::from_str("o"));
         menu.addItem(&open_doc);
@@ -156,6 +158,7 @@ impl StatusBar {
                 (Msg::PauseRecording, pause_item),
                 (Msg::ResumeRecording, resume_item),
                 (Msg::RecoverRecording, recover_item),
+                (Msg::ShareManage, shares),
                 (Msg::OpenDocumentMenu, open_doc),
                 (Msg::MakeTutorialMenu, tutorial_item),
                 (Msg::SettingsMenu, settings_item),

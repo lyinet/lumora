@@ -1,0 +1,174 @@
+//! Look up links from the existing manifests, including after an app restart.
+use super::{
+    file_url, LocalFileShareAdapter, ShareError, ShareId, ShareLink, ShareManifest, MANIFEST_FILE_NAME,
+    PAYLOAD_FILE_NAME,
+};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+/// A managed copy and its original download name. No source path or payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalShare {
+    pub link: ShareLink,
+    pub file_name: String,
+}
+
+fn check_key(link: &ShareLink) -> Result<(), ShareError> {
+    // Keep the common expired-link rejection allocation-free.
+    if link.object_key.split_once('/') != Some((link.id.as_str(), PAYLOAD_FILE_NAME)) {
+        return Err(ShareError::InvalidLink("unexpected local object key".into()));
+    }
+    Ok(())
+}
+
+fn manifest_at(dir: &Path, id: &str) -> Result<ShareManifest, ShareError> {
+    let path = dir.join(MANIFEST_FILE_NAME);
+    if !fs::symlink_metadata(&path)?.is_file() {
+        return Err(ShareError::InvalidLink("expected a regular manifest".into()));
+    }
+    let manifest: ShareManifest = serde_json::from_slice(&fs::read(path)?)?;
+    let link = &manifest.link;
+    check_key(link)?;
+    if link.id.as_str() != id
+        || link.url != file_url(&dir.join(PAYLOAD_FILE_NAME))
+        || link.expires_at.is_some_and(|end| end <= link.created_at)
+        || manifest.file_name.trim().is_empty()
+        || manifest.content_type.trim().is_empty()
+    {
+        return Err(ShareError::InvalidLink("inconsistent share metadata".into()));
+    }
+    Ok(manifest)
+}
+
+// A share owns two files. Never recursively delete an unexpected child.
+fn remove_copy(dir: &Path) -> Result<(), ShareError> {
+    for name in [PAYLOAD_FILE_NAME, MANIFEST_FILE_NAME] {
+        match fs::remove_file(dir.join(name)) {
+            Ok(()) => (),
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    // Extra files can keep the directory alive after revocation.
+    let _ = fs::remove_dir(dir);
+    Ok(())
+}
+
+impl LocalFileShareAdapter {
+    fn checked_dir(&self, link: &ShareLink) -> Result<PathBuf, ShareError> {
+        let dir = self.share_dir(&link.id);
+        if !fs::symlink_metadata(&dir)?.is_dir() || manifest_at(&dir, link.id.as_str())?.link != *link {
+            return Err(ShareError::InvalidLink("share metadata does not match the link".into()));
+        }
+        Ok(dir)
+    }
+
+    /// Recheck a persisted URL before copying it, without loading the file.
+    pub fn validate_at(&self, link: &ShareLink, now: u64) -> Result<(), ShareError> {
+        // Check current read access too, without allocating a payload buffer.
+        fs::File::open(self.checked_payload(link, now)?)?;
+        Ok(())
+    }
+
+    fn checked_payload(&self, link: &ShareLink, now: u64) -> Result<PathBuf, ShareError> {
+        check_key(link)?;
+        if link.is_expired(now) {
+            return Err(ShareError::Expired);
+        }
+        let payload = self.checked_dir(link)?.join(PAYLOAD_FILE_NAME);
+        let meta = fs::symlink_metadata(&payload)?;
+        if !meta.is_file() {
+            return Err(ShareError::InvalidLink("expected a regular payload".into()));
+        }
+        #[cfg(unix)]
+        if link.privacy == super::SharePrivacy::Private {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(ShareError::InvalidLink("private copy permissions changed".into()));
+            }
+        }
+        Ok(payload)
+    }
+
+    /// Read a local share after checking its identity, manifest and expiry.
+    pub fn open_at(&self, link: &ShareLink, now: u64) -> Result<Vec<u8>, ShareError> {
+        Ok(fs::read(self.checked_payload(link, now)?)?)
+    }
+
+    /// List managed copies, including expired copies still awaiting cleanup.
+    /// A damaged or unrelated entry must never authorize a deletion.
+    pub fn list(&self) -> Result<Vec<LocalShare>, ShareError> {
+        let mut shares = Vec::new();
+        self.visit(|_, manifest| {
+            shares.push(LocalShare { link: manifest.link, file_name: manifest.file_name });
+            Ok(())
+        })?;
+        shares.sort_unstable_by(|a, b| {
+            b.link.created_at.cmp(&a.link.created_at).then_with(|| a.link.id.as_str().cmp(b.link.id.as_str()))
+        });
+        Ok(shares)
+    }
+
+    fn visit(&self, mut visit: impl FnMut(&Path, ShareManifest) -> Result<(), ShareError>) -> Result<(), ShareError> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(id) = name.to_str().filter(|name| ShareId::valid(name)) else { continue };
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let dir = entry.path();
+            if let Ok(manifest) = manifest_at(&dir, id) {
+                visit(&dir, manifest)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove only expired copies with a manifest bound to this directory.
+    pub fn purge_expired(&self, now: u64) -> Result<usize, ShareError> {
+        Ok(self.purge_and_next(now)?.0)
+    }
+
+    /// Return the number removed and the earliest remaining expiry. A single
+    /// writer can skip subsequent scans until that time or a new publication.
+    pub fn purge_and_next(&self, now: u64) -> Result<(usize, Option<u64>), ShareError> {
+        let mut removed = 0;
+        let mut next: Option<u64> = None;
+        self.visit(|dir, manifest| {
+            if manifest.link.is_expired(now) {
+                remove_copy(dir)?;
+                removed += 1;
+            } else if let Some(end) = manifest.link.expires_at {
+                next = Some(next.map_or(end, |old| old.min(end)));
+            }
+            Ok(())
+        })?;
+        Ok((removed, next))
+    }
+
+    pub(super) fn remove_link(&self, link: &ShareLink) -> Result<(), ShareError> {
+        check_key(link)?;
+        let dir = self.share_dir(&link.id);
+        match fs::symlink_metadata(&dir) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(ShareError::InvalidLink("expected a share directory".into()))
+            }
+            Ok(_) => (),
+        }
+        // Revocation may leave unrelated files behind. A missing manifest
+        // with a remaining payload is ambiguous and must not authorize deletion.
+        if !dir.join(MANIFEST_FILE_NAME).try_exists()? && !dir.join(PAYLOAD_FILE_NAME).try_exists()? {
+            return Ok(());
+        }
+        remove_copy(&self.checked_dir(link)?)
+    }
+}

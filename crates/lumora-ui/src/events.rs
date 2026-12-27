@@ -43,6 +43,7 @@ pub enum OverlayMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardAction {
     Copy,
+    Share,
     Save,
     Pin,
     Delete,
@@ -243,6 +244,7 @@ pub enum HistoryAction {
     /// open in the default player.
     Reopen(std::path::PathBuf),
     Copy(std::path::PathBuf),
+    Share(std::path::PathBuf),
     Reveal(std::path::PathBuf),
     /// Move to the Trash (the app confirms first).
     Delete(std::path::PathBuf),

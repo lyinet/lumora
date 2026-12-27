@@ -7,6 +7,28 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Share links · 分享链接 · 分享連結
+
+**AB** · [TSV](performance-share-links.tsv) · Linux x86_64 · CPU 1 · rustc 1.99.1 · 916773b + local link checks
+
+```sh
+mkdir -p target/perf-tmp
+TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-core --bench share_links
+cargo test --locked -j 1 -p lumora-core --lib -- share:: i18n:: --test-threads=1
+```
+
+| Bytes · 字节 · 位元組 | open_at P50 (µs) | validate_at P50 (µs) | × |
+| ---: | ---: | ---: | ---: |
+| 0 | 81.322 | 75.534 | 1.08 |
+| 65,536 | 88.793 | 75.083 | 1.18 |
+| 4,194,304 | 587.252 | 75.483 | 7.78 |
+
+**EN** · Checking a saved link before copying it again. Both paths verify the same local manifest, permissions and expiry. `open_at` reads the payload. `validate_at` opens the file without reading its contents. Five alternating pairs, three warmups and 21 samples per method per pair. Median of five P50s, 15/15 lower. Both paths run in the same build with a warm cache. Excludes publishing, listing, clipboard, UI and network.
+
+**简体中文** · 重新拷贝前检查已保存的链接。两条路径核对同一份本地清单、权限和有效期。`open_at` 读取整个副本，`validate_at` 只打开文件。五组交替，每组每种方法预热 3 次、采样 21 次。表中为五组 P50 的中位数，15/15 组更快。两种方法均使用本次构建和热缓存，不计发布、列表、剪贴板、界面和网络。
+
+**繁體中文** · 重新複製前檢查已儲存的連結。兩條路徑核對同一份本機清單、權限和有效期限。`open_at` 讀取整個副本，`validate_at` 只開啟檔案。五組交替，每組每種方法預熱 3 次、取樣 21 次。表中為五組 P50 的中位數，15/15 組更快。兩種方法均使用本次建置和熱快取，不計發佈、清單、剪貼簿、介面和網路。
+
 ## Recording recovery · 录屏恢复与断点续录 · 錄影復原與斷點續錄
 
 **AA** · [TSV](performance-recording-recovery.tsv) · Linux x86_64 · CPU 1 · rustc 1.99.1 · aaf8fbf + draft recovery
