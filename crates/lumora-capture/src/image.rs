@@ -86,21 +86,23 @@ pub fn bgra_pixels(image: &CGImage) -> Option<(usize, usize, Vec<u8>)> {
 /// As [`bgra_pixels`], preserving the distinction between a permanent size
 /// limit and a transient failure to read a frame.
 pub fn try_bgra_pixels(image: &CGImage) -> Result<(usize, usize, Vec<u8>), CaptureError> {
-    use objc2_core_graphics::{CGBitmapContextGetBytesPerRow, CGBitmapContextGetData, CGContext};
+    use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo};
     let (w, h) = pixel_size(image);
-    let ctx = bgra_context(w, h)?;
+    let len = w.checked_mul(h).and_then(|n| n.checked_mul(4)).ok_or(CaptureError::ImageTooLarge)?;
+    if !output_size_fits(w, h, 4) {
+        return Err(CaptureError::ImageTooLarge);
+    }
+    let mut out = vec![0; len];
+    let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))
+        .or_else(CGColorSpace::new_device_rgb)
+        .ok_or_else(|| CaptureError::Framework("no colour space".into()))?;
+    let info = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0;
+    // SAFETY: `out` remains allocated and unmoved while the context exists.
+    // Core Graphics writes into this caller-owned buffer and does not free it.
+    let ctx = unsafe { CGBitmapContextCreate(out.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), info) }
+        .ok_or_else(|| CaptureError::Framework("could not create bitmap context".into()))?;
     CGContext::draw_image(Some(&ctx), rect_to_cg(Rect::new(0.0, 0.0, w as f64, h as f64)), Some(image));
-    let base = CGBitmapContextGetData(Some(&ctx)) as *const u8;
-    let stride = CGBitmapContextGetBytesPerRow(Some(&ctx));
-    if base.is_null() || stride < w * 4 {
-        return Err(CaptureError::Empty);
-    }
-    let mut out = Vec::with_capacity(w * h * 4);
-    for y in 0..h {
-        // SAFETY: the context owns `h × stride` bytes at `base`; each row
-        // slice stays inside it. Bitmap rows run top to bottom in memory.
-        out.extend_from_slice(unsafe { std::slice::from_raw_parts(base.add(y * stride), w * 4) });
-    }
+    drop(ctx);
     Ok((w, h, out))
 }
 

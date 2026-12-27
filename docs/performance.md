@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -208,6 +208,26 @@ On the same isolated Linux benchmark, the nine-run median fell from **11.657335 
 在相同的 Linux 隔離基準中，九組中位數的 P50 從 **11.657335 降至 11.406337 毫秒**，耗時下降 **2.15%**。P95 從 **12.439991 降至 12.171477 毫秒**，耗時下降 **2.16%**。九組中有七組 P50 更快。OCR 組裝為 **0.614484 升至 0.616357 毫秒**，本切片沒有修改 OCR 程式碼。
 
 F · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · Btrfs · rustc 1.99.1 · thin LTO · 1 CGU · 9 × (3 + 41) · isolated offline build / 离线隔离构建 / 離線隔離建置
+
+## Scrolling capture peak memory · 滚动截图内存峰值 · 捲動截圖記憶體峰值
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory
+```
+
+| [L · peak bytes](performance-scroll-memory.tsv) | 7bd77a1 P50 | After P50 | 7bd77a1 P95 | After P95 | Lower peak / 峰值降低 / 峰值降低 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `scroll_peak_down_bytes` | 631,296 | 631,296 | 631,296 | 631,296 | 1.00× | 0/9 |
+| `scroll_peak_up_bytes` | 1,042,944 | 785,408 | 1,042,944 | 785,408 | 1.33× | 9/9 |
+
+**English** · L is a short allocation-peak check for the platform-independent stitcher. It creates a 256 × 120 BGRA frame stream with 37 px steps, feeds one frame at a time and checks the exact 256 × 379 output. The tracker reports live Rust allocation bytes above the prepared page fixture. Downward scrolling keeps the existing path. Upward export now reuses the existing `up` allocation when it has enough room, placing the header, reversed rows and lower portion in that buffer. The median upward peak fell **24.69%**, from 1,042,944 to 785,408 bytes. This is a component measurement and excludes ScreenCaptureKit, Core Graphics and ImageIO allocations. The macOS direct-write pixel path still needs native verification.
+
+**简体中文** · L 是针对平台无关拼接器的短分配峰值检查。它生成 256 × 120 的 BGRA 帧流，步长为 37 px，逐帧输入，并核对精确的 256 × 379 输出。追踪器报告超过预生成页面夹具的 Rust 实时分配字节数。向下滚动沿用现有路径。向上导出在容量足够时复用现有 `up` 分配，将顶栏、反转后的行和下方部分放入同一缓冲区。向上滚动的中位峰值从 1,042,944 降至 785,408 字节，下降 **24.69%**。这是组件测量，不含 ScreenCaptureKit、Core Graphics 和 ImageIO 分配。macOS 直接写入像素的路径仍待原生验证。
+
+**繁體中文** · L 是針對平台無關拼接器的短分配峰值檢查。它生成 256 × 120 的 BGRA 幀流，步長為 37 px，逐幀輸入，並核對精確的 256 × 379 輸出。追蹤器報告超過預生成頁面夾具的 Rust 即時分配位元組數。向下捲動沿用現有路徑。向上匯出在容量足夠時重用現有 `up` 分配，將頂欄、反轉後的列和下方部分放入同一緩衝區。向上捲動的中位峰值從 1,042,944 降至 785,408 位元組，下降 **24.69%**。這是元件測量，不含 ScreenCaptureKit、Core Graphics 和 ImageIO 分配。macOS 直接寫入像素的路徑仍待原生驗證。
+
+L · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · 9 × 9 samples / 样本 / 樣本 · isolated offline build / 离线隔离构建 / 離線隔離建置
+`scroll_memory.rs 8cdaf095a5f7` · `scroll_capture.rs 220e94526b8a` · `image.rs b6e4dd53c5b7`
 
 ## Earlier runs · 早期测量 · 早期測量
 

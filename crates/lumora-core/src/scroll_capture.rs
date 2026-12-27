@@ -985,6 +985,19 @@ pub struct ScrollStitcher {
     rejected_last: bool,
 }
 
+fn reverse_rows(data: &mut [u8], row_bytes: usize) {
+    if row_bytes == 0 {
+        return;
+    }
+    let rows = data.len() / row_bytes;
+    for left in 0..rows / 2 {
+        let right = rows - 1 - left;
+        for byte in 0..row_bytes {
+            data.swap(left * row_bytes + byte, right * row_bytes + byte);
+        }
+    }
+}
+
 impl ScrollStitcher {
     /// Stop growing at `max_height` rows ([`MAX_HEIGHT`] is a good default).
     pub fn new(max_height: usize) -> Self {
@@ -1082,9 +1095,45 @@ impl ScrollStitcher {
 
     /// Consume the stitcher, returning `(width, height, pixels)`.
     pub fn into_image(self) -> (usize, usize, Vec<u8>) {
+        let width = self.width;
+        let bpp = self.bpp;
         let height = self.height();
-        let px = if self.up.is_empty() { self.down } else { self.image() };
-        (self.width, height, px)
+        let px = if self.up.is_empty() {
+            self.down
+        } else {
+            let ScrollStitcher { mut up, mut down, bands, .. } = self;
+            let row_bytes = width * bpp;
+            let header_bytes = bands.map_or(0, |(header, _)| header * row_bytes);
+            let up_len = up.len();
+            let required = up_len + down.len();
+            if up.capacity() >= required {
+                up.resize(required, 0);
+                up.copy_within(0..up_len, header_bytes);
+                up[..header_bytes].copy_from_slice(&down[..header_bytes]);
+                reverse_rows(&mut up[header_bytes..header_bytes + up_len], row_bytes);
+                up[header_bytes + up_len..].copy_from_slice(&down[header_bytes..]);
+                up
+            } else if down.capacity() >= required {
+                let rest_len = down.len() - header_bytes;
+                down.resize(required, 0);
+                down.copy_within(header_bytes..header_bytes + rest_len, header_bytes + up_len);
+                for (row, source) in up.chunks_exact(row_bytes.max(1)).rev().enumerate() {
+                    let start = header_bytes + row * row_bytes;
+                    down[start..start + row_bytes].copy_from_slice(source);
+                }
+                down
+            } else {
+                let mut out = Vec::with_capacity(required);
+                let (header, rest) = down.split_at(header_bytes);
+                out.extend_from_slice(header);
+                for row in up.chunks_exact(row_bytes.max(1)).rev() {
+                    out.extend_from_slice(row);
+                }
+                out.extend_from_slice(rest);
+                out
+            }
+        };
+        (width, height, px)
     }
 
     /// Consume the stitcher only when the final packed bitmap fits the
@@ -1587,6 +1636,21 @@ mod tests {
         assert_eq!(s.push(view(&p, 20, 100, 0, 0)), Push::Prepended(30));
         assert_eq!(s.push(view(&p, 80, 100, 0, 0)), Push::Appended(30));
         assert_eq!(s.image(), expected(&p, 20, 80, 100, 0, 0));
+    }
+
+    #[test]
+    fn upward_export_reuses_the_upward_buffer_when_it_has_room() {
+        let p = page(900, 16);
+        let mut s = ScrollStitcher::new(MAX_HEIGHT);
+        s.push(view(&p, 800, 100, 10, 10));
+        for at in [750, 700, 650, 600, 550, 500, 450] {
+            assert_eq!(s.push(view(&p, at, 100, 10, 10)), Push::Prepended(50));
+        }
+        let pointer = s.up.as_ptr();
+        let (_, height, pixels) = s.into_image();
+        assert_eq!(height, 450);
+        assert_eq!(pixels, expected(&p, 450, 800, 100, 10, 10));
+        assert_eq!(pixels.as_ptr(), pointer);
     }
 
     #[test]

@@ -40,3 +40,7 @@ harness = false
 [[bench]]
 name = "history"
 harness = false
+
+[[bench]]
+name = "scroll_memory"
+harness = false
