@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use super::Category;
+use super::{Category, RedactSettings};
 
 /// One detector match in a line of text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,36 +25,84 @@ impl Hit {
 /// Every hit in `text` whose category `enabled` accepts, sorted by start,
 /// with overlaps resolved in favour of the longer match.
 pub fn detect(text: &str, enabled: impl Fn(Category) -> bool) -> Vec<Hit> {
-    detect_with_buffer(text, &mut Vec::new(), enabled)
+    // The public predicate may observe each call. Only consult it for real
+    // candidates, in detector order, before resolving overlaps.
+    let mut detector = Detector::default();
+    detector.candidates(text, |_| true);
+    resolve_overlaps(&mut detector.hits, enabled);
+    detector.hits
 }
 
-/// Leave the line's characters in `chars` for mapping hits back to OCR boxes.
-pub(super) fn detect_with_buffer(text: &str, chars: &mut Vec<char>, enabled: impl Fn(Category) -> bool) -> Vec<Hit> {
-    chars.clear();
-    chars.extend(text.chars());
-    let mut hits = Vec::new();
-    hits.extend(emails(chars));
-    hits.extend(numbers(chars));
-    hits.extend(ipv4(chars));
-    if text.contains('?') {
-        hits.extend(url_tokens(text, chars));
+/// Scratch storage local to one page. Character offsets and hits are reset
+/// together before scanning each line.
+#[derive(Default)]
+pub(super) struct Detector {
+    chars: Vec<char>,
+    hits: Vec<Hit>,
+}
+
+impl Detector {
+    pub(super) fn scan(&mut self, text: &str, settings: &RedactSettings) -> (&[char], &[Hit]) {
+        self.candidates(text, |c| settings.enabled(c));
+        // The three number categories share a classifier. Apply individual
+        // switches to its result before any hit can suppress another.
+        resolve_overlaps(&mut self.hits, |c| settings.enabled(c));
+        (&self.chars, &self.hits)
     }
-    hits.extend(secrets(text, chars));
-    hits.retain(|h| enabled(h.category) && !h.range.is_empty());
-    resolve_overlaps(hits)
-}
 
-fn resolve_overlaps(mut hits: Vec<Hit>) -> Vec<Hit> {
-    // Longest first, then earliest; keep a hit only if it overlaps nothing kept.
-    hits.sort_by(|a, b| b.range.len().cmp(&a.range.len()).then(a.range.start.cmp(&b.range.start)));
-    let mut kept: Vec<Hit> = Vec::new();
-    for h in hits {
-        if !kept.iter().any(|k| k.range.start < h.range.end && h.range.start < k.range.end) {
-            kept.push(h);
+    fn candidates(&mut self, text: &str, enabled: impl Fn(Category) -> bool) {
+        let Self { chars, hits } = self;
+        chars.clear();
+        hits.clear();
+        let (mut digits, mut dots) = (0usize, 0usize);
+        let (mut at, mut query) = (false, false);
+        for c in text.chars() {
+            match c {
+                '0'..='9' => digits += 1,
+                '.' => dots += 1,
+                '@' => at = true,
+                '?' => query = true,
+                _ => {}
+            }
+            chars.push(c);
+        }
+        if at && enabled(Category::Email) {
+            emails(chars, hits);
+        }
+        // The shortest accepted number is an international phone number.
+        if digits >= 8 && (enabled(Category::Phone) || enabled(Category::IdCard) || enabled(Category::BankCard)) {
+            numbers(chars, hits);
+        }
+        if dots >= 3 && digits >= 4 && enabled(Category::IpAddress) {
+            ipv4(chars, hits);
+        }
+        if query && enabled(Category::UrlToken) {
+            url_tokens(text, chars, hits);
+        }
+        if text.len() >= MIN_SECRET_LEN && enabled(Category::Secret) {
+            secrets(text, chars, hits);
         }
     }
-    kept.sort_by_key(|h| h.range.start);
-    kept
+}
+
+fn resolve_overlaps(hits: &mut Vec<Hit>, enabled: impl Fn(Category) -> bool) {
+    hits.retain(|h| enabled(h.category) && !h.range.is_empty());
+    if hits.windows(2).all(|pair| pair[0].range.end <= pair[1].range.start) {
+        return;
+    }
+    // Longest first, then earliest. Compact the winners into the prefix
+    // without disturbing the order of candidates still to be examined.
+    hits.sort_by(|a, b| b.range.len().cmp(&a.range.len()).then(a.range.start.cmp(&b.range.start)));
+    let mut kept = 0;
+    for i in 0..hits.len() {
+        let h = &hits[i];
+        if !hits[..kept].iter().any(|k| k.range.start < h.range.end && h.range.start < k.range.end) {
+            hits.swap(i, kept);
+            kept += 1;
+        }
+    }
+    hits.truncate(kept);
+    hits.sort_by_key(|h| h.range.start);
 }
 
 // -- email -----------------------------------------------------------------------
@@ -67,8 +115,7 @@ fn is_domain_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '.' | '-')
 }
 
-fn emails(s: &[char]) -> Vec<Hit> {
-    let mut out = Vec::new();
+fn emails(s: &[char], out: &mut Vec<Hit>) {
     for (at, _) in s.iter().enumerate().filter(|(_, c)| **c == '@') {
         let mut start = at;
         while start > 0 && is_local_char(s[start - 1]) {
@@ -87,13 +134,13 @@ fn emails(s: &[char]) -> Vec<Hit> {
         if start == at || end <= at + 1 {
             continue;
         }
-        let domain: String = s[at + 1..end].iter().collect();
-        let Some((_, tld)) = domain.rsplit_once('.') else { continue };
-        if tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()) && !domain.contains("..") {
+        let domain = &s[at + 1..end];
+        let Some(dot) = domain.iter().rposition(|&c| c == '.') else { continue };
+        let tld = &domain[dot + 1..];
+        if tld.len() >= 2 && tld.iter().all(char::is_ascii_alphabetic) && !domain.windows(2).any(|w| w == ['.', '.']) {
             out.push(Hit::new(Category::Email, start..end));
         }
     }
-    out
 }
 
 // -- phone numbers, ID cards, bank cards -------------------------------------------
@@ -367,8 +414,7 @@ fn card_groups_ok(groups: &[usize]) -> bool {
     }
 }
 
-fn numbers(s: &[char]) -> Vec<Hit> {
-    let mut out = Vec::new();
+fn numbers(s: &[char], out: &mut Vec<Hit>) {
     for run in number_runs(s) {
         let d = run.digits.as_str();
         let n = d.len();
@@ -391,13 +437,11 @@ fn numbers(s: &[char]) -> Vec<Hit> {
             out.push(Hit::new(c, run.range));
         }
     }
-    out
 }
 
 // -- IPv4 ------------------------------------------------------------------------------
 
-fn ipv4(s: &[char]) -> Vec<Hit> {
-    let mut out = Vec::new();
+fn ipv4(s: &[char], out: &mut Vec<Hit>) {
     let mut i = 0;
     while i < s.len() {
         let prev_ok = i == 0 || !(s[i - 1].is_ascii_alphanumeric() || s[i - 1] == '.');
@@ -443,7 +487,6 @@ fn ipv4(s: &[char]) -> Vec<Hit> {
             }
         }
     }
-    out
 }
 
 // -- URLs with secrets in the query ------------------------------------------------------
@@ -477,8 +520,7 @@ fn sensitive_key(key: &str) -> bool {
         || k.contains("credential")
 }
 
-fn url_tokens(text: &str, s: &[char]) -> Vec<Hit> {
-    let mut out = Vec::new();
+fn url_tokens(text: &str, s: &[char], out: &mut Vec<Hit>) {
     let lower = text.to_ascii_lowercase();
     let mut search = 0;
     while let Some(off) = lower[search..].find("http") {
@@ -515,10 +557,12 @@ fn url_tokens(text: &str, s: &[char]) -> Vec<Hit> {
             k = pair_end + 1;
         }
     }
-    out
 }
 
 // -- API keys and tokens ------------------------------------------------------------------
+
+// Minimum across all supported formats, in ASCII bytes.
+const MIN_SECRET_LEN: usize = 15;
 
 fn is_token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '+')
@@ -568,7 +612,7 @@ pub fn is_secret_token(t: &str) -> bool {
         return true;
     }
     if ["xoxb-", "xoxp-", "xoxa-", "xoxs-", "xoxr-"].iter().any(|p| t.starts_with(p)) {
-        return t.len() >= 15;
+        return t.len() >= MIN_SECRET_LEN;
     }
     if t.starts_with("eyJ") && t.matches('.').count() == 2 && t.len() >= 30 {
         return true;
@@ -597,8 +641,7 @@ pub fn is_secret_token(t: &str) -> bool {
     }
 }
 
-fn secrets(text: &str, s: &[char]) -> Vec<Hit> {
-    let mut out = Vec::new();
+fn secrets(text: &str, s: &[char], out: &mut Vec<Hit>) {
     let mut i = 0;
     let mut byte = 0;
     while i < s.len() {
@@ -624,11 +667,10 @@ fn secrets(text: &str, s: &[char]) -> Vec<Hit> {
         // Token characters and '=' are ASCII. Only separators can be multibyte.
         let token = &text[byte..byte + (tend - start)];
         byte += end - start;
-        if is_secret_token(token) {
+        if token.len() >= MIN_SECRET_LEN && is_secret_token(token) {
             out.push(Hit::new(Category::Secret, start..tend));
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -642,6 +684,34 @@ mod tests {
 
     fn one(text: &str, c: Category, matched: &str) {
         assert_eq!(cats(text), vec![(c, matched.to_string())], "{text}");
+    }
+
+    #[test]
+    fn predicate_sees_candidates_in_detector_order_before_overlap_resolution() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let hits = detect("0.0.0.0 192.0.2.1@example.org", |category| {
+            seen.borrow_mut().push(category);
+            category != Category::Email
+        });
+        assert_eq!(seen.into_inner(), [Category::Email, Category::IpAddress, Category::IpAddress]);
+        assert_eq!(hits, [Hit::new(Category::IpAddress, 0..7), Hit::new(Category::IpAddress, 8..17)]);
+    }
+
+    #[test]
+    fn minimum_lengths_and_reused_line_buffers() {
+        let settings = RedactSettings::default();
+        let mut detector = Detector::default();
+        for (text, category) in
+            [("0.0.0.0", Category::IpAddress), ("+00000000", Category::Phone), ("a@b.co", Category::Email)]
+        {
+            let (chars, hits) = detector.scan(text, &settings);
+            assert_eq!(hits, [Hit::new(category, 0..chars.len())]);
+            for short in ["", "文🙂", "0.0.0", "+0000000", "a@b.c", "a@b..co"] {
+                let (chars, hits) = detector.scan(short, &settings);
+                assert!(hits.is_empty());
+                assert!(chars.iter().copied().eq(short.chars()));
+            }
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! cargo bench --locked -j 1 -p lumora-capture --bench performance
 //! Append `-- --ocr-only` for a short, platform-independent OCR and redaction run.
 //! Append `-- --ocr-batch` for twelve-page OCR assembly and history backfill.
+//! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
 //! set LUMORA_BENCH_MOVIE to include frame decoding and a real GIF export.
 //! Each TSV row is one operation. Fixture generation and verification are untimed.
@@ -179,6 +180,74 @@ fn ocr_batch() {
             assert_eq!(snapshot, oracle.items);
         },
     );
+}
+
+fn redact_batch() {
+    const PAGES: usize = 12;
+    let settings = RedactSettings::default();
+    let canvas = Rect::new(0.0, 0.0, 1280.0, 1280.0);
+    let map = |hits: &[Finding]| redact::auto_redaction_rects(hits, 2.0, canvas).unwrap();
+    for metric in ["redact_batch_clean", "redact_batch_mixed", "redact_batch_dense"] {
+        let mut pages = Vec::new();
+        let mut expected = Vec::new();
+        for page in 0..PAGES {
+            let mut boxes = Vec::new();
+            let mut hits = Vec::new();
+            let rows = if metric == "redact_batch_dense" { 8 } else { 64 };
+            for row in 0..rows {
+                let y = 8.0 + row as f64 * 40.0;
+                let label = format!("Page {page} 截图 擷取 {row} · Ready");
+                match metric {
+                    "redact_batch_clean" => boxes.push(TextBox::new(label, Rect::new(8.0, y, 400.0, 25.0))),
+                    "redact_batch_mixed" => {
+                        let runs = if row % 4 == 0 {
+                            ["截图", "Lumora", "擷取", "Ready"]
+                        } else {
+                            for (x, category) in [(160.0, Category::Email), (480.0, Category::IpAddress)] {
+                                hits.push(Finding { category, rects: vec![Rect::new(x - 3.75, y - 3.0, 135.5, 31.0)] });
+                            }
+                            ["邮件", "demo@example.org", "位址", "192.0.2.42"]
+                        };
+                        for (col, run) in runs.into_iter().enumerate() {
+                            boxes.push(TextBox::new(run, Rect::new(col as f64 * 160.0, y, 128.0, 25.0)));
+                        }
+                    }
+                    _ => {
+                        // Check each span independently with the scalar glyph-width calculation.
+                        let rect = Rect::new(8.0, y, 2480.0, 25.0);
+                        let mut text = label;
+                        let mut spans = Vec::new();
+                        for i in 0..12 {
+                            text.push_str(" · ");
+                            let start = text.chars().count();
+                            text.push_str(&format!("item{i}@example.org"));
+                            spans.push(start..text.chars().count());
+                        }
+                        for span in spans {
+                            let r = redact::layout::sub_rect(&text, rect, span).inset(-3.75, -3.0);
+                            hits.push(Finding { category: Category::Email, rects: vec![r] });
+                        }
+                        boxes.push(TextBox::new(text, rect));
+                    }
+                }
+            }
+            if page % 2 == 1 {
+                boxes.reverse();
+            }
+            assert_eq!(redact::find_in_text(&boxes, &settings), hits);
+            assert_eq!(redact::find_in_lines(&redact::ocr_lines(&boxes), &settings), hits);
+            let masks = map(&hits);
+            assert_eq!(masks.len(), hits.len());
+            expected.push(masks);
+            pages.push(boxes);
+        }
+        measure(
+            metric,
+            || &pages,
+            |pages| pages.iter().map(|boxes| map(&redact::find_in_text(boxes, &settings))).collect::<Vec<_>>(),
+            |masks| assert_eq!(masks, expected),
+        );
+    }
 }
 
 fn redact() {
@@ -490,6 +559,10 @@ fn main() {
         if let Some(movie) = std::env::var_os("LUMORA_BENCH_MOVIE") {
             native_recording(Path::new(&movie));
         }
+        return;
+    }
+    if std::env::args().any(|s| s == "--redact-batch") {
+        redact_batch();
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch") {

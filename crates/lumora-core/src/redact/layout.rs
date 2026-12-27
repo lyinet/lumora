@@ -9,6 +9,7 @@
 
 use std::ops::Range;
 
+use super::{Finding, Hit, TEXT_PAD};
 use crate::geometry::Rect;
 use crate::ocr::{is_cjk, joiner, lines, TextBox};
 
@@ -35,23 +36,29 @@ pub fn ocr_lines(boxes: &[TextBox]) -> Vec<OcrLine> {
         .into_iter()
         .map(|line| {
             let mut text = String::with_capacity(line.boxes.iter().map(|b| b.text.len() + 1).sum());
-            let mut count = 0usize;
             let mut segments = Vec::with_capacity(line.boxes.len());
-            for b in &line.boxes {
-                let t = b.text.trim();
-                if !text.is_empty() {
-                    let j = joiner(&text, t);
-                    text.push_str(j);
-                    count += j.chars().count();
-                }
-                let n = t.chars().count();
-                segments.push(Segment { chars: count..count + n, rect: b.rect });
-                text.push_str(t);
-                count += n;
-            }
+            join_runs(&line.boxes, &mut text, &mut segments);
             OcrLine { text, rect: line.rect, segments }
         })
         .collect()
+}
+
+pub(super) fn join_runs(boxes: &[&TextBox], text: &mut String, segments: &mut Vec<Segment>) {
+    text.clear();
+    segments.clear();
+    let mut count = 0usize;
+    for b in boxes {
+        let t = b.text.trim();
+        if !text.is_empty() {
+            let j = joiner(text, t);
+            text.push_str(j);
+            count += j.chars().count();
+        }
+        let n = t.chars().count();
+        segments.push(Segment { chars: count..count + n, rect: b.rect });
+        text.push_str(t);
+        count += n;
+    }
 }
 
 /// Relative advance width of `c` (Latin lowercase ≈ 0.55 em).
@@ -90,6 +97,10 @@ fn weighted_rect(chars: impl Iterator<Item = char>, rect: Rect, range: Range<usi
             inside += weight;
         }
     }
+    measured_rect(rect, total, before, inside)
+}
+
+fn measured_rect(rect: Rect, total: f64, before: f64, inside: f64) -> Rect {
     if total <= 0.0 {
         return rect;
     }
@@ -105,7 +116,44 @@ pub fn hit_rects(line: &OcrLine, range: Range<usize>, pad: f64) -> Vec<Rect> {
     segment_rects(&line.segments, &chars, range, pad)
 }
 
-pub(super) fn segment_rects(segments: &[Segment], chars: &[char], range: Range<usize>, pad: f64) -> Vec<Rect> {
+/// Hits arrive sorted and disjoint. When a whole OCR run holds several
+/// matches, share the total width and advance the prefix in glyph order.
+/// Sum each interior from scratch to preserve the scalar rounding exactly.
+pub(super) fn append_findings(out: &mut Vec<Finding>, segments: &[Segment], chars: &[char], hits: &[Hit]) {
+    if let [seg] = segments {
+        if hits.len() > 1 && seg.chars == (0..chars.len()) {
+            let total = chars.iter().copied().map(char_weight).sum();
+            let mut prefix = -0.0;
+            let mut pos = 0;
+            let pad = seg.rect.height() * TEXT_PAD;
+            out.reserve(hits.len());
+            for hit in hits {
+                for &c in &chars[pos..hit.range.start] {
+                    prefix += char_weight(c);
+                }
+                let before = prefix;
+                let mut inside = -0.0;
+                for &c in &chars[hit.range.clone()] {
+                    let weight = char_weight(c);
+                    prefix += weight;
+                    inside += weight;
+                }
+                pos = hit.range.end;
+                let r = measured_rect(seg.rect, total, before, inside);
+                out.push(Finding { category: hit.category, rects: vec![r.inset(-pad, -pad * 0.8)] });
+            }
+            return;
+        }
+    }
+    for hit in hits {
+        let rects = segment_rects(segments, chars, hit.range.clone(), TEXT_PAD);
+        if !rects.is_empty() {
+            out.push(Finding { category: hit.category, rects });
+        }
+    }
+}
+
+fn segment_rects(segments: &[Segment], chars: &[char], range: Range<usize>, pad: f64) -> Vec<Rect> {
     segments
         .iter()
         .filter_map(|seg| {

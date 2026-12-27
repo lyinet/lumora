@@ -142,20 +142,34 @@ pub fn find_in_text(boxes: &[TextBox], settings: &RedactSettings) -> Vec<Finding
     if !settings.detects_text() {
         return Vec::new();
     }
-    find_in_lines(&ocr_lines(boxes), settings)
+    let mut findings = Vec::new();
+    let mut detector = detect::Detector::default();
+    let mut text = String::new();
+    let mut segments = Vec::new();
+    crate::ocr::for_each_line(boxes, |runs| {
+        if let [b] = runs {
+            let (chars, hits) = detector.scan(b.text.trim(), settings);
+            let segment = layout::Segment { chars: 0..chars.len(), rect: b.rect };
+            layout::append_findings(&mut findings, &[segment], chars, hits);
+        } else {
+            layout::join_runs(runs, &mut text, &mut segments);
+            let (chars, hits) = detector.scan(&text, settings);
+            layout::append_findings(&mut findings, &segments, chars, hits);
+        }
+    });
+    findings
 }
 
 /// [`find_in_text`] over lines already grouped with [`ocr_lines`].
 pub fn find_in_lines(lines: &[OcrLine], settings: &RedactSettings) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let mut chars = Vec::new();
+    if !settings.detects_text() {
+        return findings;
+    }
+    let mut detector = detect::Detector::default();
     for line in lines {
-        for hit in detect::detect_with_buffer(&line.text, &mut chars, |c| settings.enabled(c)) {
-            let rects = layout::segment_rects(&line.segments, &chars, hit.range, TEXT_PAD);
-            if !rects.is_empty() {
-                findings.push(Finding { category: hit.category, rects });
-            }
-        }
+        let (chars, hits) = detector.scan(&line.text, settings);
+        layout::append_findings(&mut findings, &line.segments, chars, hits);
     }
     findings
 }
@@ -344,6 +358,42 @@ mod tests {
         assert_eq!(findings.len(), 3);
         for (finding, line, range) in [(&findings[0], 0, 5..18), (&findings[1], 0, 22..32), (&findings[2], 1, 0..13)] {
             assert_eq!(finding.rects, layout::hit_rects(&lines[line], range, TEXT_PAD));
+        }
+    }
+
+    #[test]
+    fn streaming_and_review_match_scalar_rects_for_every_text_setting() {
+        // One email contains an IP address. Disabling email must restore
+        // that shorter match. The phone number spans a synthetic joiner.
+        let mut page = vec![
+            tb("   ", 2.0, 100.0, 4.0),
+            tb("  郵件🙂 192.0.2.1@example.org, a@b.co 0.0.0.0  ", 1.25, 80.0, 387.125),
+            tb("無匹配", 0.0, 40.0, 40.0),
+            tb(" a@example.org ", 5.0, 0.0, 101.3),
+        ];
+        for split in [false, true] {
+            if split {
+                page.extend([tb("0000", 90.0, 120.0, 39.2), tb("+0000", 0.0, 120.0, 44.0)]);
+            }
+            let lines = ocr_lines(&page);
+            for mask in 0..1usize << Category::TEXT.len() {
+                let mut settings = RedactSettings::default();
+                for (i, category) in Category::TEXT.into_iter().enumerate() {
+                    settings.set(category, mask & (1 << i) != 0);
+                }
+                let mut expected = Vec::new();
+                for line in &lines {
+                    for hit in detect(&line.text, |c| settings.enabled(c)) {
+                        let rects = layout::hit_rects(line, hit.range, TEXT_PAD);
+                        expected.push(Finding { category: hit.category, rects });
+                    }
+                }
+                if split && settings.phone {
+                    assert_eq!(expected.last().unwrap().rects.len(), 2);
+                }
+                assert_eq!(find_in_text(&page, &settings), expected);
+                assert_eq!(find_in_lines(&lines, &settings), expected);
+            }
         }
     }
 

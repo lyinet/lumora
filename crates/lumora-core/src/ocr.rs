@@ -118,6 +118,31 @@ fn group_lines(mut sorted: Vec<(&TextBox, f64)>) -> Vec<Line<'_>> {
     out
 }
 
+fn separate_lines(sorted: &[(&TextBox, f64)]) -> bool {
+    // Vision often returns one observation per complete line. Check the
+    // entire page first, since a later tall box could join an earlier row.
+    sorted.windows(2).all(|pair| {
+        let (a, top) = pair[0];
+        let next = pair[1].1;
+        top.total_cmp(&next).is_le() && a.rect.max_y() <= next
+    })
+}
+
+/// Visit one line at a time, borrowing complete runs directly on pages
+/// that need no grouping. Keep the same reading order as `assemble`.
+pub(crate) fn for_each_line(boxes: &[TextBox], mut visit: impl FnMut(&[&TextBox])) {
+    let sorted = sorted_runs(boxes);
+    if separate_lines(&sorted) {
+        for (b, _) in sorted {
+            visit(std::slice::from_ref(&b));
+        }
+    } else {
+        for line in group_lines(sorted) {
+            visit(&line.boxes);
+        }
+    }
+}
+
 /// Join observations into text in reading order.
 pub fn assemble(boxes: &[TextBox]) -> String {
     let sorted = sorted_runs(boxes);
@@ -125,13 +150,7 @@ pub fn assemble(boxes: &[TextBox]) -> String {
         return String::new();
     }
     let capacity = sorted.iter().map(|(b, _)| b.text.len() + 2).sum();
-    // Vision often returns one observation per complete line. Check the
-    // entire page first, since a later tall box could join an earlier row.
-    if sorted.windows(2).all(|pair| {
-        let (a, top) = pair[0];
-        let next = pair[1].1;
-        top.total_cmp(&next).is_le() && a.rect.max_y() <= next
-    }) {
+    if separate_lines(&sorted) {
         return join_lines(sorted.iter().map(|(b, _)| (&b.rect, std::slice::from_ref(b))), capacity);
     }
     let lines = group_lines(sorted);
