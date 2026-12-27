@@ -1,11 +1,46 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## History thumbnails · 历史缩略图 · 歷史縮圖
+
+[R · TSV](performance-thumbnails.tsv) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · 869c550 + working tree · Linux x86_64 · CPU 1 · Btrfs · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- history:: lumora_doc::tests::atomic --test-threads=1
+mkdir -p target/perf-tmp
+export TMPDIR="$PWD/target/perf-tmp"
+cargo bench --locked -j 1 -p lumora-capture --bench thumbnails -- --baseline
+cargo bench --locked -j 1 -p lumora-capture --bench thumbnails
+# macOS
+cargo test --locked -j 1 -p lumora-capture --lib -- image::tests::thumbnailer --test-threads=1
+```
+
+| Case / 场景 / 場景 | P50 (ms) | × | P95 (ms) | Faster / 更快 / 較快 |
+|---|---:|---:|---:|---:|
+| Memory, first 120 / 内存首次 / 記憶體首次 | 0.040140 → 0.045809 | 0.88 | 0.040761 → 0.050046 | 0/5 |
+| Memory, repeat 120 / 内存重复 / 記憶體重複 | 0.039980 → 0.010716 | 3.73 | 0.055173 → 0.011767 | 5/5 |
+| Generate 1 / 生成一张 / 產生一張 | 13.353984 → 0.734104 | 18.19 | 21.218753 → 1.007275 | 5/5 |
+| Disk, 16 hits / 磁盘全命中 / 磁碟全命中 | 2.453550 → 2.266950 | 1.08 | 2.821894 → 2.478247 | 3/5 |
+| Mixed, total / 混合整批 / 混合整批 | 61.191342 → 4.501140 | 13.59 | 126.131191 → 5.254133 | 5/5 |
+| Mixed, last hit / 混合末次命中 / 混合末次命中 | 61.191082 → 1.757824 | 34.81 | 126.130901 → 2.026648 | 5/5 |
+
+**EN** — Five pairs, reversing order on even pairs. Each case warms up once and records nine samples. Values are medians of the five P50s and five P95s (each P95 is the sample maximum). Memory uses 120 resident IDs and measures key creation, LRU lookups and the displayed map. Reusing keys costs 5.7 µs on first use and saves 29.3 µs on a repeat. All-hit disk results were inconclusive. Mixed batches miss at positions 1, 5, 9 and 13. Delivering 12 hits before rendering makes the last hit available earlier. Its time is part of the total.
+
+Linux used an isolated manifest. Generation starts with a 480 × 270 BGRA copy, encodes a PNG and replaces a file. Hits read warm files and decode with Rust png. The baseline renders in order and syncs each write. Both paths use atomic rename. Only disposable cache files skip the flush now, so a crash can require regeneration. Results depend heavily on the file system. macOS adds `imageio_*` cases starting from a 1920 × 1080 PNG on misses. AppKit, recording frames and whole-window latency are outside these measurements.
+
+**简体** — 五组配对，偶数组调换顺序。每项预热一次、计时九次，表列五组 P50 和 P95 的各自中位数，每组 P95 即最大值。内存项以 120 个已驻留的编号测生成键、LRU 查询和当前显示映射。复用键使首次增加 5.7 微秒，再次减少 29.3 微秒。磁盘全命中未见稳定改善。混合组第 1、5、9、13 张缺失，先交付 12 张命中图再生成，末次命中时间已包含在整批时间内。
+
+Linux 使用隔离清单。生成从复制 480 × 270 BGRA 像素开始，含 PNG 编码和文件替换。命中读取热文件并用 Rust png 解码。基线按顺序生成并逐张同步刷盘。两条路径都原子重命名，仅可再生成的缓存省去强制刷盘，崩溃后可能需要重建。结果受文件系统影响很大。macOS 另有 `imageio_*` 项，缺图时从 1920 × 1080 PNG 开始。未计 AppKit、录屏取帧或整个窗口耗时。
+
+**繁體** — 五組配對，偶數組調換順序。每項暖機一次、計時九次，表列五組 P50 和 P95 的各自中位數，每組 P95 即最大值。記憶體項以 120 個已駐留的編號測量產生鍵、LRU 查詢及目前顯示對應表。重用鍵使首次增加 5.7 微秒，再次減少 29.3 微秒。磁碟全命中未見穩定改善。混合組第 1、5、9、13 張缺失，先交付 12 張命中圖再產生，末次命中時間已包含在整批時間內。
+
+Linux 使用隔離清單。產生縮圖從複製 480 × 270 BGRA 像素開始，含 PNG 編碼和檔案替換。命中讀取熱檔案並用 Rust png 解碼。基線依序產生並逐張同步寫入磁碟。兩條路徑都以原子方式重新命名，僅可重新產生的快取省去強制寫入，當機後可能需要重建。結果受檔案系統影響很大。macOS 另有 `imageio_*` 項，缺圖時從 1920 × 1080 PNG 開始。未計 AppKit、錄影擷取影格或整個視窗耗時。
 
 ## PNG and JPEG encoding · PNG 与 JPEG 编码 · PNG 與 JPEG 編碼
 

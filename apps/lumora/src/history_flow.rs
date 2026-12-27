@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
+use lumora_capture::image::Thumbnailer;
 use lumora_core::history::{self, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, NameMatcher};
 use lumora_core::i18n::{tr, trf, Msg};
 use lumora_core::lumora_doc;
@@ -105,28 +106,19 @@ fn item_for(path: &Path) -> Option<HistoryItem> {
     }
 }
 
-/// Render a thumbnail for `req`, from the disk cache when it is there.
-/// A path in the result means we still need to populate the disk cache.
-fn make_thumbnail(req: &ThumbRequest, cache_dir: &Path) -> Option<(CFRetained<CGImage>, Option<PathBuf>)> {
-    let cached = cache_dir.join(format!("{}.png", req.key));
-    if let Some(img) = lumora_capture::image::thumbnail_file(&cached, history::THUMB_MAX_PX) {
-        return Some((img, None));
+/// Render only on a missing or undecodable disk entry.
+fn make_thumbnail(req: &ThumbRequest, decoder: &Thumbnailer) -> Option<CFRetained<CGImage>> {
+    match req.kind {
+        ItemKind::Screenshot => decoder.file(&req.path),
+        ItemKind::Document => lumora_doc::with_png(&req.path, |png| decoder.data(png)).ok()?,
+        ItemKind::Recording => lumora_capture::recorder::thumbnail(&req.path, f64::from(history::THUMB_MAX_PX)),
     }
-    let max = history::THUMB_MAX_PX;
-    let img = match req.kind {
-        ItemKind::Screenshot => lumora_capture::image::thumbnail_file(&req.path, max),
-        ItemKind::Document => {
-            lumora_doc::with_png(&req.path, |png| lumora_capture::image::thumbnail_data(png, max)).ok()?
-        }
-        ItemKind::Recording => lumora_capture::recorder::thumbnail(&req.path, f64::from(max)),
-    }?;
-    Some((img, Some(cached)))
 }
 
 fn save_thumbnail(cached: &Path, img: &CGImage) {
     match lumora_capture::image::png_bytes(img, 1.0) {
         Ok(png) => {
-            if let Err(e) = lumora_doc::write_atomic(cached, &png) {
+            if let Err(e) = history::write_thumbnail(cached, &png) {
                 log::debug!("thumbnail cache write failed: {e}");
             }
         }
@@ -408,29 +400,39 @@ impl App {
         let gen = generation.load(Ordering::SeqCst);
         let cache_dir = history::thumbnail_dir(&self.home);
         user_initiated().exec_async(move || {
-            for req in reqs {
-                if generation.load(Ordering::SeqCst) != gen {
-                    return;
-                }
-                let result = make_thumbnail(&req, &cache_dir);
-                // Queue display before PNG encoding, sync and atomic rename.
-                let image = result.as_ref().map(|(img, _)| img.clone());
-                on_main(move |app| {
-                    let h = app.history.borrow();
-                    if h.generation.load(Ordering::SeqCst) != gen {
-                        return;
-                    }
-                    if let Some(w) = h.window.as_ref() {
-                        match image {
-                            Some(img) => w.set_thumbnail(&req.key, &img),
-                            None => w.thumbnail_failed(&req.key),
+            let decoder = Thumbnailer::new(history::THUMB_MAX_PX);
+            let requests = reqs.into_iter().map(|req| {
+                let path = cache_dir.join(format!("{}.png", req.key));
+                (req, path)
+            });
+            let current = || generation.load(Ordering::SeqCst) == gen;
+            history::visit_thumbnails(
+                requests,
+                current,
+                |(_, path)| decoder.file(path),
+                |(req, path), cached| {
+                    let generated = if cached.is_none() { make_thumbnail(&req, &decoder) } else { None };
+                    // Queue display before encoding and publishing a new entry.
+                    let image = cached.or_else(|| generated.clone());
+                    on_main(move |app| {
+                        let h = app.history.borrow();
+                        if h.generation.load(Ordering::SeqCst) != gen {
+                            return;
+                        }
+                        if let Some(w) = h.window.as_ref() {
+                            match image {
+                                Some(img) => w.set_thumbnail(&req.key, &img),
+                                None => w.thumbnail_failed(&req.key),
+                            }
+                        }
+                    });
+                    if let Some(img) = generated {
+                        if current() {
+                            save_thumbnail(&path, &img);
                         }
                     }
-                });
-                if let Some((img, Some(path))) = result {
-                    save_thumbnail(&path, &img);
-                }
-            }
+                },
+            );
         });
     }
 

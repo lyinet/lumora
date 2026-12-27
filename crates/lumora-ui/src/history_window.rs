@@ -401,7 +401,7 @@ impl State {
         let mut displayed = HashMap::with_capacity(shown);
         let mut wanted = Vec::new();
         let thumb_h = grid.thumb_height();
-        for (i, item) in visible.iter().take(shown).enumerate() {
+        for (i, (item, key)) in visible.thumbnail_rows(shown).enumerate() {
             let (x, y) = grid.origin(i);
             let cw = grid.cell_width;
             let cell = FlippedView::new(mtm, cg_rect(Rect::new(x, y, cw, grid.cell_height)));
@@ -441,14 +441,12 @@ impl State {
                 }
             });
             let open_tip = if item.is_editable() { tr(Msg::HistoryReopen) } else { tr(Msg::HistoryPlay) };
-            let key = item.thumb_key();
             let cached = self.cache.0.borrow_mut().get(&key).cloned().or_else(|| previous.get(&key).cloned());
-            let loaded = cached.is_some();
-            let image = if let Some(image) = cached {
-                displayed.insert(key.clone(), image.clone());
-                Some(image)
+            let (image, missing) = if let Some(image) = cached {
+                displayed.insert(key, image.clone());
+                (Some(image), None)
             } else {
-                crate::util::symbol(kind_symbol(item.kind), open_tip)
+                (crate::util::symbol(kind_symbol(item.kind), open_tip), Some(key))
             };
             let thumb = match image {
                 // SAFETY: target kept alive in `cell_targets`.
@@ -483,7 +481,7 @@ impl State {
             // corner instead of the thumbnail's open action.
             cell.addSubview(&checkbox);
             targets.push(open);
-            if !loaded {
+            if let Some(key) = missing {
                 if self.requested.borrow_mut().insert(key.clone()) {
                     wanted.push(ThumbRequest { key: key.clone(), path: item.path.clone(), kind: item.kind });
                 }

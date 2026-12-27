@@ -698,6 +698,18 @@ pub fn write_atomic_with(
     path: &Path,
     write: impl FnOnce(&Path, &mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    replace_file_with(path, |tmp, file| {
+        write(tmp, file)?;
+        file.sync_all()
+    })
+}
+
+/// Atomic publication only. Documents and exports also sync before rename
+/// via `write_atomic_with`. Regenerable thumbnails can skip that flush.
+pub(crate) fn replace_file_with(
+    path: &Path,
+    write: impl FnOnce(&Path, &mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     // The save folder usually exists. Reserve the sibling directly, creating
     // parents at most once if the open actually needs them.
     let mut parent = path.parent().filter(|d| !d.as_os_str().is_empty());
@@ -713,7 +725,7 @@ pub fn write_atomic_with(
             Err(e) => return Err(e),
         }
     };
-    let result = write(&tmp, &mut file).and_then(|()| file.sync_all());
+    let result = write(&tmp, &mut file);
     drop(file);
     let result = result.and_then(|()| std::fs::rename(&tmp, path));
     if result.is_err() {

@@ -369,26 +369,45 @@ fn thumbnail_options(max_px: u32) -> CFRetained<CFDictionary<CFString, CFType>> 
     CFDictionary::<CFString, CFType>::from_slices(&keys, &values)
 }
 
+/// Reuse immutable ImageIO options across a batch. Each file or document
+/// still gets its own source, so a failed decode cannot taint the next one.
+pub struct Thumbnailer {
+    options: CFRetained<CFDictionary<CFString, CFType>>,
+}
+
+impl Thumbnailer {
+    pub fn new(max_px: u32) -> Self {
+        Self { options: thumbnail_options(max_px) }
+    }
+
+    /// Downscale a file with its EXIF orientation applied.
+    pub fn file(&self, path: &Path) -> Option<CFRetained<CGImage>> {
+        let url = CFURL::from_file_path(path)?;
+        // SAFETY: valid URL; options may be NULL.
+        let source = unsafe { CGImageSource::with_url(&url, None) }?;
+        // SAFETY: index 0 of a valid source, with typed thumbnail options.
+        unsafe { source.thumbnail_at_index(0, Some(self.options.as_opaque())) }
+    }
+
+    /// Downscale encoded bytes, including the PNG in a Lumora document.
+    pub fn data(&self, bytes: &[u8]) -> Option<CFRetained<CGImage>> {
+        let data = CFData::from_bytes(bytes);
+        // SAFETY: valid data; options may be NULL.
+        let source = unsafe { CGImageSource::with_data(&data, None) }?;
+        // SAFETY: as in `file`.
+        unsafe { source.thumbnail_at_index(0, Some(self.options.as_opaque())) }
+    }
+}
+
 /// A downscaled copy of the image file at `path` (PNG, JPEG, …), at most
 /// `max_px` on its longer side, without decoding the full image first.
 pub fn thumbnail_file(path: &Path, max_px: u32) -> Option<CFRetained<CGImage>> {
-    let url = CFURL::from_file_path(path)?;
-    // SAFETY: valid URL; options may be NULL.
-    let source = unsafe { CGImageSource::with_url(&url, None) }?;
-    let opts = thumbnail_options(max_px);
-    // SAFETY: index 0 of a valid source; the options dictionary holds the
-    // documented key/value types.
-    unsafe { source.thumbnail_at_index(0, Some(opts.as_opaque())) }
+    Thumbnailer::new(max_px).file(path)
 }
 
 /// Like [`thumbnail_file`], from encoded bytes (a `.lumora`'s PNG).
 pub fn thumbnail_data(bytes: &[u8], max_px: u32) -> Option<CFRetained<CGImage>> {
-    let data = CFData::from_bytes(bytes);
-    // SAFETY: valid data; options may be NULL.
-    let source = unsafe { CGImageSource::with_data(&data, None) }?;
-    let opts = thumbnail_options(max_px);
-    // SAFETY: as in `thumbnail_file`.
-    unsafe { source.thumbnail_at_index(0, Some(opts.as_opaque())) }
+    Thumbnailer::new(max_px).data(bytes)
 }
 
 /// Decode the image file at `path` with its backing scale, read from the
@@ -434,6 +453,28 @@ mod tests {
         assert!(fast_png_bytes(&clear, 2.0).is_none());
         let decoded = decode_image(&png_bytes(&clear, 2.0).unwrap()).unwrap();
         assert_eq!(try_bgra_pixels(&decoded).unwrap().2, [0; 4]);
+    }
+
+    #[test]
+    fn thumbnailer_recovers_after_a_bad_entry_and_bounds_both_axes() {
+        let decoder = Thumbnailer::new(48);
+        let dir = lumora_core::lumora_doc::temp_path_for(&std::env::temp_dir().join("thumbnail-test"));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("cached.png");
+        assert!(decoder.file(&path).is_none());
+        std::fs::write(&path, b"bad cache").unwrap();
+        assert!(decoder.file(&path).is_none());
+        for (w, h) in [(192, 96), (96, 192)] {
+            let image = from_bgra(w, h, &vec![255; w * h * 4]).unwrap();
+            let png = png_bytes(&image, 2.0).unwrap();
+            let reduced = decoder.data(&png).unwrap();
+            assert_eq!(pixel_size(&reduced), (w / 4, h / 4));
+            let bytes = png_bytes(&reduced, 1.0).unwrap();
+            lumora_core::history::write_thumbnail(&path, &bytes).unwrap();
+            let cached = decoder.file(&path).unwrap();
+            assert_eq!(try_bgra_pixels(&cached).unwrap(), try_bgra_pixels(&reduced).unwrap());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

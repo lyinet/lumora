@@ -1,5 +1,6 @@
 //! Main-thread history state. The window and the app share one immutable
 //! snapshot. Search results store positions, never copies of OCR text.
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -11,11 +12,15 @@ pub struct HistorySearch {
     filter: Filter,
     terms: Vec<String>,
     hits: Vec<usize>,
+    // One key per grid slot, tagged with the item index in this snapshot.
+    // Size is bounded by the largest displayed prefix, even across searches.
+    thumbnail_keys: RefCell<Vec<Option<(usize, String)>>>,
 }
 
 impl HistorySearch {
     pub fn new(items: Rc<Vec<HistoryItem>>, filter: Filter, query: &str) -> Self {
-        let mut search = Self { items, filter, terms: query_terms(query), hits: Vec::new() };
+        let mut search =
+            Self { items, filter, terms: query_terms(query), hits: Vec::new(), thumbnail_keys: RefCell::default() };
         search.rescan();
         search
     }
@@ -44,6 +49,27 @@ impl HistorySearch {
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &HistoryItem> {
         self.hits.iter().map(|&i| &self.items[i])
+    }
+
+    /// Resolve keys lazily for the displayed prefix, avoiding repeated
+    /// hashing of paths and hex formatting on every grid rebuild.
+    pub fn thumbnail_rows(&self, limit: usize) -> impl ExactSizeIterator<Item = (&HistoryItem, String)> {
+        let shown = self.hits.len().min(limit);
+        if self.thumbnail_keys.borrow().len() < shown {
+            self.thumbnail_keys.borrow_mut().resize_with(shown, || None);
+        }
+        self.hits[..shown].iter().enumerate().map(|(slot, &i)| {
+            let item = &self.items[i];
+            let mut keys = self.thumbnail_keys.borrow_mut();
+            if let Some((index, key)) = &keys[slot] {
+                if *index == i {
+                    return (item, key.clone());
+                }
+            }
+            let key = item.thumb_key();
+            keys[slot] = Some((i, key.clone()));
+            (item, key)
+        })
     }
 
     pub fn has_items(&self) -> bool {
@@ -90,7 +116,13 @@ impl HistorySearch {
     /// Replace the snapshot even when the displayed cells can be reused.
     /// Return true when their content, order, count or empty state may differ.
     pub fn replace_items(&mut self, items: Rc<Vec<HistoryItem>>, limit: usize) -> bool {
-        let mut next = Self { items, filter: self.filter, terms: std::mem::take(&mut self.terms), hits: Vec::new() };
+        let mut next = Self {
+            items,
+            filter: self.filter,
+            terms: std::mem::take(&mut self.terms),
+            hits: Vec::new(),
+            thumbnail_keys: RefCell::default(),
+        };
         next.rescan();
         let changed = self.hits.is_empty()
             || self.hits.len() != next.hits.len()
@@ -162,6 +194,27 @@ mod tests {
         orphan.ocr_text = Some("needle ΟΜΟΣ example".into());
         let movie = HistoryItem::new("Needle.MOV".into(), ItemKind::Recording, meta);
         vec![shot, orphan, movie]
+    }
+
+    #[test]
+    fn thumbnail_keys_are_lazy_and_follow_snapshot_positions() {
+        let mut search = HistorySearch::new(Rc::new(sample()), Filter::All, "");
+        assert!(search.thumbnail_rows(1).next().is_some());
+        assert_eq!(search.thumbnail_keys.borrow().len(), 1);
+        search.set_query("MOV");
+        for (item, key) in search.thumbnail_rows(3) {
+            assert_eq!(key, item.thumb_key());
+        }
+        assert_eq!(search.thumbnail_keys.borrow().len(), 1);
+        let mut next = sample();
+        next.reverse();
+        next[0].size_bytes += 1;
+        search.replace_items(Rc::new(next), 1);
+        assert!(search.thumbnail_keys.borrow().is_empty());
+        search.set_query("");
+        for (item, key) in search.thumbnail_rows(3) {
+            assert_eq!(key, item.thumb_key());
+        }
     }
 
     #[test]

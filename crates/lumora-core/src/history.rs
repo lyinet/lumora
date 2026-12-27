@@ -28,7 +28,9 @@ use thiserror::Error;
 use crate::i18n::Msg;
 
 mod browse;
+mod thumbnails;
 pub use browse::{HistorySearch, ThumbnailCache};
+pub use thumbnails::{visit_thumbnails, write_thumbnail};
 
 /// Current `history.json` schema.
 pub const SCHEMA_VERSION: u32 = 1;
