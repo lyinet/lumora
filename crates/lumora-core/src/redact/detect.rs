@@ -25,13 +25,21 @@ impl Hit {
 /// Every hit in `text` whose category `enabled` accepts, sorted by start,
 /// with overlaps resolved in favour of the longer match.
 pub fn detect(text: &str, enabled: impl Fn(Category) -> bool) -> Vec<Hit> {
-    let chars: Vec<char> = text.chars().collect();
+    detect_with_buffer(text, &mut Vec::new(), enabled)
+}
+
+/// Leave the line's characters in `chars` for mapping hits back to OCR boxes.
+pub(super) fn detect_with_buffer(text: &str, chars: &mut Vec<char>, enabled: impl Fn(Category) -> bool) -> Vec<Hit> {
+    chars.clear();
+    chars.extend(text.chars());
     let mut hits = Vec::new();
-    hits.extend(emails(&chars));
-    hits.extend(numbers(&chars));
-    hits.extend(ipv4(&chars));
-    hits.extend(url_tokens(&chars));
-    hits.extend(secrets(&chars));
+    hits.extend(emails(chars));
+    hits.extend(numbers(chars));
+    hits.extend(ipv4(chars));
+    if text.contains('?') {
+        hits.extend(url_tokens(text, chars));
+    }
+    hits.extend(secrets(text, chars));
     hits.retain(|h| enabled(h.category) && !h.range.is_empty());
     resolve_overlaps(hits)
 }
@@ -407,7 +415,7 @@ fn ipv4(s: &[char]) -> Vec<Hit> {
                 ok = false;
                 break;
             }
-            let v: u32 = s[j..j + digits].iter().collect::<String>().parse().unwrap_or(999);
+            let v = s[j..j + digits].iter().fold(0, |n, &c| n * 10 + (c as u32 - '0' as u32));
             if v > 255 || (digits > 1 && s[j] == '0') {
                 ok = false;
                 break;
@@ -469,9 +477,8 @@ fn sensitive_key(key: &str) -> bool {
         || k.contains("credential")
 }
 
-fn url_tokens(s: &[char]) -> Vec<Hit> {
+fn url_tokens(text: &str, s: &[char]) -> Vec<Hit> {
     let mut out = Vec::new();
-    let text: String = s.iter().collect();
     let lower = text.to_ascii_lowercase();
     let mut search = 0;
     while let Some(off) = lower[search..].find("http") {
@@ -590,11 +597,13 @@ pub fn is_secret_token(t: &str) -> bool {
     }
 }
 
-fn secrets(s: &[char]) -> Vec<Hit> {
+fn secrets(text: &str, s: &[char]) -> Vec<Hit> {
     let mut out = Vec::new();
     let mut i = 0;
+    let mut byte = 0;
     while i < s.len() {
         if !is_token_char(s[i]) {
+            byte += s[i].len_utf8();
             i += 1;
             continue;
         }
@@ -612,8 +621,10 @@ fn secrets(s: &[char]) -> Vec<Hit> {
         while tend > start && matches!(s[tend - 1], '.' | ',') {
             tend -= 1;
         }
-        let token: String = s[start..tend].iter().collect();
-        if is_secret_token(&token) {
+        // Token characters and '=' are ASCII. Only separators can be multibyte.
+        let token = &text[byte..byte + (tend - start)];
+        byte += end - start;
+        if is_secret_token(token) {
             out.push(Hit::new(Category::Secret, start..tend));
         }
     }
@@ -773,6 +784,13 @@ mod tests {
         one("server 192.168.1.20 is up", Category::IpAddress, "192.168.1.20");
         one("ssh root@10.0.0.1", Category::IpAddress, "10.0.0.1");
         assert!(cats("v1.2.3.4 and 256.1.1.1 and 1.2.3 and 01.2.3.4 and 1.2.3.4.5").is_empty());
+    }
+
+    #[test]
+    fn token_offsets_count_unicode_separators_and_trailing_punctuation() {
+        let sample = "aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV";
+        let text = format!("前🙂abc. 中文{sample}...，測試== {sample}==。");
+        assert_eq!(cats(&text), vec![(Category::Secret, sample.into()), (Category::Secret, format!("{sample}=="))]);
     }
 
     #[test]

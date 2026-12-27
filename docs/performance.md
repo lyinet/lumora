@@ -1,11 +1,34 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## OCR and Smart Redact · OCR 与智能打码 · OCR 與智能打碼
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-only
+```
+
+| G · ms | 7445926 P50 | After P50 | 7445926 P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ocr_assemble` | 0.624518 | 0.099389 | 0.759712 | 0.121462 | 6.28× | 9/9 |
+| `redact_find` | 0.472520 | 0.175423 | 0.608034 | 0.235644 | 2.69× | 9/9 |
+| `redact_rects` | 0.115985 | 0.007331 | 0.139459 | 0.008093 | 15.82× | 9/9 |
+| `redact_auto` | 1.277520 | 0.339430 | 1.454406 | 0.436827 | 3.76× | 9/9 |
+
+**English** · Each column reports the median over nine alternating pairs. OCR assembles 1,024 mixed-language boxes into 256 lines. A separate fixture has 256 four-run lines, including 64 clean lines and 192 with an email and an IPv4 address each. `redact_find` detects and locates matches in pre-grouped lines. `redact_rects` applies 2× scaling to 384 known hits, clips them and removes contained masks. `redact_auto` runs both stages plus line grouping from the original boxes. Each timed result is checked afterwards. Vision, face detection, AI and pixel rendering are outside the timer.
+
+**简体中文** · 各列取九组交替配对的中位数。OCR 将 1,024 个混合语言文本框组装为 256 行。打码另用 256 行，每行四框，其中 64 行无命中，192 行各有一个邮箱和一个 IPv4 地址。`redact_find` 在已分行的文本中检测并定位命中。`redact_rects` 按 2× 缩放映射 384 个已知命中，裁剪并去除被包含的矩形。`redact_auto` 从原始文本框开始，包含分行和上述两步。每次计时后校验结果。计时不含 Vision、人脸检测、AI 和像素渲染。
+
+**繁體中文** · 各欄取九組交替配對的中位數。OCR 將 1,024 個混合語言文字框組合為 256 行。打碼另用 256 行，每行四框，其中 64 行無命中，192 行各有一個電子郵件地址和一個 IPv4 位址。`redact_find` 在已分行的文字中偵測並定位命中。`redact_rects` 依 2× 縮放對應 384 個已知命中，裁切並移除被包含的矩形。`redact_auto` 從原始文字框開始，包含分行和上述兩步。每次計時後驗證結果。計時不含 Vision、臉部偵測、AI 和像素算繪。
+
+G · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 9 × (3 + 41) · isolated offline build without settings or TOML tests / 离线隔离构建，排除 settings 和 TOML 测试 / 離線隔離建置，排除 settings 和 TOML 測試
+
+Git blobs · `performance.rs` 43a1d725e5d3 · `ocr.rs` b4eed79fd8eb · `redact/mod.rs` 651185738bed · `redact/detect.rs` 2b53a2897d6b · `redact/layout.rs` f8b594bedecb
 
 ## History search · 历史查询 · 歷史查詢
 
@@ -112,11 +135,11 @@ A 是首次測量，B 是加入影格配置驗證後的複測，各自重新測�
 
 ## Paired runs · 配对复测 · 配對複測
 
-Run from the repository root with Bash and the locked dependencies. Set `run=C` for the window query (C and E), `D` for the original harness or `B` for the earlier comparison. The script writes `results.tsv` only after checking the metrics, sample counts and percentiles for all nine pairs. For Linux CPU pinning, launch Bash with `taskset -c 1 bash`.
+Run from the repository root with Bash and the locked dependencies. Set `run=G` for OCR and Smart Redact against `7445926`, `run=C` for the window query (C and E), `D` for the original harness or `B` for the earlier comparison. The script writes `results.tsv` only after checking the metrics, sample counts and percentiles for all nine pairs. For Linux CPU pinning, launch Bash with `taskset -c 1 bash`.
 
-在仓库根目录用 Bash 和锁定依赖执行。`run=C` 测窗口查询（C 和 E），`D` 使用原始基准，`B` 复测早期对比。脚本核对全部九组的指标、样本数和分位数后才生成 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
+在仓库根目录用 Bash 和锁定依赖执行。`run=G` 与 `7445926` 对比 OCR 和智能打码，`run=C` 测窗口查询（C 和 E），`D` 使用原始基准，`B` 复测早期对比。脚本核对全部九组的指标、样本数和分位数后才生成 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
 
-在儲存庫根目錄用 Bash 和鎖定的相依套件執行。`run=C` 測視窗查詢（C 和 E），`D` 使用原始基準，`B` 複測早期對照。腳本核對全部九組的指標、樣本數和百分位數後才產生 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
+在儲存庫根目錄用 Bash 和鎖定的相依套件執行。`run=G` 與 `7445926` 比較 OCR 和智能打碼，`run=C` 測視窗查詢（C 和 E），`D` 使用原始基準，`B` 複測早期對照。腳本核對全部九組的指標、樣本數和百分位數後才產生 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
 
 ```bash
 set -euo pipefail
@@ -125,8 +148,19 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/perf-pairs.XXXXXXXX")
 mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
-git archive 4ae0fee | tar -x -C "$work/after"
+ref=4ae0fee
+if [[ $run == G ]]; then ref=7445926; fi
+git archive "$ref" | tar -x -C "$work/after"
 case "$run" in
+    G)
+        git archive "$ref" | tar -x -C "$work/base"
+        for tree in base after; do
+            cp "$pkg/benches/performance.rs" "$work/$tree/$pkg/benches/"
+        done
+        for file in crates/lumora-core/src/{ocr.rs,redact/{mod,detect,layout}.rs}; do
+            cp "$file" "$work/after/$file"
+        done
+        ;;
     C|D)
         git archive 4ae0fee | tar -x -C "$work/base"
         cp crates/lumora-core/src/history.rs "$work/after/crates/lumora-core/src/"
@@ -143,6 +177,7 @@ esac
 
 run_bench() {
     local tree="$work/$1"
+    if [[ ${run:-} == G && $# == 1 ]]; then set -- "$1" -- --ocr-only; fi
     TMPDIR="$work/tmp" CARGO_TARGET_DIR="$work/build-$1" \
         cargo bench --quiet --locked -j 1 --manifest-path "$tree/Cargo.toml" \
         -p lumora-capture --bench performance "${@:2}"
@@ -150,7 +185,11 @@ run_bench() {
 run_bench base --no-run
 run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
-if [[ $(uname -s) == Darwin ]]; then metrics+=" ocr_vision encode_png save_png export_png"; fi
+if [[ ${run:-} == G ]]; then
+    metrics="ocr_assemble redact_find redact_rects redact_auto"
+elif [[ $(uname -s) == Darwin ]]; then
+    metrics+=" ocr_vision encode_png save_png export_png"
+fi
 printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$work/results.tmp"
 for pair in {1..9}; do
     order=(base after)

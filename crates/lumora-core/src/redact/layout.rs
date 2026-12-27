@@ -34,9 +34,9 @@ pub fn ocr_lines(boxes: &[TextBox]) -> Vec<OcrLine> {
     lines(boxes)
         .into_iter()
         .map(|line| {
-            let mut text = String::new();
+            let mut text = String::with_capacity(line.boxes.iter().map(|b| b.text.len() + 1).sum());
             let mut count = 0usize;
-            let mut segments = Vec::new();
+            let mut segments = Vec::with_capacity(line.boxes.len());
             for b in &line.boxes {
                 let t = b.text.trim();
                 if !text.is_empty() {
@@ -73,15 +73,26 @@ pub fn char_weight(c: char) -> f64 {
 
 /// The part of `rect` (a box holding `text`) covering chars `range`.
 pub fn sub_rect(text: &str, rect: Rect, range: Range<usize>) -> Rect {
-    let weights: Vec<f64> = text.chars().map(char_weight).collect();
-    let total: f64 = weights.iter().sum();
-    if total <= 0.0 || weights.is_empty() {
+    weighted_rect(text.chars(), rect, range)
+}
+
+fn weighted_rect(chars: impl Iterator<Item = char>, rect: Rect, range: Range<usize>) -> Rect {
+    // Match f64::sum on empty slices, including the sign of zero.
+    let (mut total, mut before, mut inside) = (-0.0, -0.0, -0.0);
+    let start = range.start.min(range.end);
+    // Accumulate each sum in glyph order, including for partial matches.
+    // Subtracting two prefix sums can round differently at mask edges.
+    for (i, weight) in chars.map(char_weight).enumerate() {
+        total += weight;
+        if i < start {
+            before += weight;
+        } else if i < range.end {
+            inside += weight;
+        }
+    }
+    if total <= 0.0 {
         return rect;
     }
-    let end = range.end.min(weights.len());
-    let start = range.start.min(end);
-    let before: f64 = weights[..start].iter().sum();
-    let inside: f64 = weights[start..end].iter().sum();
     let x = rect.min_x() + rect.width() * before / total;
     Rect::new(x, rect.min_y(), rect.width() * inside / total, rect.height())
 }
@@ -91,7 +102,11 @@ pub fn sub_rect(text: &str, rect: Rect, range: Range<usize>) -> Rect {
 /// by `pad` × the box height.
 pub fn hit_rects(line: &OcrLine, range: Range<usize>, pad: f64) -> Vec<Rect> {
     let chars: Vec<char> = line.text.chars().collect();
-    line.segments
+    segment_rects(&line.segments, &chars, range, pad)
+}
+
+pub(super) fn segment_rects(segments: &[Segment], chars: &[char], range: Range<usize>, pad: f64) -> Vec<Rect> {
+    segments
         .iter()
         .filter_map(|seg| {
             let s = range.start.max(seg.chars.start);
@@ -99,8 +114,8 @@ pub fn hit_rects(line: &OcrLine, range: Range<usize>, pad: f64) -> Vec<Rect> {
             if s >= e {
                 return None;
             }
-            let text: String = chars[seg.chars.clone()].iter().collect();
-            let r = sub_rect(&text, seg.rect, s - seg.chars.start..e - seg.chars.start);
+            let text = chars[seg.chars.clone()].iter().copied();
+            let r = weighted_rect(text, seg.rect, s - seg.chars.start..e - seg.chars.start);
             let p = seg.rect.height() * pad;
             Some(r.inset(-p, -p * 0.8))
         })
@@ -135,6 +150,25 @@ mod tests {
         let cjk = sub_rect("ab中文", r, 2..4);
         assert!(cjk.width() > 60.0 && (cjk.max_x() - 100.0).abs() < 1e-9);
         assert_eq!(sub_rect("", r, 0..0), r);
+    }
+
+    #[test]
+    fn glyph_sums_match_clamped_slices_for_mixed_widths() {
+        let text = "a中i1，擷取 👋";
+        let weights: Vec<_> = text.chars().map(char_weight).collect();
+        let total: f64 = weights.iter().sum();
+        let r = Rect::new(-0.0, 0.5, 115.75, 20.0);
+        for start in 0..=weights.len() + 1 {
+            for end in 0..=weights.len() + 1 {
+                let e = end.min(weights.len());
+                let s = start.min(e);
+                let x = r.min_x() + r.width() * weights[..s].iter().sum::<f64>() / total;
+                let w = r.width() * weights[s..e].iter().sum::<f64>() / total;
+                let part = sub_rect(text, r, start..end);
+                assert_eq!(part.min_x().to_bits(), x.to_bits());
+                assert_eq!(part.width().to_bits(), w.to_bits());
+            }
+        }
     }
 
     #[test]

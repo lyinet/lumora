@@ -1,4 +1,5 @@
 //! cargo bench --locked -j 1 -p lumora-capture --bench performance
+//! Append `-- --ocr-only` for a short, platform-independent OCR and redaction run.
 //! Each TSV row is one operation. Fixture generation and verification are untimed.
 
 use std::hint::black_box;
@@ -8,6 +9,7 @@ use std::time::Instant;
 use lumora_core::history::{matching_items, FileMeta, Filter, HistoryItem, ItemKind};
 use lumora_core::lumora_doc::{temp_path_for, write_atomic};
 use lumora_core::ocr::{assemble, TextBox};
+use lumora_core::redact::{self, Category, Finding, RedactSettings};
 use lumora_core::scroll_capture::{Frame, ScrollHint, ScrollStitcher, MAX_HEIGHT};
 use lumora_core::Rect;
 
@@ -87,6 +89,45 @@ fn ocr() {
     boxes.reverse();
     let expected = expected.join("\n");
     measure("ocr_assemble", || boxes.as_slice(), assemble, |text| assert_eq!(text, expected));
+}
+
+fn redact() {
+    // One clean row in four. Whole-run matches make the expected masks
+    // independent of the detector and its proportional glyph estimates.
+    let mut boxes = Vec::new();
+    let mut findings = Vec::new();
+    let mut masks = Vec::new();
+    for row in 0..256 {
+        let y = 8.0 + row as f64 * 40.0;
+        let runs = if row % 4 == 0 {
+            ["截图", "Lumora", "擷取", "Ready"]
+        } else {
+            for (x, category) in [(160.0, Category::Email), (480.0, Category::IpAddress)] {
+                // 15% horizontal and 12% vertical padding, then 2x pixels to points.
+                let r = Rect::new(x - 3.75, y - 3.0, 135.5, 31.0);
+                findings.push(Finding { category, rects: vec![r] });
+                masks.push(Rect::new(r.min_x() / 2.0, r.min_y() / 2.0, 67.75, 15.5));
+            }
+            ["邮件", "demo@example.org", "位址", "192.0.2.42"]
+        };
+        for (col, text) in runs.into_iter().enumerate() {
+            boxes.push(TextBox::new(text, Rect::new(col as f64 * 160.0, y, 128.0, 25.0)));
+        }
+    }
+    boxes.reverse();
+    let settings = RedactSettings::default();
+    let canvas = Rect::new(0.0, 0.0, 320.0, 5120.0);
+    let lines = redact::ocr_lines(&boxes);
+    measure(
+        "redact_find",
+        || lines.as_slice(),
+        |input| redact::find_in_lines(input, &settings),
+        |hits| assert_eq!(hits, findings),
+    );
+    let map = |hits: &[Finding]| redact::auto_redaction_rects(hits, 2.0, canvas);
+    let check = |result: Option<Vec<Rect>>| assert_eq!(result.as_ref(), Some(&masks));
+    measure("redact_rects", || findings.as_slice(), map, check);
+    measure("redact_auto", || boxes.as_slice(), |input| map(&redact::find_in_text(input, &settings)), check);
 }
 
 fn history() {
@@ -188,6 +229,11 @@ impl Drop for BenchDir {
 
 fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
+    if std::env::args().any(|s| s == "--ocr-only") {
+        ocr();
+        redact();
+        return;
+    }
     scroll();
     ocr();
     history();

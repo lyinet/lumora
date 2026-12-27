@@ -64,22 +64,38 @@ pub(crate) struct Line<'a> {
 
 /// Group observations into lines in reading order.
 pub(crate) fn lines(boxes: &[TextBox]) -> Vec<Line<'_>> {
-    let mut sorted: Vec<&TextBox> = boxes.iter().filter(|b| !b.text.trim().is_empty()).collect();
-    sorted.sort_by(|a, b| a.rect.mid().y.total_cmp(&b.rect.mid().y));
+    let mut sorted: Vec<_> = boxes.iter().filter(|b| !b.text.trim().is_empty()).map(|b| (b, b.rect.min_y())).collect();
+    sorted.sort_by(|(a, _), (b, _)| a.rect.mid().y.total_cmp(&b.rect.mid().y));
+    // Midpoints are ordered, but a taller box can still reach back up.
+    // Bound the top of *all* remaining boxes before retiring any lines.
+    let mut top = f64::INFINITY;
+    for (_, y) in sorted.iter_mut().rev() {
+        top = if y.is_nan() { f64::NEG_INFINITY } else { top.min(*y) };
+        *y = top;
+    }
     let mut out: Vec<Line> = Vec::new();
-    for b in sorted {
-        // Join the line it overlaps most (at least half its height).
-        let best = out
-            .iter_mut()
-            .map(|l| (vertical_overlap(&l.rect, &b.rect), l))
+    let mut active = Vec::<usize>::new();
+    for (b, top) in sorted {
+        // Retain creation order so equal overlaps still pick the last line.
+        active.retain(|&i| {
+            let bottom = out[i].rect.max_y();
+            bottom.is_nan() || bottom > top
+        });
+        let best = active
+            .iter()
+            .map(|&i| (vertical_overlap(&out[i].rect, &b.rect), i))
             .filter(|(o, _)| *o >= 0.5)
             .max_by(|a, b| a.0.total_cmp(&b.0));
         match best {
-            Some((_, line)) => {
+            Some((_, i)) => {
+                let line = &mut out[i];
                 line.rect = line.rect.union(&b.rect);
                 line.boxes.push(b);
             }
-            None => out.push(Line { rect: b.rect, boxes: vec![b] }),
+            None => {
+                active.push(out.len());
+                out.push(Line { rect: b.rect, boxes: vec![b] });
+            }
         }
     }
     for l in &mut out {
@@ -105,15 +121,13 @@ pub fn assemble(boxes: &[TextBox]) -> String {
             let gap = line.rect.min_y() - p.max_y();
             out.push_str(if gap > median * 0.9 { "\n\n" } else { "\n" });
         }
-        let mut text = String::new();
-        for b in &line.boxes {
+        for (i, b) in line.boxes.iter().enumerate() {
             let t = b.text.trim();
-            if !text.is_empty() {
-                text.push_str(joiner(&text, t));
+            if i != 0 {
+                out.push_str(joiner(&out, t));
             }
-            text.push_str(t);
+            out.push_str(t);
         }
-        out.push_str(&text);
         prev = Some(&line.rect);
     }
     out
@@ -227,6 +241,27 @@ mod tests {
     fn slightly_skewed_runs_share_a_line() {
         let boxes = vec![tb("a", 0.0, 0.100, 0.1), tb("b", 0.2, 0.112, 0.1), tb("c", 0.4, 0.124, 0.1)];
         assert_eq!(assemble(&boxes), "a b c");
+    }
+
+    #[test]
+    fn later_tall_box_can_reach_above_an_intervening_run() {
+        let boxes = [
+            TextBox::new("first", Rect::new(0.0, 0.0, 10.0, 10.0)),
+            TextBox::new("flat", Rect::new(0.0, 15.0, 10.0, 0.0)),
+            TextBox::new("tall", Rect::new(20.0, 5.0, 10.0, 30.0)),
+        ];
+        // Exactly half of the first box, despite the later midpoint.
+        assert_eq!(assemble(&boxes), "first tall\nflat");
+    }
+
+    #[test]
+    fn equal_overlap_uses_the_last_matching_line() {
+        let boxes = [
+            TextBox::new("first", Rect::new(0.0, 0.0, 10.0, 10.0)),
+            TextBox::new("second", Rect::new(0.0, 12.0, 10.0, 10.0)),
+            TextBox::new("tall", Rect::new(20.0, 0.0, 10.0, 48.0)),
+        ];
+        assert_eq!(assemble(&boxes), "first\nsecond tall");
     }
 
     #[test]

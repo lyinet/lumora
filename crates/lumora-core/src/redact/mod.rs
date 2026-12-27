@@ -139,21 +139,25 @@ pub const TEXT_PAD: f64 = 0.15;
 
 /// Run the enabled text detectors over OCR `boxes`.
 pub fn find_in_text(boxes: &[TextBox], settings: &RedactSettings) -> Vec<Finding> {
+    if !settings.detects_text() {
+        return Vec::new();
+    }
     find_in_lines(&ocr_lines(boxes), settings)
 }
 
 /// [`find_in_text`] over lines already grouped with [`ocr_lines`].
 pub fn find_in_lines(lines: &[OcrLine], settings: &RedactSettings) -> Vec<Finding> {
-    lines
-        .iter()
-        .flat_map(|line| {
-            detect(&line.text, |c| settings.enabled(c))
-                .into_iter()
-                .map(|h| Finding { category: h.category, rects: layout::hit_rects(line, h.range, TEXT_PAD) })
-                .filter(|f| !f.rects.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    let mut findings = Vec::new();
+    let mut chars = Vec::new();
+    for line in lines {
+        for hit in detect::detect_with_buffer(&line.text, &mut chars, |c| settings.enabled(c)) {
+            let rects = layout::segment_rects(&line.segments, &chars, hit.range, TEXT_PAD);
+            if !rects.is_empty() {
+                findings.push(Finding { category: hit.category, rects });
+            }
+        }
+    }
+    findings
 }
 
 /// Whole-line findings for AI-flagged `(line, category)` pairs, skipping
@@ -259,15 +263,34 @@ fn mapped_rects(findings: &[Finding], scale: f64, canvas: Rect) -> impl Iterator
 }
 
 fn remove_contained(mut all: Vec<Rect>) -> Vec<Rect> {
-    let mut out: Vec<Rect> = Vec::new();
-    // Biggest first so contained ones are dropped.
+    // Preserve largest-first output and input order for equal areas.
     all.sort_by(|a, b| b.area().total_cmp(&a.area()));
-    for r in all {
-        if !out.iter().any(|o| o.contains_rect(&r)) {
-            out.push(r);
+    if all.len() < 32 {
+        let mut out: Vec<Rect> = Vec::new();
+        for r in all {
+            if !out.iter().any(|o| o.contains_rect(&r)) {
+                out.push(r);
+            }
+        }
+        return out;
+    }
+
+    // A container must begin at or above its child. Sweep from the top,
+    // keeping only masks that can still reach this row. Stable ties (even
+    // for ±0) put an eligible container first when both tops coincide.
+    let mut order: Vec<_> = (0..all.len()).collect();
+    order.sort_by(|&a, &b| all[a].min_y().partial_cmp(&all[b].min_y()).unwrap_or(std::cmp::Ordering::Equal));
+    let mut active = Vec::<usize>::new();
+    let mut keep = vec![false; all.len()];
+    for i in order {
+        let r = &all[i];
+        active.retain(|&j| all[j].max_y() >= r.min_y());
+        if !active.iter().any(|&j| j < i && all[j].contains_rect(r)) {
+            active.push(i);
+            keep[i] = true;
         }
     }
-    out
+    all.into_iter().zip(keep).filter_map(|(r, keep)| keep.then_some(r)).collect()
 }
 
 #[cfg(test)]
@@ -290,6 +313,37 @@ mod tests {
         {
             assert_eq!(mapped(vec![lost]), None);
             assert_eq!(mapped(vec![valid, lost]), None);
+        }
+    }
+
+    #[test]
+    fn many_masks_keep_area_order_ties_and_partial_overlaps() {
+        let mut input = Vec::new();
+        let mut expected = Vec::new();
+        for row in (0..24).rev() {
+            let outer = Rect::new(5.0, row as f64 * 40.0, 40.0, 20.0);
+            let partial = outer.offset(30.0, -2.0);
+            input.extend([outer.inset(2.0, 2.0), outer, partial, outer]);
+            expected.extend([outer, partial]);
+        }
+        let tall = Rect::new(100.0, 0.0, 20.0, 960.0);
+        input.extend([Rect::new(100.0, -0.0, 10.0, 20.0), tall, tall.inset(1.0, 400.0)]);
+        expected.insert(0, tall);
+        assert_eq!(remove_contained(input), expected);
+    }
+
+    #[test]
+    fn multiple_hits_reuse_character_offsets_only_within_their_line() {
+        let boxes = [
+            tb("🙂 郵件 a@example.org", 0.0, 0.0, 200.0),
+            tb("地址 192.0.2.42", 210.0, 0.0, 150.0),
+            tb("b@example.org", 0.0, 40.0, 120.0),
+        ];
+        let lines = ocr_lines(&boxes);
+        let findings = find_in_lines(&lines, &RedactSettings::default());
+        assert_eq!(findings.len(), 3);
+        for (finding, line, range) in [(&findings[0], 0, 5..18), (&findings[1], 0, 22..32), (&findings[2], 1, 0..13)] {
+            assert_eq!(finding.rects, layout::hit_rects(&lines[line], range, TEXT_PAD));
         }
     }
 
