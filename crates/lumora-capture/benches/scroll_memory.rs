@@ -4,12 +4,15 @@
 //! reports live Rust allocation bytes above the prepared fixture. It keeps
 //! the frame stream one frame at a time and checks the final pixels, so the
 //! result covers stitcher working memory and final export assembly.
+//! Add `-- --stitch` for timed runs with sticky bands and hints. Columns
+//! are case, sample count, P50/P95 peak bytes, P50/P95 stitch nanoseconds.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
-use lumora_core::scroll_capture::{Frame, ScrollStitcher, MAX_HEIGHT};
+use lumora_core::scroll_capture::{Frame, Push, ScrollHint, ScrollStitcher, MAX_HEIGHT};
 
 struct TrackingAllocator;
 
@@ -69,32 +72,17 @@ unsafe impl GlobalAlloc for TrackingAllocator {
 #[global_allocator]
 static ALLOCATOR: TrackingAllocator = TrackingAllocator;
 
-const WIDTH: usize = 256;
-const HEIGHT: usize = 120;
-const STEP: usize = 37;
-const COUNT: usize = 8;
-const PAGE_HEIGHT: usize = HEIGHT + (COUNT - 1) * STEP;
+const SAMPLES: usize = 9;
 
-struct Fixture {
-    page: Vec<u8>,
-}
-
-impl Fixture {
-    fn new() -> Fixture {
-        let mut page = Vec::with_capacity(PAGE_HEIGHT * WIDTH * 4);
-        for y in 0..PAGE_HEIGHT {
-            for x in 0..WIDTH {
-                let v = ((y * 31 + x / 8 * 7 + (y * x) % 13) % 251) as u8;
-                page.extend_from_slice(&[v, v / 2, v.saturating_add(32), 255]);
-            }
+fn page(width: usize, height: usize) -> Vec<u8> {
+    let mut data = Vec::with_capacity(height * width * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let v = ((y * 31 + x / 8 * 7 + (y * x) % 13) % 251) as u8;
+            data.extend_from_slice(&[v, v / 2, v.saturating_add(32), 255]);
         }
-        Fixture { page }
     }
-
-    fn frame(&self, y: usize) -> Frame {
-        let row = WIDTH * 4;
-        Frame::new(WIDTH, HEIGHT, 4, self.page[y * row..(y + HEIGHT) * row].to_vec()).unwrap()
-    }
+    data
 }
 
 fn begin_peak() -> usize {
@@ -107,43 +95,97 @@ fn end_peak(base: usize) -> usize {
     PEAK_BYTES.load(Ordering::SeqCst).saturating_sub(base)
 }
 
-fn sample(fixture: &Fixture, upward: bool) -> usize {
-    let base = begin_peak();
-    let first = if upward { STEP * (COUNT - 1) } else { 0 };
-    let mut stitcher = ScrollStitcher::new(MAX_HEIGHT);
-    for i in 0..COUNT {
-        let y = if upward { first - i * STEP } else { i * STEP };
-        let push = stitcher.push(fixture.frame(y));
-        if i == 0 {
-            assert_eq!(push, lumora_core::scroll_capture::Push::Started);
-        } else {
-            assert!(matches!(
-                push,
-                lumora_core::scroll_capture::Push::Appended(_) | lumora_core::scroll_capture::Push::Prepended(_)
-            ));
-        }
-    }
-    let output = black_box(stitcher.into_image_checked().unwrap());
-    assert_eq!((output.0, output.1), (WIDTH, PAGE_HEIGHT));
-    assert_eq!(output.2, fixture.page);
-    let peak = end_peak(base);
-    drop(output);
-    peak
+struct Case {
+    width: usize,
+    height: usize,
+    header: usize,
+    footer: usize,
+    step: usize,
+    positions: [usize; 8],
 }
 
-fn report(name: &str, upward: bool) {
-    const SAMPLES: usize = 9;
-    let mut values = Vec::with_capacity(SAMPLES);
-    for _ in 0..SAMPLES {
-        let fixture = Fixture::new();
-        values.push(sample(&fixture, upward));
+impl Case {
+    fn frame(&self, page: &[u8], y: usize) -> Frame {
+        let row = self.width * 4;
+        let mut data = Vec::with_capacity(row * self.height);
+        data.extend_from_slice(&page[..self.header * row]);
+        data.extend_from_slice(&page[(y + self.header) * row..(y + self.height - self.footer) * row]);
+        data.extend_from_slice(&page[page.len() - self.footer * row..]);
+        Frame::new(self.width, self.height, 4, data).unwrap()
     }
-    values.sort_unstable();
-    let p95 = values[(SAMPLES * 95).div_ceil(100) - 1];
-    println!("{name}\t{SAMPLES}\t{}\t{p95}", values[SAMPLES / 2]);
+
+    fn sample(&self, page: &[u8], hinted: bool) -> (usize, u128) {
+        let base = begin_peak();
+        let mut ns = 0;
+        let mut stitcher = ScrollStitcher::new(MAX_HEIGHT);
+        let mut low = self.positions[0];
+        let mut high = low;
+        for (i, &pos) in self.positions.iter().enumerate() {
+            let hint = (hinted && i > 1).then(|| ScrollHint {
+                dy: (pos as f64 - self.positions[i - 1] as f64) * self.step as f64,
+                precise: true,
+            });
+            let expected = if i == 0 {
+                Push::Started
+            } else if pos < low {
+                low = pos;
+                Push::Prepended(self.step)
+            } else if pos > high {
+                high = pos;
+                Push::Appended(self.step)
+            } else {
+                Push::Moved
+            };
+            // The live peak includes one input frame. Only charge the
+            // stitcher for pushing it and assembling the final image.
+            let frame = self.frame(page, pos * self.step);
+            let start = Instant::now();
+            let push = stitcher.push_hinted(frame, hint);
+            ns += start.elapsed().as_nanos();
+            assert_eq!(push, expected);
+        }
+        let start = Instant::now();
+        let output = black_box(stitcher.into_image_checked().unwrap());
+        ns += start.elapsed().as_nanos();
+        let peak = end_peak(base);
+        assert_eq!((output.0, output.1), (self.width, self.height + (high - low) * self.step));
+        assert!(output.2 == page, "stitched pixels differ from the page");
+        drop(output);
+        assert_eq!(LIVE_BYTES.load(Ordering::SeqCst), base, "live bytes after export");
+        (peak, ns)
+    }
+
+    fn report(&self, name: &str, timed: bool) {
+        let page = page(self.width, self.height + self.positions.iter().max().unwrap() * self.step);
+        if timed {
+            self.sample(&page, true);
+        }
+        let mut peaks = [0; SAMPLES];
+        let mut times = [0; SAMPLES];
+        for i in 0..SAMPLES {
+            (peaks[i], times[i]) = self.sample(&page, timed);
+        }
+        peaks.sort_unstable();
+        times.sort_unstable();
+        let tail = (SAMPLES * 95).div_ceil(100) - 1;
+        let (peak, peak95) = (peaks[SAMPLES / 2], peaks[tail]);
+        if timed {
+            println!("{name}\t{SAMPLES}\t{peak}\t{peak95}\t{}\t{}", times[SAMPLES / 2], times[tail]);
+        } else {
+            println!("scroll_peak_{name}_bytes\t{SAMPLES}\t{peak}\t{peak95}");
+        }
+    }
 }
 
 fn main() {
-    report("scroll_peak_down_bytes", false);
-    report("scroll_peak_up_bytes", true);
+    let timed = std::env::args().any(|arg| arg == "--stitch");
+    let (width, height, header, footer, step) = if timed { (1280, 800, 32, 16, 240) } else { (256, 120, 0, 0, 37) };
+    let down = Case { width, height, header, footer, step, positions: [0, 1, 2, 3, 4, 5, 6, 7] };
+    down.report("down", timed);
+    Case { positions: [7, 6, 5, 4, 3, 2, 1, 0], ..down }.report("up", timed);
+    if timed {
+        Case { positions: [2, 1, 0, 1, 2, 3, 4, 5], ..down }.report("mixed", true);
+        // Unequal signature cell widths exercise the general path.
+        Case { width: 1366, ..down }.report("uneven", true);
+    }
 }

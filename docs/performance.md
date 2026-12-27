@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -36,6 +36,61 @@ One warm-up and nine timed publishes per mode in each of three groups, alternati
 **繁體中文** · 整檔 PUT → 啟用分段，兩種模式的重試次數上限相同，均執行新版適配器。舊介面由各儲存服務自行處理重試。輸入為 4 個 8 MiB 區塊加 64 KiB 尾段。小檔案只有 64 KiB，兩種模式都只送一次 PUT。模擬儲存服務在收完第 3 塊（middle）或尾段（tail、twice、exhausted）後回報連線重設。連續失敗三次即達上限，只有分段路徑需要中止上傳工作階段。PUT 次數不含建立、合併與中止，TSV 另列這些呼叫。
 
 每組每種模式暖身 1 次、計時 9 次，交替先後順序。表中列出三組 P50 的中位數與分段較快的組數。計時包括本機檔案讀取與適配器，模擬儲存服務統計位元組，不含 HTTP、簽章、網路延遲與重試等待。尾段失敗一次，重傳量從 32 MiB 加 64 KiB 降至 64 KiB。無故障時分段增加請求，小檔案多一次檔案中繼資料查詢。結果無法推估雲端吞吐量。Linux 工作區離線缺少 `toml`，實測使用隔離清單、實際分享程式碼及鎖定版本的相關相依套件。
+
+## Scroll stitching, second pass · 滚动拼接第二轮 · 捲動拼接第二輪
+
+[U · TSV](performance-scroll-stitch.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1 · `084ee98` → U
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- scroll_capture:: --test-threads=1
+cargo test --locked -j 1 -p lumora-capture --lib -- image::tests:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --stitch
+```
+
+| Case / 场景 / 情境 | Peak B / 峰值字节 / 峰值位元組 | Saved / 节省 / 節省 | P50 ms | Speedup / 加速 / 加速 | P95 ms |
+|---|---:|---:|---:|---:|---:|
+| `down` | 20,584,512 → 17,200,512 | 16.44% | 14.968 → 11.808 | 1.27× | 15.697 → 12.278 |
+| `up` | 27,330,560 → 17,894,400 | 34.53% | 8.808 → 5.834 | 1.51× | 9.305 → 9.398 |
+| `mixed` | 21,104,640 → 14,976,000 | 29.04% | 8.545 → 5.427 | 1.57× | 11.062 → 5.836 |
+| `uneven` | 21,960,512 → 18,349,149 | 16.44% | 16.028 → 13.982 | 1.15× | 20.071 → 14.806 |
+| `scroll_peak_down_bytes` | 631,296 → 531,492 | 15.81% | — | — | — |
+| `scroll_peak_up_bytes` | 785,408 → 557,120 | 29.07% | — | — | — |
+
+**English** · The stitcher reserves space once per strip and grows one of its two buffers at export if neither fits. Equal-width BGRA cells up to 256 pixels use one pass. The timed cases use eight frames, by default 1280 × 800, with 32/16 px fixed bars, 240 px steps and hints from frame three. `mixed` moves up twice, retraces both steps, then moves down three more. `uneven` scrolls down at width 1366. The two L cases retain the original 256 × 120 peak-only workload.
+
+Three pairs alternate the run order. Each timed case has one warm-up and nine samples per group. The table shows medians of group percentiles. P50 improved in all three pairs for each timed case. Upward P95 rose slightly, and with nine samples P95 is the maximum. Timing sums pushes and checked export, excluding frame generation and exact pixel checks. Peak counts live Rust allocation requests above the prepared page, including one input frame. Reallocation counts the size difference. Allocator-internal copies, RSS, macOS capture and encoding are outside the measurement.
+
+**简体中文** · 拼接器按新增行块预留空间，导出时若两个缓冲区都放不下成图，就扩容其中一个。等宽且不超过 256 像素的 BGRA 单元按顺序一次扫描。计时场景默认送入 8 帧 1280 × 800 图像，固定顶栏和底栏分别为 32 和 16 像素，步长 240 像素，第 3 帧起提供滚动提示。`mixed` 上滚两步，原路返回，再向下三步。`uneven` 改用 1366 像素宽度向下滚动。末两行沿用 L 组的 256 × 120 场景，只测峰值。
+
+新旧版交替先后顺序，共三组。每个计时场景每组预热 1 次、采样 9 次，表中取各组分位数的中位数。四个计时场景的 P50 均在三组中改善。向上 P95 略升，9 次采样的 P95 即最大值。仅累计逐帧拼接和检查后导出的耗时，排除造帧与逐字节验图。峰值为扣除预制页面后 Rust 活跃分配的请求字节数，含一帧输入，重新分配按差额计。分配器内部临时复制、进程 RSS、macOS 采集和编码均不在测量范围内。
+
+**繁體中文** · 拼接器依新增列區塊預留空間，匯出時若兩個緩衝區都容納不下成圖，就擴充其中一個。等寬且不超過 256 像素的 BGRA 單元依序掃描一次。計時情境預設送入 8 幀 1280 × 800 影像，固定頂欄和底欄分別為 32 和 16 像素，每步 240 像素，第 3 幀起提供捲動提示。`mixed` 上捲兩步，循原路返回，再向下三步。`uneven` 改用 1366 像素寬度向下捲動。末兩列沿用 L 組的 256 × 120 情境，只測峰值。
+
+新舊版交替先後順序，共三組。每個計時情境每組預熱 1 次、取樣 9 次，表中取各組百分位數的中位數。四個計時情境的 P50 均在三組中改善。向上 P95 略升，9 次取樣的 P95 即最大值。僅累計逐幀拼接和檢查後匯出的耗時，排除產生影格與逐位元組驗圖。峰值為扣除預製頁面後 Rust 仍在使用的配置請求位元組數，含一幀輸入，重新配置按差額計。配置器內部暫時複製、程序 RSS、macOS 擷取和編碼均不在測量範圍內。
+
+**Linux reproduction · Linux 复测 · Linux 複測** · `scroll_capture.rs fae413b1d6e9` · `scroll_memory.rs eb33184d1cc2` · SHA-256
+
+```bash
+set -euo pipefail
+d=target/scroll-u-repro
+mkdir -p "$d"
+core=crates/lumora-core/src
+git show "084ee98:$core/scroll_capture.rs" > "$d/baseline.rs"
+flags=(--edition 2021 -D warnings -C codegen-units=1 -C opt-level=3)
+for v in base after; do
+  src="../../$core/scroll_capture.rs"
+  if [[ $v == base ]]; then src=baseline.rs; fi
+  printf '#[path = "%s"] pub mod %s;\n' "../../$core/geometry.rs" geometry "../../$core/scroll_trigger.rs" scroll_trigger "$src" scroll_capture > "$d/$v.rs"
+  rustc "${flags[@]}" --crate-name lumora_core --crate-type rlib "$d/$v.rs" -o "$d/lib$v.rlib"
+  rustc "${flags[@]}" --extern lumora_core="$d/lib$v.rlib" crates/lumora-capture/benches/scroll_memory.rs -o "$d/$v"
+done
+for v in base after after base base after; do
+  echo "$v"
+  taskset -c 1 "$d/$v"
+  taskset -c 1 "$d/$v" --stitch
+done
+```
 
 ## Recording frame drops and memory · 录屏丢帧与内存 · 錄影掉格與記憶體
 
@@ -460,7 +515,7 @@ F · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · Btrfs · rustc 1.99.1 · thin LTO
 cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory
 ```
 
-| [L · peak bytes](performance-scroll-memory.tsv) | 7bd77a1 P50 | After P50 | 7bd77a1 P95 | After P95 | Lower peak / 峰值降低 / 峰值降低 | Faster / 更快 / 較快 |
+| [L · peak bytes](performance-scroll-memory.tsv) | 7bd77a1 P50 | After P50 | 7bd77a1 P95 | After P95 | Lower peak / 峰值降低 / 峰值降低 | Pairs with lower peak / 峰值更低的组数 / 峰值較低的組數 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `scroll_peak_down_bytes` | 631,296 | 631,296 | 631,296 | 631,296 | 1.00× | 0/9 |
 | `scroll_peak_up_bytes` | 1,042,944 | 785,408 | 1,042,944 | 785,408 | 1.33× | 9/9 |

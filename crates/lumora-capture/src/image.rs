@@ -60,16 +60,23 @@ pub fn stitch(width: u32, height: u32, parts: &[StitchPart<'_>]) -> Result<CFRet
     CGBitmapContextCreateImage(Some(&ctx)).ok_or(CaptureError::Empty)
 }
 
-/// 8-bit premultiplied BGRA bitmap context of `width`×`height` (sRGB) with a
-/// buffer CG allocates.
-fn bgra_context(width: usize, height: usize) -> Result<CFRetained<objc2_core_graphics::CGContext>, CaptureError> {
-    use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGImageAlphaInfo};
+// Empty frames can be retried. Only a permanent size failure should
+// stop a scrolling capture. output_size_fits checks both multiplications.
+fn bgra_len(width: usize, height: usize) -> Result<usize, CaptureError> {
     if width == 0 || height == 0 {
         return Err(CaptureError::Empty);
     }
     if !output_size_fits(width, height, 4) {
         return Err(CaptureError::ImageTooLarge);
     }
+    Ok(width * height * 4)
+}
+
+/// 8-bit premultiplied BGRA bitmap context of `width`×`height` (sRGB) with a
+/// buffer CG allocates.
+fn bgra_context(width: usize, height: usize) -> Result<CFRetained<objc2_core_graphics::CGContext>, CaptureError> {
+    use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGImageAlphaInfo};
+    bgra_len(width, height)?;
     let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))
         .or_else(CGColorSpace::new_device_rgb)
         .ok_or_else(|| CaptureError::Framework("no colour space".into()))?;
@@ -90,10 +97,7 @@ pub fn bgra_pixels(image: &CGImage) -> Option<(usize, usize, Vec<u8>)> {
 pub fn try_bgra_pixels(image: &CGImage) -> Result<(usize, usize, Vec<u8>), CaptureError> {
     use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo};
     let (w, h) = pixel_size(image);
-    let len = w.checked_mul(h).and_then(|n| n.checked_mul(4)).ok_or(CaptureError::ImageTooLarge)?;
-    if !output_size_fits(w, h, 4) {
-        return Err(CaptureError::ImageTooLarge);
-    }
+    let len = bgra_len(w, h)?;
     let mut out = vec![0; len];
     let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))
         .or_else(CGColorSpace::new_device_rgb)
@@ -112,13 +116,7 @@ pub fn try_bgra_pixels(image: &CGImage) -> Result<(usize, usize, Vec<u8>), Captu
 /// [`bgra_pixels`] layout).
 pub fn from_bgra(width: usize, height: usize, data: &[u8]) -> Result<CFRetained<CGImage>, CaptureError> {
     use objc2_core_graphics::{CGBitmapContextCreateImage, CGBitmapContextGetBytesPerRow, CGBitmapContextGetData};
-    if width == 0 || height == 0 {
-        return Err(CaptureError::Empty);
-    }
-    if !output_size_fits(width, height, 4) {
-        return Err(CaptureError::ImageTooLarge);
-    }
-    if data.len() != width * height * 4 {
+    if data.len() != bgra_len(width, height)? {
         return Err(CaptureError::Empty);
     }
     // CG owns the buffer, so the image's copy-on-write stays valid.
@@ -432,6 +430,17 @@ pub fn read_file(path: &Path) -> Option<(CFRetained<CGImage>, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bgra_size_distinguishes_empty_frames_from_permanent_limits() {
+        for (w, h) in [(0, 0), (0, 1), (usize::MAX, 0)] {
+            assert!(matches!(bgra_len(w, h), Err(CaptureError::Empty)));
+        }
+        assert_eq!(bgra_len(8192, 16384).unwrap(), 512 * 1024 * 1024);
+        for (w, h) in [(8192, 16385), (usize::MAX, 1), (usize::MAX, 2)] {
+            assert!(matches!(bgra_len(w, h), Err(CaptureError::ImageTooLarge)));
+        }
+    }
 
     #[test]
     fn oversized_bgra_is_rejected_before_context_creation() {

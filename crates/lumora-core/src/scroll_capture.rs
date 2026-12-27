@@ -543,29 +543,48 @@ struct Sig {
     data: Vec<u8>,
 }
 
-/// Sum RGB or BGR, skipping alpha. Each word holds two pixels. Add green
-/// to blue (or red) and leave the other colour in its own 16-bit lane.
-/// At most 128 pairs per block keeps each lane below 2^16 (128 × 2 × 255).
-fn colour_sum(cell: &[u8]) -> u64 {
-    let mut sum = 0;
-    for block in cell.chunks(256 * 4) {
-        let mut pairs = block.chunks_exact(8);
-        let mut lanes = 0u64;
-        for pair in &mut pairs {
-            let word = u64::from_le_bytes(pair.try_into().unwrap());
-            lanes += (word & 0x00ff_00ff_00ff_00ff) + ((word >> 8) & 0x0000_00ff_0000_00ff);
-        }
-        sum += (lanes & 0xffff) + ((lanes >> 16) & 0xffff) + ((lanes >> 32) & 0xffff) + (lanes >> 48);
-        if let [a, b, c, _] = pairs.remainder() {
-            sum += u64::from(*a) + u64::from(*b) + u64::from(*c);
-        }
+const BLOCK_PIXELS: usize = 256;
+
+/// Sum RGB or BGR, skipping alpha. A block of at most 256 pixels
+/// keeps each lane below 2^16 (128 pairs × 2 × 255).
+#[inline]
+fn colour_block(cell: &[u8]) -> u32 {
+    debug_assert!(cell.len() <= BLOCK_PIXELS * 4);
+    let mut pairs = cell.chunks_exact(8);
+    // Each word holds two pixels. Add green separately so the two
+    // accumulations are independent until the final reduction.
+    let (mut outer, mut green) = (0u64, 0u64);
+    for pair in &mut pairs {
+        let word = u64::from_le_bytes(pair.try_into().unwrap());
+        outer += word & 0x00ff_00ff_00ff_00ff;
+        green += word & 0x0000_ff00_0000_ff00;
+    }
+    let lanes = outer + (green >> 8);
+    let mut sum = ((lanes & 0xffff) + ((lanes >> 16) & 0xffff) + ((lanes >> 32) & 0xffff) + (lanes >> 48)) as u32;
+    if let [a, b, c, _] = pairs.remainder() {
+        sum += u32::from(*a) + u32::from(*b) + u32::from(*c);
     }
     sum
+}
+
+fn colour_sum(cell: &[u8]) -> u64 {
+    if cell.len() <= BLOCK_PIXELS * 4 {
+        return u64::from(colour_block(cell));
+    }
+    cell.chunks(BLOCK_PIXELS * 4).map(|block| u64::from(colour_block(block))).sum()
 }
 
 impl Sig {
     fn of(f: &Frame) -> Sig {
         let cells = CELLS.min(f.width);
+        // Equal-width capture cells tile the entire buffer, including row
+        // boundaries. One pass needs neither a bounds table nor wide division.
+        let pixels = f.width / cells;
+        if f.bpp == 4 && pixels * cells == f.width && pixels <= BLOCK_PIXELS {
+            let n = (pixels * 3) as u32;
+            let data = f.data.chunks_exact(pixels * 4).map(|cell| ((colour_block(cell) + n / 2) / n) as u8).collect();
+            return Sig { height: f.height, cells, data };
+        }
         // Leave alpha out of 4-byte pixels (it is constant on screen).
         let channels = if f.bpp == 4 { 3 } else { f.bpp };
         let bounds: Vec<_> = (0..cells)
@@ -612,8 +631,11 @@ fn plain(row: &[u8], cols: &[usize]) -> bool {
     for &c in cols {
         lo = lo.min(row[c]);
         hi = hi.max(row[c]);
+        if hi - lo > CELL_TOLERANCE {
+            return false;
+        }
     }
-    hi.saturating_sub(lo) <= CELL_TOLERANCE
+    true
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -985,16 +1007,24 @@ pub struct ScrollStitcher {
     rejected_last: bool,
 }
 
-fn reverse_rows(data: &mut [u8], row_bytes: usize) {
-    if row_bytes == 0 {
-        return;
+/// Grow once per strip, leaving at most a quarter of the previous
+/// capacity as extra space for small steps. The caller has checked the
+/// requested rows against both limits.
+fn reserve_strip(data: &mut Vec<u8>, extra: usize, limit: usize) {
+    let required = data.len() + extra;
+    debug_assert!(required <= limit);
+    if required > data.capacity() {
+        let target = (data.capacity() + data.capacity() / 4).min(limit).max(required);
+        data.reserve_exact(target - data.len());
     }
-    let rows = data.len() / row_bytes;
-    for left in 0..rows / 2 {
-        let right = rows - 1 - left;
-        for byte in 0..row_bytes {
-            data.swap(left * row_bytes + byte, right * row_bytes + byte);
-        }
+}
+
+fn reverse_rows(data: &mut [u8], row_bytes: usize) {
+    // Pair the two ends without touching an unpaired middle row.
+    let middle = data.len() / row_bytes / 2 * row_bytes;
+    let (front, back) = data.split_at_mut(middle);
+    for (a, b) in front.chunks_exact_mut(row_bytes).zip(back.rchunks_exact_mut(row_bytes)) {
+        a.swap_with_slice(b);
     }
 }
 
@@ -1101,36 +1131,37 @@ impl ScrollStitcher {
         let px = if self.up.is_empty() {
             self.down
         } else {
+            // Matching is finished. Release the last signature before growing
+            // either pixel buffer.
+            drop(self.last);
             let ScrollStitcher { mut up, mut down, bands, .. } = self;
             let row_bytes = width * bpp;
             let header_bytes = bands.map_or(0, |(header, _)| header * row_bytes);
             let up_len = up.len();
             let required = up_len + down.len();
-            if up.capacity() >= required {
-                up.resize(required, 0);
-                up.copy_within(0..up_len, header_bytes);
-                up[..header_bytes].copy_from_slice(&down[..header_bytes]);
-                reverse_rows(&mut up[header_bytes..header_bytes + up_len], row_bytes);
-                up[header_bytes + up_len..].copy_from_slice(&down[header_bytes..]);
+            // Prefer existing space. Otherwise grow the larger allocation
+            // exactly once, keeping only the smaller side alongside the result.
+            if up.capacity() >= required || (down.capacity() < required && up.capacity() > down.capacity()) {
+                up.reserve_exact(down.len());
+                let (header, rest) = down.split_at(header_bytes);
+                for row in header.rchunks_exact(row_bytes) {
+                    up.extend_from_slice(row);
+                }
+                reverse_rows(&mut up, row_bytes);
+                up.extend_from_slice(rest);
                 up
-            } else if down.capacity() >= required {
-                let rest_len = down.len() - header_bytes;
+            } else {
+                down.reserve_exact(up_len);
+                let end = down.len();
                 down.resize(required, 0);
-                down.copy_within(header_bytes..header_bytes + rest_len, header_bytes + up_len);
-                for (row, source) in up.chunks_exact(row_bytes.max(1)).rev().enumerate() {
-                    let start = header_bytes + row * row_bytes;
-                    down[start..start + row_bytes].copy_from_slice(source);
+                down.copy_within(header_bytes..end, header_bytes + up_len);
+                for (dest, src) in down[header_bytes..header_bytes + up_len]
+                    .chunks_exact_mut(row_bytes)
+                    .zip(up.rchunks_exact(row_bytes))
+                {
+                    dest.copy_from_slice(src);
                 }
                 down
-            } else {
-                let mut out = Vec::with_capacity(required);
-                let (header, rest) = down.split_at(header_bytes);
-                out.extend_from_slice(header);
-                for row in up.chunks_exact(row_bytes.max(1)).rev() {
-                    out.extend_from_slice(row);
-                }
-                out.extend_from_slice(rest);
-                out
             }
         };
         (width, height, px)
@@ -1275,6 +1306,7 @@ impl ScrollStitcher {
         let up_rows = self.rows_of(&self.up) as isize;
         let rows = self.total_rows();
         let room = self.max_height.saturating_sub(rows);
+        let limit = self.max_bytes.min(self.max_height.saturating_mul(rb));
         let result = if new_view + band as isize > down_rows {
             // New rows below. The footer comes from the lowest view.
             let new = (new_view + band as isize - down_rows) as usize;
@@ -1286,7 +1318,7 @@ impl ScrollStitcher {
             // Replace the old footer with new content and the lowest footer.
             // At the height cap there can be a gap between these slices.
             self.down.truncate(self.down.len() - ft * rb);
-            self.down.reserve((take + ft) * rb);
+            reserve_strip(&mut self.down, (take + ft) * rb, limit - self.up.len());
             self.down.extend_from_slice(frame.rows(from, from + take));
             self.down.extend_from_slice(frame.rows(h - ft, h));
             self.summary.appended += 1;
@@ -1303,9 +1335,10 @@ impl ScrollStitcher {
             if !self.fits_rows(rows + take) {
                 return Push::TooLarge;
             }
-            for k in 0..take {
-                let y = hd + (-up_rows - 1 - k as isize - new_view) as usize;
-                self.up.extend_from_slice(frame.rows(y, y + 1));
+            reserve_strip(&mut self.up, take * rb, limit - self.down.len());
+            let end = hd + new;
+            for row in frame.rows(end - take, end).rchunks_exact(rb) {
+                self.up.extend_from_slice(row);
             }
             self.down[..hd * rb].copy_from_slice(frame.rows(0, hd));
             self.summary.prepended += 1;
@@ -1646,11 +1679,49 @@ mod tests {
         for at in [750, 700, 650, 600, 550, 500, 450] {
             assert_eq!(s.push(view(&p, at, 100, 10, 10)), Push::Prepended(50));
         }
+        // Do not rely on a particular allocator's growth policy.
+        s.up.reserve_exact(s.down.len());
         let pointer = s.up.as_ptr();
         let (_, height, pixels) = s.into_image();
         assert_eq!(height, 450);
         assert_eq!(pixels, expected(&p, 450, 800, 100, 10, 10));
         assert_eq!(pixels.as_ptr(), pointer);
+    }
+
+    #[test]
+    fn mixed_export_reuses_downward_space_with_fixed_bands() {
+        let p = page(500, 31);
+        let mut s = ScrollStitcher::new(MAX_HEIGHT);
+        for pos in [120, 141, 119, 92] {
+            s.push(view(&p, pos, 101, 7, 6));
+        }
+        assert_eq!((s.summary().rows_up, s.summary().rows_down), (28, 21));
+        s.down.reserve_exact(s.up.len());
+        let pointer = s.down.as_ptr();
+        let want = expected(&p, 92, 141, 101, 7, 6);
+        assert_eq!(s.image(), want);
+        let (w, h, pixels) = s.into_image_checked().unwrap();
+        assert_eq!(pixels.as_ptr(), pointer);
+        assert_eq!((w, h, pixels), (31, 150, want));
+    }
+
+    #[test]
+    fn tight_buffers_grow_on_either_side_and_preserve_row_order() {
+        let p = page(700, 33);
+        for top in [270, 151, 150] {
+            let mut s = ScrollStitcher::new(MAX_HEIGHT);
+            s.push(view(&p, 300, 99, 9, 4));
+            for pos in (top..300).rev().step_by(31).chain([top]) {
+                s.push(view(&p, pos, 99, 9, 4));
+            }
+            assert_eq!(s.summary().rows_up, 300 - top);
+            // Force both sides to need growth, including odd row counts.
+            s.up = s.up.into_boxed_slice().into_vec();
+            s.down = s.down.into_boxed_slice().into_vec();
+            let want = expected(&p, top, 300, 99, 9, 4);
+            assert_eq!(s.image(), want);
+            assert_eq!(s.into_image_checked().unwrap(), (33, 399 - top, want));
+        }
     }
 
     #[test]
@@ -1793,7 +1864,7 @@ mod tests {
 
     #[test]
     fn signatures_match_scalar_means_for_all_formats_and_cell_boundaries() {
-        for width in [1, 7, 63, 64, 65, 127, 129, 1280, 1281, 16383, 16384, 16385, 32769] {
+        for width in [1, 7, 63, 64, 65, 127, 129, 192, 1280, 1281, 1366, 16320, 16383, 16384, 16385, 32769] {
             for bpp in 1..=4 {
                 let row = width * bpp;
                 let mut data = vec![255; row * 3];
