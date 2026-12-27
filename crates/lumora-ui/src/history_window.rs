@@ -19,7 +19,7 @@ use std::rc::{Rc, Weak};
 
 use lumora_core::format;
 use lumora_core::geometry::Rect;
-use lumora_core::history::{Filter, Grid, HistoryItem, ItemKind};
+use lumora_core::history::{matching_items, Filter, Grid, HistoryItem, ItemKind};
 use lumora_core::i18n::{tr, trf, Msg};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -151,8 +151,8 @@ struct State {
     loading: Cell<bool>,
     /// Items older than the retention setting, and its days.
     expired: Cell<(usize, u64)>,
-    /// Grid width the cells were last laid out for.
-    laid_out_width: Cell<f64>,
+    /// Last layout's width and content height, before filling the viewport.
+    grid_content: Cell<CGSize>,
     thumbs: RefCell<HashMap<String, Retained<NSImage>>>,
     requested: RefCell<HashSet<String>>,
     /// Thumbnail buttons by thumbnail key, for late images.
@@ -211,8 +211,7 @@ impl State {
 
     /// The items that pass the filter and the search, newest first.
     fn visible(&self) -> Vec<HistoryItem> {
-        let (filter, query) = (self.filter.get(), self.query.borrow());
-        self.items.borrow().iter().filter(|i| i.matches(filter, &query)).cloned().collect()
+        matching_items(&self.items.borrow(), self.filter.get(), &self.query.borrow()).cloned().collect()
     }
 
     fn selected_paths(&self) -> Vec<PathBuf> {
@@ -223,9 +222,7 @@ impl State {
 
     fn update_layout(&self) {
         let content = self.window.contentView().map(|v| v.frame().size).unwrap_or(CGSize::new(WIDTH, HEIGHT));
-        // Keep the batch bar available while the view has captures, so
-        // Select All is reachable before the first individual selection.
-        let show_selection = !self.visible().is_empty();
+        let show_selection = !self.selection_bar.isHidden();
         let show_expired = self.expired.get().0 > 0;
         let mut top = BAR;
         if show_expired {
@@ -234,7 +231,6 @@ impl State {
         if show_selection {
             top += SELECT_BAR;
         }
-        self.selection_bar.setHidden(!show_selection);
         self.selection_bar.setFrame(cg_rect(Rect::new(
             0.0,
             content.height - BAR - SELECT_BAR,
@@ -267,8 +263,7 @@ impl State {
         )));
     }
 
-    fn update_selection_controls(&self) {
-        let visible = self.visible();
+    fn update_selection_controls(&self, visible: &[HistoryItem]) {
         let selected = self.selected.borrow();
         let selected_count = selected.len();
         let all_visible = !visible.is_empty() && visible.iter().all(|item| selected.contains(&item.path));
@@ -280,6 +275,8 @@ impl State {
             Msg::HistorySelectAll
         })));
         self.trash_selected.setEnabled(selected_count > 0);
+        // Select All stays reachable before the first individual selection.
+        self.selection_bar.setHidden(visible.is_empty());
         self.update_layout();
     }
 
@@ -289,7 +286,6 @@ impl State {
         } else {
             self.selected.borrow_mut().remove(&path);
         }
-        self.update_selection_controls();
         self.rebuild();
     }
 
@@ -301,15 +297,14 @@ impl State {
         };
         let mut selected = self.selected.borrow_mut();
         if all_visible {
-            for item in visible {
+            for item in &visible {
                 selected.remove(&item.path);
             }
         } else {
-            selected.extend(visible.into_iter().map(|item| item.path));
+            selected.extend(visible.iter().map(|item| item.path.clone()));
         }
         drop(selected);
-        self.update_selection_controls();
-        self.rebuild();
+        self.rebuild_visible(&visible);
     }
 
     fn meta_line(&self, item: &HistoryItem) -> String {
@@ -327,34 +322,49 @@ impl State {
         if show {
             self.banner_label.setStringValue(&NSString::from_str(&trf(Msg::HistoryRetentionBanner, &[&n, &days])));
         }
-        self.update_layout();
+    }
+
+    fn grid_width(&self) -> f64 {
+        self.scroll.contentSize().width.max(MIN_W - 40.0)
+    }
+
+    fn fit_grid(&self) {
+        let content = self.grid_content.get();
+        let height = content.height.max(self.scroll.contentSize().height);
+        self.grid.setFrame(CGRect::new(CGPoint::ZERO, CGSize::new(content.width, height)));
     }
 
     fn relayout_if_needed(self: &Rc<Self>) {
         self.update_layout();
-        let width = self.scroll.contentSize().width;
-        if (width - self.laid_out_width.get()).abs() >= 1.0 {
+        if (self.grid_width() - self.grid_content.get().width).abs() >= 1.0 {
             self.rebuild();
+        } else {
+            // Height-only resizes can reuse every cell and the previous search.
+            self.fit_grid();
         }
     }
 
     /// Lay the cells out again from the items, filter and search.
     fn rebuild(self: &Rc<Self>) {
+        self.rebuild_visible(&self.visible());
+    }
+
+    fn rebuild_visible(self: &Rc<Self>, visible: &[HistoryItem]) {
+        self.update_selection_controls(visible);
         let mtm = self.mtm;
         for v in self.grid.subviews().iter() {
             v.removeFromSuperview();
         }
         self.thumb_buttons.borrow_mut().clear();
         let mut targets = Vec::new();
-        let width = self.scroll.contentSize().width.max(MIN_W - 40.0);
-        self.laid_out_width.set(width);
+        let width = self.grid_width();
         let grid = Grid::new(width);
-        let visible = self.visible();
         let total = visible.len();
         let shown = total.min(self.limit.get());
         let more = shown < total;
-        let height = grid.content_height(shown, if more { 48.0 } else { 0.0 }).max(self.scroll.contentSize().height);
-        self.grid.setFrame(CGRect::new(CGPoint::ZERO, CGSize::new(width, height)));
+        let height = grid.content_height(shown, if more { 48.0 } else { 0.0 });
+        self.grid_content.set(CGSize::new(width, height));
+        self.fit_grid();
 
         // Count and empty state.
         self.count.setStringValue(&NSString::from_str(&trf(Msg::HistoryCount, &[&total])));
@@ -558,7 +568,6 @@ impl State {
             targets.push(t);
         }
         *self.cell_targets.borrow_mut() = targets;
-        self.update_selection_controls();
         if !wanted.is_empty() {
             self.emit(HistoryAction::NeedThumbnails(wanted));
         }
@@ -824,7 +833,7 @@ impl HistoryWindow {
             limit: Cell::new(PAGE),
             loading: Cell::new(true),
             expired: Cell::new((0, 0)),
-            laid_out_width: Cell::new(0.0),
+            grid_content: Cell::new(CGSize::new(0.0, 0.0)),
             thumbs: RefCell::new(HashMap::new()),
             requested: RefCell::new(HashSet::new()),
             thumb_buttons: RefCell::new(HashMap::new()),
@@ -866,17 +875,15 @@ impl HistoryWindow {
         let s = &self.state;
         s.loading.set(false);
         *s.items.borrow_mut() = items;
-        let live: HashSet<PathBuf> = s.items.borrow().iter().map(|item| item.path.clone()).collect();
-        s.selected.borrow_mut().retain(|path| live.contains(path));
-        let filter = s.filter.get();
-        let query = s.query.borrow().clone();
-        let visible: HashSet<PathBuf> =
-            s.items.borrow().iter().filter(|item| item.matches(filter, &query)).map(|item| item.path.clone()).collect();
-        s.selected.borrow_mut().retain(|path| visible.contains(path));
+        let visible = s.visible();
+        if !s.selected.borrow().is_empty() {
+            let paths: HashSet<_> = visible.iter().map(|item| &item.path).collect();
+            s.selected.borrow_mut().retain(|path| paths.contains(path));
+        }
         s.expired.set((expired, days));
         s.update_banner();
         // Scroll position survives a refresh (rebuild keeps the doc origin).
-        s.rebuild();
+        s.rebuild_visible(&visible);
     }
 
     /// A thumbnail arrived: show it on every cell using `key`.

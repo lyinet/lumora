@@ -146,21 +146,28 @@ impl HistoryItem {
     }
 
     /// Whether the item passes `filter` and contains every term of `query`
-    /// (case-insensitive) in its file name or recognised text.
+    /// (case-insensitive) in its file names or recognised text. Use
+    /// [`matching_items`] to search a whole snapshot.
     pub fn matches(&self, filter: Filter, query: &str) -> bool {
-        if !filter.accepts(self) {
-            return false;
-        }
-        let terms = query_terms(query);
+        filter.accepts(self) && self.contains_terms(&query_terms(query))
+    }
+
+    fn contains_terms(&self, terms: &[String]) -> bool {
         if terms.is_empty() {
             return true;
         }
-        let mut names = vec![self.file_name().to_lowercase()];
-        if let Some(document) = self.document.as_deref().and_then(Path::file_name) {
-            names.push(document.to_string_lossy().to_lowercase());
-        }
-        let text = self.ocr_text.as_deref().unwrap_or("").to_lowercase();
-        terms.iter().all(|t| names.iter().any(|name| name.contains(t.as_str())) || text.contains(t.as_str()))
+        let name = self.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let document = self.document.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().to_lowercase());
+        // Most name searches need no OCR. Lowercase it at most once per item.
+        let mut text = None;
+        terms.iter().all(|t| {
+            name.contains(t.as_str())
+                || document.as_deref().is_some_and(|name| name.contains(t.as_str()))
+                || self
+                    .ocr_text
+                    .as_deref()
+                    .is_some_and(|ocr| text.get_or_insert_with(|| lowercase_ocr(ocr)).contains(t.as_str()))
+        })
     }
 
     /// Thumbnail cache key: changes whenever the file does.
@@ -188,6 +195,29 @@ pub fn recording_sidecars(movie: &Path) -> [PathBuf; 4] {
 /// Lower-cased, whitespace-separated search terms.
 pub fn query_terms(query: &str) -> Vec<String> {
     query.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Filter a history snapshot in input order, parsing the query once per search.
+pub fn matching_items<'a>(
+    items: &'a [HistoryItem],
+    filter: Filter,
+    query: &str,
+) -> impl Iterator<Item = &'a HistoryItem> {
+    let terms = query_terms(query);
+    items.iter().filter(move |item| filter.accepts(item) && item.contains_terms(&terms))
+}
+
+fn lowercase_ocr(text: &str) -> String {
+    // In valid UTF-8, lead bytes E3..E9 cover U+3000..U+9FFF (including
+    // kana and Han), whose lowercase mappings are all identity. For any
+    // other non-ASCII lead byte, preserve full-string Unicode casing.
+    // The OR reduction lets the compiler check multiple bytes at a time.
+    let needs_unicode = text.bytes().fold(false, |other, b| other | (b >= 0xc0 && !(0xe3..=0xe9).contains(&b)));
+    if needs_unicode {
+        text.to_lowercase()
+    } else {
+        text.to_ascii_lowercase()
+    }
 }
 
 /// Thumbnail cache file stem for a file at `path` with `len` bytes, last
@@ -1030,6 +1060,53 @@ mod tests {
         assert_eq!(shot.editable_document(), None);
         assert!(!movie.is_editable() && orphan.is_editable());
         assert!(edited.wants_ocr() && !shot.wants_ocr() && !movie.wants_ocr());
+    }
+
+    #[test]
+    fn batch_search_preserves_order_and_field_boundaries() {
+        let mut first = item("/hidden/Photo.PNG", ItemKind::Screenshot, 42);
+        first.document = Some("/private/編輯.Lumora".into());
+        first.ocr_text = Some("Invoice 截图 擷取畫面".into());
+        let mut last = first.clone();
+        last.created_at = 1;
+        let movie = item("/hidden/Photo.mov", ItemKind::Recording, 5);
+        let items = [first, movie, last];
+        let ids = |filter, query: &str| matching_items(&items, filter, query).map(|i| i.created_at).collect::<Vec<_>>();
+        assert_eq!(ids(Filter::All, " \t\u{3000}"), [42, 5, 1]);
+        assert_eq!(ids(Filter::Documents, " PHOTO\u{3000}編輯\t截图\nINVOICE 擷取 photo "), [42, 1]);
+        assert_eq!(ids(Filter::Recordings, "pHoTo"), [5]);
+        for query in ["hidden", "private", "png編輯", "lumorainvoice", "photo absent"] {
+            assert!(ids(Filter::All, query).is_empty(), "{query}");
+        }
+        assert_eq!(matching_items(&items, Filter::All, "invoice").next(), Some(&items[0]));
+        let mut changed = items;
+        changed[0].ocr_text = Some(String::new());
+        changed[2].ocr_text = None;
+        assert_eq!(matching_items(&changed, Filter::All, "invoice").count(), 0);
+    }
+
+    #[test]
+    fn ocr_lowercasing_matches_unicode_including_context_and_expansion() {
+        let mut mixed = String::from("ABC");
+        mixed.extend('\u{3000}'..='\u{9fff}');
+        mixed.push_str("XyZ");
+        for text in ["", "ABC Def", &mixed, "ⰀꙀ", "İ K ÉCOLE", "ΟΣ ΟΣΑ", "𐐀🎥截圖"] {
+            assert_eq!(lowercase_ocr(text), text.to_lowercase());
+        }
+        let mut shot = item("Example.png", ItemKind::Screenshot, 1);
+        shot.ocr_text = Some("İSTANBUL ΟΣ ΟΣΑ K".into());
+        assert!(shot.matches(Filter::All, "example i\u{307}stanbul ος οσα k"));
+        assert!(!shot.matches(Filter::All, "istanbul"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_search_handles_lossy_file_names() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut shot = item("/", ItemKind::Screenshot, 1);
+        shot.path = std::ffi::OsStr::from_bytes(b"/a/A\xff.png").into();
+        shot.document = Some(std::ffi::OsStr::from_bytes(b"/b/B\xfe.lumora").into());
+        assert_eq!(matching_items(&[shot], Filter::Documents, "a� B�").count(), 1);
     }
 
     #[test]

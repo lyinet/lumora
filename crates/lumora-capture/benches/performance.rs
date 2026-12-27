@@ -5,7 +5,7 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use lumora_core::history::{FileMeta, Filter, HistoryItem, ItemKind};
+use lumora_core::history::{matching_items, FileMeta, Filter, HistoryItem, ItemKind};
 use lumora_core::lumora_doc::{temp_path_for, write_atomic};
 use lumora_core::ocr::{assemble, TextBox};
 use lumora_core::scroll_capture::{Frame, ScrollHint, ScrollStitcher, MAX_HEIGHT};
@@ -104,7 +104,7 @@ fn history() {
     measure(
         "history_query",
         || (items.as_slice(), "lumora 截图 NEEDLE"),
-        |(items, query)| items.iter().filter(|i| i.matches(Filter::All, query)).cloned().collect::<Vec<_>>(),
+        |(items, query)| matching_items(items, Filter::All, query).cloned().collect::<Vec<_>>(),
         |found| {
             assert_eq!(found.len(), 250);
             assert!(found.iter().enumerate().all(|(i, item)| item.created_at == i as u64 * 20));

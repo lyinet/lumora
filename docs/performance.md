@@ -1,11 +1,41 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## History search · 历史查询 · 歷史查詢
+
+| Run / 组 / 組 | 4ae0fee P50 (ms) | After P50 (ms) | 4ae0fee P95 (ms) | After P95 (ms) | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C · `matching_items` | 16.696 | 1.383 | 17.607 | 1.562 | 9/9 |
+| D · `HistoryItem::matches` | 16.619 | 2.349 | 18.854 | 2.485 | 9/9 |
+| E · `matching_items` | 16.735 | 1.380 | 18.841 | 1.452 | 9/9 |
+
+**English** · In B, `history_query` was second slowest at 16.959 ms. C remeasured `4ae0fee` against the new window search. P50 improved **12.07×** (91.72% less time) and P95 fell 91.13%. D used the unchanged `4ae0fee` benchmark on both versions, calling the single-item API each time. P50 improved **7.08×**. E repeated C with a fresh build and measured a **12.12×** speedup at P50. Both percentiles fell in all nine pairs of each run.
+
+In C and E the new code splits and lowercases the query once inside the timer. All three runs search the same 5,000 items for `lumora 截图 NEEDLE`, clone 250 matches and check their order after timing. Both optimized paths defer OCR conversion until needed. For ASCII mixed with U+3000–U+9FFF, only ASCII letters need lowercasing. Other text uses full Unicode lowercasing. Grid rebuilds reuse the results for selection and layout. AppKit rendering is outside this benchmark.
+
+**简体中文** · B 中 `history_query` 以 16.959 ms 排第二慢。C 重新测量 `4ae0fee` 并与新版窗口查询对比，P50 提速 **12.07×**，耗时下降 91.72%，P95 下降 91.13%。D 两版均使用 `4ae0fee` 的原始基准逐条匹配，P50 提速 **7.08×**。E 重新构建后复测 C，P50 提速 **12.12×**。三次测量中，每次九组的 P50 和 P95 均下降。
+
+C 和 E 的新版在计时区内只分词并转小写一次。三次均用 `lumora 截图 NEEDLE` 搜索同样的 5,000 条记录，复制 250 条命中项，计时后核对顺序。新版的两个入口均按需转换 OCR 文本。仅含 ASCII 和 U+3000–U+9FFF 的文本只需转换 ASCII 字母，其余走完整 Unicode 小写转换。网格重建时，选择栏与布局复用查询结果。基准不含 AppKit 渲染。
+
+**繁體中文** · B 中 `history_query` 以 16.959 ms 排第二慢。C 重新測量 `4ae0fee` 並與新版視窗查詢對照，P50 加速 **12.07×**，耗時下降 91.72%，P95 下降 91.13%。D 兩版均使用 `4ae0fee` 的原始基準逐筆比對，P50 加速 **7.08×**。E 重新建置後複測 C，P50 加速 **12.12×**。三次測量中，每次九組的 P50 和 P95 均下降。
+
+C 和 E 的新版在計時區內只分詞並轉小寫一次。三次均以 `lumora 截图 NEEDLE` 搜尋相同的 5,000 筆記錄，複製 250 筆符合項目，計時後核對順序。新版的兩個入口均按需轉換 OCR 文字。僅含 ASCII 和 U+3000–U+9FFF 的文字只需轉換 ASCII 字母，其餘採用完整 Unicode 小寫轉換。格狀檢視重建時，選取列與版面配置沿用查詢結果。基準不含 AppKit 繪製。
+
+C/D/E · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · Btrfs · rustc 1.99.1 · thin LTO · 1 CGU · 9 × (3 + 41) · same offline build as B / 同 B 的离线构建 / 同 B 的離線建置
+
+Other metrics are in the TSVs. Scroll P50 rose from 11.756 to 11.868 ms in C (0/9 faster) and was faster in 5/9 pairs in D and 3/9 in E. Export varied considerably. Neither path changed.
+
+其余指标见 TSV。C 的拼接 P50 从 11.756 升至 11.868 ms（0/9 更快），D 为 5/9 更快，E 为 3/9 更快。导出波动较大。两条路径未改动。
+
+其餘指標見 TSV。C 的拼接 P50 從 11.756 升至 11.868 ms（0/9 較快），D 為 5/9 較快，E 為 3/9 較快。匯出波動較大。兩條路徑未改動。
+
+## Earlier runs · 早期测量 · 早期測量
 
 | A/B | Metric / 指标 / 指標 | 250db8d P50 (ms) | A/B P50 (ms) | 250db8d P95 (ms) | A/B P95 (ms) | Faster / 更快 / 較快 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -62,40 +92,60 @@ A 是首次測量，B 是加入影格配置驗證後的複測，各自重新測�
 
 ## Paired runs · 配对复测 · 配對複測
 
-Run from the repository root with Bash. The baseline lacks the benchmark, so copy only the harness and its Cargo entry into a temporary snapshot. Both builds need the locked dependencies. The last line prints the new TSV path.
+Run from the repository root with Bash and the locked dependencies. Set `run=C` for the window query (C and E), `D` for the original harness or `B` for the earlier comparison. The script writes `results.tsv` only after checking the metrics, sample counts and percentiles for all nine pairs. For Linux CPU pinning, launch Bash with `taskset -c 1 bash`.
 
-在仓库根目录用 Bash 执行。基线没有基准入口，因此只把基准文件和 Cargo 注册项补到临时快照。两版都需要锁定的依赖。最后一行输出新 TSV 的路径。
+在仓库根目录用 Bash 和锁定依赖执行。`run=C` 测窗口查询（C 和 E），`D` 使用原始基准，`B` 复测早期对比。脚本核对全部九组的指标、样本数和分位数后才生成 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
 
-在儲存庫根目錄用 Bash 執行。基準版沒有測試入口，因此只將基準測試檔和 Cargo 註冊項加入暫存快照。兩版都需要鎖定的相依套件。最後一行輸出新 TSV 的路徑。
+在儲存庫根目錄用 Bash 和鎖定的相依套件執行。`run=C` 測視窗查詢（C 和 E），`D` 使用原始基準，`B` 複測早期對照。腳本核對全部九組的指標、樣本數和百分位數後才產生 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
 
 ```bash
 set -euo pipefail
+run=C
 mkdir -p target
 work=$(mktemp -d "$PWD/target/perf-pairs.XXXXXXXX")
-mkdir "$work/base" "$work/tmp"
-git archive 250db8d | tar -x -C "$work/base"
+mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
-mkdir -p "$work/base/$pkg/benches"
-cp "$pkg/benches/performance.rs" "$work/base/$pkg/benches/"
-printf '\n[[bench]]\nname = "performance"\nharness = false\n' >> "$work/base/$pkg/Cargo.toml"
+git archive 4ae0fee | tar -x -C "$work/after"
+case "$run" in
+    C|D)
+        git archive 4ae0fee | tar -x -C "$work/base"
+        cp crates/lumora-core/src/history.rs "$work/after/crates/lumora-core/src/"
+        if [[ $run == C ]]; then cp "$pkg/benches/performance.rs" "$work/after/$pkg/benches/"; fi
+        ;;
+    B)
+        git archive 250db8d | tar -x -C "$work/base"
+        mkdir -p "$work/base/$pkg/benches"
+        cp "$work/after/$pkg/benches/performance.rs" "$work/base/$pkg/benches/"
+        printf '\n[[bench]]\nname = "performance"\nharness = false\n' >> "$work/base/$pkg/Cargo.toml"
+        ;;
+    *) exit 2 ;;
+esac
 
 run_bench() {
-    local tree="$PWD"
-    if [[ $1 == base ]]; then tree="$work/base"; fi
+    local tree="$work/$1"
     TMPDIR="$work/tmp" CARGO_TARGET_DIR="$work/build-$1" \
         cargo bench --quiet --locked -j 1 --manifest-path "$tree/Cargo.toml" \
         -p lumora-capture --bench performance "${@:2}"
 }
 run_bench base --no-run
 run_bench after --no-run
-printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$work/results.tsv"
+metrics="scroll_bgra ocr_assemble history_query export_atomic"
+if [[ $(uname -s) == Darwin ]]; then metrics+=" ocr_vision encode_png save_png export_png"; fi
+printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$work/results.tmp"
 for pair in {1..9}; do
     order=(base after)
     if (( pair % 2 == 0 )); then order=(after base); fi
     for version in "${order[@]}"; do
-        run_bench "$version" | awk -v p="$pair" -v v="$version" \
-            'BEGIN { OFS="\t" } NR>1 { print p,v,$1,$2,$3,$4 }' >> "$work/results.tsv"
+        run_bench "$version" | LC_ALL=C awk -v p="$pair" -v v="$version" -v metrics="$metrics" '
+            BEGIN { FS=OFS="\t"; n=split(metrics, names, " ") }
+            NR==1 { if ($0!="metric\tsamples\tp50_ms\tp95_ms") exit 1; next }
+            NF!=4 || $1!=names[NR-1] || $2!=41 { exit 1 }
+            $3!~/^[0-9]+[.][0-9]+$/ || $4!~/^[0-9]+[.][0-9]+$/ || $3<=0 || $3>$4 { exit 1 }
+            { print p,v,$1,$2,$3,$4 }
+            END { if (NR!=n+1) exit 1 }
+        ' >> "$work/results.tmp"
     done
 done
+mv "$work/results.tmp" "$work/results.tsv"
 printf '%s\n' "$work/results.tsv"
 ```
