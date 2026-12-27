@@ -1,11 +1,44 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## OCR and Smart Redact, second pass · OCR 与智能打码第二轮 · OCR 與智能打碼第二輪
+
+[Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · 0.7.0 · `5b7128e` → Z · `run=Z`
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-only
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --redact-batch
+```
+
+| Z · ms | 5b7128e P50 | After P50 | 5b7128e P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ocr_assemble` | 0.111748 | 0.072839 | 0.143045 | 0.096485 | 1.53× | 5/5 |
+| `redact_find` | 0.126110 | 0.082895 | 0.161562 | 0.107161 | 1.52× | 5/5 |
+| `redact_rects` | 0.009504 | 0.006440 | 0.012198 | 0.006520 | 1.48× | 5/5 |
+| `redact_auto` | 0.276244 | 0.185949 | 0.319660 | 0.226040 | 1.49× | 5/5 |
+| `redact_batch_clean` | 0.136375 | 0.078899 | 0.173871 | 0.101051 | 1.73× | 5/5 |
+| `redact_batch_mixed` | 0.786030 | 0.586860 | 0.950716 | 0.640792 | 1.34× | 5/5 |
+| `redact_batch_dense` | 1.083907 | 0.819580 | 1.151768 | 0.925128 | 1.32× | 5/5 |
+
+**English** · The first four rows reuse G’s single-page inputs. Assembly orders 1,024 mixed-language boxes into 256 lines. The other page has 384 hits. Find uses grouped lines, rects maps known hits to masks, and auto starts with the boxes. The last three rows measure all 12 pages of O’s clean, mixed and dense batches. Input preparation and output checks run outside the timer.
+
+Bottom-up boxes retain their order at equal midpoints. Short runs skip an unnecessary scan, ASCII widths use a lookup table, and disjoint rows of masks skip containment checks. Each column shows the median of five alternating pairs. Each run uses three warmups and 41 samples. The isolated build measures local work on existing boxes and excludes Vision, faces, AI, rendering and I/O.
+
+**简体中文** · 前四项沿用 G 组的单页输入。文字组装将 1,024 个混合语言文本框排成 256 行。另一个页面有 384 处命中。检测从已分行文字开始，遮罩映射从已知命中开始，自动打码从文本框开始。后三项沿用 O 组的无命中、混合和密集场景，计时单位是每批 12 页。输入准备与结果校验均在计时外。
+
+倒序文本框按纵向中点排序，中点相同保留原序。短片段跳过多余扫描，ASCII 字宽改为查表，确认逐行互不相交的遮罩跳过包含检查。各列取 5 组交替配对的中位数，每次预热 3 次、采样 41 次。隔离构建只计已有文本框的本地处理，不含 Vision、人脸检测、AI、渲染和读写。
+
+**繁體中文** · 前四項沿用 G 組的單頁輸入。文字組合將 1,024 個混合語言文字框排成 256 行。另一頁有 384 處命中。偵測從已分行文字開始，遮罩對應從已知命中開始，自動打碼從文字框開始。後三項沿用 O 組的無命中、混合和密集情境，計時單位是每批 12 頁。輸入準備與結果驗證均在計時外。
+
+倒序文字框依縱向中點排序，中點相同保留原序。短片段跳過多餘掃描，ASCII 字寬改為查表，確認逐行互不相交的遮罩跳過包含檢查。各欄取 5 組交替配對的中位數，每次預熱 3 次、取樣 41 次。隔離建置只計已有文字框的本機處理，不含 Vision、臉部偵測、AI、繪製和讀寫。
+
+Z · Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 5 × (3 + 41)
 
 ## History search, second pass · 历史搜索第二轮 · 歷史搜尋第二輪
 
@@ -514,7 +547,7 @@ H2 · Git blobs · `performance.rs` 3e8a1a3b2c93 · `core/clip.rs` 7068a260f309 
 cargo bench --locked -j 1 -p lumora-capture --bench performance -- --redact-batch
 ```
 
-O · [TSV](performance-redact-batch.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · ① `0602d62` → ② 0.7.0 · `run=O`
+O · [TSV](performance-redact-batch.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · ① `0602d62` → ② `ff72ebc` · `run=O`
 
 | 12 pages / 12 页 / 12 頁 | P50 ms ① | P50 ms ② | P95 ms ① | P95 ms ② | P50 × | Faster / 更快 / 較快 | Pages/s at P50 / 页每秒 / 頁每秒 |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -583,7 +616,7 @@ cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-only
 
 **繁體中文** · 各欄取九組交替配對的中位數。OCR 將 1,024 個混合語言文字框組合為 256 行。打碼另用 256 行，每行四框，其中 64 行無命中，192 行各有一個電子郵件地址和一個 IPv4 位址。`redact_find` 在已分行的文字中偵測並定位命中。`redact_rects` 依 2× 縮放對應 384 個已知命中，裁切並移除被包含的矩形。`redact_auto` 從原始文字框開始，包含分行和上述兩步。每次計時後驗證結果。計時不含 Vision、臉部偵測、AI 和像素算繪。
 
-G · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 9 × (3 + 41) · isolated offline build without settings or TOML tests / 离线隔离构建，排除 settings 和 TOML 测试 / 離線隔離建置，排除 settings 和 TOML 測試
+G · `667a3ae` · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 9 × (3 + 41) · isolated offline build without settings or TOML tests / 离线隔离构建，排除 settings 和 TOML 测试 / 離線隔離建置，排除 settings 和 TOML 測試
 
 Git blobs · `performance.rs` 43a1d725e5d3 · `ocr.rs` b4eed79fd8eb · `redact/mod.rs` 651185738bed · `redact/detect.rs` 2b53a2897d6b · `redact/layout.rs` f8b594bedecb
 
@@ -712,17 +745,23 @@ A 是首次測量，B 是加入影格配置驗證後的複測，各自重新測�
 
 ## Paired runs · 配对复测 · 配對複測
 
+Set `run=Z` for five pairs against `5b7128e`. Each version runs both short OCR and redaction commands in order. G and O replay the source from `667a3ae` and `ff72ebc` respectively.
+
+设置 `run=Z` 与 `5b7128e` 交替复测 5 组，每版依次执行两条 OCR 与打码短基准命令。G、O 组分别复测 `667a3ae`、`ff72ebc` 的源码。
+
+設定 `run=Z` 與 `5b7128e` 交替複測 5 組，每版依序執行兩條 OCR 與打碼短基準命令。G、O 組分別複測 `667a3ae`、`ff72ebc` 的原始碼。
+
 Set `run=P` for undo and redo against `ff72ebc`. Both builds use the editor benchmark from `5399b50`. The older rendering run `I` uses the benchmark and optimized document from `ff72ebc`.
 
 设置 `run=P` 与 `ff72ebc` 对比撤销和重做，两版都使用 `5399b50` 的编辑器基准。旧渲染组 `I` 使用 `ff72ebc` 的基准与优化后文档实现。
 
 設定 `run=P` 與 `ff72ebc` 比較復原和重做，兩版都使用 `5399b50` 的編輯器基準。舊繪製組 `I` 使用 `ff72ebc` 的基準與最佳化後的文件實作。
 
-Set `run=O` for batch Smart Redact against `0602d62`. Both builds use the current benchmark. Set `run=N` to replay batch OCR with the benchmark and optimized sources from `0602d62` against `3b2043d`.
+Set `run=O` for batch Smart Redact against `0602d62`. Both builds use the benchmark from `ff72ebc`. Set `run=N` to replay batch OCR with the benchmark and optimized sources from `0602d62` against `3b2043d`.
 
-设置 `run=O` 复测批量智能打码，与 `0602d62` 对比，两版均使用当前基准。设置 `run=N` 复测批量 OCR，使用 `0602d62` 的基准和优化后源码，与 `3b2043d` 对比。
+设置 `run=O` 复测批量智能打码，与 `0602d62` 对比，两版均使用 `ff72ebc` 的基准。设置 `run=N` 复测批量 OCR，使用 `0602d62` 的基准和优化后源码，与 `3b2043d` 对比。
 
-設定 `run=O` 複測批次智能打碼，與 `0602d62` 比較，兩版皆使用目前的基準。設定 `run=N` 複測批次 OCR，使用 `0602d62` 的基準和最佳化後原始碼，與 `3b2043d` 比較。
+設定 `run=O` 複測批次智能打碼，與 `0602d62` 比較，兩版皆使用 `ff72ebc` 的基準。設定 `run=N` 複測批次 OCR，使用 `0602d62` 的基準和最佳化後原始碼，與 `3b2043d` 比較。
 
 Set `run=I` for the editor. The baseline adapter preserves the old per-item badge lookup and materializes the entire display list before export. On macOS both builds also time the native compositor. The script compares all 1,280 × 720 BGRA pixels after each pair and stops on a mismatch.
 
@@ -730,11 +769,11 @@ Set `run=I` for the editor. The baseline adapter preserves the old per-item badg
 
 設定 `run=I` 複測編輯器。基準版介面保留舊版的逐項編號查詢和匯出前完整指令表。macOS 上兩版還會實測原生合成。每組結束後，腳本逐位元組比對 1,280 × 720 的 BGRA 影像，發現差異即停止。
 
-Run from the repository root with Bash and the locked dependencies. Use `run=H` for recording and GIF tests against `667a3ae`. The baseline adapter builds the original full plan for each estimate. Set `run=G` for OCR and Smart Redact against `7445926`, `run=C` for the window query (C and E), `D` for the original harness or `B` for the earlier comparison. The script writes `results.tsv` only after checking the metrics, sample counts and percentiles for all nine pairs. For Linux CPU pinning, launch Bash with `taskset -c 1 bash`.
+Run from the repository root with Bash and the locked dependencies. Use `run=H` for recording and GIF tests against `667a3ae`. The baseline adapter builds the original full plan for each estimate. Set `run=G` for OCR and Smart Redact against `7445926`, `run=C` for the window query (C and E), `D` for the original harness or `B` for the earlier comparison. The script writes `results.tsv` only after checking the metrics, sample counts and percentiles for every pair. For Linux CPU pinning, launch Bash with `taskset -c 1 bash`.
 
-在仓库根目录用 Bash 和锁定依赖执行。`run=H` 与 `667a3ae` 对比录屏与 GIF，基线适配器每次估算都沿用旧版的完整帧计划。`run=G` 与 `7445926` 对比 OCR 和智能打码，`run=C` 测窗口查询（C 和 E），`D` 使用原始基准，`B` 复测早期对比。脚本核对全部九组的指标、样本数和分位数后才生成 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
+在仓库根目录用 Bash 和锁定依赖执行。`run=H` 与 `667a3ae` 对比录屏与 GIF，基线适配器每次估算都沿用旧版的完整帧计划。`run=G` 与 `7445926` 对比 OCR 和智能打码，`run=C` 测窗口查询（C 和 E），`D` 使用原始基准，`B` 复测早期对比。脚本逐组核对指标、样本数和分位数后才生成 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
 
-在儲存庫根目錄用 Bash 和鎖定的相依套件執行。`run=H` 與 `667a3ae` 比較錄影與 GIF，基準版介面每次估算都沿用舊版的完整畫格計畫。`run=G` 與 `7445926` 比較 OCR 和智能打碼，`run=C` 測視窗查詢（C 和 E），`D` 使用原始基準，`B` 複測早期對照。腳本核對全部九組的指標、樣本數和百分位數後才產生 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
+在儲存庫根目錄用 Bash 和鎖定的相依套件執行。`run=H` 與 `667a3ae` 比較錄影與 GIF，基準版介面每次估算都沿用舊版的完整畫格計畫。`run=G` 與 `7445926` 比較 OCR 和智能打碼，`run=C` 測視窗查詢（C 和 E），`D` 使用原始基準，`B` 複測早期對照。腳本逐組核對指標、樣本數和百分位數後才產生 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
 
 ```bash
 set -euo pipefail
@@ -747,6 +786,7 @@ bench=performance
 ref=4ae0fee
 if [[ $run == P ]]; then ref=ff72ebc; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == O ]]; then ref=0602d62; fi
+if [[ $run == Z ]]; then ref=5b7128e; fi
 if [[ $run == N ]]; then ref=3b2043d; fi
 if [[ $run == K ]]; then ref=e993fb0; bench=history; fi
 if [[ $run == J ]]; then ref=7cdbd7b; pkg=crates/lumora-ui; bench=preview; fi
@@ -764,13 +804,21 @@ case "$run" in
             git show "5399b50:$file" > "$work/after/$file"
         done
         ;;
-    O)
+    Z)
         git archive "$ref" | tar -x -C "$work/base"
-        for tree in base after; do
-            cp "$pkg/benches/performance.rs" "$work/$tree/$pkg/benches/"
-        done
         for file in crates/lumora-core/src/{ocr.rs,redact/{mod,detect,layout}.rs}; do
             cp "$file" "$work/after/$file"
+        done
+        ;;
+    O|G)
+        git archive "$ref" | tar -x -C "$work/base"
+        revision=ff72ebc
+        if [[ $run == G ]]; then revision=667a3ae; fi
+        for tree in base after; do
+            git show "$revision:$pkg/benches/performance.rs" > "$work/$tree/$pkg/benches/performance.rs"
+        done
+        for file in crates/lumora-core/src/{ocr.rs,redact/{mod,detect,layout}.rs}; do
+            git show "$revision:$file" > "$work/after/$file"
         done
         ;;
     N)
@@ -876,15 +924,6 @@ impl GifEstimate {
 }
 RS
         ;;
-    G)
-        git archive "$ref" | tar -x -C "$work/base"
-        for tree in base after; do
-            git show "667a3ae:$pkg/benches/performance.rs" > "$work/$tree/$pkg/benches/performance.rs"
-        done
-        for file in crates/lumora-core/src/{ocr.rs,redact/{mod,detect,layout}.rs}; do
-            cp "$file" "$work/after/$file"
-        done
-        ;;
     C|D)
         git archive 4ae0fee | tar -x -C "$work/base"
         cp crates/lumora-core/src/history.rs "$work/after/crates/lumora-core/src/"
@@ -900,6 +939,11 @@ RS
 esac
 
 run_bench() {
+    if [[ $run == Z && $# == 1 ]]; then
+        run_bench "$1" -- --ocr-only
+        run_bench "$1" -- --redact-batch | sed '1d'
+        return
+    fi
     local tree="$work/$1" build="$work/build-$1"
     if [[ $run == K ]]; then
         tree="$work/after"
@@ -942,13 +986,17 @@ elif [[ $run == H ]]; then
     if [[ $(uname -s) == Darwin && -n ${LUMORA_BENCH_MOVIE:-} ]]; then
         metrics+=" recording_frame gif_export"
     fi
+elif [[ $run == Z ]]; then
+    metrics="ocr_assemble redact_find redact_rects redact_auto redact_batch_clean redact_batch_mixed redact_batch_dense"
 elif [[ ${run:-} == G ]]; then
     metrics="ocr_assemble redact_find redact_rects redact_auto"
 elif [[ $(uname -s) == Darwin ]]; then
     metrics+=" ocr_vision encode_png save_png export_png"
 fi
 printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$work/results.tmp"
-for pair in {1..9}; do
+pairs=9
+if [[ $run == Z ]]; then pairs=5; fi
+for ((pair=1; pair<=pairs; pair++)); do
     order=(base after)
     if (( pair % 2 == 0 )); then order=(after base); fi
     for version in "${order[@]}"; do

@@ -61,18 +61,29 @@ pub(super) fn join_runs(boxes: &[&TextBox], text: &mut String, segments: &mut Ve
     }
 }
 
+// Dense lines measure the same glyphs for both total and partial widths.
+const ASCII_WEIGHTS: [f64; 128] = {
+    let mut weights = [0.55; 128];
+    let mut i = 0;
+    while i < weights.len() {
+        weights[i] = match i as u8 as char {
+            ' ' => 0.3,
+            'i' | 'l' | 'j' | 'I' | '.' | ',' | ':' | ';' | '|' | '\'' | '!' | '1' | 'f' | 't' | 'r' => 0.35,
+            'A'..='Z' | 'm' | 'w' | '@' | '%' => 0.7,
+            '0'..='9' => 0.58,
+            _ => 0.55,
+        };
+        i += 1;
+    }
+    weights
+};
+
 /// Relative advance width of `c` (Latin lowercase ≈ 0.55 em).
 pub fn char_weight(c: char) -> f64 {
-    if is_cjk(c) {
+    if c.is_ascii() {
+        ASCII_WEIGHTS[c as usize]
+    } else if is_cjk(c) {
         1.0
-    } else if c == ' ' {
-        0.3
-    } else if matches!(c, 'i' | 'l' | 'j' | 'I' | '.' | ',' | ':' | ';' | '|' | '\'' | '!' | '1' | 'f' | 't' | 'r') {
-        0.35
-    } else if c.is_ascii_uppercase() || matches!(c, 'm' | 'w' | 'M' | 'W' | '@' | '%') {
-        0.7
-    } else if c.is_ascii_digit() {
-        0.58
     } else {
         0.55
     }

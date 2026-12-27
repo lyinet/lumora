@@ -279,6 +279,14 @@ fn mapped_rects(findings: &[Finding], scale: f64, canvas: Rect) -> impl Iterator
 fn remove_contained(mut all: Vec<Rect>) -> Vec<Rect> {
     // Preserve largest-first output and input order for equal areas.
     all.sort_by(|a, b| b.area().total_cmp(&a.area()));
+    // For disjoint rows of left-to-right masks, no containment is
+    // possible. Equal vertical extents within a row make this transitive.
+    if all.windows(2).all(|pair| {
+        let (a, b) = (&pair[0], &pair[1]);
+        a.max_y() <= b.min_y() || (a.min_y() == b.min_y() && a.max_y() == b.max_y() && a.max_x() <= b.min_x())
+    }) {
+        return all;
+    }
     if all.len() < 32 {
         let mut out: Vec<Rect> = Vec::new();
         for r in all {
@@ -328,6 +336,21 @@ mod tests {
             assert_eq!(mapped(vec![lost]), None);
             assert_eq!(mapped(vec![valid, lost]), None);
         }
+    }
+
+    #[test]
+    fn disjoint_rows_keep_touching_masks_but_not_hidden_duplicates() {
+        let rows: Vec<_> = (0..40).map(|i| Rect::new((i % 4) as f64 * 8.0, (i / 4) as f64 * 8.0, 8.0, 8.0)).collect();
+        assert_eq!(remove_contained(rows.clone()), rows);
+        let mut duplicate = rows.clone();
+        duplicate.push(rows[3]);
+        assert_eq!(remove_contained(duplicate), rows);
+
+        // The first and last masks overlap even though consecutive masks
+        // look separated horizontally, then vertically.
+        let tall = Rect::new(0.0, 0.0, 8.0, 24.0);
+        let beside = Rect::new(8.0, 0.0, 8.0, 8.0);
+        assert_eq!(remove_contained(vec![tall, beside, rows[4]]), [tall, beside]);
     }
 
     #[test]

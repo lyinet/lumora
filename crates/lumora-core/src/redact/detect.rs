@@ -56,7 +56,12 @@ impl Detector {
         hits.clear();
         let (mut digits, mut dots) = (0usize, 0usize);
         let (mut at, mut query) = (false, false);
+        let (mut run, mut longest) = (0usize, 0usize);
         for c in text.chars() {
+            // A token (including any trailing padding) cannot cross an
+            // ASCII space, an at sign or a non-ASCII character.
+            run = if c.is_ascii() && c != ' ' && c != '@' { run + 1 } else { 0 };
+            longest = longest.max(run);
             match c {
                 '0'..='9' => digits += 1,
                 '.' => dots += 1,
@@ -79,7 +84,7 @@ impl Detector {
         if query && enabled(Category::UrlToken) {
             url_tokens(text, chars, hits);
         }
-        if text.len() >= MIN_SECRET_LEN && enabled(Category::Secret) {
+        if longest >= MIN_SECRET_LEN && enabled(Category::Secret) {
             secrets(text, chars, hits);
         }
     }

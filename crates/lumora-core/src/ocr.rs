@@ -63,8 +63,20 @@ pub(crate) struct Line<'a> {
 }
 
 fn sorted_runs(boxes: &[TextBox]) -> Vec<(&TextBox, f64)> {
-    let mut sorted: Vec<_> = boxes.iter().filter(|b| !b.text.trim().is_empty()).map(|b| (b, b.rect.min_y())).collect();
-    sorted.sort_by(|(a, _), (b, _)| a.rect.mid().y.total_cmp(&b.rect.mid().y));
+    let mut sorted = Vec::with_capacity(boxes.len());
+    sorted.extend(boxes.iter().filter(|b| !b.text.trim().is_empty()).map(|b| (b, b.rect.mid().y)));
+    // Bottom-up observations often include several runs at the same height.
+    // Reverse the rows, preserving the input order of equal midpoints.
+    if matches!(sorted.as_slice(), [first, .., last] if first.1.total_cmp(&last.1).is_gt())
+        && sorted.windows(2).all(|w| w[0].1.total_cmp(&w[1].1).is_ge())
+    {
+        sorted.reverse();
+        for row in sorted.chunk_by_mut(|a, b| a.1.total_cmp(&b.1).is_eq()) {
+            row.reverse();
+        }
+    } else {
+        sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
+    }
     sorted
 }
 
@@ -77,7 +89,8 @@ fn group_lines(mut sorted: Vec<(&TextBox, f64)>) -> Vec<Line<'_>> {
     // Midpoints are ordered, but a taller box can still reach back up.
     // Bound the top of *all* remaining boxes before retiring any lines.
     let mut top = f64::INFINITY;
-    for (_, y) in sorted.iter_mut().rev() {
+    for (b, y) in sorted.iter_mut().rev() {
+        *y = b.rect.min_y();
         top = if y.is_nan() { f64::NEG_INFINITY } else { top.min(*y) };
         *y = top;
     }
@@ -122,9 +135,9 @@ fn separate_lines(sorted: &[(&TextBox, f64)]) -> bool {
     // Vision often returns one observation per complete line. Check the
     // entire page first, since a later tall box could join an earlier row.
     sorted.windows(2).all(|pair| {
-        let (a, top) = pair[0];
-        let next = pair[1].1;
-        top.total_cmp(&next).is_le() && a.rect.max_y() <= next
+        let a = &pair[0].0.rect;
+        let next = pair[1].0.rect.min_y();
+        a.min_y().total_cmp(&next).is_le() && a.max_y() <= next
     })
 }
 
@@ -298,6 +311,22 @@ mod tests {
         ];
         // Exactly half of the first box, despite the later midpoint.
         assert_eq!(assemble(&boxes), "first tall\nflat");
+    }
+
+    #[test]
+    fn bottom_up_rows_keep_the_order_of_tied_runs() {
+        let mut boxes = vec![
+            tb("last", 0.0, 0.8, 0.1),
+            tb("B", 0.2, 0.4, 0.1),
+            tb("C", 0.2, 0.4, 0.1),
+            tb("A", 0.0, 0.4, 0.1),
+            tb("first", 0.0, 0.1, 0.1),
+        ];
+        let expected = "first\n\nA B C\n\nlast";
+        assert_eq!(assemble(&boxes), expected);
+        // The endpoints still look bottom-up, but the middle needs a stable sort.
+        boxes.swap(0, 3);
+        assert_eq!(assemble(&boxes), expected);
     }
 
     #[test]
