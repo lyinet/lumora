@@ -38,6 +38,7 @@ pub mod scroll_capture;
 pub mod scroll_trigger;
 pub mod selection;
 pub mod settings;
+pub mod share;
 pub mod snap;
 pub mod spring;
 pub mod stitch;

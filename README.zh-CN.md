@@ -169,6 +169,8 @@ CI 可以用 Developer ID 证书为 Lumora 签名并提交 Apple 公证：这样
 
 CI 质量门见 [英文](docs/ci.md)、[简体中文](docs/ci.zh-CN.md) 和 [繁體中文](docs/ci.zh-TW.md) 文档，其中说明了 SHA 固定的 action、最小权限、工作流与 shell 检查、依赖审计和核心 crate 覆盖率。
 
+BYO 分享适配器设计见 [英文](docs/sharing.md)、[简体中文](docs/sharing.zh-CN.md) 和 [繁體中文](docs/sharing.zh-TW.md) 文档。当前先提供本地文件适配器，并定义 S3/R2 兼容的生命周期契约，不使用云账号。
+
 ### 权限
 
 Lumora 只在某项功能第一次需要时才请求对应权限：
@@ -259,7 +261,7 @@ cargo clippy --workspace --all-targets --target x86_64-apple-darwin -- -D warnin
 | [`lumora-ui`](crates/lumora-ui) | AppKit + Core Animation：截图界面、快速访问、钉图、快门、倒计时、录屏控件、设置、引导、标注编辑器 + 美化面板 + AI 结果面板、识别文字操作面板、点击涟漪浮层、教程、字幕与截图历史窗口 |
 | [`lumora-ai`](crates/lumora-ai) | OpenAI 兼容的流式对话与 `/audio/transcriptions` 客户端、钥匙串密钥存储 |
 | [`lumora-capture`](crates/lumora-capture) | ScreenCaptureKit、ImageIO、AVFoundation（含 macOS 14 上的 `AVCaptureSession` 麦克风）、剪贴板、美化渲染、Vision 文字识别与人脸检测、教程帧渲染、Apple 语音转写 |
-| [`lumora-core`](crates/lumora-core) | 纯 Rust：几何、弹簧、选区状态机、吸附、设置、文件名、快捷键解析、布局、录屏状态机、美化模型、`.lumora` 文档格式、AI 设置/提示词/流式解析、打码检测器、表格 / 代码提取、点击记录、教程模型与导出、字幕（SRT / VTT、章节、摘要、烧录排版）、临时文件夹清理、截图历史索引 |
+| [`lumora-core`](crates/lumora-core) | 纯 Rust：几何、弹簧、选区状态机、吸附、设置、文件名、快捷键解析、布局、录屏状态机、美化模型、`.lumora` 文档格式、AI 设置/提示词/流式解析、打码检测器、表格 / 代码提取、点击记录、教程模型与导出、字幕（SRT / VTT、章节、摘要、烧录排版）、临时文件夹清理、截图历史索引、分享适配器契约与本地文件生命周期 |
 
 深入了解：[ARCHITECTURE.md](ARCHITECTURE.md)（线程模型、数据流、坐标空间）· [DESIGN.md](DESIGN.md)（颜色、形状、字体与动效令牌）。
 
@@ -286,7 +288,7 @@ cargo clippy --workspace --all-targets --target x86_64-apple-darwin -- -D warnin
 **以后**
 
 - [ ] Sparkle 自动更新、Homebrew cask
-- [ ] 编辑器打磨、录屏暂停/继续与摄像头气泡、云端链接、快捷指令自动化
+- [ ] 编辑器打磨、录屏暂停/继续与摄像头气泡、应用内分享链接、快捷指令自动化
 - [ ] Mac App Store 版本、更多语言（日、德、法、西）
 
 完整内容见 [ROADMAP.md](ROADMAP.md) 和 [CHANGELOG.md](CHANGELOG.md)。

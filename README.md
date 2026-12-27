@@ -170,6 +170,8 @@ CI can sign Lumora with a Developer ID certificate and notarize it, so macOS kee
 
 The CI quality gates are documented in [English](docs/ci.md), [简体中文](docs/ci.zh-CN.md), and [繁體中文](docs/ci.zh-TW.md), including SHA-pinned actions, least-privilege permissions, workflow and shell lint, dependency audits, and core-crate coverage.
 
+The BYO sharing adapter design is documented in [English](docs/sharing.md), [简体中文](docs/sharing.zh-CN.md), and [繁體中文](docs/sharing.zh-TW.md). It starts with a local-file adapter and defines the S3/R2-compatible lifecycle without using a cloud account.
+
 ### Permissions
 
 Lumora asks for each permission only when a feature first needs it:
@@ -260,7 +262,7 @@ A Cargo workspace of five crates with a strict dependency direction. Logic that 
 | [`lumora-ui`](crates/lumora-ui) | AppKit + Core Animation: overlay, Quick Access, pins, shutter, countdown, recording HUD, settings, onboarding, annotation editor + beautify panel + AI sheet, Capture Text actions panel, click-ripple overlay, tutorial, transcript and capture-history windows |
 | [`lumora-ai`](crates/lumora-ai) | OpenAI-compatible streaming chat and `/audio/transcriptions` clients, Keychain key storage |
 | [`lumora-capture`](crates/lumora-capture) | ScreenCaptureKit, ImageIO, AVFoundation (incl. `AVCaptureSession` mic on macOS 14), pasteboard, beautify renderer, Vision OCR + face detection, tutorial frame rendering, Apple Speech transcription |
-| [`lumora-core`](crates/lumora-core) | Pure Rust: geometry, springs, selection state machine, snapping, settings, file names, hotkey parsing, layout, recording state machine, beautify model, `.lumora` document format, AI settings / prompts / stream parsing, redaction detectors, table / code extraction, click log, tutorial model + export, transcript (SRT / VTT, chapters, summary, burn-in layout), temp-folder cleanup, capture-history index |
+| [`lumora-core`](crates/lumora-core) | Pure Rust: geometry, springs, selection state machine, snapping, settings, file names, hotkey parsing, layout, recording state machine, beautify model, `.lumora` document format, AI settings / prompts / stream parsing, redaction detectors, table / code extraction, click log, tutorial model + export, transcript (SRT / VTT, chapters, summary, burn-in layout), temp-folder cleanup, capture-history index, share adapter contracts and local-file lifecycle |
 
 Deep dives: [ARCHITECTURE.md](ARCHITECTURE.md) (threading, data flow, coordinate spaces) · [DESIGN.md](DESIGN.md) (colour, shape, type and motion tokens).
 
@@ -287,7 +289,7 @@ Everything below is written, type-checked and unit-tested, but **not yet run on 
 **Later**
 
 - [ ] Sparkle updates, Homebrew cask
-- [ ] Editor polish, recording pause/resume and webcam bubble, cloud links, Shortcuts automation
+- [ ] Editor polish, recording pause/resume and webcam bubble, the share-link app flow, Shortcuts automation
 - [ ] Mac App Store variant, more localisations (ja, de, fr, es)
 
 Full details in [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).

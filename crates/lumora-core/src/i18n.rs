@@ -653,6 +653,26 @@ messages! {
     ToastGifFailed => "Couldn’t make the GIF", "无法生成 GIF", "無法生成 GIF";
     ToastClipCancelled => "Export cancelled", "已取消导出", "已取消匯出";
     ToastClipBusy => "Wait for the current export to finish", "请等待当前导出完成", "請等待目前匯出完成";
+
+    // -- sharing ------------------------------------------------------------------
+    ShareSection => "Sharing", "分享", "分享";
+    ShareLinkProvider => "Link provider:", "链接服务：", "連結服務：";
+    ShareProviderLocal => "Local files", "本地文件", "本機檔案";
+    ShareProviderS3 => "Self-hosted S3-compatible", "自托管 S3 兼容存储", "自託管 S3 相容儲存";
+    SharePrivacyLabel => "Privacy:", "隐私：", "隱私：";
+    SharePrivacyPrivate => "Private link", "私密链接", "私密連結";
+    SharePrivacyPublic => "Public link", "公开链接", "公開連結";
+    SharePrivacyNote => "Private links use a signed or equivalent access URL. Lumora never changes your bucket ACL.", "私密链接使用签名或同等访问 URL。Lumora 不会修改你的存储桶 ACL。", "私密連結使用簽名或同等存取 URL。Lumora 不會修改你的儲存貯體 ACL。";
+    ShareExpirationLabel => "Link expires:", "链接过期：", "連結到期：";
+    ShareExpirationDefault => "7 days", "7 天", "7 天";
+    ShareExpirationNever => "Never", "永不过期", "永不到期";
+    ShareCopyLink => "Copy Link", "拷贝链接", "複製連結";
+    ShareRevoke => "Revoke Link", "撤销链接", "撤銷連結";
+    ToastShareCreated => "Share link created", "分享链接已创建", "分享連結已建立";
+    ToastShareRevoked => "Share link revoked", "分享链接已撤销", "分享連結已撤銷";
+    ToastShareFailed => "Couldn’t create a share link", "无法创建分享链接", "無法建立分享連結";
+    ShareLocalOnlyNote => "No cloud account is used by the local adapter.", "本地适配器不会使用云账号。", "本機適配器不會使用雲端帳號。";
+
     TranscriptBurnIn => "Burn In Subtitles…", "烧录字幕…", "燒錄字幕…";
     SubtitleSizeLabel => "Size:", "字号：", "字號：";
     SubtitleSizeSmall => "Small", "小", "小";
