@@ -603,9 +603,15 @@ messages! {
     HistoryFilterDocuments => "Editable", "可编辑", "可編輯";
     HistorySearchPlaceholder => "Search names and text", "搜索文件名和文字", "搜尋檔案名稱和文字";
     HistoryCount => "{0} items", "共 {0} 项", "共 {0} 項";
+    HistorySelectedCount => "{0} selected", "已选择 {0} 项", "已選擇 {0} 項";
+    HistorySelectAll => "Select All", "全选", "全選";
+    HistoryDeselectAll => "Deselect All", "取消全选", "取消全選";
+    HistorySelectItem => "Select this capture", "选择此项目", "選擇此項目";
+    HistoryTrashSelected => "Move Selected to Trash…", "将所选项目移到废纸篓…", "將所選項目移到垃圾桶…";
     HistoryEmptyTitle => "No captures yet", "还没有截图或录屏", "還沒有截圖或錄影";
     HistoryEmptyDetail => "Screenshots and recordings you save appear here.", "保存的截图和录屏会显示在这里。", "儲存的截圖和錄影會顯示在這裡。";
     HistoryNoMatches => "Nothing matches your search", "没有符合搜索条件的项目", "沒有符合搜尋條件的項目";
+    HistoryNoFilterMatches => "No captures in this view", "当前视图中没有项目", "目前檢視中沒有項目";
     HistoryLoading => "Loading history", "正在载入历史记录", "正在載入歷史記錄";
     HistoryReopen => "Open in Editor", "在编辑器中打开", "在編輯器中開啟";
     HistoryPlay => "Play", "播放", "播放";
@@ -614,6 +620,8 @@ messages! {
     HistoryShowMore => "Show More", "显示更多", "顯示更多";
     HistoryDeleteTitle => "Move “{0}” to the Trash?", "将“{0}”移到废纸篓？", "將“{0}”移到垃圾桶？";
     HistoryDeleteDetail => "Its editable document and recording sidecars go with it. You can put them back from the Trash.", "它的可编辑文档和录屏附属文件也会一起移走，可以从废纸篓中放回。", "它的可編輯文檔和錄影附屬檔案也會一起移走，可以從垃圾桶中放回。";
+    HistoryBatchDeleteTitle => "Move {0} selected captures to the Trash?", "将选中的 {0} 项移到废纸篓？", "將選中的 {0} 項移到垃圾桶？";
+    HistoryBatchDeleteDetail => "Their editable documents and recording sidecars go too. You can put them back from the Trash.", "它们的可编辑文档和录屏附属文件也会一起移走，可以从废纸篓中放回。", "它們的可編輯文檔和錄影附屬檔案也會一起移走，可以從垃圾桶中放回。";
     HistoryRetentionBanner => "{0} captures are older than {1} days.", "有 {0} 项已超过 {1} 天。", "有 {0} 項已超過 {1} 天。";
     HistoryRetentionButton => "Move to Trash…", "移到废纸篓…", "移到垃圾桶…";
     HistoryRetentionConfirmTitle => "Move {0} captures older than {1} days to the Trash?", "将超过 {1} 天的 {0} 项移到废纸篓？", "將超過 {1} 天的 {0} 項移到垃圾桶？";
@@ -625,6 +633,7 @@ messages! {
     HistoryRetentionNote => "Older captures are only offered for the Trash in the history window, never deleted on their own.", "超期的项目只会在历史窗口中提示移到废纸篓，不会被自动删除。", "超期的項目僅會在歷史視窗中提示移到垃圾桶，不會被自動刪除。";
     HistoryTrashFailed => "Couldn’t move to the Trash", "无法移到废纸篓", "無法移到垃圾桶";
     HistoryTrashFailedDetail => "{0} could not be moved. Nothing was deleted.", "无法移动 {0}，没有删除任何文件。", "無法移動 {0}，沒有刪除任何檔案。";
+    HistoryTrashPartialDetail => "{0} could not be moved. Items already moved are in the Trash and can be restored.", "无法移动 {0}。已移走的项目在废纸篓中，可以恢复。", "無法移動 {0}。已移走的項目在垃圾桶中，可以恢復。";
     HistoryMissingFile => "That file is no longer there", "该文件已不存在", "該檔案已不存在";
     HistoryCancel => "Cancel", "取消", "取消";
 

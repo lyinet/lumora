@@ -155,9 +155,12 @@ impl HistoryItem {
         if terms.is_empty() {
             return true;
         }
-        let name = self.file_name().to_lowercase();
+        let mut names = vec![self.file_name().to_lowercase()];
+        if let Some(document) = self.document.as_deref().and_then(Path::file_name) {
+            names.push(document.to_string_lossy().to_lowercase());
+        }
         let text = self.ocr_text.as_deref().unwrap_or("").to_lowercase();
-        terms.iter().all(|t| name.contains(t.as_str()) || text.contains(t.as_str()))
+        terms.iter().all(|t| names.iter().any(|name| name.contains(t.as_str())) || text.contains(t.as_str()))
     }
 
     /// Thumbnail cache key: changes whenever the file does.
@@ -248,7 +251,7 @@ impl Filter {
     pub fn accepts(self, item: &HistoryItem) -> bool {
         match self {
             Filter::All => true,
-            Filter::Screenshots => item.kind != ItemKind::Recording,
+            Filter::Screenshots => item.kind == ItemKind::Screenshot,
             Filter::Recordings => item.kind == ItemKind::Recording,
             Filter::Documents => item.editable_document().is_some(),
         }
@@ -1017,8 +1020,9 @@ mod tests {
         assert!(!shot.matches(Filter::Recordings, ""));
         assert!(!shot.matches(Filter::Documents, ""));
         assert!(edited.matches(Filter::Documents, "plan"));
+        assert!(edited.matches(Filter::All, "lumora"));
         assert!(orphan.matches(Filter::Documents, ""));
-        assert!(orphan.matches(Filter::Screenshots, ""));
+        assert!(!orphan.matches(Filter::Screenshots, ""));
         assert!(movie.matches(Filter::Recordings, "demo"));
         assert!(!movie.matches(Filter::Screenshots, ""));
         assert_eq!(edited.editable_document(), Some(Path::new("/c/plan.lumora")));

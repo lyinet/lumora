@@ -25,9 +25,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSAutoresizingMaskOptions, NSBezelStyle, NSBorderType, NSButton, NSColor, NSFont, NSImage,
-    NSImageScaling, NSImageView, NSLineBreakMode, NSResponder, NSScrollView, NSSearchField, NSSegmentSwitchTracking,
-    NSSegmentedControl, NSTextAlignment, NSTextField, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSApplication, NSAutoresizingMaskOptions, NSBezelStyle, NSBorderType, NSButton, NSColor, NSControlStateValueOff,
+    NSControlStateValueOn, NSFont, NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSResponder, NSScrollView,
+    NSSearchField, NSSegmentSwitchTracking, NSSegmentedControl, NSTextAlignment, NSTextField, NSView, NSWindow,
+    NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
@@ -43,6 +44,7 @@ const WIDTH: f64 = 900.0;
 const HEIGHT: f64 = 640.0;
 const BAR: f64 = 52.0;
 const BANNER: f64 = 40.0;
+const SELECT_BAR: f64 = 40.0;
 const PAD: f64 = 20.0;
 const MIN_W: f64 = 600.0;
 const MIN_H: f64 = 400.0;
@@ -132,6 +134,10 @@ struct State {
     scroll: Retained<NSScrollView>,
     grid: Retained<FlippedView>,
     count: Retained<NSTextField>,
+    selection_bar: Retained<NSView>,
+    selection_label: Retained<NSTextField>,
+    select_all: Retained<NSButton>,
+    trash_selected: Retained<NSButton>,
     empty_title: Retained<NSTextField>,
     empty_detail: Retained<NSTextField>,
     banner: Retained<NSView>,
@@ -139,6 +145,7 @@ struct State {
     items: RefCell<Vec<HistoryItem>>,
     filter: Cell<Filter>,
     query: RefCell<String>,
+    selected: RefCell<HashSet<PathBuf>>,
     /// Cells shown (a multiple of [`PAGE`]).
     limit: Cell<usize>,
     loading: Cell<bool>,
@@ -208,6 +215,103 @@ impl State {
         self.items.borrow().iter().filter(|i| i.matches(filter, &query)).cloned().collect()
     }
 
+    fn selected_paths(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = self.selected.borrow().iter().cloned().collect();
+        paths.sort();
+        paths
+    }
+
+    fn update_layout(&self) {
+        let content = self.window.contentView().map(|v| v.frame().size).unwrap_or(CGSize::new(WIDTH, HEIGHT));
+        // Keep the batch bar available while the view has captures, so
+        // Select All is reachable before the first individual selection.
+        let show_selection = !self.visible().is_empty();
+        let show_expired = self.expired.get().0 > 0;
+        let mut top = BAR;
+        if show_expired {
+            top += BANNER;
+        }
+        if show_selection {
+            top += SELECT_BAR;
+        }
+        self.selection_bar.setHidden(!show_selection);
+        self.selection_bar.setFrame(cg_rect(Rect::new(
+            0.0,
+            content.height - BAR - SELECT_BAR,
+            content.width,
+            SELECT_BAR,
+        )));
+        self.banner.setHidden(!show_expired);
+        self.banner.setFrame(cg_rect(Rect::new(
+            0.0,
+            content.height - BAR - if show_selection { SELECT_BAR } else { 0.0 } - BANNER,
+            content.width,
+            BANNER,
+        )));
+        let scroll_height = (content.height - top).max(0.0);
+        self.scroll.setFrame(cg_rect(Rect::new(0.0, 0.0, content.width, scroll_height)));
+        // Keep the empty state centered in the actual viewport when a
+        // retention or selection bar reduces its height.
+        let mid = scroll_height / 2.0;
+        self.empty_title.setFrame(cg_rect(Rect::new(
+            PAD,
+            mid + 4.0,
+            (content.width - 2.0 * PAD).max(0.0),
+            typography::BODY + 5.0 + 8.0,
+        )));
+        self.empty_detail.setFrame(cg_rect(Rect::new(
+            PAD,
+            mid - 22.0,
+            (content.width - 2.0 * PAD).max(0.0),
+            typography::BODY + 8.0,
+        )));
+    }
+
+    fn update_selection_controls(&self) {
+        let visible = self.visible();
+        let selected = self.selected.borrow();
+        let selected_count = selected.len();
+        let all_visible = !visible.is_empty() && visible.iter().all(|item| selected.contains(&item.path));
+        drop(selected);
+        self.selection_label.setStringValue(&NSString::from_str(&trf(Msg::HistorySelectedCount, &[&selected_count])));
+        self.select_all.setTitle(&NSString::from_str(tr(if all_visible {
+            Msg::HistoryDeselectAll
+        } else {
+            Msg::HistorySelectAll
+        })));
+        self.trash_selected.setEnabled(selected_count > 0);
+        self.update_layout();
+    }
+
+    fn toggle_selection(self: &Rc<Self>, path: PathBuf, selected: bool) {
+        if selected {
+            self.selected.borrow_mut().insert(path);
+        } else {
+            self.selected.borrow_mut().remove(&path);
+        }
+        self.update_selection_controls();
+        self.rebuild();
+    }
+
+    fn toggle_select_all_visible(self: &Rc<Self>) {
+        let visible = self.visible();
+        let all_visible = {
+            let selected = self.selected.borrow();
+            !visible.is_empty() && visible.iter().all(|item| selected.contains(&item.path))
+        };
+        let mut selected = self.selected.borrow_mut();
+        if all_visible {
+            for item in visible {
+                selected.remove(&item.path);
+            }
+        } else {
+            selected.extend(visible.into_iter().map(|item| item.path));
+        }
+        drop(selected);
+        self.update_selection_controls();
+        self.rebuild();
+    }
+
     fn meta_line(&self, item: &HistoryItem) -> String {
         let date = NSDate::dateWithTimeIntervalSince1970(item.created_at as f64);
         let mut parts = vec![self.dates.stringFromDate(&date).to_string(), format::file_size(item.size_bytes)];
@@ -220,17 +324,14 @@ impl State {
     fn update_banner(&self) {
         let (n, days) = self.expired.get();
         let show = n > 0;
-        self.banner.setHidden(!show);
         if show {
             self.banner_label.setStringValue(&NSString::from_str(&trf(Msg::HistoryRetentionBanner, &[&n, &days])));
         }
-        // The grid takes the banner's room when it is hidden.
-        let content = self.window.contentView().map(|v| v.frame().size).unwrap_or(CGSize::new(WIDTH, HEIGHT));
-        let top = BAR + if show { BANNER } else { 0.0 };
-        self.scroll.setFrame(cg_rect(Rect::new(0.0, 0.0, content.width, (content.height - top).max(0.0))));
+        self.update_layout();
     }
 
     fn relayout_if_needed(self: &Rc<Self>) {
+        self.update_layout();
         let width = self.scroll.contentSize().width;
         if (width - self.laid_out_width.get()).abs() >= 1.0 {
             self.rebuild();
@@ -259,17 +360,21 @@ impl State {
         self.count.setStringValue(&NSString::from_str(&trf(Msg::HistoryCount, &[&total])));
         let empty = total == 0;
         self.empty_title.setHidden(!empty);
-        self.empty_detail.setHidden(!empty || self.loading.get());
         if empty {
             let (title, detail) = if self.loading.get() {
                 (tr(Msg::HistoryLoading), "")
             } else if self.items.borrow().is_empty() {
                 (tr(Msg::HistoryEmptyTitle), tr(Msg::HistoryEmptyDetail))
+            } else if self.query.borrow().trim().is_empty() {
+                (tr(Msg::HistoryNoFilterMatches), "")
             } else {
                 (tr(Msg::HistoryNoMatches), "")
             };
             self.empty_title.setStringValue(&NSString::from_str(title));
             self.empty_detail.setStringValue(&NSString::from_str(detail));
+            self.empty_detail.setHidden(detail.is_empty());
+        } else {
+            self.empty_detail.setHidden(true);
         }
 
         let mut wanted = Vec::new();
@@ -278,6 +383,32 @@ impl State {
             let (x, y) = grid.origin(i);
             let cw = grid.cell_width;
             let cell = FlippedView::new(mtm, cg_rect(Rect::new(x, y, cw, grid.cell_height)));
+
+            // Selection is independent from the thumbnail action, so the
+            // checkbox sits above the image and never opens the item.
+            let selected = self.selected.borrow().contains(&item.path);
+            let selection_path = item.path.clone();
+            let weak = Rc::downgrade(self);
+            let selection_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+                let checked =
+                    sender.downcast_ref::<NSButton>().is_some_and(|button| button.state() == NSControlStateValueOn);
+                if let Some(s) = weak.upgrade() {
+                    s.toggle_selection(selection_path.clone(), checked);
+                }
+            });
+            // SAFETY: the target is kept alive by `cell_targets`.
+            let checkbox = unsafe {
+                NSButton::checkboxWithTitle_target_action(
+                    &NSString::new(),
+                    Some(&selection_target),
+                    Some(ActionTarget::action()),
+                    mtm,
+                )
+            };
+            checkbox.setState(if selected { NSControlStateValueOn } else { NSControlStateValueOff });
+            checkbox.setToolTip(Some(&NSString::from_str(tr(Msg::HistorySelectItem))));
+            checkbox.setFrame(cg_rect(Rect::new(cw - 30.0, 6.0, 26.0, 22.0)));
+            targets.push(selection_target);
 
             // Thumbnail: a borderless image button (click = reopen / play).
             let path = item.path.clone();
@@ -324,6 +455,9 @@ impl State {
                 l.setBackgroundColor(Some(&NSColor::quaternaryLabelColor().CGColor()));
             }
             cell.addSubview(&thumb);
+            // Add after the thumbnail so the checkbox receives clicks in the
+            // corner instead of the thumbnail's open action.
+            cell.addSubview(&checkbox);
             targets.push(open);
             if !self.thumbs.borrow().contains_key(&key) {
                 if self.requested.borrow_mut().insert(key.clone()) {
@@ -424,6 +558,7 @@ impl State {
             targets.push(t);
         }
         *self.cell_targets.borrow_mut() = targets;
+        self.update_selection_controls();
         if !wanted.is_empty() {
             self.emit(HistoryAction::NeedThumbnails(wanted));
         }
@@ -464,6 +599,7 @@ impl HistoryWindow {
             if let Some(seg) = sender.downcast_ref::<NSSegmentedControl>() {
                 let i = seg.selectedSegment().max(0) as usize;
                 s.filter.set(Filter::ALL[i.min(Filter::ALL.len() - 1)]);
+                s.selected.borrow_mut().clear();
                 s.limit.set(PAGE);
                 s.rebuild();
             }
@@ -504,12 +640,16 @@ impl HistoryWindow {
             cg_rect(Rect::new(w - PAD - SEARCH_W, h - BAR + 13.0, SEARCH_W, 26.0)),
         );
         search.setPlaceholderString(Some(&NSString::from_str(tr(Msg::HistorySearchPlaceholder))));
+        // Search as the user types so OCR and file-name matches do not require
+        // an extra Return key press.
+        search.setSendsSearchStringImmediately(true);
         search.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
         let slot = filter_target_slot.clone();
         let search_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
             let Some(s) = slot.borrow().upgrade() else { return };
             if let Some(f) = sender.downcast_ref::<NSSearchField>() {
                 *s.query.borrow_mut() = f.stringValue().to_string();
+                s.selected.borrow_mut().clear();
                 s.limit.set(PAGE);
                 s.rebuild();
             }
@@ -520,6 +660,71 @@ impl HistoryWindow {
             search.setAction(Some(ActionTarget::action()));
         }
         content.addSubview(&search);
+
+        // Batch actions live in a second bar so the filter, count and search
+        // field remain readable at the window's minimum width.
+        let selection_bar =
+            NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, h - BAR - SELECT_BAR, w, SELECT_BAR)));
+        selection_bar.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
+        selection_bar.setWantsLayer(true);
+        if let Some(l) = selection_bar.layer() {
+            l.setBackgroundColor(Some(&NSColor::controlAccentColor().colorWithAlphaComponent(0.08).CGColor()));
+        }
+        let selection_label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+        selection_label.setFont(Some(&NSFont::systemFontOfSize_weight(typography::BODY, weight::MEDIUM)));
+        selection_label.setTextColor(Some(&NSColor::labelColor()));
+        selection_label.setFrame(cg_rect(Rect::new(PAD, 11.0, 150.0, 18.0)));
+        selection_bar.addSubview(&selection_label);
+
+        let slot = filter_target_slot.clone();
+        let select_all_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = slot.borrow().upgrade() {
+                s.toggle_select_all_visible();
+            }
+        });
+        // SAFETY: the target is kept alive by the window state.
+        let select_all = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistorySelectAll)),
+                Some(&select_all_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        select_all.setBezelStyle(NSBezelStyle::Push);
+        select_all.sizeToFit();
+        let select_w = select_all.frame().size.width.max(92.0);
+
+        let slot = filter_target_slot.clone();
+        let trash_selected_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = slot.borrow().upgrade() {
+                let paths = s.selected_paths();
+                if !paths.is_empty() {
+                    s.emit(HistoryAction::DeleteMany(paths));
+                }
+            }
+        });
+        // SAFETY: the target is kept alive by the window state.
+        let trash_selected = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryTrashSelected)),
+                Some(&trash_selected_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        trash_selected.setBezelStyle(NSBezelStyle::Push);
+        trash_selected.sizeToFit();
+        let trash_w = trash_selected.frame().size.width.max(150.0);
+        trash_selected.setFrame(cg_rect(Rect::new(w - PAD - trash_w, 5.0, trash_w, 30.0)));
+        select_all.setFrame(cg_rect(Rect::new(w - PAD - trash_w - 10.0 - select_w, 5.0, select_w, 30.0)));
+        select_all.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        trash_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        trash_selected.setEnabled(false);
+        selection_bar.addSubview(&select_all);
+        selection_bar.addSubview(&trash_selected);
+        selection_bar.setHidden(true);
+        content.addSubview(&selection_bar);
 
         // Retention banner under the bar (hidden unless something is old).
         let banner = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, h - BAR - BANNER, w, BANNER)));
@@ -604,6 +809,10 @@ impl HistoryWindow {
             scroll: scroll.clone(),
             grid,
             count,
+            selection_bar,
+            selection_label,
+            select_all,
+            trash_selected,
             empty_title,
             empty_detail,
             banner,
@@ -611,6 +820,7 @@ impl HistoryWindow {
             items: RefCell::new(Vec::new()),
             filter: Cell::new(Filter::All),
             query: RefCell::new(String::new()),
+            selected: RefCell::new(HashSet::new()),
             limit: Cell::new(PAGE),
             loading: Cell::new(true),
             expired: Cell::new((0, 0)),
@@ -619,7 +829,13 @@ impl HistoryWindow {
             requested: RefCell::new(HashSet::new()),
             thumb_buttons: RefCell::new(HashMap::new()),
             cell_targets: RefCell::new(Vec::new()),
-            _bar_targets: RefCell::new(vec![filter_target, search_target, trash_target]),
+            _bar_targets: RefCell::new(vec![
+                filter_target,
+                search_target,
+                select_all_target,
+                trash_selected_target,
+                trash_target,
+            ]),
             _delegate: RefCell::new(None),
             dates,
         });
@@ -650,6 +866,13 @@ impl HistoryWindow {
         let s = &self.state;
         s.loading.set(false);
         *s.items.borrow_mut() = items;
+        let live: HashSet<PathBuf> = s.items.borrow().iter().map(|item| item.path.clone()).collect();
+        s.selected.borrow_mut().retain(|path| live.contains(path));
+        let filter = s.filter.get();
+        let query = s.query.borrow().clone();
+        let visible: HashSet<PathBuf> =
+            s.items.borrow().iter().filter(|item| item.matches(filter, &query)).map(|item| item.path.clone()).collect();
+        s.selected.borrow_mut().retain(|path| visible.contains(path));
         s.expired.set((expired, days));
         s.update_banner();
         // Scroll position survives a refresh (rebuild keeps the doc origin).

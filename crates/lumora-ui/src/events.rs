@@ -245,6 +245,8 @@ pub enum HistoryAction {
     Reveal(std::path::PathBuf),
     /// Move to the Trash (the app confirms first).
     Delete(std::path::PathBuf),
+    /// Move several selected items to the Trash (the app confirms first).
+    DeleteMany(Vec<std::path::PathBuf>),
     /// Open the trim / GIF window (recordings).
     Trim(std::path::PathBuf),
     /// Move everything older than the retention setting to the Trash (the

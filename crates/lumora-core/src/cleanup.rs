@@ -55,6 +55,13 @@ pub fn remove_stale(dir: &Path, now: SystemTime, max_age: Duration, protected: &
     }
     let mut removed = 0;
     for p in stale_entries(dir, now, max_age) {
+        // A capture can finish writing after the initial directory scan. Re-read
+        // the newest mtime immediately before removing it, so cleanup never
+        // deletes an entry that became active while the scan was in progress.
+        let still_stale = newest_mtime(&p).and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age);
+        if !still_stale {
+            continue;
+        }
         let is_dir = fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir());
         let r = if is_dir { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
         if r.is_ok() {

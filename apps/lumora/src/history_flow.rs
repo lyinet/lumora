@@ -357,6 +357,7 @@ impl App {
                 }
             }
             HistoryAction::Delete(path) => self.history_delete(&path),
+            HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
             HistoryAction::Trim(path) => {
                 if self.history_check_exists(&path) {
                     self.open_trim(path, false, None);
@@ -508,10 +509,14 @@ impl App {
 
     /// Move an item's files to the Trash; `Err` names the first that
     /// couldn't be moved. Never deletes.
-    fn trash_item_files(item: &HistoryItem) -> Result<(), String> {
+    fn trash_item_files(item: &HistoryItem) -> Result<(), (String, bool)> {
+        let mut moved = false;
         for f in item.files() {
-            if f.exists() && !system::move_to_trash(&f) {
-                return Err(f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            if f.exists() {
+                if !system::move_to_trash(&f) {
+                    return Err((f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), moved));
+                }
+                moved = true;
             }
         }
         Ok(())
@@ -530,6 +535,33 @@ impl App {
             return;
         }
         self.history_trash(vec![item]);
+    }
+
+    fn history_delete_many(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        let mut items: Vec<HistoryItem> = {
+            let h = self.history.borrow();
+            paths.iter().filter_map(|path| h.snapshot.iter().find(|item| &item.path == path).cloned()).collect()
+        };
+        let had_missing = items.iter().any(|item| !item.path.exists());
+        items.retain(|item| item.path.exists());
+        if had_missing {
+            self.notify(Notice::Warning(Msg::HistoryMissingFile), None);
+            self.refresh_history();
+        }
+        if items.is_empty() {
+            return;
+        }
+        let n = items.len();
+        let confirmed = lumora_ui::util::confirm_alert(
+            self.mtm,
+            &trf(Msg::HistoryBatchDeleteTitle, &[&n]),
+            tr(Msg::HistoryBatchDeleteDetail),
+            tr(Msg::HistoryMoveToTrash),
+            tr(Msg::HistoryCancel),
+        );
+        if confirmed {
+            self.history_trash(items);
+        }
     }
 
     fn history_trash_expired(self: &Rc<Self>) {
@@ -558,19 +590,24 @@ impl App {
     /// Trash each item's files (on main: `NSFileManager` is quick for local
     /// files), forget them, and refresh.
     fn history_trash(self: &Rc<Self>, items: Vec<HistoryItem>) {
-        let mut failed = None;
+        let mut failed: Option<(String, bool)> = None;
         let mut gone = Vec::new();
         for item in items {
             match Self::trash_item_files(&item) {
                 Ok(()) => gone.push(item.path.clone()),
-                Err(name) => {
+                Err((name, moved)) => {
                     log::warn!("could not move {name} to the Trash");
-                    failed.get_or_insert(name);
+                    failed.get_or_insert((name, moved));
                 }
             }
         }
-        if let Some(name) = failed {
-            self.notify(Notice::Error(Msg::HistoryTrashFailed), Some(trf(Msg::HistoryTrashFailedDetail, &[&name])));
+        if let Some((name, moved_in_failed)) = failed {
+            let detail = if gone.is_empty() && !moved_in_failed {
+                trf(Msg::HistoryTrashFailedDetail, &[&name])
+            } else {
+                trf(Msg::HistoryTrashPartialDetail, &[&name])
+            };
+            self.notify(Notice::Error(Msg::HistoryTrashFailed), Some(detail));
         }
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
