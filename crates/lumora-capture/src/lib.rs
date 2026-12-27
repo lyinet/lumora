@@ -6,7 +6,7 @@
 //! * [`content`] — enumerate displays and windows (`SCShareableContent`),
 //!   front-to-back ordered for hover picking.
 //! * [`screenshot`] — still captures via `SCScreenshotManager`.
-//! * [`image`] — cropping, pixel access for the loupe, PNG encoding with
+//! * [`image`] — cropping, pixel access for the loupe, PNG/JPEG encoding with
 //!   Retina DPI metadata.
 //! * [`beautify_render`] — draw a capture on a beautify canvas
 //!   (background, shadow, rounded frame, window chrome).

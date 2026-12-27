@@ -1,11 +1,39 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## PNG and JPEG encoding · PNG 与 JPEG 编码 · PNG 與 JPEG 編碼
+
+[Q · TSV](performance-encode.tsv) · [Rust](../crates/lumora-capture/benches/encode.rs) · 5399b50 + working tree · Linux x86_64 · CPU 1 · rustc 1.99.1 · 960 × 540 · 144 DPI
+
+```sh
+cargo test --locked -j 1 -p lumora-capture --test fast_png -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench encode
+# macOS
+cargo test --locked -j 1 -p lumora-capture --lib -- image::tests:: --test-threads=1
+```
+
+| Scene / 场景 / 場景 | PNG Balanced → Up + L1 (ms) | × | PNG (B) | JPEG Q90¹ (ms) | JPEG¹ (B) |
+|---|---:|---:|---:|---:|---:|
+| UI / 界面 / 介面 | 5.527664 → 1.595860 | 3.46 | 3,109 → 10,746 | 15.705401 | 93,698 |
+| Detail / 细节 / 細節 | 199.821733 → 14.662392 | 13.63 | 672,989 → 655,802 | 23.588367 | 197,750 |
+
+**EN** — Median of three P50s, one warm-up and nine encodes per case per run. P95 is the largest of nine samples. Both portable PNG cases include a BGRA copy and RGB packing. The control uses `png` 0.18.1 Balanced. The fast path uses the Up filter and DEFLATE level 1. The UI file grows by 7,637 bytes. Decode, pixel checks, input generation and disk I/O are outside the timer. The app uses the fast path for opaque 8-bit sRGB captures up to 4,096 × 2,160 pixels in area, retaining ImageIO for other inputs.
+
+¹ The Linux JPEG rows are a separate reference using `image` 0.25.10, `JpegEncoder` at quality 90, prepacked RGB8 and 144 DPI. The command above runs portable PNG on Linux. On macOS it also times the previous ImageIO PNG implementation, current PNG export and ImageIO JPEG Q90 from the same CGImage. Only the Mac pair measures the change to app PNG encoding. Native results are pending. JPEG is new and has no previous app baseline.
+
+**简体** — 表中为三组 P50 的中位数，每组每项预热一次、编码九次，P95 为九次最大值。两组可移植 PNG 均计入 BGRA 复制与 RGB 排列，对照为 `png` 0.18.1 Balanced，快速路径使用 Up 滤波和一级 DEFLATE 压缩。界面图增加 7,637 字节。生成输入、解码、像素校验和磁盘读写均不计时。应用仅对面积不超过 4,096 × 2,160 像素的标准不透明 8 位 sRGB 截图尝试加速，其他输入保留 ImageIO。
+
+¹ Linux 的 JPEG 行是单独测量的参考值，使用 `image` 0.25.10 的 `JpegEncoder`、质量 90、预排 RGB8 和 144 DPI。上述命令在 Linux 测可移植 PNG。在 macOS 还会用同一张 CGImage 测原 ImageIO PNG、当前 PNG 导出和 ImageIO JPEG Q90。应用 PNG 编码提速需以 Mac 配对实测为准，原生结果待测。JPEG 为新增接口，没有应用旧版基线。
+
+**繁體** — 表中為三組 P50 的中位數，每組每項暖機一次、編碼九次，P95 為九次最大值。兩組可攜式 PNG 均計入 BGRA 複製與 RGB 排列，對照為 `png` 0.18.1 Balanced，快速路徑使用 Up 濾波和一級 DEFLATE 壓縮。介面圖增加 7,637 位元組。產生輸入、解碼、像素驗證和磁碟讀寫均不計時。應用程式僅對面積不超過 4,096 × 2,160 像素的標準不透明 8 位元 sRGB 截圖嘗試加速，其他輸入保留 ImageIO。
+
+¹ Linux 的 JPEG 列是單獨測量的參考值，使用 `image` 0.25.10 的 `JpegEncoder`、品質 90、預先排列的 RGB8 和 144 DPI。上述指令在 Linux 測可攜式 PNG。在 macOS 還會用同一張 CGImage 測原 ImageIO PNG、目前 PNG 匯出和 ImageIO JPEG Q90。應用程式 PNG 編碼加速幅度需以 Mac 配對實測為準，原生結果待測。JPEG 為新增介面，沒有應用程式舊版基準。
 
 ## History thumbnails and search · 历史缩略图与搜索 · 歷史縮圖與搜尋
 

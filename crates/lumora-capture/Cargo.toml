@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 thiserror.workspace = true
 lumora-core.workspace = true
+png = "0.18.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 log.workspace = true
@@ -47,4 +48,8 @@ harness = false
 
 [[bench]]
 name = "recording_backpressure"
+harness = false
+
+[[bench]]
+name = "encode"
 harness = false

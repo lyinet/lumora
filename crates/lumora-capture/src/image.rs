@@ -1,5 +1,7 @@
-//! Image utilities: cropping, raw pixel access for the loupe, and PNG
+//! Image utilities: cropping, raw pixel access for the loupe, and PNG/JPEG
 //! encoding with Retina DPI metadata.
+
+mod fast_png;
 
 use std::path::Path;
 
@@ -198,22 +200,94 @@ impl PixelBuffer {
     }
 }
 
-/// Encode `image` as PNG at `path`. `scale` is the capture's backing scale;
-/// the file's DPI is set to `72 × scale` so a 2× capture displays at its
-/// point size in Preview, Keynote, browsers, etc.
+/// Use the fast encoder only for standard 8-bit sRGB rasters. Draw the
+/// visible image at 1:1 so a crop, decode array or padded provider cannot
+/// expose pixels outside the selection. Preserve other colour profiles.
+fn fast_png_bytes(image: &CGImage, scale: f64) -> Option<Vec<u8>> {
+    use objc2_core_graphics::{kCGColorSpaceSRGB, CGColorSpace};
+    let (w, h) = pixel_size(image);
+    if !fast_png::eligible(w, h, scale)
+        || CGImage::bits_per_component(Some(image)) != 8
+        || CGImage::bits_per_pixel(Some(image)) != 32
+        || CGImage::is_mask(Some(image))
+    {
+        return None;
+    }
+    let space = CGImage::color_space(Some(image))?;
+    // SAFETY: the system constant is a valid static colour-space name.
+    if &*CGColorSpace::name(Some(&space))? != unsafe { kCGColorSpaceSRGB } {
+        return None;
+    }
+    let (_, _, pixels) = try_bgra_pixels(image).ok()?;
+    fast_png::encode(w, h, pixels, scale)
+}
+
+#[derive(Clone, Copy)]
+enum Format {
+    Png,
+    Jpeg(u8),
+}
+
+impl Format {
+    fn uti(self) -> CFRetained<CFString> {
+        CFString::from_static_str(match self {
+            Self::Png => "public.png",
+            Self::Jpeg(_) => "public.jpeg",
+        })
+    }
+
+    fn add(self, dest: &CGImageDestination, image: &CGImage, scale: f64) {
+        use objc2_core_graphics::CGColor;
+        use objc2_image_io::{kCGImageDestinationBackgroundColor, kCGImageDestinationLossyCompressionQuality};
+
+        let dpi = CFNumber::new_f64(72.0 * scale.max(1.0));
+        // SAFETY: ImageIO defines these static CFString keys.
+        let (x, y) = unsafe { (kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight) };
+        let props = match self {
+            Self::Png => CFDictionary::<CFString, CFType>::from_slices(&[x, y], &[&dpi, &dpi]),
+            Self::Jpeg(percent) => {
+                let quality = CFNumber::new_f64(f64::from(percent.min(100)) / 100.0);
+                // Let ImageIO composite transparency without allocating another raster.
+                let white = CGColor::new_srgb(1.0, 1.0, 1.0, 1.0);
+                // SAFETY: these static keys expect a CFNumber and a CGColor respectively.
+                let keys =
+                    unsafe { [x, y, kCGImageDestinationLossyCompressionQuality, kCGImageDestinationBackgroundColor] };
+                CFDictionary::<CFString, CFType>::from_slices(&keys, &[&dpi, &dpi, &quality, &white])
+            }
+        };
+        // SAFETY: the dictionary retains its correctly typed values.
+        unsafe { dest.add_image(image, Some(props.as_opaque())) };
+    }
+}
+
+/// Encode a PNG atomically with Retina DPI metadata (72 × scale).
 pub fn write_png(image: &CGImage, path: &Path, scale: f64) -> Result<(), CaptureError> {
-    use std::io::Error;
+    write_image(image, path, scale, Format::Png)
+}
+
+/// Encode a JPEG atomically. Quality is a percentage capped at 100.
+/// Transparent pixels are composited over white.
+pub fn write_jpeg(image: &CGImage, path: &Path, scale: f64, quality: u8) -> Result<(), CaptureError> {
+    write_image(image, path, scale, Format::Jpeg(quality))
+}
+
+fn write_image(image: &CGImage, path: &Path, scale: f64, format: Format) -> Result<(), CaptureError> {
+    use std::io::{Error, Write};
     let (width, height) = pixel_size(image);
     if !output_size_fits(width, height, 4) {
         return Err(CaptureError::ImageTooLarge);
     }
-    lumora_core::lumora_doc::write_atomic_with(path, |tmp, _| {
+    lumora_core::lumora_doc::write_atomic_with(path, |tmp, file| {
+        if let Format::Png = format {
+            if let Some(bytes) = fast_png_bytes(image, scale) {
+                return file.write_all(&bytes);
+            }
+        }
         let url = CFURL::from_file_path(tmp).ok_or_else(|| Error::other("invalid path"))?;
-        let png = CFString::from_static_str("public.png");
         // SAFETY: valid URL and UTI; options may be NULL.
-        let dest = unsafe { CGImageDestination::with_url(&url, &png, 1, None) }
+        let dest = unsafe { CGImageDestination::with_url(&url, &format.uti(), 1, None) }
             .ok_or_else(|| Error::other("cannot create file"))?;
-        add_png_image(&dest, image, scale);
+        format.add(&dest, image, scale);
         // SAFETY: one image was added. Drop the destination before rename.
         if !unsafe { dest.finalize() } {
             return Err(Error::other("encoding failed"));
@@ -223,30 +297,39 @@ pub fn write_png(image: &CGImage, path: &Path, scale: f64) -> Result<(), Capture
     .map_err(|e| CaptureError::Write { path: path.display().to_string(), reason: e.to_string() })
 }
 
-/// Add `image` to `dest` with DPI = `72 × scale`.
-fn add_png_image(dest: &CGImageDestination, image: &CGImage, scale: f64) {
-    let dpi = CFNumber::new_f64(72.0 * scale.max(1.0));
-    // SAFETY: the ImageIO property keys are valid static CFStrings.
-    let keys: [&CFString; 2] = unsafe { [kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight] };
-    let values: [&CFType; 2] = [&dpi, &dpi];
-    let props = CFDictionary::<CFString, CFType>::from_slices(&keys, &values);
-    // SAFETY: `props` is a CFString → CFNumber dictionary as ImageIO expects.
-    unsafe { dest.add_image(image, Some(props.as_opaque())) };
+/// Encode a PNG in memory with the same metadata as [`write_png`].
+pub fn png_bytes(image: &CGImage, scale: f64) -> Result<Vec<u8>, CaptureError> {
+    image_bytes(image, scale, Format::Png)
 }
 
-/// Encode `image` as PNG in memory (same DPI metadata as [`write_png`]);
-/// used for the original capture inside `.lumora` documents.
-pub fn png_bytes(image: &CGImage, scale: f64) -> Result<Vec<u8>, CaptureError> {
-    let err = || CaptureError::Framework("PNG encoding failed".into());
+/// In-memory equivalent of [`write_jpeg`].
+pub fn jpeg_bytes(image: &CGImage, scale: f64, quality: u8) -> Result<Vec<u8>, CaptureError> {
+    image_bytes(image, scale, Format::Jpeg(quality))
+}
+
+fn image_bytes(image: &CGImage, scale: f64, format: Format) -> Result<Vec<u8>, CaptureError> {
+    let err = || {
+        CaptureError::Framework(
+            match format {
+                Format::Png => "PNG encoding failed",
+                Format::Jpeg(_) => "JPEG encoding failed",
+            }
+            .into(),
+        )
+    };
     let (width, height) = pixel_size(image);
     if !output_size_fits(width, height, 4) {
         return Err(CaptureError::ImageTooLarge);
     }
+    if let Format::Png = format {
+        if let Some(bytes) = fast_png_bytes(image, scale) {
+            return Ok(bytes);
+        }
+    }
     let data = CFMutableData::new(None, 0).ok_or_else(err)?;
-    let png = CFString::from_static_str("public.png");
     // SAFETY: valid mutable data and UTI; options may be NULL.
-    let dest = unsafe { CGImageDestination::with_data(&data, &png, 1, None) }.ok_or_else(err)?;
-    add_png_image(&dest, image, scale);
+    let dest = unsafe { CGImageDestination::with_data(&data, &format.uti(), 1, None) }.ok_or_else(err)?;
+    format.add(&dest, image, scale);
     // SAFETY: one image was added.
     if !unsafe { dest.finalize() } {
         return Err(err());
@@ -338,6 +421,39 @@ mod tests {
         }
         assert!(matches!(from_bgra(0, 1, &[]), Err(CaptureError::Empty)));
         assert!(matches!(from_bgra(2, 1, &[0; 4]), Err(CaptureError::Empty)));
+    }
+
+    #[test]
+    fn png_fast_path_respects_crops_and_defers_transparency() {
+        let pixels = [0, 0, 255, 255, 255, 0, 0, 255, 0, 255, 0, 255];
+        let image = from_bgra(3, 1, &pixels).unwrap();
+        let cropped = crop(&image, Rect::new(0., 0., 3., 1.), Rect::new(1., 0., 1., 1.)).unwrap();
+        let bytes = fast_png_bytes(&cropped, 2.0).unwrap();
+        assert_eq!(try_bgra_pixels(&decode_image(&bytes).unwrap()).unwrap().2, &pixels[4..8]);
+        let clear = from_bgra(1, 1, &[0; 4]).unwrap();
+        assert!(fast_png_bytes(&clear, 2.0).is_none());
+        let decoded = decode_image(&png_bytes(&clear, 2.0).unwrap()).unwrap();
+        assert_eq!(try_bgra_pixels(&decoded).unwrap().2, [0; 4]);
+    }
+
+    #[test]
+    fn jpeg_uses_white_for_alpha_and_replaces_files_with_retina_dpi() {
+        let dir = std::env::temp_dir().join(format!("lumora-jpeg-test-{}", std::process::id()));
+        let file = dir.join("capture.jpg");
+        let clear = from_bgra(16, 16, &[0; 16 * 16 * 4]).unwrap();
+        let bytes = jpeg_bytes(&clear, 2.0, 90).unwrap();
+        assert!(bytes.starts_with(&[0xff, 0xd8]) && bytes.ends_with(&[0xff, 0xd9]));
+        let decoded = decode_image(&bytes).unwrap();
+        assert!(try_bgra_pixels(&decoded).unwrap().2.iter().all(|&c| c >= 250));
+        write_jpeg(&clear, &file, 1.0, 0).unwrap();
+        let tall = from_bgra(16, 32, &[255; 16 * 32 * 4]).unwrap();
+        write_jpeg(&tall, &file, 2.0, 255).unwrap();
+        let (image, scale) = read_file(&file).unwrap();
+        assert_eq!(pixel_size(&image), (16, 32));
+        assert_eq!(scale, 2.0);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
