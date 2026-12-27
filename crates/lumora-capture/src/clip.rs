@@ -5,6 +5,8 @@
 //! a cancel flag and report progress (0…1) through a callback.
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,14 +15,15 @@ use objc2_av_foundation::{
     AVAsset, AVAssetExportPresetHighestQuality, AVAssetExportPresetPassthrough, AVAssetExportSession,
     AVAssetImageGenerator, AVFileTypeMPEG4, AVFileTypeQuickTimeMovie, AVMediaTypeVideo,
 };
-use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType, CGSize, CFURL};
+use objc2_core_foundation::{CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType, CGSize, CFURL};
+use objc2_core_graphics::CGImage;
 use objc2_core_media::{CMTime, CMTimeRange};
 use objc2_image_io::{
     kCGImagePropertyGIFDelayTime, kCGImagePropertyGIFDictionary, kCGImagePropertyGIFLoopCount,
     kCGImagePropertyGIFUnclampedDelayTime, CGImageDestination,
 };
 
-use crate::CaptureError;
+use crate::{gif_delta, image, CaptureError};
 
 /// Timescale for the CMTimes we build (600 divides every common frame rate).
 const TIMESCALE: i32 = 600;
@@ -148,14 +151,14 @@ pub fn export_gif(
     {
         return Err(CaptureError::Empty);
     }
-    publish_gif(dest, cancel, progress, |tmp| write_gif(movie, tmp, dest, plan, cancel, progress))
+    publish_gif(dest, cancel, progress, |tmp, file| write_gif(movie, tmp, file, dest, plan, cancel, progress))
 }
 
 fn publish_gif(
     dest: &Path,
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
-    encode: impl FnOnce(&Path) -> Result<(), CaptureError>,
+    encode: impl FnOnce(&Path, &mut File) -> Result<(), CaptureError>,
 ) -> Result<(), CaptureError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(CaptureError::Cancelled);
@@ -163,8 +166,8 @@ fn publish_gif(
     // Keep the original framework/cancellation error across the io::Result
     // boundary. ImageIO can take time to finalise after the last frame.
     let mut failure = None;
-    lumora_core::lumora_doc::write_atomic_with(dest, |tmp, _| {
-        if let Err(err) = encode(tmp) {
+    lumora_core::lumora_doc::write_atomic_with(dest, |tmp, file| {
+        if let Err(err) = encode(tmp, file) {
             failure = Some(err);
             return Err(std::io::ErrorKind::Other.into());
         }
@@ -182,6 +185,7 @@ fn publish_gif(
 fn write_gif(
     movie: &Path,
     tmp: &Path,
+    file: &mut File,
     dest: &Path,
     plan: &GifPlan,
     cancel: &AtomicBool,
@@ -200,6 +204,70 @@ fn write_gif(
         g.setRequestedTimeToleranceAfter(tol);
         g
     };
+    let decode = |index: usize| {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CaptureError::Cancelled);
+        }
+        // SAFETY: CMTime construction has no preconditions.
+        let time = unsafe { CMTime::with_seconds(plan.times[index], TIMESCALE) };
+        let image = crate::av_sync::image_at(&generator, time)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CaptureError::Cancelled);
+        }
+        Ok(image)
+    };
+    let mut reported = 0;
+    let mut report = |count: usize| {
+        if count > reported {
+            reported = count;
+            progress(0.9 * count as f32 / plan.frames() as f32);
+        }
+    };
+    // Reuse both probe images if motion is too large for the cropped path.
+    let mut probe = Vec::new();
+    let encoded = gif_delta::encode(
+        &plan.delays_cs,
+        |i| {
+            let image = decode(i)?;
+            if i < 2 {
+                probe.push(image.clone());
+            } else if i == 2 {
+                // The initial pair was accepted. Do not pin the decoder's
+                // first surfaces for the rest of a long recording.
+                probe.clear();
+            }
+            Ok(image)
+        },
+        |image| {
+            let (w, h) = image::pixel_size(image);
+            gif_delta::Rect::screen(w, h)?;
+            image::bgra_pixels(image)
+        },
+        |image, area| {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            gif_still(image, area)
+        },
+        |i, block| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CaptureError::Cancelled);
+            }
+            file.write_all(block).map_err(|e| gif_err(dest, &e.to_string()))?;
+            report(i + 1);
+            Ok(())
+        },
+    )?;
+    if encoded {
+        return Ok(());
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CaptureError::Cancelled);
+    }
+    // A later unsupported still may have left partial blocks in the private
+    // file. ImageIO opens its own URL at offset zero.
+    file.set_len(0).map_err(|e| gif_err(dest, &e.to_string()))?;
+    let mut probe = probe.into_iter();
     let url = CFURL::from_file_path(tmp).ok_or_else(|| gif_err(dest, "invalid path"))?;
     let gif = CFString::from_static_str("com.compuserve.gif");
     // SAFETY: valid URL and UTI; options may be NULL.
@@ -220,20 +288,17 @@ fn write_gif(
     // SAFETY: a CFString-keyed dictionary as ImageIO expects.
     unsafe { destination.set_properties(Some(file_props.as_opaque())) };
 
-    let n = plan.frames();
     // A fixed frame rate needs only one or two distinct delays. Both
     // dictionaries are immutable and can be shared for the whole export.
     let mut properties = BTreeMap::new();
-    for (i, (&t, &delay)) in plan.times.iter().zip(&plan.delays_cs).enumerate() {
+    for (i, &delay) in plan.delays_cs.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(CaptureError::Cancelled);
         }
-        // SAFETY: CMTime construction has no preconditions.
-        let time = unsafe { CMTime::with_seconds(t, TIMESCALE) };
-        let image = crate::av_sync::image_at(&generator, time)?;
-        if cancel.load(Ordering::Relaxed) {
-            return Err(CaptureError::Cancelled);
-        }
+        let image = match probe.next() {
+            Some(image) => image,
+            None => decode(i)?,
+        };
         let props = properties.entry(delay).or_insert_with(|| {
             let seconds = CFNumber::new_f64(delay as f64 / 100.0);
             let frame =
@@ -243,7 +308,7 @@ fn write_gif(
         // SAFETY: valid image and CFString-keyed properties.
         unsafe { destination.add_image(&image, Some(props.as_opaque())) };
         // Frames are ~90 % of the work; finalising (encoding) the rest.
-        progress(0.9 * (i + 1) as f32 / n as f32);
+        report(i + 1);
     }
     if cancel.load(Ordering::Relaxed) {
         return Err(CaptureError::Cancelled);
@@ -254,6 +319,31 @@ fn write_gif(
     } else {
         Err(gif_err(dest, "encoding failed"))
     }
+}
+
+/// Let ImageIO choose the palette and compress this opaque region. A still
+/// with an unsupported layout triggers the native animation fallback.
+fn gif_still(image: &CGImage, area: gif_delta::Rect) -> Option<Vec<u8>> {
+    let (w, h) = image::pixel_size(image);
+    let cropped;
+    let input = if (area.width, area.height) == (w, h) {
+        image
+    } else {
+        let frame = lumora_core::Rect::new(0.0, 0.0, w as f64, h as f64);
+        let region = lumora_core::Rect::new(area.x as f64, area.y as f64, area.width as f64, area.height as f64);
+        cropped = image::crop(image, frame, region).ok()?;
+        &cropped
+    };
+    let data = CFMutableData::new(None, 0)?;
+    let gif = CFString::from_static_str("com.compuserve.gif");
+    // SAFETY: valid data and UTI. Exactly one image is added before finalising.
+    let dest = unsafe { CGImageDestination::with_data(&data, &gif, 1, None) }?;
+    unsafe { dest.add_image(input, None) };
+    if !unsafe { dest.finalize() } {
+        return None;
+    }
+    drop(dest);
+    Some(data.to_vec())
 }
 
 /// `{ key: inner }`.
@@ -281,13 +371,13 @@ mod tests {
             assert_eq!(fs::read(&dest).unwrap(), b"complete");
             completed.set(completed.get() + 1);
         };
-        let failed = publish_gif(&dest, &cancel, &progress, |tmp| {
+        let failed = publish_gif(&dest, &cancel, &progress, |tmp, _| {
             fs::write(tmp, b"partial").unwrap();
             assert_eq!(fs::read(&dest).unwrap(), b"old");
             Err(CaptureError::Empty)
         });
         assert!(matches!(failed, Err(CaptureError::Empty)));
-        let cancelled = publish_gif(&dest, &cancel, &progress, |tmp| {
+        let cancelled = publish_gif(&dest, &cancel, &progress, |tmp, _| {
             fs::write(tmp, b"cancelled").unwrap();
             cancel.store(true, Ordering::Relaxed);
             Ok(())
@@ -297,7 +387,7 @@ mod tests {
         assert_eq!(completed.get(), 0);
 
         cancel.store(false, Ordering::Relaxed);
-        let encode = |tmp: &Path| {
+        let encode = |tmp: &Path, _: &mut File| {
             fs::write(tmp, b"complete").unwrap();
             Ok(())
         };
@@ -308,6 +398,34 @@ mod tests {
         assert_eq!(completed.get(), 1);
         fs::remove_dir(&dest).unwrap();
         fs::remove_dir(dir).unwrap(); // No abandoned temporary siblings.
+    }
+
+    #[test]
+    fn gif_native_still_preserves_crop_coordinates_and_accepts_opaque_pixels() {
+        // An asymmetric corner distinguishes the two possible row orders.
+        let mut pixels = [255; 4 * 4 * 3];
+        let before = image::from_bgra(4, 3, &pixels).unwrap();
+        pixels[44..].copy_from_slice(&[0, 0, 0, 255]);
+        let after = image::from_bgra(4, 3, &pixels).unwrap();
+        let mut calls = 0;
+        let accepted = gif_delta::encode(
+            &[7, 6, 7],
+            |i| Ok::<_, ()>(if i < 2 { &before } else { &after }),
+            |img| image::bgra_pixels(img),
+            |img, area| {
+                calls += 1;
+                let data = gif_still(img, area)?;
+                if calls == 2 {
+                    assert_eq!((area.x, area.y, area.width, area.height), (3, 2, 1, 1));
+                    let dot = image::decode_image(&data).unwrap();
+                    assert_eq!(image::bgra_pixels(&dot).unwrap().2, [0, 0, 0, 255]);
+                }
+                Some(data)
+            },
+            |_, _| Ok(()),
+        );
+        assert_eq!(accepted, Ok(true));
+        assert_eq!(calls, 2);
     }
 
     #[test]

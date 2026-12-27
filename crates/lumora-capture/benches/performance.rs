@@ -4,6 +4,7 @@
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
 //! set LUMORA_BENCH_MOVIE to include frame decoding and a real GIF export.
+//! With that same movie, --gif-only runs just five timed exports with byte counts.
 //! Each TSV row is one operation. Fixture generation and verification are untimed.
 
 use std::hint::black_box;
@@ -20,9 +21,25 @@ use lumora_core::transcript::preview::{FrameCache, FRAME_CACHE_CAP};
 use lumora_core::Rect;
 
 fn measure<I, O>(name: &str, prepare: impl Fn() -> I, run: impl Fn(I) -> O, check: impl Fn(O)) {
+    let (samples, p50, p95) = timings(false, prepare, run, check);
+    println!("{name}\t{samples}\t{p50:.6}\t{p95:.6}");
+}
+
+fn timings<I, O>(
+    short: bool,
+    prepare: impl Fn() -> I,
+    run: impl Fn(I) -> O,
+    mut check: impl FnMut(O),
+) -> (usize, f64, f64) {
     // `cargo test --all-targets` runs the same correctness checks once.
     let bench = std::env::args().any(|s| s == "--bench");
-    let (warmup, samples) = if bench { (3, 41) } else { (0, 1) };
+    let (warmup, samples) = if !bench {
+        (0, 1)
+    } else if short {
+        (1, 5)
+    } else {
+        (3, 41)
+    };
     let mut times = Vec::with_capacity(samples);
     for i in 0..warmup + samples {
         let input = black_box(prepare());
@@ -36,7 +53,7 @@ fn measure<I, O>(name: &str, prepare: impl Fn() -> I, run: impl Fn(I) -> O, chec
     }
     times.sort_by(f64::total_cmp);
     let p95 = times[(samples * 95).div_ceil(100) - 1];
-    println!("{name}\t{samples}\t{:.6}\t{p95:.6}", times[samples / 2]);
+    (samples, times[samples / 2], p95)
 }
 
 fn scroll() {
@@ -439,6 +456,9 @@ fn check_gif_frames(data: &[u8], plan: &GifPlan) {
     }
 
     assert!(data.starts_with(b"GIF89a"));
+    let word = |b: &[u8]| u16::from_le_bytes([b[0], b[1]]) as usize;
+    let (width, height) = (word(&data[6..]), word(&data[8..]));
+    let mut looping = false;
     let mut rest = &data[13 + palette_bytes(data[10])..];
     let mut delay = None;
     let mut frames = 0;
@@ -448,6 +468,7 @@ fn check_gif_frames(data: &[u8], plan: &GifPlan) {
                 assert_eq!(rest.len(), 1);
                 assert!(delay.is_none());
                 assert_eq!(frames, plan.frames());
+                assert!(looping);
                 return;
             }
             0x21 if rest[1] == 0xf9 => {
@@ -458,9 +479,19 @@ fn check_gif_frames(data: &[u8], plan: &GifPlan) {
                 rest = &rest[8..];
                 continue;
             }
-            0x21 => rest = &rest[2..], // Other extensions, including loop count.
+            0x21 => {
+                looping |= rest.starts_with(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0")
+                    || rest.starts_with(b"\x21\xff\x0bANIMEXTS1.0\x03\x01\0\0\0");
+                rest = &rest[2..];
+            }
             0x2c => {
                 assert_eq!(delay.take(), Some(plan.delays_cs[frames]), "GIF frame {frames}");
+                let (x, y) = (word(&rest[1..]), word(&rest[3..]));
+                let (w, h) = (word(&rest[5..]), word(&rest[7..]));
+                assert!(w > 0 && h > 0 && x + w <= width && y + h <= height);
+                if frames == 0 {
+                    assert_eq!((w, h), (width, height));
+                }
                 frames += 1;
                 // Image descriptor, optional local palette and LZW code size.
                 rest = &rest[11 + palette_bytes(rest[9])..];
@@ -477,7 +508,7 @@ fn check_gif_frames(data: &[u8], plan: &GifPlan) {
 }
 
 #[cfg(target_os = "macos")]
-fn native_recording(movie: &Path) {
+fn native_recording(movie: &Path, short: bool) {
     use std::cell::Cell;
     use std::sync::atomic::AtomicBool;
 
@@ -489,20 +520,23 @@ fn native_recording(movie: &Path) {
     assert!(info.duration >= 1.0 && info.width > 0 && info.height > 0);
     let size = gif_size(info.width, info.height, GifWidth::W480);
     let plan = GifPlan::new(TrimRange::full(0.6), 15, size);
-    measure(
-        "recording_frame",
-        || movie,
-        |movie| autoreleasepool(|_| clip::frame_at(movie, 0.3, 1000.0).unwrap()),
-        |image| {
-            let (w, h) = image::pixel_size(&image);
-            assert!(w > 0 && h > 0 && w.max(h) <= 1000);
-        },
-    );
+    if !short {
+        measure(
+            "recording_frame",
+            || movie,
+            |movie| autoreleasepool(|_| clip::frame_at(movie, 0.3, 1000.0).unwrap()),
+            |image| {
+                let (w, h) = image::pixel_size(&image);
+                assert!(w > 0 && h > 0 && w.max(h) <= 1000);
+            },
+        );
+    }
     let dir = BenchDir::new();
     let path = dir.0.join("export.gif");
     let cancel = AtomicBool::new(false);
-    measure(
-        "gif_export",
+    let mut sizes = Vec::new();
+    let (samples, p50, p95) = timings(
+        short,
         || (movie, &path, &plan),
         |(movie, path, plan)| {
             autoreleasepool(|_| {
@@ -515,11 +549,21 @@ fn native_recording(movie: &Path) {
             assert_eq!(updates, (plan.frames() + 1, 1.0));
             let data = std::fs::read(&path).unwrap();
             check_gif_frames(&data, &plan);
+            sizes.push(data.len());
             let (w, h) = image::pixel_size(&image::decode_image(&data).unwrap());
             assert!(w > 0 && h > 0 && w <= size.0 as usize && h <= size.1 as usize);
             std::fs::remove_file(&path).unwrap();
         },
     );
+    if short {
+        let start = sizes.len() - samples;
+        let measured = &mut sizes[start..];
+        measured.sort_unstable();
+        println!("metric\tsamples\tp50_ms\tp95_ms\tp50_bytes");
+        println!("gif_export\t{samples}\t{p50:.6}\t{p95:.6}\t{}", measured[samples / 2]);
+    } else {
+        println!("gif_export\t{samples}\t{p50:.6}\t{p95:.6}");
+    }
 }
 
 struct BenchDir(PathBuf);
@@ -552,12 +596,26 @@ impl Drop for BenchDir {
 }
 
 fn main() {
+    if std::env::args().any(|s| s == "--gif-only") {
+        #[cfg(target_os = "macos")]
+        {
+            let movie = std::env::var_os("LUMORA_BENCH_MOVIE")
+                .expect("Set LUMORA_BENCH_MOVIE / 请设置 LUMORA_BENCH_MOVIE / 請設定 LUMORA_BENCH_MOVIE");
+            native_recording(Path::new(&movie), true);
+            return;
+        }
+        #[cfg(not(target_os = "macos"))]
+        panic!(concat!(
+            "--gif-only requires macOS / 仅支持 macOS / 僅支援 macOS\n",
+            "Portable comparison / 跨平台对照 / 跨平台對照\npython3 scripts/bench_gif.py"
+        ));
+    }
     println!("metric\tsamples\tp50_ms\tp95_ms");
     if std::env::args().any(|s| s == "--recording-only") {
         recording();
         #[cfg(target_os = "macos")]
         if let Some(movie) = std::env::var_os("LUMORA_BENCH_MOVIE") {
-            native_recording(Path::new(&movie));
+            native_recording(Path::new(&movie), false);
         }
         return;
     }

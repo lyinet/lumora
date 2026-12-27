@@ -1,11 +1,47 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## GIF export size and time · GIF 导出体积与耗时 · GIF 匯出大小與耗時
+
+[V · TSV](performance-gif.tsv) · [Rust](../crates/lumora-capture/src/gif_delta.rs) · [Driver](../scripts/bench_gif.rs) · [Pillow](../scripts/bench_gif.py) · Lumora 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1 · Pillow 10.2.0
+
+```sh
+python3 scripts/bench_gif.py
+# macOS · ≥ 1 s · LUMORA_BENCH_MOVIE
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --gif-only
+```
+
+480 × 270 · 15 fps · 0.6 s · 9 frames · 1 warm-up + 5 alternating pairs · P50
+
+| Case · 场景 · 情境 | Bytes, full → auto | Saved · 节省 · 節省 | ms, full → auto | Speed · 倍速 | Faster · 更快 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Paused · 静止 · 靜止 | 69,999 → 7,991 | 88.58% | 113.9057 → 14.6265 | 7.79× | 5/5 |
+| Cursor · 光标 · 游標 | 71,395 → 9,408 | 86.82% | 110.0941 → 16.0203 | 6.87× | 5/5 |
+| Changing border · 边框变化 · 邊框變化 | 75,210 → 75,210 | 0% | 108.8667 → 110.0116 | 0.99× | 1/5 |
+
+**English**
+
+Both paths use the same Rust GIF writer and Pillow still encoder. The full control encodes every pixel. Auto copies BGRA for comparison and compresses changed rectangles. Identical frames use a transparent 1 × 1 image. The changing border spans the canvas and triggers full frames after two probes, costing 1.14 ms at the median in this run. The Rust portion alone rose from 0.21 to 1.04 ms in that case. Each sample adds Rust time and crop/codec time, excluding pipe transfers, setup and verification. Pillow checks every RGB frame, delay and infinite loop on synthetic scenes with fewer than 256 colours. FFmpeg also matched all 27 output frames. Timing varies with host load.
+
+These numbers cover the portable comparison only. On macOS, set `LUMORA_BENCH_MOVIE` to the same local recording for both builds. Run the short harness against the capture code at `e21ab88` and the working tree. It times five exports after one warm-up, including AVFoundation, ImageIO, sync and rename, and reports median bytes. Check colour transitions on photo-rich clips separately. Native timing and visual quality remain unverified here.
+
+**简体中文**
+
+两条路径共用 Rust GIF 写入器和 Pillow 单帧编码器。全帧对照每次编码整图，自动路径复制 BGRA 比较后仅压缩变化矩形，静止时写入透明 1 × 1 帧。边框变化跨满画布，探测前两帧后回退全帧，本轮中位耗时多 1.14 ms，其中 Rust 部分从 0.21 增至 1.04 ms。逐次相加 Rust 与裁剪编码耗时，排除管道传输、准备和验证。合成画面少于 256 色，Pillow 逐帧核对 RGB、延时和无限循环，FFmpeg 复核的 27 帧也全部一致。耗时受主机负载影响。
+
+表中仅为跨平台对照。在 macOS 上将 `LUMORA_BENCH_MOVIE` 指向同一段本地录屏，用本次短基准分别搭配 `e21ab88` 的采集代码与当前工作树。预热一次后计时五次，覆盖 AVFoundation、ImageIO、同步及重命名，另报文件字节数中位数。原生耗时和画质待实机验证，照片类画面需另看色彩过渡。
+
+**繁體中文**
+
+兩條路徑共用 Rust GIF 寫入器和 Pillow 單格編碼器。全幀對照每次編碼整張影像，自動路徑複製 BGRA 比較後只壓縮變動矩形，靜止時寫入透明 1 × 1 畫格。邊框變化橫跨畫布，探測前兩格後退回全幀，本輪耗時中位數增加 1.14 ms，其中 Rust 部分從 0.21 增至 1.04 ms。逐次加總 Rust 與裁切編碼耗時，排除管線傳輸、準備和驗證。合成畫面少於 256 色，Pillow 逐格核對 RGB、延遲和無限循環，FFmpeg 複核的 27 格也全部一致。耗時受主機負載影響。
+
+表中僅為跨平台對照。在 macOS 上將 `LUMORA_BENCH_MOVIE` 指向同一段本機錄影，用本次短基準分別搭配 `e21ab88` 的擷取程式碼與目前工作樹。預熱一次後計時五次，涵蓋 AVFoundation、ImageIO、同步及重新命名，另列檔案位元組數中位數。原生耗時和畫質待實機驗證，照片類畫面需另看色彩過渡。
 
 ## Share upload retries · 分享上传重试 · 分享上傳重試
 

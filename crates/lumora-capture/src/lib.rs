@@ -30,6 +30,9 @@ pub use error::CaptureError;
 
 pub mod words;
 
+#[cfg(any(target_os = "macos", test))]
+mod gif_delta;
+
 #[cfg(target_os = "macos")]
 mod send;
 #[cfg(target_os = "macos")]
