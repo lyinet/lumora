@@ -153,5 +153,5 @@
 - ProMotion-synchronised springs (`NSScreen.displayLink`), os_log
   diagnostics and opt-in crash reports.
 - Mac App Store variant (sandboxed: security-scoped bookmarks for the save
-  folder), more localisations (ja, zh-Hant, de, fr, es — zh-Hans shipped
-  in v0.2).
+  folder), more localisations (ja, de, fr, es — zh-Hans shipped in v0.2 and
+  zh-Hant shipped in v0.7).

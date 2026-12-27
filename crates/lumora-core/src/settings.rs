@@ -74,13 +74,14 @@ pub enum TranscribeLanguage {
 }
 
 impl TranscribeLanguage {
-    /// Resolved locale (`zh-CN` / `en-US`); `Auto` follows `ui`.
+    /// Resolved locale (`zh-CN`, `zh-TW` or `en-US`); `Auto` follows `ui`.
     pub fn locale(self, ui: crate::i18n::Language) -> &'static str {
         match self {
             Self::ZhCn => "zh-CN",
             Self::EnUs => "en-US",
             Self::Auto => match ui {
                 crate::i18n::Language::ZhHans => "zh-CN",
+                crate::i18n::Language::ZhHant => "zh-TW",
                 crate::i18n::Language::En => "en-US",
             },
         }
@@ -287,7 +288,9 @@ impl Default for General {
             quick_access_timeout: 6.0,
             play_sounds: true,
             launch_at_login: false,
-            language: LanguagePref::System,
+            // New installs start in English. An explicit value in an older
+            // settings file still deserialises and remains the user's choice.
+            language: LanguagePref::English,
         }
     }
 }
@@ -541,6 +544,7 @@ mod tests {
     fn transcribe_language_resolves_auto_from_ui() {
         use crate::i18n::Language;
         assert_eq!(TranscribeLanguage::Auto.locale(Language::ZhHans), "zh-CN");
+        assert_eq!(TranscribeLanguage::Auto.locale(Language::ZhHant), "zh-TW");
         assert_eq!(TranscribeLanguage::Auto.locale(Language::En), "en-US");
         assert_eq!(TranscribeLanguage::ZhCn.locale(Language::En), "zh-CN");
         assert_eq!(TranscribeLanguage::EnUs.iso639(Language::ZhHans), "en");
@@ -550,10 +554,31 @@ mod tests {
     #[test]
     fn defaults_round_trip() {
         let s = Settings::default();
+        assert_eq!(s.general.language, LanguagePref::English);
         let t = s.to_toml().unwrap();
         assert!(t.contains("[shortcuts]"));
         assert!(t.contains("capture_area = \"⌥⇧4\""));
         assert_eq!(Settings::from_toml(&t).unwrap(), s);
+    }
+
+    #[test]
+    fn language_defaults_to_english_and_preserves_old_choices() {
+        let fresh = Settings::from_toml("[general]\ncopy_to_clipboard = false\n").unwrap();
+        assert_eq!(fresh.general.language, LanguagePref::English);
+
+        let old_system = Settings::from_toml("[general]\nlanguage = \"system\"\n").unwrap();
+        assert_eq!(old_system.general.language, LanguagePref::System);
+
+        let old_simplified = Settings::from_toml("[general]\nlanguage = \"zh-Hans\"\n").unwrap();
+        assert_eq!(old_simplified.general.language, LanguagePref::SimplifiedChinese);
+
+        let traditional = Settings::default();
+        let toml = traditional.to_toml().unwrap();
+        assert!(toml.contains("language = \"en\""));
+        let mut selected = traditional;
+        selected.general.language = LanguagePref::TraditionalChinese;
+        let round_trip = Settings::from_toml(&selected.to_toml().unwrap()).unwrap();
+        assert_eq!(round_trip.general.language, LanguagePref::TraditionalChinese);
     }
 
     #[test]

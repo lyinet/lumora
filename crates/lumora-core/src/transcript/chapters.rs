@@ -207,6 +207,7 @@ fn language_name(l: Language) -> &'static str {
     match l {
         Language::En => "English",
         Language::ZhHans => "Simplified Chinese (简体中文)",
+        Language::ZhHant => "Traditional Chinese (繁體中文)",
     }
 }
 

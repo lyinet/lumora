@@ -175,6 +175,7 @@ pub fn language_name(l: Language) -> &'static str {
     match l {
         Language::En => "English",
         Language::ZhHans => "简体中文",
+        Language::ZhHant => "繁體中文",
     }
 }
 

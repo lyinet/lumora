@@ -141,11 +141,17 @@ pub enum OutputLanguage {
     English,
     #[serde(rename = "zh-Hans")]
     SimplifiedChinese,
+    #[serde(rename = "zh-Hant")]
+    TraditionalChinese,
 }
 
 impl OutputLanguage {
-    pub const ALL: [OutputLanguage; 3] =
-        [OutputLanguage::Auto, OutputLanguage::English, OutputLanguage::SimplifiedChinese];
+    pub const ALL: [OutputLanguage; 4] = [
+        OutputLanguage::Auto,
+        OutputLanguage::English,
+        OutputLanguage::SimplifiedChinese,
+        OutputLanguage::TraditionalChinese,
+    ];
 
     /// The forced language, if any.
     pub fn fixed(self) -> Option<Language> {
@@ -153,6 +159,7 @@ impl OutputLanguage {
             OutputLanguage::Auto => None,
             OutputLanguage::English => Some(Language::En),
             OutputLanguage::SimplifiedChinese => Some(Language::ZhHans),
+            OutputLanguage::TraditionalChinese => Some(Language::ZhHant),
         }
     }
 
@@ -162,6 +169,7 @@ impl OutputLanguage {
             OutputLanguage::Auto => tr(Msg::AiOutputAuto),
             OutputLanguage::English => "English",
             OutputLanguage::SimplifiedChinese => "简体中文",
+            OutputLanguage::TraditionalChinese => "繁體中文",
         }
     }
 }

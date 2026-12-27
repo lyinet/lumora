@@ -1,10 +1,10 @@
-//! Localisation: every user-facing string, keyed by [`Msg`], in English and
-//! Simplified Chinese.
+//! Localisation: every user-facing string, keyed by [`Msg`], in English,
+//! Simplified Chinese and Traditional Chinese.
 //!
 //! The table is a single macro invocation so adding a key without a
 //! translation is a compile error, and the tests below check what the
 //! compiler can't (empty strings, mismatched `{0}` placeholders, ellipsis
-//! and shortcut glyph consistency).
+//! and shortcut glyph consistency across all three languages).
 //!
 //! The active language is process-global ([`set_language`]); the app sets
 //! it at launch from settings (`general.language`) and the system's
@@ -21,27 +21,35 @@ pub enum Language {
     #[default]
     En,
     ZhHans,
+    ZhHant,
 }
 
 impl Language {
-    pub const ALL: [Language; 2] = [Language::En, Language::ZhHans];
+    pub const ALL: [Language; 3] = [Language::En, Language::ZhHans, Language::ZhHant];
 
     /// BCP 47 tag.
     pub fn tag(self) -> &'static str {
         match self {
             Language::En => "en",
             Language::ZhHans => "zh-Hans",
+            Language::ZhHant => "zh-Hant",
         }
     }
 
     /// Match one BCP 47 tag (`"zh-Hans-CN"`, `"en_GB"`, `"zh-TW"` …).
-    /// Traditional Chinese maps to Simplified, which every Chinese reader
-    /// can read; that beats falling back to English.
     pub fn from_tag(tag: &str) -> Option<Language> {
-        let primary = tag.split(['-', '_']).next()?.to_ascii_lowercase();
+        let mut parts = tag.split(['-', '_']).map(str::to_ascii_lowercase);
+        let primary = parts.next()?;
         match primary.as_str() {
             "en" => Some(Language::En),
-            "zh" => Some(Language::ZhHans),
+            "zh" => {
+                let rest: Vec<String> = parts.collect();
+                if rest.iter().any(|part| part == "hant" || part == "tw" || part == "hk" || part == "mo") {
+                    Some(Language::ZhHant)
+                } else {
+                    Some(Language::ZhHans)
+                }
+            }
             _ => None,
         }
     }
@@ -56,17 +64,24 @@ impl Language {
 /// The language setting: follow the system, or force one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum LanguagePref {
-    #[default]
     #[serde(rename = "system")]
     System,
+    #[default]
     #[serde(rename = "en")]
     English,
     #[serde(rename = "zh-Hans")]
     SimplifiedChinese,
+    #[serde(rename = "zh-Hant")]
+    TraditionalChinese,
 }
 
 impl LanguagePref {
-    pub const ALL: [LanguagePref; 3] = [LanguagePref::System, LanguagePref::English, LanguagePref::SimplifiedChinese];
+    pub const ALL: [LanguagePref; 4] = [
+        LanguagePref::System,
+        LanguagePref::English,
+        LanguagePref::SimplifiedChinese,
+        LanguagePref::TraditionalChinese,
+    ];
 
     /// Resolve against the system's preferred languages.
     pub fn resolve<S: AsRef<str>>(self, preferred: &[S]) -> Language {
@@ -74,6 +89,7 @@ impl LanguagePref {
             LanguagePref::System => Language::from_preferred(preferred),
             LanguagePref::English => Language::En,
             LanguagePref::SimplifiedChinese => Language::ZhHans,
+            LanguagePref::TraditionalChinese => Language::ZhHant,
         }
     }
 
@@ -84,6 +100,7 @@ impl LanguagePref {
             LanguagePref::System => tr(Msg::LanguageSystem),
             LanguagePref::English => "English",
             LanguagePref::SimplifiedChinese => "简体中文",
+            LanguagePref::TraditionalChinese => "繁體中文",
         }
     }
 }
@@ -99,6 +116,7 @@ pub fn set_language(lang: Language) {
 pub fn language() -> Language {
     match CURRENT.load(Ordering::Relaxed) {
         1 => Language::ZhHans,
+        2 => Language::ZhHant,
         _ => Language::En,
     }
 }
@@ -123,7 +141,7 @@ pub fn format_args_into(template: &str, args: &[&dyn Display]) -> String {
 }
 
 macro_rules! messages {
-    ($($key:ident => $en:expr, $zh:expr;)*) => {
+    ($($key:ident => $en:expr, $zh_hans:expr, $zh_hant:expr;)*) => {
         /// A user-facing string.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Msg { $($key),* }
@@ -136,7 +154,8 @@ macro_rules! messages {
             pub fn text(self, lang: Language) -> &'static str {
                 match lang {
                     Language::En => match self { $(Msg::$key => $en),* },
-                    Language::ZhHans => match self { $(Msg::$key => $zh),* },
+                    Language::ZhHans => match self { $(Msg::$key => $zh_hans),* },
+                    Language::ZhHant => match self { $(Msg::$key => $zh_hant),* },
                 }
             }
         }
@@ -145,523 +164,507 @@ macro_rules! messages {
 
 messages! {
     // -- app & menu ---------------------------------------------------------------
-    AppName => "Lumora", "Lumora";
-    CaptureArea => "Capture Area", "截取区域";
-    CaptureFullscreen => "Capture Fullscreen", "截取全屏";
-    CaptureWindow => "Capture Window", "截取窗口";
-    CaptureText => "Capture Text", "识别文字";
-    RecordScreen => "Record Screen", "录制屏幕";
-    StopRecording => "Stop Recording", "停止录制";
-    OpenCapturesFolder => "Open Captures Folder", "打开截图文件夹";
-    CaptureHistoryMenu => "Capture History…", "截图历史…";
-    OpenDocumentMenu => "Open…", "打开…";
-    SettingsMenu => "Settings…", "设置…";
-    PermissionMenu => "Screen Recording Permission…", "屏幕录制权限…";
-    QuitLumora => "Quit Lumora", "退出 Lumora";
+    AppName => "Lumora", "Lumora", "Lumora";
+    CaptureArea => "Capture Area", "截取区域", "擷取區域";
+    CaptureFullscreen => "Capture Fullscreen", "截取全屏", "擷取全螢幕";
+    CaptureWindow => "Capture Window", "截取窗口", "擷取視窗";
+    CaptureText => "Capture Text", "识别文字", "辨識文字";
+    RecordScreen => "Record Screen", "录制屏幕", "錄製螢幕";
+    StopRecording => "Stop Recording", "停止录制", "停止錄製";
+    OpenCapturesFolder => "Open Captures Folder", "打开截图文件夹", "開啟截圖資料夾";
+    CaptureHistoryMenu => "Capture History…", "截图历史…", "截圖歷史…";
+    OpenDocumentMenu => "Open…", "打开…", "開啟…";
+    SettingsMenu => "Settings…", "设置…", "設定…";
+    PermissionMenu => "Screen Recording Permission…", "屏幕录制权限…", "螢幕錄製權限…";
+    QuitLumora => "Quit Lumora", "退出 Lumora", "結束 Lumora";
 
     // -- overlay ------------------------------------------------------------------
-    HintCapture => "Drag to select  ·  Click a window  ·  Space move  ·  ⇧ lock ratio  ·  C copy colour  ·  Esc",
-        "拖动选择  ·  点击窗口  ·  空格移动  ·  ⇧ 锁定比例  ·  C 复制颜色  ·  Esc";
-    HintWindow => "Click a window to capture it  ·  Esc to cancel", "点击要截取的窗口  ·  Esc 取消";
-    HintText => "Drag over the text to copy  ·  Esc to cancel", "拖动框选要复制的文字  ·  Esc 取消";
-    HintRecord => "Drag to choose an area to record  ·  Click for full screen  ·  Esc to cancel",
-        "拖动选择录制区域  ·  点击录制全屏  ·  Esc 取消";
-    CopiedHex => "Copied {0}", "已复制 {0}";
+    HintCapture => "Drag to select  ·  Click a window  ·  Space move  ·  ⇧ lock ratio  ·  C copy colour  ·  Esc", "拖动选择  ·  点击窗口  ·  空格移动  ·  ⇧ 锁定比例  ·  C 复制颜色  ·  Esc", "拖動選擇  ·  點擊視窗  ·  空格移動  ·  ⇧ 鎖定比例  ·  C 複製顏色  ·  Esc";
+    HintWindow => "Click a window to capture it  ·  Esc to cancel", "点击要截取的窗口  ·  Esc 取消", "點擊要擷取的視窗  ·  Esc 取消";
+    HintText => "Drag over the text to copy  ·  Esc to cancel", "拖动框选要复制的文字  ·  Esc 取消", "拖動框選要複製的文字  ·  Esc 取消";
+    HintRecord => "Drag to choose an area to record  ·  Click for full screen  ·  Esc to cancel", "拖动选择录制区域  ·  点击录制全屏  ·  Esc 取消", "拖動選擇錄製區域  ·  點擊錄製全螢幕  ·  Esc 取消";
+    CopiedHex => "Copied {0}", "已复制 {0}", "已複製 {0}";
 
     // -- quick access -------------------------------------------------------------
-    Copy => "Copy", "拷贝";
-    Save => "Save", "保存";
-    Annotate => "Annotate", "标注";
-    PinToScreen => "Pin to Screen", "钉在屏幕上";
-    Delete => "Delete", "删除";
+    Copy => "Copy", "拷贝", "複製";
+    Save => "Save", "保存", "儲存";
+    Annotate => "Annotate", "标注", "標注";
+    PinToScreen => "Pin to Screen", "钉在屏幕上", "釘在螢幕上";
+    Delete => "Delete", "删除", "刪除";
 
     // -- recording ----------------------------------------------------------------
-    Stop => "Stop", "停止";
-    StopRecordingTip => "Stop Recording ({0})", "停止录制（{0}）";
+    Stop => "Stop", "停止", "停止";
+    StopRecordingTip => "Stop Recording ({0})", "停止录制（{0}）", "停止錄製（{0}）";
 
     // -- onboarding ---------------------------------------------------------------
-    WelcomeTitle => "Welcome to Lumora", "欢迎使用 Lumora";
-    OnboardingAsk => "Lumora captures your screen only when you ask it to — a shortcut, the menu bar, or a recording you start. macOS requires you to allow Screen Recording once.\n\nClick Grant Access, then switch Lumora on in System Settings.",
-        "Lumora 只会在你需要时截取屏幕——按下快捷键、使用菜单栏或开始录制时。macOS 需要你授予一次“屏幕录制”权限。\n\n点击“授予权限”，然后在“系统设置”中打开 Lumora。";
-    OnboardingDone => "Screen Recording is allowed. Relaunch Lumora so macOS applies it, then press {0} to capture an area.",
-        "已允许屏幕录制。请重新启动 Lumora 使其生效，然后按 {0} 截取区域。";
-    GrantAccess => "Grant Access", "授予权限";
-    OpenSystemSettings => "Open System Settings", "打开系统设置";
-    Relaunch => "Relaunch", "重新启动";
-    NotNow => "Not Now", "以后再说";
+    WelcomeTitle => "Welcome to Lumora", "欢迎使用 Lumora", "歡迎使用 Lumora";
+    OnboardingAsk => "Lumora captures your screen only when you ask it to — a shortcut, the menu bar, or a recording you start. macOS requires you to allow Screen Recording once.\n\nClick Grant Access, then switch Lumora on in System Settings.", "Lumora 只会在你需要时截取屏幕——按下快捷键、使用菜单栏或开始录制时。macOS 需要你授予一次“屏幕录制”权限。\n\n点击“授予权限”，然后在“系统设置”中打开 Lumora。", "Lumora 僅會在你需要時擷取螢幕——按下快速鍵、使用選單列或開始錄製時。macOS 需要你授予一次“螢幕錄製”權限。\n\n點擊“授予權限”，然後在“系統設定”中開啟 Lumora。";
+    OnboardingDone => "Screen Recording is allowed. Relaunch Lumora so macOS applies it, then press {0} to capture an area.", "已允许屏幕录制。请重新启动 Lumora 使其生效，然后按 {0} 截取区域。", "已允許螢幕錄製。請重新啟動 Lumora 使其生效，然後按 {0} 擷取區域。";
+    GrantAccess => "Grant Access", "授予权限", "授予權限";
+    OpenSystemSettings => "Open System Settings", "打开系统设置", "開啟系統設定";
+    Relaunch => "Relaunch", "重新启动", "重新啟動";
+    NotNow => "Not Now", "以后再说", "以後再說";
 
     // -- launch feedback (v0.6.1) ------------------------------------------------
-    ToastRunningTitle => "Lumora is running in the menu bar", "Lumora 正在菜单栏中运行";
-    ToastRunningNoShortcuts => "Click the Lumora icon in the menu bar to capture.", "点击菜单栏中的 Lumora 图标即可截图。";
-    ToastMenuBarHiddenTitle => "Lumora is running, but its menu bar icon is hidden", "Lumora 正在运行，但菜单栏图标被隐藏了";
-    ToastMenuBarHiddenDetail => "Allow Lumora in System Settings → Menu Bar, or use the shortcuts.", "请在“系统设置”→“菜单栏”中允许 Lumora，或直接使用快捷键。";
+    ToastRunningTitle => "Lumora is running in the menu bar", "Lumora 正在菜单栏中运行", "Lumora 正在選單列中運行";
+    ToastRunningNoShortcuts => "Click the Lumora icon in the menu bar to capture.", "点击菜单栏中的 Lumora 图标即可截图。", "點擊選單列中的 Lumora 圖標即可截圖。";
+    ToastMenuBarHiddenTitle => "Lumora is running, but its menu bar icon is hidden", "Lumora 正在运行，但菜单栏图标被隐藏了", "Lumora 正在運行，但選單列圖標被隱藏了";
+    ToastMenuBarHiddenDetail => "Allow Lumora in System Settings → Menu Bar, or use the shortcuts.", "请在“系统设置”→“菜单栏”中允许 Lumora，或直接使用快捷键。", "請在“系統設定”→“選單列”中允許 Lumora，或直接使用快速鍵。";
 
     // -- capture diagnostics (v0.6.1) --------------------------------------------
-    ToastBusy => "Lumora is still busy with another capture", "Lumora 仍在进行另一个截图任务";
-    ToastBusyDetail => "Finish or cancel it first (Esc), then try again.", "请先完成或取消它（Esc），然后再试。";
-    ToastCaptureStalled => "Screen capture didn’t respond", "屏幕捕获没有响应";
-    ToastCaptureStalledDetail => "If this keeps happening, reset the Screen Recording permission.", "如果反复出现，请重置“屏幕录制”权限。";
-    ToastPermissionMissing => "Screen Recording permission is needed", "需要“屏幕录制”权限";
-    ToastPermissionMissingDetail => "Allow Lumora in the window that just opened.", "请在刚打开的窗口中允许 Lumora。";
-    ResetPermissionTitle => "macOS blocked the screen capture", "macOS 阻止了屏幕捕获";
-    ResetPermissionBody => "Lumora shows as allowed, but macOS still refuses to capture. This happens when the permission belongs to an older build of Lumora (each unsigned update counts as a new app).\n\nTo fix it: in System Settings → Privacy & Security → Screen & System Audio Recording, select Lumora and remove it with “–”, then add it again with “+” (or run tccutil reset ScreenCapture com.lumora.app in Terminal), and relaunch Lumora.",
-        "Lumora 显示为已允许，但 macOS 仍拒绝捕获屏幕。这通常是因为该权限属于旧版本的 Lumora（每次未签名的更新都会被视为新应用）。\n\n解决方法：在“系统设置”→“隐私与安全性”→“屏幕与系统录音”中选中 Lumora，用“–”删除，再用“+”重新添加（或在“终端”中运行 tccutil reset ScreenCapture com.lumora.app），然后重新启动 Lumora。";
-    ResetPermissionClose => "Close", "关闭";
+    ToastBusy => "Lumora is still busy with another capture", "Lumora 仍在进行另一个截图任务", "Lumora 仍在進行另一個截圖任務";
+    ToastBusyDetail => "Finish or cancel it first (Esc), then try again.", "请先完成或取消它（Esc），然后再试。", "請先完成或取消它（Esc），然後再試。";
+    ToastCaptureStalled => "Screen capture didn’t respond", "屏幕捕获没有响应", "螢幕擷取沒有響應";
+    ToastCaptureStalledDetail => "If this keeps happening, reset the Screen Recording permission.", "如果反复出现，请重置“屏幕录制”权限。", "如果反複出現，請重置“螢幕錄製”權限。";
+    ToastPermissionMissing => "Screen Recording permission is needed", "需要“屏幕录制”权限", "需要“螢幕錄製”權限";
+    ToastPermissionMissingDetail => "Allow Lumora in the window that just opened.", "请在刚打开的窗口中允许 Lumora。", "請在剛開啟的視窗中允許 Lumora。";
+    ResetPermissionTitle => "macOS blocked the screen capture", "macOS 阻止了屏幕捕获", "macOS 阻止了螢幕擷取";
+    ResetPermissionBody => "Lumora shows as allowed, but macOS still refuses to capture. This happens when the permission belongs to an older build of Lumora (each unsigned update counts as a new app).\n\nTo fix it: in System Settings → Privacy & Security → Screen & System Audio Recording, select Lumora and remove it with “–”, then add it again with “+” (or run tccutil reset ScreenCapture com.lumora.app in Terminal), and relaunch Lumora.", "Lumora 显示为已允许，但 macOS 仍拒绝捕获屏幕。这通常是因为该权限属于旧版本的 Lumora（每次未签名的更新都会被视为新应用）。\n\n解决方法：在“系统设置”→“隐私与安全性”→“屏幕与系统录音”中选中 Lumora，用“–”删除，再用“+”重新添加（或在“终端”中运行 tccutil reset ScreenCapture com.lumora.app），然后重新启动 Lumora。", "Lumora 顯示為已允許，但 macOS 仍拒絕捕獲螢幕。這通常是因為該權限屬於舊版本的 Lumora（每次未簽名的更新都會被視為新應用程式）。\n\n解決方法：在“系統設定”→“隱私權與安全性”→“螢幕與系統錄音”中選中 Lumora，用“–”刪除，再用“+”重新添加（或在“終端”中運行 tccutil reset ScreenCapture com.lumora.app），然後重新啟動 Lumora。";
+    ResetPermissionClose => "Close", "关闭", "關閉";
 
     // -- install location (v0.6.1) ----------------------------------------------
-    LocationTitle => "Move Lumora to the Applications folder?", "要将 Lumora 移到“应用程序”文件夹吗？";
-    LocationTranslocated => "macOS is running Lumora from a temporary, read-only copy, so the Screen Recording permission may not stick and Lumora may not appear in System Settings.\n\nMove it to Applications and Lumora reopens from there.",
-        "macOS 正从一个临时的只读副本运行 Lumora，因此“屏幕录制”权限可能无法保留，Lumora 也可能不会出现在“系统设置”中。\n\n移到“应用程序”后，Lumora 会从那里重新打开。";
-    LocationDiskImage => "Lumora is running from the disk image. Permissions granted now won’t carry over to the copy you install, and the disk image goes away when ejected.\n\nMove it to Applications and Lumora reopens from there.",
-        "Lumora 正从磁盘映像中运行。现在授予的权限不会转移到你安装的副本，推出磁盘映像后它也会消失。\n\n移到“应用程序”后，Lumora 会从那里重新打开。";
-    MoveToApplications => "Move to Applications", "移到“应用程序”";
-    LocationMoveFailed => "Couldn’t move Lumora to Applications", "无法将 Lumora 移到“应用程序”";
-    LocationMoveFailedDetail => "{0}\n\nDrag Lumora into the Applications folder in Finder yourself, then open it from there.",
-        "{0}\n\n请在“访达”中手动将 Lumora 拖到“应用程序”文件夹，然后从那里打开。";
+    LocationTitle => "Move Lumora to the Applications folder?", "要将 Lumora 移到“应用程序”文件夹吗？", "要將 Lumora 移到“應用程式”資料夾嗎？";
+    LocationTranslocated => "macOS is running Lumora from a temporary, read-only copy, so the Screen Recording permission may not stick and Lumora may not appear in System Settings.\n\nMove it to Applications and Lumora reopens from there.", "macOS 正从一个临时的只读副本运行 Lumora，因此“屏幕录制”权限可能无法保留，Lumora 也可能不会出现在“系统设置”中。\n\n移到“应用程序”后，Lumora 会从那里重新打开。", "macOS 正從一個臨時的僅讀副本運行 Lumora，因此“螢幕錄製”權限可能無法保留，Lumora 也可能不會出現在“系統設定”中。\n\n移到“應用程式”後，Lumora 會從那裡重新開啟。";
+    LocationDiskImage => "Lumora is running from the disk image. Permissions granted now won’t carry over to the copy you install, and the disk image goes away when ejected.\n\nMove it to Applications and Lumora reopens from there.", "Lumora 正从磁盘映像中运行。现在授予的权限不会转移到你安装的副本，推出磁盘映像后它也会消失。\n\n移到“应用程序”后，Lumora 会从那里重新打开。", "Lumora 正從磁盤映像中運行。現在授予的權限不會轉移到你安裝的副本，推出磁盤映像後它也會消失。\n\n移到“應用程式”後，Lumora 會從那裡重新開啟。";
+    MoveToApplications => "Move to Applications", "移到“应用程序”", "移到“應用程式”";
+    LocationMoveFailed => "Couldn’t move Lumora to Applications", "无法将 Lumora 移到“应用程序”", "無法將 Lumora 移到“應用程式”";
+    LocationMoveFailedDetail => "{0}\n\nDrag Lumora into the Applications folder in Finder yourself, then open it from there.", "{0}\n\n请在“访达”中手动将 Lumora 拖到“应用程序”文件夹，然后从那里打开。", "{0}\n\n請在“訪達”中手動將 Lumora 拖到“應用程式”資料夾，然後從那裡開啟。";
 
     // -- settings -----------------------------------------------------------------
-    SettingsTitle => "Lumora Settings", "Lumora 设置";
-    TabGeneral => "General", "通用";
-    TabShortcuts => "Shortcuts", "快捷键";
-    TabCapture => "Capture", "截图";
-    TabRecording => "Recording", "录制";
-    TabAi => "AI Writing", "AI 写作";
-    SaveCapturesTo => "Save captures to:", "截图保存到：";
-    Choose => "Choose…", "选择…";
-    ChoosePrompt => "Choose", "选择";
-    FileName => "File name:", "文件名：";
-    FileNameTokens => "Tokens: {date} {time} {YYYY} {MM} {DD} {hh} {mm} {ss} {kind}",
-        "可用标记：{date} {time} {YYYY} {MM} {DD} {hh} {mm} {ss} {kind}";
-    AfterCapture => "After capture:", "截图后：";
-    CopyToClipboard => "Copy to clipboard", "拷贝到剪贴板";
-    SaveToDisk => "Save to disk", "保存到磁盘";
-    SaveEditableDocument => "Also save an editable .lumora document", "同时保存可编辑的 .lumora 文档";
-    ShowQuickAccess => "Show Quick Access card", "显示快速访问卡片";
-    OpenEditorAfterCapture => "Open annotation editor", "打开标注编辑器";
-    HideCardAfter => "Hide card after:", "卡片隐藏时间：";
-    Seconds3 => "3 seconds", "3 秒";
-    Seconds5 => "5 seconds", "5 秒";
-    Seconds6 => "6 seconds", "6 秒";
-    Seconds10 => "10 seconds", "10 秒";
-    Seconds30 => "30 seconds", "30 秒";
-    PlaySounds => "Play sounds", "播放声音";
-    LaunchAtLogin => "Launch at login", "登录时启动";
-    LanguageLabel => "Language:", "语言：";
-    LanguageSystem => "System Default", "跟随系统";
-    LanguageNote => "Menus and windows update immediately.", "菜单和窗口会立即更新。";
-    TypeShortcut => "Type shortcut…", "请按快捷键…";
-    ClickToRecord => "Click to record", "点击录制";
-    AddModifier => "Add ⌃, ⌥ or ⌘", "请加上 ⌃、⌥ 或 ⌘";
-    RestoreDefaults => "Restore Defaults", "恢复默认";
-    ShortcutsNote => "Click a field and press keys. ⌫ clears, Esc cancels.", "点击输入框后按下按键。⌫ 清除，Esc 取消。";
-    ConflictDuplicate => "“{0}” and “{1}” use the same shortcut.", "“{0}”和“{1}”使用了相同的快捷键。";
-    ConflictSystem => "“{0}” conflicts with a macOS screenshot shortcut.", "“{0}”与 macOS 截图快捷键冲突。";
-    ConflictTaken => "{0} is already used by another app — choose a different shortcut for “{1}”.",
-        "{0} 已被其他应用占用——请为“{1}”换一个快捷键。";
-    AreaSelection => "Area selection:", "区域选择：";
-    ShowMagnifier => "Show magnifier", "显示放大镜";
-    ShowCrosshair => "Show crosshair guides", "显示十字参考线";
-    HighlightWindows => "Highlight windows on hover", "悬停时高亮窗口";
-    WindowCaptureLabel => "Window capture:", "窗口截图：";
-    IncludeShadow => "Include window shadow", "包含窗口阴影";
-    ResolutionLabel => "Resolution:", "分辨率：";
-    SaveRetina => "Save at Retina (native) scale", "以 Retina（原生）分辨率保存";
-    CaptureNote => "Cropped from the frozen screen at native resolution.",
-        "区域截图从冻结的屏幕画面中按原生分辨率裁剪。";
-    TextRecognitionLabel => "Capture Text:", "识别文字：";
-    TextActionsPanel => "Show actions panel after Capture Text", "识别文字后显示操作面板";
-    TextRecognitionNote => "English, Chinese (Simp. & Trad.) and Japanese.",
-        "支持识别英文、简体中文、繁体中文和日文。";
-    FrameRate => "Frame rate:", "帧率：";
-    Fps30 => "30 fps", "30 帧/秒";
-    Fps60 => "60 fps", "60 帧/秒";
-    VideoFormat => "Video format:", "视频格式：";
-    H264 => "H.264 (most compatible)", "H.264（兼容性最好）";
-    Hevc => "HEVC (smaller files)", "HEVC（文件更小）";
-    Countdown => "Countdown:", "倒计时：";
-    Off => "Off", "关闭";
-    Include => "Include:", "包含：";
-    MousePointer => "Mouse pointer", "鼠标指针";
-    SystemAudio => "System audio", "系统声音";
-    Microphone => "Microphone", "麦克风";
-    MicrophoneNote => "Lumora asks for microphone access on first use.", "首次使用麦克风录制时，Lumora 会请求麦克风权限。";
-    MicrophoneDevice => "Microphone device:", "麦克风设备：";
-    MicrophoneDefault => "System default", "系统默认设备";
-    ShowClicks => "Click ripples", "点击涟漪效果";
-    KeystrokeHud => "Keystrokes (shortcuts and special keys)", "按键提示（快捷键与特殊键）";
-    KeystrokePosition => "Keystroke position:", "按键位置：";
-    PositionBottomCenter => "Bottom center", "底部居中";
-    PositionBottomLeft => "Bottom left", "左下角";
-    PositionBottomRight => "Bottom right", "右下角";
-    PositionTopCenter => "Top center", "顶部居中";
-    KeystrokeHudNote => "Shows shortcuts like ⌘⇧4 and keys like ↩ or ⌫ in the video; plain typing is never shown. Needs Input Monitoring permission.", "在视频中显示 ⌘⇧4 等快捷键和 ↩、⌫ 等按键，普通输入的文字永不显示。需要“输入监控”权限。";
-    ToastKeystrokesUnavailable => "Recording without keystrokes", "本次录制不显示按键";
-    KeystrokesAccessDetail => "Allow Lumora in System Settings → Privacy & Security → Input Monitoring, then start a new recording.", "请在“系统设置 → 隐私与安全性 → 输入监控”中允许 Lumora，然后重新开始录制。";
-    Visualize => "Show:", "显示：";
-    ToastMicUnavailable => "Recording without microphone", "本次录制不含麦克风声音";
-    ErrMicPermission => "Allow Lumora in System Settings › Privacy & Security › Microphone.", "请在“系统设置 › 隐私与安全性 › 麦克风”中允许 Lumora。";
+    SettingsTitle => "Lumora Settings", "Lumora 设置", "Lumora 設定";
+    TabGeneral => "General", "通用", "一般";
+    TabShortcuts => "Shortcuts", "快捷键", "快速鍵";
+    TabCapture => "Capture", "截图", "截圖";
+    TabRecording => "Recording", "录制", "錄製";
+    TabAi => "AI Writing", "AI 写作", "AI 寫作";
+    SaveCapturesTo => "Save captures to:", "截图保存到：", "截圖儲存到：";
+    Choose => "Choose…", "选择…", "選擇…";
+    ChoosePrompt => "Choose", "选择", "選擇";
+    FileName => "File name:", "文件名：", "檔案名稱：";
+    FileNameTokens => "Tokens: {date} {time} {YYYY} {MM} {DD} {hh} {mm} {ss} {kind}", "可用标记：{date} {time} {YYYY} {MM} {DD} {hh} {mm} {ss} {kind}", "可用標記：{date} {time} {YYYY} {MM} {DD} {hh} {mm} {ss} {kind}";
+    AfterCapture => "After capture:", "截图后：", "截圖後：";
+    CopyToClipboard => "Copy to clipboard", "拷贝到剪贴板", "複製到剪貼板";
+    SaveToDisk => "Save to disk", "保存到磁盘", "儲存到磁盤";
+    SaveEditableDocument => "Also save an editable .lumora document", "同时保存可编辑的 .lumora 文档", "同時儲存可編輯的 .lumora 文檔";
+    ShowQuickAccess => "Show Quick Access card", "显示快速访问卡片", "顯示快速存取卡片";
+    OpenEditorAfterCapture => "Open annotation editor", "打开标注编辑器", "開啟標注編輯器";
+    HideCardAfter => "Hide card after:", "卡片隐藏时间：", "卡片隱藏時間：";
+    Seconds3 => "3 seconds", "3 秒", "3 秒";
+    Seconds5 => "5 seconds", "5 秒", "5 秒";
+    Seconds6 => "6 seconds", "6 秒", "6 秒";
+    Seconds10 => "10 seconds", "10 秒", "10 秒";
+    Seconds30 => "30 seconds", "30 秒", "30 秒";
+    PlaySounds => "Play sounds", "播放声音", "播放聲音";
+    LaunchAtLogin => "Launch at login", "登录时启动", "登錄時啟動";
+    LanguageLabel => "Language:", "语言：", "語言：";
+    LanguageSystem => "System Default", "跟随系统", "跟隨系統";
+    LanguageNote => "Menus and windows update immediately.", "菜单和窗口会立即更新。", "選單和視窗會立即更新。";
+    TypeShortcut => "Type shortcut…", "请按快捷键…", "請按快速鍵…";
+    ClickToRecord => "Click to record", "点击录制", "點擊錄製";
+    AddModifier => "Add ⌃, ⌥ or ⌘", "请加上 ⌃、⌥ 或 ⌘", "請加上 ⌃、⌥ 或 ⌘";
+    RestoreDefaults => "Restore Defaults", "恢复默认", "還原預設";
+    ShortcutsNote => "Click a field and press keys. ⌫ clears, Esc cancels.", "点击输入框后按下按键。⌫ 清除，Esc 取消。", "點擊輸入框後按下按鍵。⌫ 清除，Esc 取消。";
+    ConflictDuplicate => "“{0}” and “{1}” use the same shortcut.", "“{0}”和“{1}”使用了相同的快捷键。", "“{0}”和“{1}”使用了相同的快速鍵。";
+    ConflictSystem => "“{0}” conflicts with a macOS screenshot shortcut.", "“{0}”与 macOS 截图快捷键冲突。", "“{0}”與 macOS 截圖快速鍵沖突。";
+    ConflictTaken => "{0} is already used by another app — choose a different shortcut for “{1}”.", "{0} 已被其他应用占用——请为“{1}”换一个快捷键。", "{0} 已被其他應用程式占用——請為“{1}”換一個快速鍵。";
+    AreaSelection => "Area selection:", "区域选择：", "區域選擇：";
+    ShowMagnifier => "Show magnifier", "显示放大镜", "顯示放大鏡";
+    ShowCrosshair => "Show crosshair guides", "显示十字参考线", "顯示十字參考線";
+    HighlightWindows => "Highlight windows on hover", "悬停时高亮窗口", "暫留時醒目顯示視窗";
+    WindowCaptureLabel => "Window capture:", "窗口截图：", "視窗截圖：";
+    IncludeShadow => "Include window shadow", "包含窗口阴影", "包含視窗陰影";
+    ResolutionLabel => "Resolution:", "分辨率：", "分辨率：";
+    SaveRetina => "Save at Retina (native) scale", "以 Retina（原生）分辨率保存", "以 Retina（原生）分辨率儲存";
+    CaptureNote => "Cropped from the frozen screen at native resolution.", "区域截图从冻结的屏幕画面中按原生分辨率裁剪。", "區域截圖從凍結的螢幕畫面中按原生分辨率裁切。";
+    TextRecognitionLabel => "Capture Text:", "识别文字：", "辨識文字：";
+    TextActionsPanel => "Show actions panel after Capture Text", "识别文字后显示操作面板", "辨識文字後顯示操作面板";
+    TextRecognitionNote => "English, Chinese (Simp. & Trad.) and Japanese.", "支持识别英文、简体中文、繁体中文和日文。", "支援辨識英文、簡體中文、繁體中文和日文。";
+    FrameRate => "Frame rate:", "帧率：", "畫格率：";
+    Fps30 => "30 fps", "30 帧/秒", "30 畫格/秒";
+    Fps60 => "60 fps", "60 帧/秒", "60 畫格/秒";
+    VideoFormat => "Video format:", "视频格式：", "影片格式：";
+    H264 => "H.264 (most compatible)", "H.264（兼容性最好）", "H.264（兼容性最好）";
+    Hevc => "HEVC (smaller files)", "HEVC（文件更小）", "HEVC（檔案更小）";
+    Countdown => "Countdown:", "倒计时：", "倒計時：";
+    Off => "Off", "关闭", "關閉";
+    Include => "Include:", "包含：", "包含：";
+    MousePointer => "Mouse pointer", "鼠标指针", "滑鼠指針";
+    SystemAudio => "System audio", "系统声音", "系統音效";
+    Microphone => "Microphone", "麦克风", "麥克風";
+    MicrophoneNote => "Lumora asks for microphone access on first use.", "首次使用麦克风录制时，Lumora 会请求麦克风权限。", "首次使用麥克風錄製時，Lumora 會請求麥克風權限。";
+    MicrophoneDevice => "Microphone device:", "麦克风设备：", "麥克風設備：";
+    MicrophoneDefault => "System default", "系统默认设备", "系統預設裝置";
+    ShowClicks => "Click ripples", "点击涟漪效果", "點擊漣漪效果";
+    KeystrokeHud => "Keystrokes (shortcuts and special keys)", "按键提示（快捷键与特殊键）", "按鍵提示（快速鍵與特殊鍵）";
+    KeystrokePosition => "Keystroke position:", "按键位置：", "按鍵位置：";
+    PositionBottomCenter => "Bottom center", "底部居中", "底部置中";
+    PositionBottomLeft => "Bottom left", "左下角", "左下角";
+    PositionBottomRight => "Bottom right", "右下角", "右下角";
+    PositionTopCenter => "Top center", "顶部居中", "頂部置中";
+    KeystrokeHudNote => "Shows shortcuts like ⌘⇧4 and keys like ↩ or ⌫ in the video; plain typing is never shown. Needs Input Monitoring permission.", "在视频中显示 ⌘⇧4 等快捷键和 ↩、⌫ 等按键，普通输入的文字永不显示。需要“输入监控”权限。", "在影片中顯示 ⌘⇧4 等快速鍵和 ↩、⌫ 等按鍵，普通輸入的文字永不顯示。需要“輸入監控”權限。";
+    ToastKeystrokesUnavailable => "Recording without keystrokes", "本次录制不显示按键", "本次錄製不顯示按鍵";
+    KeystrokesAccessDetail => "Allow Lumora in System Settings → Privacy & Security → Input Monitoring, then start a new recording.", "请在“系统设置 → 隐私与安全性 → 输入监控”中允许 Lumora，然后重新开始录制。", "請在“系統設定 → 隱私權與安全性 → 輸入監控”中允許 Lumora，然後重新開始錄製。";
+    Visualize => "Show:", "显示：", "顯示：";
+    ToastMicUnavailable => "Recording without microphone", "本次录制不含麦克风声音", "本次錄製不含麥克風聲音";
+    ErrMicPermission => "Allow Lumora in System Settings › Privacy & Security › Microphone.", "请在“系统设置 › 隐私与安全性 › 麦克风”中允许 Lumora。", "請在“系統設定 › 隱私權與安全性 › 麥克風”中允許 Lumora。";
 
     // -- annotation editor --------------------------------------------------------
-    EditorTitle => "Annotate — {0}", "标注 — {0}";
-    ToolSelect => "Select (V)", "选择（V）";
-    ToolArrow => "Arrow (A)", "箭头（A）";
-    ToolRect => "Rectangle (R)", "矩形（R）";
-    ToolEllipse => "Ellipse (O)", "椭圆（O）";
-    ToolLine => "Line (L)", "直线（L）";
-    ToolPen => "Pen (P)", "画笔（P）";
-    ToolHighlighter => "Highlighter (H)", "荧光笔（H）";
-    ToolText => "Text (T)", "文字（T）";
-    ToolStep => "Numbered Step (N)", "序号（N）";
-    ToolRedact => "Pixelate / Blur (B)", "马赛克 / 模糊（B）";
-    ToolSpotlight => "Spotlight (S)", "聚光灯（S）";
-    ToolCrop => "Crop (C)", "裁剪（C）";
-    OptionCurved => "Curved", "弯曲";
-    OptionRounded => "Rounded", "圆角";
-    OptionBackground => "Background", "背景";
-    OptionPixelate => "Pixelate", "马赛克";
-    OptionBlur => "Blur", "模糊";
-    CustomColor => "Custom Colour…", "自定义颜色…";
-    StrokeThin => "Thin (1)", "细（1）";
-    StrokeMedium => "Medium (2)", "中（2）";
-    StrokeThick => "Thick (3)", "粗（3）";
-    Undo => "Undo (⌘Z)", "撤销（⌘Z）";
-    Redo => "Redo (⇧⌘Z)", "重做（⇧⌘Z）";
-    CopyImage => "Copy (⌘C)", "拷贝（⌘C）";
-    SaveImage => "Save (⌘S)", "保存（⌘S）";
-    DragImage => "Drag to share", "拖出以分享";
-    ApplyCrop => "Apply Crop (↩)", "应用裁剪（↩）";
-    ResetCrop => "Reset Crop", "重置裁剪";
+    EditorTitle => "Annotate — {0}", "标注 — {0}", "標注 — {0}";
+    ToolSelect => "Select (V)", "选择（V）", "選擇（V）";
+    ToolArrow => "Arrow (A)", "箭头（A）", "箭頭（A）";
+    ToolRect => "Rectangle (R)", "矩形（R）", "矩形（R）";
+    ToolEllipse => "Ellipse (O)", "椭圆（O）", "橢圓（O）";
+    ToolLine => "Line (L)", "直线（L）", "直線（L）";
+    ToolPen => "Pen (P)", "画笔（P）", "畫筆（P）";
+    ToolHighlighter => "Highlighter (H)", "荧光笔（H）", "熒光筆（H）";
+    ToolText => "Text (T)", "文字（T）", "文字（T）";
+    ToolStep => "Numbered Step (N)", "序号（N）", "序號（N）";
+    ToolRedact => "Pixelate / Blur (B)", "马赛克 / 模糊（B）", "馬賽克 / 模糊（B）";
+    ToolSpotlight => "Spotlight (S)", "聚光灯（S）", "聚光燈（S）";
+    ToolCrop => "Crop (C)", "裁剪（C）", "裁切（C）";
+    OptionCurved => "Curved", "弯曲", "彎曲";
+    OptionRounded => "Rounded", "圆角", "圓角";
+    OptionBackground => "Background", "背景", "背景";
+    OptionPixelate => "Pixelate", "马赛克", "馬賽克";
+    OptionBlur => "Blur", "模糊", "模糊";
+    CustomColor => "Custom Colour…", "自定义颜色…", "自定義顏色…";
+    StrokeThin => "Thin (1)", "细（1）", "細（1）";
+    StrokeMedium => "Medium (2)", "中（2）", "中（2）";
+    StrokeThick => "Thick (3)", "粗（3）", "粗（3）";
+    Undo => "Undo (⌘Z)", "撤销（⌘Z）", "復原（⌘Z）";
+    Redo => "Redo (⇧⌘Z)", "重做（⇧⌘Z）", "重做（⇧⌘Z）";
+    CopyImage => "Copy (⌘C)", "拷贝（⌘C）", "複製（⌘C）";
+    SaveImage => "Save (⌘S)", "保存（⌘S）", "儲存（⌘S）";
+    DragImage => "Drag to share", "拖出以分享", "拖出以分享";
+    ApplyCrop => "Apply Crop (↩)", "应用裁剪（↩）", "應用程式裁切（↩）";
+    ResetCrop => "Reset Crop", "重置裁剪", "重置裁切";
 
     // -- toasts -------------------------------------------------------------------
-    ToastCopied => "Copied to clipboard", "已拷贝到剪贴板";
-    ToastSaved => "Saved", "已保存";
-    ToastTextCopied => "Text copied", "文字已拷贝";
-    ToastNoText => "No text found", "未识别到文字";
-    ToastNoTextDetail => "Try a larger area or higher-contrast text.", "请尝试更大的区域或对比度更高的文字。";
-    ToastCaptureFailed => "Capture failed", "截图失败";
-    ToastSaveFailed => "Couldn’t save the file", "无法保存文件";
-    ToastRecordingFailed => "Recording failed", "录制失败";
-    ToastShortcutTaken => "Shortcut unavailable", "快捷键不可用";
-    ToastShortcutTakenDetail => "{0} is used by another app. Choose another in Settings.", "{0} 已被其他应用占用，请在设置中更换。";
-    ToastTextFailed => "Text recognition failed", "文字识别失败";
+    ToastCopied => "Copied to clipboard", "已拷贝到剪贴板", "已複製到剪貼板";
+    ToastSaved => "Saved", "已保存", "已儲存";
+    ToastTextCopied => "Text copied", "文字已拷贝", "文字已複製";
+    ToastNoText => "No text found", "未识别到文字", "未辨識到文字";
+    ToastNoTextDetail => "Try a larger area or higher-contrast text.", "请尝试更大的区域或对比度更高的文字。", "請嘗試更大的區域或對比度更高的文字。";
+    ToastCaptureFailed => "Capture failed", "截图失败", "截圖失敗";
+    ToastSaveFailed => "Couldn’t save the file", "无法保存文件", "無法儲存檔案";
+    ToastRecordingFailed => "Recording failed", "录制失败", "錄製失敗";
+    ToastShortcutTaken => "Shortcut unavailable", "快捷键不可用", "快速鍵不可用";
+    ToastShortcutTakenDetail => "{0} is used by another app. Choose another in Settings.", "{0} 已被其他应用占用，请在设置中更换。", "{0} 已被其他應用程式占用，請在設定中更換。";
+    ToastTextFailed => "Text recognition failed", "文字识别失败", "文字辨識失敗";
 
     // -- beautify -----------------------------------------------------------------
-    Beautify => "Beautify", "美化";
-    BeautifyBackground => "Background", "背景";
-    BeautifyPadding => "Padding", "内边距";
-    BeautifyCornerRadius => "Corner radius", "圆角";
-    BeautifyShadow => "Shadow", "阴影";
-    BeautifyShadowBlur => "Shadow blur", "阴影模糊";
-    BeautifyShadowOpacity => "Shadow opacity", "阴影浓度";
-    BeautifyAutoBalance => "Auto-balance", "自动平衡";
-    BeautifyAspectRatio => "Aspect ratio", "宽高比";
-    BeautifyAspectAuto => "Auto", "自动";
-    BeautifyWindowChrome => "Window frame", "窗口外框";
-    BeautifyChromeLight => "Light", "浅色";
-    BeautifyChromeDark => "Dark", "深色";
-    BeautifyNone => "None", "无";
-    BeautifySolid => "Solid colour", "纯色";
-    BeautifyGradient => "Gradient", "渐变";
-    BeautifyImage => "Image…", "图片…";
-    PresetSunset => "Sunset", "日落";
-    PresetOcean => "Ocean", "海洋";
-    PresetAurora => "Aurora", "极光";
-    PresetPeach => "Peach", "蜜桃";
-    PresetMint => "Mint", "薄荷";
-    PresetGraphite => "Graphite", "石墨";
-    PresetLavender => "Lavender", "薰衣草";
-    PresetMidnight => "Midnight", "午夜";
+    Beautify => "Beautify", "美化", "美化";
+    BeautifyBackground => "Background", "背景", "背景";
+    BeautifyPadding => "Padding", "内边距", "內距";
+    BeautifyCornerRadius => "Corner radius", "圆角", "圓角";
+    BeautifyShadow => "Shadow", "阴影", "陰影";
+    BeautifyShadowBlur => "Shadow blur", "阴影模糊", "陰影模糊";
+    BeautifyShadowOpacity => "Shadow opacity", "阴影浓度", "陰影濃度";
+    BeautifyAutoBalance => "Auto-balance", "自动平衡", "自動平衡";
+    BeautifyAspectRatio => "Aspect ratio", "宽高比", "寬高比";
+    BeautifyAspectAuto => "Auto", "自动", "自動";
+    BeautifyWindowChrome => "Window frame", "窗口外框", "視窗外框";
+    BeautifyChromeLight => "Light", "浅色", "淺色";
+    BeautifyChromeDark => "Dark", "深色", "深色";
+    BeautifyNone => "None", "无", "無";
+    BeautifySolid => "Solid colour", "纯色", "純色";
+    BeautifyGradient => "Gradient", "渐变", "漸層";
+    BeautifyImage => "Image…", "图片…", "圖片…";
+    PresetSunset => "Sunset", "日落", "日落";
+    PresetOcean => "Ocean", "海洋", "海洋";
+    PresetAurora => "Aurora", "极光", "極光";
+    PresetPeach => "Peach", "蜜桃", "蜜桃";
+    PresetMint => "Mint", "薄荷", "薄荷";
+    PresetGraphite => "Graphite", "石墨", "石墨";
+    PresetLavender => "Lavender", "薰衣草", "薰衣草";
+    PresetMidnight => "Midnight", "午夜", "午夜";
 
     // -- errors -------------------------------------------------------------------
-    ErrPermission => "Lumora needs Screen Recording permission.", "Lumora 需要“屏幕录制”权限。";
-    ErrTargetGone => "The {0} to capture is no longer available.", "要截取的{0}已不可用。";
-    ErrNothing => "Nothing to capture.", "没有可截取的内容。";
-    ErrWrite => "Could not write {0}.", "无法写入 {0}。";
-    ErrOpenDocument => "Couldn’t open “{0}”", "无法打开“{0}”";
-    ErrDocumentDetail => "This Lumora document can’t be read: {0}", "无法读取此 Lumora 文档：{0}";
-    ErrDocumentImage => "the embedded image couldn’t be decoded", "无法解码内嵌的图像";
-    TargetDisplay => "display", "显示器";
-    TargetWindow => "window", "窗口";
+    ErrPermission => "Lumora needs Screen Recording permission.", "Lumora 需要“屏幕录制”权限。", "Lumora 需要“螢幕錄製”權限。";
+    ErrTargetGone => "The {0} to capture is no longer available.", "要截取的{0}已不可用。", "要擷取的{0}已不可用。";
+    ErrNothing => "Nothing to capture.", "没有可截取的内容。", "沒有可擷取的內容。";
+    ErrWrite => "Could not write {0}.", "无法写入 {0}。", "無法寫入 {0}。";
+    ErrOpenDocument => "Couldn’t open “{0}”", "无法打开“{0}”", "無法開啟“{0}”";
+    ErrDocumentDetail => "This Lumora document can’t be read: {0}", "无法读取此 Lumora 文档：{0}", "無法讀取此 Lumora 文檔：{0}";
+    ErrDocumentImage => "the embedded image couldn’t be decoded", "无法解码内嵌的图像", "無法解碼內嵌的影像";
+    TargetDisplay => "display", "显示器", "顯示器";
+    TargetWindow => "window", "窗口", "視窗";
 
     // -- AI writing (v0.4) ----------------------------------------------------------
-    AiMenu => "AI Writing", "AI 写作";
-    AiProviderQwen => "Qwen (Alibaba Cloud)", "通义千问（阿里云）";
-    AiProviderMoonshot => "Moonshot (Kimi)", "月之暗面（Kimi）";
-    AiProviderOllama => "Ollama (local)", "Ollama（本地）";
-    AiProviderCustom => "Custom (OpenAI-compatible)", "自定义（OpenAI 兼容）";
-    AiOutputAuto => "Match the screenshot", "跟随截图语言";
-    AiTaskCaption => "Write caption", "生成说明";
-    AiTaskStepGuide => "Step guide", "生成步骤说明";
-    AiTaskAltText => "Alt text", "生成替代文本";
-    AiTaskPolish => "Polish", "润色";
-    AiTaskTranslate => "Translate", "翻译";
-    AiTaskSummarize => "Summarize", "总结";
-    AiTaskExtractTable => "Extract table", "提取表格";
-    AiTaskExtractCode => "Extract code", "提取代码";
-    AiTaskChecklist => "Checklist", "待办清单";
-    TextAsTable => "As Table", "转为表格";
-    TextAsCode => "As Code", "转为代码";
-    TextResultTitle => "Recognised Text", "识别的文字";
-    TextCopyCsv => "Copy as CSV", "拷贝为 CSV";
-    TextCopy => "Copy Text", "拷贝文字";
-    TextAiOffHint => "Turn on AI writing in Settings → AI to use this.", "请在“设置 → AI”中开启 AI 写作后使用。";
-    TextLocalResult => "On-device result", "本地识别结果";
-    TextRefining => "Refining with AI…", "正在用 AI 优化…";
-    TextAiKeptLocal => "AI failed; showing the on-device result. {0}", "AI 处理失败，显示本地结果。{0}";
-    ToolbarMore => "More tools", "更多工具";
-    ToolbarColor => "Color", "颜色";
-    ToolbarStroke => "Stroke", "线宽";
-    AiErrMissingKey => "Add an API key in Settings → AI.", "请在“设置 → AI”中添加 API 密钥。";
-    AiErrBadConfig => "Set a base URL and model in Settings → AI.", "请在“设置 → AI”中填写接口地址和模型。";
-    AiErrEmptyInput => "There’s no text to work with. Add text or allow sending the image.", "没有可处理的文字。请添加文字，或允许发送图片。";
-    AiErrBadKey => "The API key was rejected. Check it in Settings → AI.", "API 密钥无效，请在“设置 → AI”中检查。";
-    AiErrRateLimited => "Rate limit or quota reached. Try again later.", "已达到速率限制或额度上限，请稍后再试。";
-    AiErrNotFound => "Model or endpoint not found. Check the base URL and model name.", "未找到模型或接口，请检查接口地址和模型名称。";
-    AiErrServer => "The AI service had a problem (HTTP {0}). Try again later.", "AI 服务出现问题（HTTP {0}），请稍后再试。";
-    AiErrHttp => "The AI service returned HTTP {0}: {1}", "AI 服务返回 HTTP {0}：{1}";
-    AiErrTimeout => "The AI service took too long to respond.", "AI 服务响应超时。";
-    AiErrNetwork => "Couldn’t reach the AI service: {0}", "无法连接 AI 服务：{0}";
-    AiErrBadResponse => "Unexpected response from the AI service: {0}", "AI 服务返回了无法识别的内容：{0}";
-    AiErrCancelled => "Cancelled", "已取消";
-    AiErrKeychain => "Couldn’t access the Keychain: {0}", "无法访问钥匙串：{0}";
-    AiEnableLabel => "AI writing:", "AI 写作：";
-    AiEnable => "Enable AI writing in the editor", "在编辑器中启用 AI 写作";
-    AiProviderLabel => "Provider:", "服务商：";
-    AiBaseUrl => "Base URL:", "接口地址：";
-    AiModel => "Model:", "模型：";
-    AiApiKey => "API key:", "API 密钥：";
-    AiKeyPlaceholder => "Stored in the macOS Keychain", "保存在 macOS 钥匙串中";
-    AiNoKeyNeeded => "No key needed — leave it blank.", "无需密钥，留空即可。";
-    AiKeyOptional => "Optional — only if your endpoint requires one.", "可选，仅在接口需要时填写。";
-    AiTemperature => "Temperature:", "温度：";
-    AiOutputLanguage => "Output language:", "输出语言：";
-    AiImageLabel => "Screenshot:", "截图：";
-    AiSendImage => "Send screenshot image", "发送截图图片";
-    AiVisionHint => "This model may not accept images.", "此模型可能不支持图片。";
-    AiTutorialLabel => "Tutorials:", "教程：";
-    AiTutorialSteps => "Write steps with AI (text only)", "用 AI 撰写教程步骤（仅发送文字）";
+    AiMenu => "AI Writing", "AI 写作", "AI 寫作";
+    AiProviderQwen => "Qwen (Alibaba Cloud)", "通义千问（阿里云）", "通義千問（阿裡雲）";
+    AiProviderMoonshot => "Moonshot (Kimi)", "月之暗面（Kimi）", "月之暗面（Kimi）";
+    AiProviderOllama => "Ollama (local)", "Ollama（本地）", "Ollama（本機）";
+    AiProviderCustom => "Custom (OpenAI-compatible)", "自定义（OpenAI 兼容）", "自定義（OpenAI 兼容）";
+    AiOutputAuto => "Match the screenshot", "跟随截图语言", "跟隨截圖語言";
+    AiTaskCaption => "Write caption", "生成说明", "生成說明";
+    AiTaskStepGuide => "Step guide", "生成步骤说明", "生成步驟說明";
+    AiTaskAltText => "Alt text", "生成替代文本", "生成替代文本";
+    AiTaskPolish => "Polish", "润色", "潤色";
+    AiTaskTranslate => "Translate", "翻译", "翻譯";
+    AiTaskSummarize => "Summarize", "总结", "總結";
+    AiTaskExtractTable => "Extract table", "提取表格", "提取表格";
+    AiTaskExtractCode => "Extract code", "提取代码", "提取代碼";
+    AiTaskChecklist => "Checklist", "待办清单", "待辦清單";
+    TextAsTable => "As Table", "转为表格", "轉為表格";
+    TextAsCode => "As Code", "转为代码", "轉為代碼";
+    TextResultTitle => "Recognised Text", "识别的文字", "辨識的文字";
+    TextCopyCsv => "Copy as CSV", "拷贝为 CSV", "複製為 CSV";
+    TextCopy => "Copy Text", "拷贝文字", "複製文字";
+    TextAiOffHint => "Turn on AI writing in Settings → AI to use this.", "请在“设置 → AI”中开启 AI 写作后使用。", "請在“設定 → AI”中開啟 AI 寫作後使用。";
+    TextLocalResult => "On-device result", "本地识别结果", "本機辨識結果";
+    TextRefining => "Refining with AI…", "正在用 AI 优化…", "正在用 AI 優化…";
+    TextAiKeptLocal => "AI failed; showing the on-device result. {0}", "AI 处理失败，显示本地结果。{0}", "AI 處理失敗，顯示本機結果。{0}";
+    ToolbarMore => "More tools", "更多工具", "更多工具";
+    ToolbarColor => "Color", "颜色", "顏色";
+    ToolbarStroke => "Stroke", "线宽", "線寬";
+    AiErrMissingKey => "Add an API key in Settings → AI.", "请在“设置 → AI”中添加 API 密钥。", "請在“設定 → AI”中添加 API 金鑰。";
+    AiErrBadConfig => "Set a base URL and model in Settings → AI.", "请在“设置 → AI”中填写接口地址和模型。", "請在“設定 → AI”中填寫接口地址和模型。";
+    AiErrEmptyInput => "There’s no text to work with. Add text or allow sending the image.", "没有可处理的文字。请添加文字，或允许发送图片。", "沒有可處理的文字。請添加文字，或允許發送圖片。";
+    AiErrBadKey => "The API key was rejected. Check it in Settings → AI.", "API 密钥无效，请在“设置 → AI”中检查。", "API 金鑰無效，請在“設定 → AI”中檢查。";
+    AiErrRateLimited => "Rate limit or quota reached. Try again later.", "已达到速率限制或额度上限，请稍后再试。", "已達到速率限制或額度上限，請稍後再試。";
+    AiErrNotFound => "Model or endpoint not found. Check the base URL and model name.", "未找到模型或接口，请检查接口地址和模型名称。", "未找到模型或接口，請檢查接口地址和模型名稱。";
+    AiErrServer => "The AI service had a problem (HTTP {0}). Try again later.", "AI 服务出现问题（HTTP {0}），请稍后再试。", "AI 服務出現問題（HTTP {0}），請稍後再試。";
+    AiErrHttp => "The AI service returned HTTP {0}: {1}", "AI 服务返回 HTTP {0}：{1}", "AI 服務返回 HTTP {0}：{1}";
+    AiErrTimeout => "The AI service took too long to respond.", "AI 服务响应超时。", "AI 服務響應逾時。";
+    AiErrNetwork => "Couldn’t reach the AI service: {0}", "无法连接 AI 服务：{0}", "無法連線 AI 服務：{0}";
+    AiErrBadResponse => "Unexpected response from the AI service: {0}", "AI 服务返回了无法识别的内容：{0}", "AI 服務返回了無法辨識的內容：{0}";
+    AiErrCancelled => "Cancelled", "已取消", "已取消";
+    AiErrKeychain => "Couldn’t access the Keychain: {0}", "无法访问钥匙串：{0}", "無法存取鑰匙串：{0}";
+    AiEnableLabel => "AI writing:", "AI 写作：", "AI 寫作：";
+    AiEnable => "Enable AI writing in the editor", "在编辑器中启用 AI 写作", "在編輯器中啟用 AI 寫作";
+    AiProviderLabel => "Provider:", "服务商：", "服務提供者：";
+    AiBaseUrl => "Base URL:", "接口地址：", "接口地址：";
+    AiModel => "Model:", "模型：", "模型：";
+    AiApiKey => "API key:", "API 密钥：", "API 金鑰：";
+    AiKeyPlaceholder => "Stored in the macOS Keychain", "保存在 macOS 钥匙串中", "儲存在 macOS 鑰匙串中";
+    AiNoKeyNeeded => "No key needed — leave it blank.", "无需密钥，留空即可。", "無需金鑰，留空即可。";
+    AiKeyOptional => "Optional — only if your endpoint requires one.", "可选，仅在接口需要时填写。", "可選，僅在接口需要時填寫。";
+    AiTemperature => "Temperature:", "温度：", "溫度：";
+    AiOutputLanguage => "Output language:", "输出语言：", "輸出語言：";
+    AiImageLabel => "Screenshot:", "截图：", "截圖：";
+    AiSendImage => "Send screenshot image", "发送截图图片", "發送截圖圖片";
+    AiVisionHint => "This model may not accept images.", "此模型可能不支持图片。", "此模型可能不支援圖片。";
+    AiTutorialLabel => "Tutorials:", "教程：", "教學：";
+    AiTutorialSteps => "Write steps with AI (text only)", "用 AI 撰写教程步骤（仅发送文字）", "用 AI 撰寫教學步驟（僅發送文字）";
     // -- tutorials ----------------------------------------------------------------
-    MakeTutorialMenu => "Make Tutorial from Recording…", "从录屏生成教程…";
-    MakeTutorial => "Make Tutorial", "生成教程";
-    TutorialVerbClick => "Click", "点击";
-    TutorialVerbDoubleClick => "Double-click", "双击";
-    TutorialVerbRightClick => "Right-click", "右键点击";
-    TutorialStepOn => "{0} “{1}”", "{0}“{1}”";
-    TutorialStepIn => "{0} in {1}", "在 {1} 中{0}";
-    TutorialStepHere => "{0} here", "在此处{0}";
-    TutorialInApp => "In {0}.", "位于 {0}。";
-    TutorialInAppWindow => "In {0} — {1}.", "位于 {0} — {1}。";
-    TutorialStepN => "Step {0}", "第 {0} 步";
-    TutorialHeading => "Step {0}: {1}", "第 {0} 步：{1}";
-    TutorialFooter => "Made with Lumora", "由 Lumora 生成";
-    TutorialWindowTitle => "Tutorial", "教程";
-    TutorialExportMarkdown => "Export Markdown…", "导出 Markdown…";
-    TutorialExportHtml => "Export HTML…", "导出 HTML…";
-    TutorialCopyMarkdown => "Copy Markdown", "拷贝 Markdown";
-    TutorialDeleteStep => "Delete Step", "删除步骤";
-    TutorialTitlePlaceholder => "Step title", "步骤标题";
-    TutorialDetailPlaceholder => "Details (optional)", "说明（可选）";
-    TutorialSummary => "{0} steps", "{0} 个步骤";
-    TutorialSummaryAi => "{0} steps · written by AI", "{0} 个步骤 · 由 AI 撰写";
-    ToastTutorialWorking => "Making tutorial…", "正在生成教程…";
-    ToastTutorialWriting => "Writing steps with AI…", "正在用 AI 撰写步骤…";
-    ToastTutorialReady => "Tutorial ready", "教程已生成";
-    ToastTutorialCapped => "Kept the first {0} steps", "仅保留前 {0} 个步骤";
-    ToastTutorialFailed => "Couldn’t make tutorial", "无法生成教程";
-    ToastTutorialNoClicks => "No clicks inside the recording", "录制区域内没有点击";
-    ToastTutorialNoClicksDetail => "Tutorials are made from the clicks Lumora logged while recording.", "教程根据录制时记录的点击生成。";
-    ToastTutorialNoLog => "This recording has no click log", "此录屏没有点击记录";
-    ToastTutorialNoLogDetail => "Only recordings made with Lumora 0.5 or later have one ({0}).", "只有 Lumora 0.5 及以上版本录制的视频才有（{0}）。";
-    ToastTutorialAiFallback => "AI write-up failed; using basic titles", "AI 撰写失败，已使用基础标题";
-    ToastTutorialExported => "Tutorial exported", "教程已导出";
-    ToastTutorialCopied => "Markdown copied", "已拷贝 Markdown";
+    MakeTutorialMenu => "Make Tutorial from Recording…", "从录屏生成教程…", "從錄影生成教學…";
+    MakeTutorial => "Make Tutorial", "生成教程", "生成教學";
+    TutorialVerbClick => "Click", "点击", "點擊";
+    TutorialVerbDoubleClick => "Double-click", "双击", "雙擊";
+    TutorialVerbRightClick => "Right-click", "右键点击", "右鍵點擊";
+    TutorialStepOn => "{0} “{1}”", "{0}“{1}”", "{0}“{1}”";
+    TutorialStepIn => "{0} in {1}", "在 {1} 中{0}", "在 {1} 中{0}";
+    TutorialStepHere => "{0} here", "在此处{0}", "在此處{0}";
+    TutorialInApp => "In {0}.", "位于 {0}。", "位於 {0}。";
+    TutorialInAppWindow => "In {0} — {1}.", "位于 {0} — {1}。", "位於 {0} — {1}。";
+    TutorialStepN => "Step {0}", "第 {0} 步", "第 {0} 步";
+    TutorialHeading => "Step {0}: {1}", "第 {0} 步：{1}", "第 {0} 步：{1}";
+    TutorialFooter => "Made with Lumora", "由 Lumora 生成", "由 Lumora 生成";
+    TutorialWindowTitle => "Tutorial", "教程", "教學";
+    TutorialExportMarkdown => "Export Markdown…", "导出 Markdown…", "匯出 Markdown…";
+    TutorialExportHtml => "Export HTML…", "导出 HTML…", "匯出 HTML…";
+    TutorialCopyMarkdown => "Copy Markdown", "拷贝 Markdown", "複製 Markdown";
+    TutorialDeleteStep => "Delete Step", "删除步骤", "刪除步驟";
+    TutorialTitlePlaceholder => "Step title", "步骤标题", "步驟標題";
+    TutorialDetailPlaceholder => "Details (optional)", "说明（可选）", "說明（可選）";
+    TutorialSummary => "{0} steps", "{0} 个步骤", "{0} 個步驟";
+    TutorialSummaryAi => "{0} steps · written by AI", "{0} 个步骤 · 由 AI 撰写", "{0} 個步驟 · 由 AI 撰寫";
+    ToastTutorialWorking => "Making tutorial…", "正在生成教程…", "正在生成教學…";
+    ToastTutorialWriting => "Writing steps with AI…", "正在用 AI 撰写步骤…", "正在用 AI 撰寫步驟…";
+    ToastTutorialReady => "Tutorial ready", "教程已生成", "教學已生成";
+    ToastTutorialCapped => "Kept the first {0} steps", "仅保留前 {0} 个步骤", "僅保留前 {0} 個步驟";
+    ToastTutorialFailed => "Couldn’t make tutorial", "无法生成教程", "無法生成教學";
+    ToastTutorialNoClicks => "No clicks inside the recording", "录制区域内没有点击", "錄製區域內沒有點擊";
+    ToastTutorialNoClicksDetail => "Tutorials are made from the clicks Lumora logged while recording.", "教程根据录制时记录的点击生成。", "教學根據錄製時記錄的點擊生成。";
+    ToastTutorialNoLog => "This recording has no click log", "此录屏没有点击记录", "此錄影沒有點擊記錄";
+    ToastTutorialNoLogDetail => "Only recordings made with Lumora 0.5 or later have one ({0}).", "只有 Lumora 0.5 及以上版本录制的视频才有（{0}）。", "僅有 Lumora 0.5 及以上版本錄製的影片才有（{0}）。";
+    ToastTutorialAiFallback => "AI write-up failed; using basic titles", "AI 撰写失败，已使用基础标题", "AI 撰寫失敗，已使用基礎標題";
+    ToastTutorialExported => "Tutorial exported", "教程已导出", "教學已匯出";
+    ToastTutorialCopied => "Markdown copied", "已拷贝 Markdown", "已複製 Markdown";
 
     // -- subtitles ----------------------------------------------------------------
-    TranscribeMenu => "Transcribe Recording…", "转写录屏…";
-    CancelTranscribeMenu => "Cancel Transcription", "取消转写";
-    MakeSubtitles => "Subtitles", "字幕";
-    TranscribeEngineLabel => "Speech recognition:", "语音识别：";
-    TranscribeOnDevice => "On this Mac", "本机识别";
-    TranscribeCloud => "Cloud (AI provider)", "云端（AI 服务商）";
-    TranscribeLanguageLabel => "Spoken language:", "语音语言：";
-    TranscribeLanguageAuto => "Same as app", "跟随应用语言";
-    TranscribeLanguageZh => "Chinese (Mandarin)", "中文（普通话）";
-    TranscribeLanguageEn => "English", "英语";
-    TranscribeAudioLabel => "Audio source:", "音频来源：";
-    TranscribeAudioMic => "Microphone", "麦克风";
-    TranscribeAudioSystem => "System audio", "系统声音";
-    TranscribeAudioMixed => "Both (mixed)", "两者混合";
-    TranscribeCloudModel => "Cloud model:", "云端模型：";
-    TranscribeStrict => "Never send audio to Apple servers", "绝不将音频发送到 Apple 服务器";
-    TranscriptWindowTitle => "Subtitles", "字幕";
-    TranscriptExportSrt => "Export SRT…", "导出 SRT…";
-    TranscriptExportVtt => "Export VTT…", "导出 VTT…";
-    TranscriptCopyChapters => "Copy Chapters", "拷贝章节";
-    TranscriptCopySummary => "Copy Summary", "拷贝摘要";
-    TranscriptSummaryHeading => "Summary", "摘要";
-    TranscriptChaptersHeading => "Chapters", "章节";
-    TranscriptSegmentsHeading => "Transcript", "转写文本";
-    TranscriptSummaryPlaceholder => "No summary", "暂无摘要";
-    TranscriptInfo => "{0} segments", "{0} 段";
-    ToastTranscribeExporting => "Preparing audio…", "正在准备音频…";
-    ToastTranscribeExportingDetail => "To cancel, choose Cancel Transcription in the menu bar.", "如需取消，请在菜单栏中选择“取消转写”。";
-    ToastTranscribeWorking => "Transcribing…", "正在转写…";
-    ToastTranscribeSummarizing => "Writing summary and chapters with AI…", "正在用 AI 撰写摘要和章节…";
-    ToastTranscribeReady => "Subtitles ready", "字幕已生成";
-    ToastTranscribeFailed => "Couldn’t transcribe the recording", "无法转写录屏";
-    ToastSpeechOnDeviceUnavailable => "On-device speech recognition isn’t available", "本机离线语音识别不可用";
-    ToastTranscribeCancelled => "Transcription cancelled", "已取消转写";
-    ToastTranscribeNoSpeech => "No speech found in the recording", "录屏中没有识别到语音";
-    ToastTranscribeTooLarge => "The audio is too large to upload ({0} MB; the limit is 25 MB)", "音频过大，无法上传（{0} MB，上限为 25 MB）";
-    ToastTranscribeTooLargeDetail => "Switch Speech recognition to “On this Mac” in Settings → Recording.", "请在“设置 → 录制”中将语音识别切换为“本机识别”。";
-    ToastTranscribeCloudOff => "Turn on AI in Settings → AI Writing to use cloud recognition", "请先在“设置 → AI 写作”中开启 AI 才能使用云端识别";
-    ToastTranscribeAiFallback => "AI summary failed; using basic chapters", "AI 摘要失败，已使用基础章节";
-    ToastTranscribeExported => "Subtitles exported", "字幕已导出";
-    ToastChaptersCopied => "Chapters copied", "已拷贝章节";
-    ToastSummaryCopied => "Summary copied", "已拷贝摘要";
-    ErrSpeechPermission => "Lumora needs Speech Recognition permission (System Settings → Privacy & Security → Speech Recognition).", "Lumora 需要语音识别权限（系统设置 → 隐私与安全性 → 语音识别）。";
-    ErrSpeechUnavailable => "Speech recognition is unavailable: {0}", "语音识别不可用：{0}";
-    ErrSpeechUnavailableStrict => "This Mac can’t recognize {0} without Apple’s servers. To transcribe, switch Speech recognition to “Cloud (AI provider)” in Settings → Recording, or turn off “Never send audio to Apple servers”.", "本机无法在不使用 Apple 服务器的情况下识别{0}。如需转写，请在“设置 → 录制”中将语音识别切换为“云端（AI 服务商）”，或关闭“绝不将音频发送到 Apple 服务器”。";
-    ErrSpeechLocaleUnsupported => "Apple Speech doesn’t support {0} on this Mac. Switch Speech recognition to “Cloud (AI provider)” in Settings → Recording.", "此 Mac 上的 Apple 语音识别不支持{0}。请在“设置 → 录制”中将语音识别切换为“云端（AI 服务商）”。";
-    ErrSpeechNotReady => "Apple Speech isn’t available right now. Check that Siri & Dictation is allowed in System Settings, or switch Speech recognition to “Cloud (AI provider)” in Settings → Recording.", "Apple 语音识别暂时不可用。请检查系统设置中是否允许 Siri 与听写，或在“设置 → 录制”中将语音识别切换为“云端（AI 服务商）”。";
-    ErrReadAudio => "Couldn’t read the recording’s audio. Try again, or check that the recording still exists.", "无法读取录屏的音频。请重试，或确认录屏文件仍然存在。";
-    ErrSpeech => "Speech recognition failed: {0}", "语音识别失败：{0}";
-    ErrNoAudio => "The recording has no audio.", "此录屏没有音频。";
-    ErrCancelled => "Cancelled.", "已取消。";
-    AiTimeout => "Timeout:", "超时：";
-    AiSecondsUnit => "seconds (5–600)", "秒（5–600）";
-    AiTestConnection => "Test Connection", "测试连接";
-    AiTesting => "Testing…", "正在测试…";
-    AiTestOk => "Connected.", "连接成功。";
-    AiTestModelMissing => "Connected, but the model wasn’t found in the list.", "已连接，但列表中未找到该模型。";
-    AiPrivacyLabel => "Privacy:", "隐私：";
-    AiPrivacyNote => "By default only recognised text and annotation text are sent. The screenshot image is sent only if you turn it on above. Your API key stays in the macOS Keychain.",
-        "默认只发送识别出的文字和标注文字；只有在上方开启后才会发送截图图片。API 密钥只保存在 macOS 钥匙串中。";
-    AiMenuTip => "AI Writing (⌘J)", "AI 写作（⌘J）";
-    AiMenuDisabledTip => "Enable in Settings → AI Writing", "请在“设置 → AI”中启用 AI 写作";
-    AiOpenSettings => "Open AI Settings", "打开 AI 设置";
-    AiStop => "Stop", "停止";
-    AiRetry => "Retry", "重试";
-    AiInsert => "Insert as Text", "插入为文字";
-    AiReplace => "Replace Text", "替换文字";
-    AiClose => "Close", "关闭";
-    AiReadingText => "Reading the screenshot’s text…", "正在识别截图中的文字…";
-    AiWriting => "Writing…", "正在生成…";
-    AiCopied => "Copied to the clipboard", "已拷贝到剪贴板";
-    AiStopped => "Stopped.", "已停止。";
-    ToolSmartRedact => "Smart Redact (⌘⇧R)", "智能打码（⌘⇧R）";
-    ToolSmartRedactBusy => "Finding sensitive info…", "正在查找敏感信息…";
-    ToastRedacted => "Redacted {0} items", "已打码 {0} 处";
-    ToastRedactedOne => "Redacted 1 item", "已打码 1 处";
-    ToastRedactUndo => "Press ⌘Z to undo", "按 ⌘Z 撤销";
-    ToastRedactNothing => "Nothing sensitive found", "未发现敏感信息";
-    ToastRedactNothingDetail => "Use the Pixelate / Blur tool to hide anything by hand.", "可用马赛克 / 模糊工具手动遮盖。";
-    ToastRedactFailed => "Smart redaction failed", "智能打码失败";
-    RedactAiFailed => "AI check failed; local results only.", "AI 检查失败，仅使用本地检测结果。";
-    ToastAutoRedacted => "Auto-redacted {0} items", "已自动打码 {0} 处";
-    RedactSectionLabel => "Smart redaction:", "智能打码：";
-    RedactEmail => "Email addresses", "邮箱地址";
-    RedactPhone => "Phone numbers", "电话号码";
-    RedactIdCard => "ID card numbers", "身份证号";
-    RedactBankCard => "Bank card numbers", "银行卡号";
-    RedactSecret => "API keys & tokens", "API 密钥与令牌";
-    RedactIp => "IP addresses", "IP 地址";
-    RedactUrlToken => "Tokens in links", "链接中的令牌";
-    RedactFaces => "Faces", "人脸";
-    RedactStyleLabel => "Redaction style:", "打码样式：";
-    RedactAiCheck => "Also check with AI (sends text only)", "同时用 AI 检查（仅发送文字）";
-    RedactAuto => "Redact new screenshots automatically", "复制 / 保存新截图前自动打码";
-    RedactNote => "Detects on this Mac; AI check needs AI Writing on.", "检测在本机完成；AI 检查需先启用 AI 写作。";
+    TranscribeMenu => "Transcribe Recording…", "转写录屏…", "轉錄錄影…";
+    CancelTranscribeMenu => "Cancel Transcription", "取消转写", "取消轉錄";
+    MakeSubtitles => "Subtitles", "字幕", "字幕";
+    TranscribeEngineLabel => "Speech recognition:", "语音识别：", "語音辨識：";
+    TranscribeOnDevice => "On this Mac", "本机识别", "本機辨識";
+    TranscribeCloud => "Cloud (AI provider)", "云端（AI 服务商）", "雲端（AI 服務提供者）";
+    TranscribeLanguageLabel => "Spoken language:", "语音语言：", "語音語言：";
+    TranscribeLanguageAuto => "Same as app", "跟随应用语言", "跟隨應用程式語言";
+    TranscribeLanguageZh => "Chinese (Mandarin)", "中文（普通话）", "中文（國語）";
+    TranscribeLanguageEn => "English", "英语", "英語";
+    TranscribeAudioLabel => "Audio source:", "音频来源：", "音訊來源：";
+    TranscribeAudioMic => "Microphone", "麦克风", "麥克風";
+    TranscribeAudioSystem => "System audio", "系统声音", "系統音效";
+    TranscribeAudioMixed => "Both (mixed)", "两者混合", "兩者混合";
+    TranscribeCloudModel => "Cloud model:", "云端模型：", "雲端模型：";
+    TranscribeStrict => "Never send audio to Apple servers", "绝不将音频发送到 Apple 服务器", "絕不將音訊發送到 Apple 服務器";
+    TranscriptWindowTitle => "Subtitles", "字幕", "字幕";
+    TranscriptExportSrt => "Export SRT…", "导出 SRT…", "匯出 SRT…";
+    TranscriptExportVtt => "Export VTT…", "导出 VTT…", "匯出 VTT…";
+    TranscriptCopyChapters => "Copy Chapters", "拷贝章节", "複製章節";
+    TranscriptCopySummary => "Copy Summary", "拷贝摘要", "複製摘要";
+    TranscriptSummaryHeading => "Summary", "摘要", "摘要";
+    TranscriptChaptersHeading => "Chapters", "章节", "章節";
+    TranscriptSegmentsHeading => "Transcript", "转写文本", "轉錄文本";
+    TranscriptSummaryPlaceholder => "No summary", "暂无摘要", "目前沒有摘要";
+    TranscriptInfo => "{0} segments", "{0} 段", "{0} 段";
+    ToastTranscribeExporting => "Preparing audio…", "正在准备音频…", "正在準備音訊…";
+    ToastTranscribeExportingDetail => "To cancel, choose Cancel Transcription in the menu bar.", "如需取消，请在菜单栏中选择“取消转写”。", "如需取消，請在選單列中選擇“取消轉錄”。";
+    ToastTranscribeWorking => "Transcribing…", "正在转写…", "正在轉錄…";
+    ToastTranscribeSummarizing => "Writing summary and chapters with AI…", "正在用 AI 撰写摘要和章节…", "正在用 AI 撰寫摘要和章節…";
+    ToastTranscribeReady => "Subtitles ready", "字幕已生成", "字幕已生成";
+    ToastTranscribeFailed => "Couldn’t transcribe the recording", "无法转写录屏", "無法轉錄錄影";
+    ToastSpeechOnDeviceUnavailable => "On-device speech recognition isn’t available", "本机离线语音识别不可用", "本機離線語音辨識不可用";
+    ToastTranscribeCancelled => "Transcription cancelled", "已取消转写", "已取消轉錄";
+    ToastTranscribeNoSpeech => "No speech found in the recording", "录屏中没有识别到语音", "錄影中沒有辨識到語音";
+    ToastTranscribeTooLarge => "The audio is too large to upload ({0} MB; the limit is 25 MB)", "音频过大，无法上传（{0} MB，上限为 25 MB）", "音訊過大，無法上傳（{0} MB，上限為 25 MB）";
+    ToastTranscribeTooLargeDetail => "Switch Speech recognition to “On this Mac” in Settings → Recording.", "请在“设置 → 录制”中将语音识别切换为“本机识别”。", "請在“設定 → 錄製”中將語音辨識切換為“本機辨識”。";
+    ToastTranscribeCloudOff => "Turn on AI in Settings → AI Writing to use cloud recognition", "请先在“设置 → AI 写作”中开启 AI 才能使用云端识别", "請先在“設定 → AI 寫作”中開啟 AI 才能使用雲端辨識";
+    ToastTranscribeAiFallback => "AI summary failed; using basic chapters", "AI 摘要失败，已使用基础章节", "AI 摘要失敗，已使用基礎章節";
+    ToastTranscribeExported => "Subtitles exported", "字幕已导出", "字幕已匯出";
+    ToastChaptersCopied => "Chapters copied", "已拷贝章节", "已複製章節";
+    ToastSummaryCopied => "Summary copied", "已拷贝摘要", "已複製摘要";
+    ErrSpeechPermission => "Lumora needs Speech Recognition permission (System Settings → Privacy & Security → Speech Recognition).", "Lumora 需要语音识别权限（系统设置 → 隐私与安全性 → 语音识别）。", "Lumora 需要語音辨識權限（系統設定 → 隱私權與安全性 → 語音辨識）。";
+    ErrSpeechUnavailable => "Speech recognition is unavailable: {0}", "语音识别不可用：{0}", "語音辨識不可用：{0}";
+    ErrSpeechUnavailableStrict => "This Mac can’t recognize {0} without Apple’s servers. To transcribe, switch Speech recognition to “Cloud (AI provider)” in Settings → Recording, or turn off “Never send audio to Apple servers”.", "本机无法在不使用 Apple 服务器的情况下识别{0}。如需转写，请在“设置 → 录制”中将语音识别切换为“云端（AI 服务商）”，或关闭“绝不将音频发送到 Apple 服务器”。", "本機無法在不使用 Apple 服務器的情況下辨識{0}。如需轉錄，請在“設定 → 錄製”中將語音辨識切換為“雲端（AI 服務提供者）”，或關閉“絕不將音訊發送到 Apple 服務器”。";
+    ErrSpeechLocaleUnsupported => "Apple Speech doesn’t support {0} on this Mac. Switch Speech recognition to “Cloud (AI provider)” in Settings → Recording.", "此 Mac 上的 Apple 语音识别不支持{0}。请在“设置 → 录制”中将语音识别切换为“云端（AI 服务商）”。", "此 Mac 上的 Apple 語音辨識不支援{0}。請在“設定 → 錄製”中將語音辨識切換為“雲端（AI 服務提供者）”。";
+    ErrSpeechNotReady => "Apple Speech isn’t available right now. Check that Siri & Dictation is allowed in System Settings, or switch Speech recognition to “Cloud (AI provider)” in Settings → Recording.", "Apple 语音识别暂时不可用。请检查系统设置中是否允许 Siri 与听写，或在“设置 → 录制”中将语音识别切换为“云端（AI 服务商）”。", "Apple 語音辨識暫時不可用。請檢查系統設定中是否允許 Siri 與聽寫，或在“設定 → 錄製”中將語音辨識切換為“雲端（AI 服務提供者）”。";
+    ErrReadAudio => "Couldn’t read the recording’s audio. Try again, or check that the recording still exists.", "无法读取录屏的音频。请重试，或确认录屏文件仍然存在。", "無法讀取錄影的音訊。請重試，或確認錄影檔案仍然存在。";
+    ErrSpeech => "Speech recognition failed: {0}", "语音识别失败：{0}", "語音辨識失敗：{0}";
+    ErrNoAudio => "The recording has no audio.", "此录屏没有音频。", "此錄影沒有音訊。";
+    ErrCancelled => "Cancelled.", "已取消。", "已取消。";
+    AiTimeout => "Timeout:", "超时：", "逾時：";
+    AiSecondsUnit => "seconds (5–600)", "秒（5–600）", "秒（5–600）";
+    AiTestConnection => "Test Connection", "测试连接", "測試連線";
+    AiTesting => "Testing…", "正在测试…", "正在測試…";
+    AiTestOk => "Connected.", "连接成功。", "連線成功。";
+    AiTestModelMissing => "Connected, but the model wasn’t found in the list.", "已连接，但列表中未找到该模型。", "已連線，但列表中未找到該模型。";
+    AiPrivacyLabel => "Privacy:", "隐私：", "隱私：";
+    AiPrivacyNote => "By default only recognised text and annotation text are sent. The screenshot image is sent only if you turn it on above. Your API key stays in the macOS Keychain.", "默认只发送识别出的文字和标注文字；只有在上方开启后才会发送截图图片。API 密钥只保存在 macOS 钥匙串中。", "預設僅發送辨識出的文字和標注文字；僅有在上方開啟後才會發送截圖圖片。API 金鑰僅儲存在 macOS 鑰匙串中。";
+    AiMenuTip => "AI Writing (⌘J)", "AI 写作（⌘J）", "AI 寫作（⌘J）";
+    AiMenuDisabledTip => "Enable in Settings → AI Writing", "请在“设置 → AI”中启用 AI 写作", "請在“設定 → AI”中啟用 AI 寫作";
+    AiOpenSettings => "Open AI Settings", "打开 AI 设置", "開啟 AI 設定";
+    AiStop => "Stop", "停止", "停止";
+    AiRetry => "Retry", "重试", "重試";
+    AiInsert => "Insert as Text", "插入为文字", "插入為文字";
+    AiReplace => "Replace Text", "替换文字", "替換文字";
+    AiClose => "Close", "关闭", "關閉";
+    AiReadingText => "Reading the screenshot’s text…", "正在识别截图中的文字…", "正在辨識截圖中的文字…";
+    AiWriting => "Writing…", "正在生成…", "正在生成…";
+    AiCopied => "Copied to the clipboard", "已拷贝到剪贴板", "已複製到剪貼板";
+    AiStopped => "Stopped.", "已停止。", "已停止。";
+    ToolSmartRedact => "Smart Redact (⌘⇧R)", "智能打码（⌘⇧R）", "智能打碼（⌘⇧R）";
+    ToolSmartRedactBusy => "Finding sensitive info…", "正在查找敏感信息…", "正在查找敏感資訊…";
+    ToastRedacted => "Redacted {0} items", "已打码 {0} 处", "已打碼 {0} 處";
+    ToastRedactedOne => "Redacted 1 item", "已打码 1 处", "已打碼 1 處";
+    ToastRedactUndo => "Press ⌘Z to undo", "按 ⌘Z 撤销", "按 ⌘Z 復原";
+    ToastRedactNothing => "Nothing sensitive found", "未发现敏感信息", "未發現敏感資訊";
+    ToastRedactNothingDetail => "Use the Pixelate / Blur tool to hide anything by hand.", "可用马赛克 / 模糊工具手动遮盖。", "可用馬賽克 / 模糊工具手動遮蓋。";
+    ToastRedactFailed => "Smart redaction failed", "智能打码失败", "智能打碼失敗";
+    RedactAiFailed => "AI check failed; local results only.", "AI 检查失败，仅使用本地检测结果。", "AI 檢查失敗，僅使用本機檢測結果。";
+    ToastAutoRedacted => "Auto-redacted {0} items", "已自动打码 {0} 处", "已自動打碼 {0} 處";
+    RedactSectionLabel => "Smart redaction:", "智能打码：", "智能打碼：";
+    RedactEmail => "Email addresses", "邮箱地址", "電子郵件地址";
+    RedactPhone => "Phone numbers", "电话号码", "電話號碼";
+    RedactIdCard => "ID card numbers", "身份证号", "身分證號碼";
+    RedactBankCard => "Bank card numbers", "银行卡号", "銀行卡號";
+    RedactSecret => "API keys & tokens", "API 密钥与令牌", "API 金鑰與權杖";
+    RedactIp => "IP addresses", "IP 地址", "IP 地址";
+    RedactUrlToken => "Tokens in links", "链接中的令牌", "鏈接中的權杖";
+    RedactFaces => "Faces", "人脸", "人臉";
+    RedactStyleLabel => "Redaction style:", "打码样式：", "打碼樣式：";
+    RedactAiCheck => "Also check with AI (sends text only)", "同时用 AI 检查（仅发送文字）", "同時用 AI 檢查（僅發送文字）";
+    RedactAuto => "Redact new screenshots automatically", "复制 / 保存新截图前自动打码", "複製 / 儲存新截圖前自動打碼";
+    RedactNote => "Detects on this Mac; AI check needs AI Writing on.", "检测在本机完成；AI 检查需先启用 AI 写作。", "檢測在本機完成；AI 檢查需先啟用 AI 寫作。";
 
     // -- capture history (v0.6) ---------------------------------------------------
-    CaptureHistory => "Capture History", "截图历史";
-    HistoryFilterAll => "All", "全部";
-    HistoryFilterScreenshots => "Screenshots", "截图";
-    HistoryFilterRecordings => "Recordings", "录屏";
-    HistoryFilterDocuments => "Editable", "可编辑";
-    HistorySearchPlaceholder => "Search names and text", "搜索文件名和文字";
-    HistoryCount => "{0} items", "共 {0} 项";
-    HistoryEmptyTitle => "No captures yet", "还没有截图或录屏";
-    HistoryEmptyDetail => "Screenshots and recordings you save appear here.", "保存的截图和录屏会显示在这里。";
-    HistoryNoMatches => "Nothing matches your search", "没有符合搜索条件的项目";
-    HistoryLoading => "Loading history", "正在载入历史记录";
-    HistoryReopen => "Open in Editor", "在编辑器中打开";
-    HistoryPlay => "Play", "播放";
-    HistoryShowInFinder => "Show in Finder", "在访达中显示";
-    HistoryMoveToTrash => "Move to Trash", "移到废纸篓";
-    HistoryShowMore => "Show More", "显示更多";
-    HistoryDeleteTitle => "Move “{0}” to the Trash?", "将“{0}”移到废纸篓？";
-    HistoryDeleteDetail => "Its editable document and recording sidecars go with it. You can put them back from the Trash.",
-        "它的可编辑文档和录屏附属文件也会一起移走，可以从废纸篓中放回。";
-    HistoryRetentionBanner => "{0} captures are older than {1} days.", "有 {0} 项已超过 {1} 天。";
-    HistoryRetentionButton => "Move to Trash…", "移到废纸篓…";
-    HistoryRetentionConfirmTitle => "Move {0} captures older than {1} days to the Trash?", "将超过 {1} 天的 {0} 项移到废纸篓？";
-    HistoryRetentionConfirmDetail => "Their editable documents and recording sidecars go too. You can put them back from the Trash.",
-        "它们的可编辑文档和录屏附属文件也会一起移走，可以从废纸篓中放回。";
-    HistoryKeepAll => "Keep everything", "全部保留";
-    HistoryKeep30 => "30 days", "30 天";
-    HistoryKeep90 => "90 days", "90 天";
-    HistoryRetentionLabel => "Keep history:", "历史保留：";
-    HistoryRetentionNote => "Older captures are only offered for the Trash in the history window, never deleted on their own.",
-        "超期的项目只会在历史窗口中提示移到废纸篓，不会被自动删除。";
-    HistoryTrashFailed => "Couldn’t move to the Trash", "无法移到废纸篓";
-    HistoryTrashFailedDetail => "{0} could not be moved. Nothing was deleted.", "无法移动 {0}，没有删除任何文件。";
-    HistoryMissingFile => "That file is no longer there", "该文件已不存在";
-    HistoryCancel => "Cancel", "取消";
+    CaptureHistory => "Capture History", "截图历史", "截圖歷史";
+    HistoryFilterAll => "All", "全部", "全部";
+    HistoryFilterScreenshots => "Screenshots", "截图", "截圖";
+    HistoryFilterRecordings => "Recordings", "录屏", "錄影";
+    HistoryFilterDocuments => "Editable", "可编辑", "可編輯";
+    HistorySearchPlaceholder => "Search names and text", "搜索文件名和文字", "搜尋檔案名稱和文字";
+    HistoryCount => "{0} items", "共 {0} 项", "共 {0} 項";
+    HistoryEmptyTitle => "No captures yet", "还没有截图或录屏", "還沒有截圖或錄影";
+    HistoryEmptyDetail => "Screenshots and recordings you save appear here.", "保存的截图和录屏会显示在这里。", "儲存的截圖和錄影會顯示在這裡。";
+    HistoryNoMatches => "Nothing matches your search", "没有符合搜索条件的项目", "沒有符合搜尋條件的項目";
+    HistoryLoading => "Loading history", "正在载入历史记录", "正在載入歷史記錄";
+    HistoryReopen => "Open in Editor", "在编辑器中打开", "在編輯器中開啟";
+    HistoryPlay => "Play", "播放", "播放";
+    HistoryShowInFinder => "Show in Finder", "在访达中显示", "在訪達中顯示";
+    HistoryMoveToTrash => "Move to Trash", "移到废纸篓", "移到垃圾桶";
+    HistoryShowMore => "Show More", "显示更多", "顯示更多";
+    HistoryDeleteTitle => "Move “{0}” to the Trash?", "将“{0}”移到废纸篓？", "將“{0}”移到垃圾桶？";
+    HistoryDeleteDetail => "Its editable document and recording sidecars go with it. You can put them back from the Trash.", "它的可编辑文档和录屏附属文件也会一起移走，可以从废纸篓中放回。", "它的可編輯文檔和錄影附屬檔案也會一起移走，可以從垃圾桶中放回。";
+    HistoryRetentionBanner => "{0} captures are older than {1} days.", "有 {0} 项已超过 {1} 天。", "有 {0} 項已超過 {1} 天。";
+    HistoryRetentionButton => "Move to Trash…", "移到废纸篓…", "移到垃圾桶…";
+    HistoryRetentionConfirmTitle => "Move {0} captures older than {1} days to the Trash?", "将超过 {1} 天的 {0} 项移到废纸篓？", "將超過 {1} 天的 {0} 項移到垃圾桶？";
+    HistoryRetentionConfirmDetail => "Their editable documents and recording sidecars go too. You can put them back from the Trash.", "它们的可编辑文档和录屏附属文件也会一起移走，可以从废纸篓中放回。", "它們的可編輯文檔和錄影附屬檔案也會一起移走，可以從垃圾桶中放回。";
+    HistoryKeepAll => "Keep everything", "全部保留", "全部保留";
+    HistoryKeep30 => "30 days", "30 天", "30 天";
+    HistoryKeep90 => "90 days", "90 天", "90 天";
+    HistoryRetentionLabel => "Keep history:", "历史保留：", "歷史保留：";
+    HistoryRetentionNote => "Older captures are only offered for the Trash in the history window, never deleted on their own.", "超期的项目只会在历史窗口中提示移到废纸篓，不会被自动删除。", "超期的項目僅會在歷史視窗中提示移到垃圾桶，不會被自動刪除。";
+    HistoryTrashFailed => "Couldn’t move to the Trash", "无法移到废纸篓", "無法移到垃圾桶";
+    HistoryTrashFailedDetail => "{0} could not be moved. Nothing was deleted.", "无法移动 {0}，没有删除任何文件。", "無法移動 {0}，沒有刪除任何檔案。";
+    HistoryMissingFile => "That file is no longer there", "该文件已不存在", "該檔案已不存在";
+    HistoryCancel => "Cancel", "取消", "取消";
 
     // -- trim & GIF ---------------------------------------------------------------
-    CardTrim => "Trim / GIF…", "剪辑 / GIF…";
-    HistoryTrim => "Trim or Export GIF…", "剪辑或导出 GIF…";
-    TrimWindowTitle => "Trim Recording", "剪辑录屏";
-    TrimStart => "Start:", "开始：";
-    TrimEnd => "End:", "结束：";
-    TrimLength => "Length: {0} of {1}", "时长：{0}（共 {1}）";
-    TrimSave => "Save Trimmed", "保存剪辑";
-    GifWidthLabel => "GIF width:", "GIF 宽度：";
-    GifWidthOriginal => "Original", "原始尺寸";
-    GifFpsLabel => "Frame rate:", "帧率：";
-    GifFps => "{0} fps", "{0} 帧/秒";
-    GifEstimate => "About {0} · {1} frames · {2}", "约 {0} · {1} 帧 · {2}";
-    GifCapped => "only the first {0} frames", "仅前 {0} 帧";
-    GifExport => "Export GIF…", "导出 GIF…";
-    ClipTrimming => "Trimming…", "正在剪辑…";
-    ClipMakingGif => "Making GIF…", "正在生成 GIF…";
-    ToastTrimDone => "Recording trimmed", "录屏已剪辑";
-    ToastTrimStepsDropped => "{0} — tutorial steps weren’t kept; make them again from the trimmed recording.", "{0} — 教程步骤未保留，请用剪辑后的录屏重新生成。";
-    ToastTrimFailed => "Couldn’t trim the recording", "无法剪辑录屏";
-    ToastTrimNothing => "Move Start or End to choose a shorter part first", "请先拖动开始或结束，选择更短的片段";
-    ToastGifSaved => "GIF saved", "GIF 已保存";
-    ToastGifFailed => "Couldn’t make the GIF", "无法生成 GIF";
-    ToastClipCancelled => "Export cancelled", "已取消导出";
-    ToastClipBusy => "Wait for the current export to finish", "请等待当前导出完成";
-    TranscriptBurnIn => "Burn In Subtitles…", "烧录字幕…";
-    SubtitleSizeLabel => "Size:", "字号：";
-    SubtitleSizeSmall => "Small", "小";
-    SubtitleSizeMedium => "Medium", "中";
-    SubtitleSizeLarge => "Large", "大";
-    SubtitlePositionLabel => "Position:", "位置：";
-    SubtitlePositionBottom => "Bottom", "底部";
-    SubtitlePositionTop => "Top", "顶部";
-    SubtitleBackgroundBox => "Background box", "背景框";
-    ClipBurningSubtitles => "Burning in subtitles…", "正在烧录字幕…";
-    ToastSubtitlesBurned => "Subtitled recording saved", "已保存带字幕的录屏";
-    ToastSubtitlesBurnFailed => "Couldn’t burn in the subtitles", "无法烧录字幕";
-    ToastSubtitlesNone => "There are no subtitles to burn in", "没有可烧录的字幕";
-    SubtitlePreviewLoading => "Loading preview…", "正在载入预览…";
-    SubtitlePreviewNoVideo => "This recording has no video, so there is no subtitle preview.", "此录音没有画面，无法预览字幕。";
-    SubtitlePreviewFailed => "Couldn’t load a preview frame", "无法载入预览画面";
+    CardTrim => "Trim / GIF…", "剪辑 / GIF…", "剪輯 / GIF…";
+    HistoryTrim => "Trim or Export GIF…", "剪辑或导出 GIF…", "剪輯或匯出 GIF…";
+    TrimWindowTitle => "Trim Recording", "剪辑录屏", "剪輯錄影";
+    TrimStart => "Start:", "开始：", "開始：";
+    TrimEnd => "End:", "结束：", "結束：";
+    TrimLength => "Length: {0} of {1}", "时长：{0}（共 {1}）", "長度：{0}（共 {1}）";
+    TrimSave => "Save Trimmed", "保存剪辑", "儲存剪輯";
+    GifWidthLabel => "GIF width:", "GIF 宽度：", "GIF 寬度：";
+    GifWidthOriginal => "Original", "原始尺寸", "原始尺寸";
+    GifFpsLabel => "Frame rate:", "帧率：", "畫格率：";
+    GifFps => "{0} fps", "{0} 帧/秒", "{0} 畫格/秒";
+    GifEstimate => "About {0} · {1} frames · {2}", "约 {0} · {1} 帧 · {2}", "約 {0} · {1} 畫格 · {2}";
+    GifCapped => "only the first {0} frames", "仅前 {0} 帧", "僅前 {0} 畫格";
+    GifExport => "Export GIF…", "导出 GIF…", "匯出 GIF…";
+    ClipTrimming => "Trimming…", "正在剪辑…", "正在剪輯…";
+    ClipMakingGif => "Making GIF…", "正在生成 GIF…", "正在生成 GIF…";
+    ToastTrimDone => "Recording trimmed", "录屏已剪辑", "錄影已剪輯";
+    ToastTrimStepsDropped => "{0} — tutorial steps weren’t kept; make them again from the trimmed recording.", "{0} — 教程步骤未保留，请用剪辑后的录屏重新生成。", "{0} — 教學步驟未保留，請用剪輯後的錄影重新生成。";
+    ToastTrimFailed => "Couldn’t trim the recording", "无法剪辑录屏", "無法剪輯錄影";
+    ToastTrimNothing => "Move Start or End to choose a shorter part first", "请先拖动开始或结束，选择更短的片段", "請先拖動開始或結束，選擇更短的片段";
+    ToastGifSaved => "GIF saved", "GIF 已保存", "GIF 已儲存";
+    ToastGifFailed => "Couldn’t make the GIF", "无法生成 GIF", "無法生成 GIF";
+    ToastClipCancelled => "Export cancelled", "已取消导出", "已取消匯出";
+    ToastClipBusy => "Wait for the current export to finish", "请等待当前导出完成", "請等待目前匯出完成";
+    TranscriptBurnIn => "Burn In Subtitles…", "烧录字幕…", "燒錄字幕…";
+    SubtitleSizeLabel => "Size:", "字号：", "字號：";
+    SubtitleSizeSmall => "Small", "小", "小";
+    SubtitleSizeMedium => "Medium", "中", "中";
+    SubtitleSizeLarge => "Large", "大", "大";
+    SubtitlePositionLabel => "Position:", "位置：", "位置：";
+    SubtitlePositionBottom => "Bottom", "底部", "底部";
+    SubtitlePositionTop => "Top", "顶部", "頂部";
+    SubtitleBackgroundBox => "Background box", "背景框", "背景框";
+    ClipBurningSubtitles => "Burning in subtitles…", "正在烧录字幕…", "正在燒錄字幕…";
+    ToastSubtitlesBurned => "Subtitled recording saved", "已保存带字幕的录屏", "已儲存帶字幕的錄影";
+    ToastSubtitlesBurnFailed => "Couldn’t burn in the subtitles", "无法烧录字幕", "無法燒錄字幕";
+    ToastSubtitlesNone => "There are no subtitles to burn in", "没有可烧录的字幕", "沒有可燒錄的字幕";
+    SubtitlePreviewLoading => "Loading preview…", "正在载入预览…", "正在載入預覽…";
+    SubtitlePreviewNoVideo => "This recording has no video, so there is no subtitle preview.", "此录音没有画面，无法预览字幕。", "此錄音沒有畫面，無法預覽字幕。";
+    SubtitlePreviewFailed => "Couldn’t load a preview frame", "无法载入预览画面", "無法載入預覽畫面";
 
     // -- scrolling capture (v0.6) -------------------------------------------------
-    ScrollingCapture => "Scrolling Capture", "滚动截图";
-    HintScroll => "Drag to choose the area to scroll through  ·  Esc to cancel", "拖动选择要滚动截取的区域  ·  按 Esc 取消";
-    ScrollPrompt => "Scroll slowly…", "请缓慢滚动…";
-    ScrollFrames => "{0} frames", "已截取 {0} 帧";
-    ScrollDone => "Done", "完成";
-    ScrollCancel => "Cancel", "取消";
-    ToastScrollCapped => "Scrolling capture reached its height limit", "滚动截图已达到高度上限";
-    ToastScrollNoOverlap => "Lost track of the scrolling, so the capture stopped there", "无法衔接滚动内容，截图已在此处停止";
-    ToastScrollNoOverlapDetail => "Scroll a little slower next time.", "下次请滚动得慢一些。";
-    ToastScrollStopped => "Scrolling capture stopped: the screen could not be captured", "滚动截图已停止：无法截取屏幕";
+    ScrollingCapture => "Scrolling Capture", "滚动截图", "滾動截圖";
+    HintScroll => "Drag to choose the area to scroll through  ·  Esc to cancel", "拖动选择要滚动截取的区域  ·  按 Esc 取消", "拖動選擇要滾動擷取的區域  ·  按 Esc 取消";
+    ScrollPrompt => "Scroll slowly…", "请缓慢滚动…", "請緩慢滾動…";
+    ScrollFrames => "{0} frames", "已截取 {0} 帧", "已擷取 {0} 畫格";
+    ScrollDone => "Done", "完成", "完成";
+    ScrollCancel => "Cancel", "取消", "取消";
+    ToastScrollCapped => "Scrolling capture reached its height limit", "滚动截图已达到高度上限", "滾動截圖已達到高度上限";
+    ToastScrollNoOverlap => "Lost track of the scrolling, so the capture stopped there", "无法衔接滚动内容，截图已在此处停止", "無法銜接滾動內容，截圖已在此處停止";
+    ToastScrollNoOverlapDetail => "Scroll a little slower next time.", "下次请滚动得慢一些。", "下次請滾動得慢一些。";
+    ToastScrollStopped => "Scrolling capture stopped: the screen could not be captured", "滚动截图已停止：无法截取屏幕", "滾動截圖已停止：無法擷取螢幕";
 }
 
 #[cfg(test)]
@@ -686,7 +689,7 @@ mod tests {
     }
 
     #[test]
-    fn every_key_has_both_languages() {
+    fn every_key_has_all_languages() {
         for &m in Msg::ALL {
             for lang in Language::ALL {
                 let s = m.text(lang);
@@ -700,17 +703,23 @@ mod tests {
     #[test]
     fn placeholders_match_across_languages() {
         for &m in Msg::ALL {
-            assert_eq!(placeholders(m.text(Language::En)), placeholders(m.text(Language::ZhHans)), "{m:?}");
+            let en = placeholders(m.text(Language::En));
+            assert_eq!(en, placeholders(m.text(Language::ZhHans)), "{m:?} vs zh-Hans");
+            assert_eq!(en, placeholders(m.text(Language::ZhHant)), "{m:?} vs zh-Hant");
         }
     }
 
     #[test]
     fn ellipses_and_shortcut_glyphs_are_consistent() {
         for &m in Msg::ALL {
-            let (en, zh) = (m.text(Language::En), m.text(Language::ZhHans));
-            assert_eq!(en.ends_with('…'), zh.ends_with('…'), "{m:?} ellipsis");
-            for glyph in ['⌘', '⇧', '⌥', '⌃', '⌫', '↩'] {
-                assert_eq!(en.contains(glyph), zh.contains(glyph), "{m:?} glyph {glyph}");
+            let en = m.text(Language::En);
+            for (lang, localized) in
+                [(Language::ZhHans, m.text(Language::ZhHans)), (Language::ZhHant, m.text(Language::ZhHant))]
+            {
+                assert_eq!(en.ends_with('…'), localized.ends_with('…'), "{m:?} {lang:?} ellipsis");
+                for glyph in ['⌘', '⇧', '⌥', '⌃', '⌫', '↩'] {
+                    assert_eq!(en.contains(glyph), localized.contains(glyph), "{m:?} {lang:?} glyph {glyph}");
+                }
             }
         }
     }
@@ -718,23 +727,31 @@ mod tests {
     #[test]
     fn chinese_is_actually_translated() {
         // Everything except proper nouns, numbers and codec names differs.
-        let same: Vec<Msg> =
+        let same_hans: Vec<Msg> =
             Msg::ALL.iter().copied().filter(|m| m.text(Language::En) == m.text(Language::ZhHans)).collect();
-        assert_eq!(same, vec![Msg::AppName]);
+        let same_hant: Vec<Msg> =
+            Msg::ALL.iter().copied().filter(|m| m.text(Language::En) == m.text(Language::ZhHant)).collect();
+        assert_eq!(same_hans, vec![Msg::AppName]);
+        assert_eq!(same_hant, vec![Msg::AppName]);
     }
 
     #[test]
     fn language_resolution() {
         assert_eq!(Language::from_tag("zh-Hans-CN"), Some(Language::ZhHans));
-        assert_eq!(Language::from_tag("zh_TW"), Some(Language::ZhHans));
+        assert_eq!(Language::from_tag("zh-CN"), Some(Language::ZhHans));
+        assert_eq!(Language::from_tag("zh_TW"), Some(Language::ZhHant));
+        assert_eq!(Language::from_tag("zh-Hant"), Some(Language::ZhHant));
+        assert_eq!(Language::from_tag("zh-HK"), Some(Language::ZhHant));
         assert_eq!(Language::from_tag("en-GB"), Some(Language::En));
         assert_eq!(Language::from_tag("ja-JP"), None);
         assert_eq!(Language::from_preferred(&["ja-JP", "zh-Hans", "en"]), Language::ZhHans);
+        assert_eq!(Language::from_preferred(&["ja-JP", "zh-TW", "en"]), Language::ZhHant);
         assert_eq!(Language::from_preferred(&["fr-FR"]), Language::En);
         assert_eq!(Language::from_preferred::<&str>(&[]), Language::En);
         assert_eq!(LanguagePref::English.resolve(&["zh-Hans"]), Language::En);
         assert_eq!(LanguagePref::SimplifiedChinese.resolve(&["en"]), Language::ZhHans);
-        assert_eq!(LanguagePref::System.resolve(&["zh-Hant-HK"]), Language::ZhHans);
+        assert_eq!(LanguagePref::TraditionalChinese.resolve(&["en"]), Language::ZhHant);
+        assert_eq!(LanguagePref::System.resolve(&["zh-Hant-HK"]), Language::ZhHant);
     }
 
     #[test]
@@ -745,8 +762,12 @@ mod tests {
         }
         let s = toml::to_string(&W { l: LanguagePref::SimplifiedChinese }).unwrap();
         assert_eq!(s.trim(), "l = \"zh-Hans\"");
+        let hant = toml::to_string(&W { l: LanguagePref::TraditionalChinese }).unwrap();
+        assert_eq!(hant.trim(), "l = \"zh-Hant\"");
         assert_eq!(toml::from_str::<W>("l = \"system\"").unwrap().l, LanguagePref::System);
         assert_eq!(LanguagePref::English.label(), "English");
+        assert_eq!(LanguagePref::TraditionalChinese.label(), "繁體中文");
+        assert_eq!(LanguagePref::default(), LanguagePref::English);
     }
 
     #[test]
@@ -754,6 +775,7 @@ mod tests {
         let s = format_args_into("“{0}” and “{1}”", &[&"A", &2]);
         assert_eq!(s, "“A” and “2”");
         assert_eq!(Msg::CopiedHex.text(Language::ZhHans), "已复制 {0}");
+        assert_eq!(Msg::CopiedHex.text(Language::ZhHant), "已複製 {0}");
     }
 
     #[test]
@@ -763,6 +785,10 @@ mod tests {
         assert_eq!(language(), Language::ZhHans);
         assert_eq!(tr(Msg::Copy), "拷贝");
         assert_eq!(trf(Msg::CopiedHex, &[&"#FFFFFF"]), "已复制 #FFFFFF");
+        set_language(Language::ZhHant);
+        assert_eq!(language(), Language::ZhHant);
+        assert_eq!(tr(Msg::Copy), "複製");
+        assert_eq!(trf(Msg::CopiedHex, &[&"#FFFFFF"]), "已複製 #FFFFFF");
         set_language(Language::En);
         assert_eq!(tr(Msg::Copy), "Copy");
     }

@@ -29,13 +29,18 @@
   <a href="#install">Install</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#roadmap">Roadmap</a> ·
-  <a href="README.zh-CN.md">简体中文</a>
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <span>繁體中文（應用程式內）</span>
 </p>
 
 <br>
 
 > [!NOTE]
 > **Lumora is in early alpha (v0.7.0).** The whole app type-checks and passes clippy for Apple Silicon and Intel, and the platform-independent core is unit-tested. Testing on real Macs has just started (v0.6.1–v0.6.3 fix the first-run permission, launch, click-ripple and scrolling-capture issues it found; v0.7.0 adds scroll-wheel scrolling capture, layout-aware keystroke labels and a subtitle preview, not yet tried on a Mac), so expect rough edges. ⭐ **Star the repo to follow along**, and see [STATUS.md](STATUS.md) for exactly what is and isn't verified.
+
+## Language support
+
+New installations start in **English**. In **Settings → General → Language**, choose **System Default**, **English**, **简体中文**, or **繁體中文**. Your selection is saved in Lumora's settings and takes priority on the next launch. **System Default** follows macOS preferences, including `zh-Hans` / `zh-CN` for Simplified Chinese and `zh-Hant` / `zh-TW` / `zh-HK` / `zh-MO` for Traditional Chinese. Existing explicit language choices in older settings files are preserved.
 
 ## Features
 
@@ -74,9 +79,9 @@
 - **Shutter, then fly** — a flash over the region, then the capture shrinks onto its card while the card slides in.
 - **Beautify** — frame a capture on a gradient, colour or image background with padding, rounded corners, a soft shadow, an optional macOS window frame and fixed aspect ratios (16:9, 1:1, …), edited live from the ✨ panel in the annotation editor.
 - **Editable `.lumora` documents** — every saved screenshot keeps a `.lumora` file beside its PNG with the original capture, annotations and beautify style; double-click it in Finder (or use Open…) and every arrow, label and crop is still editable.
-- **AI Writing (optional, off by default)** — press ✨ / <kbd>⌘</kbd><kbd>J</kbd> in the editor to write a caption, a step guide, alt text, or to polish, translate (English / 简体中文) or summarize, streamed into a sheet you can insert as a text annotation. Bring your own provider: OpenAI, DeepSeek, Qwen, Kimi (Moonshot), a local Ollama or any OpenAI-compatible endpoint. Your API key stays in the macOS Keychain; by default only the on-device recognised text and your annotation text are sent — never text you cropped away or covered with a redaction, and the screenshot itself only if you opt in. Text is recognised once per capture and reused by Smart Redaction and every AI task.
+- **AI Writing (optional, off by default)** — press ✨ / <kbd>⌘</kbd><kbd>J</kbd> in the editor to write a caption, a step guide, alt text, or to polish, translate (English / 简体中文 / 繁體中文) or summarize, streamed into a sheet you can insert as a text annotation. Bring your own provider: OpenAI, DeepSeek, Qwen, Kimi (Moonshot), a local Ollama or any OpenAI-compatible endpoint. Your API key stays in the macOS Keychain; by default only the on-device recognised text and your annotation text are sent — never text you cropped away or covered with a redaction, and the screenshot itself only if you opt in. Text is recognised once per capture and reused by Smart Redaction and every AI task.
 - **Smart Redaction** — one click (or <kbd>⌘</kbd><kbd>⇧</kbd><kbd>R</kbd>) in the editor pixelates or blurs emails, phone numbers, Chinese ID and bank card numbers (checksum-verified), API keys and tokens, IP addresses, secrets in links and faces — detected on your Mac with Vision, added as one undoable group. Choose categories in Settings → Capture, optionally redact every new screenshot before it's copied or saved, or add an AI check that sends recognised text only, never the image.
-- **OCR actions** — after Capture Text (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>2</kbd>) copies the text, a small floating panel offers Copy, Summarize, Translate (English / 简体中文), As Table, As Code and Checklist, streamed into a result sheet with Copy, Stop and Retry. Summarize and Translate use AI Writing; the rest work without it.
+- **OCR actions** — after Capture Text (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>2</kbd>) copies the text, a small floating panel offers Copy, Summarize, Translate (English / 简体中文 / 繁體中文), As Table, As Code and Checklist, streamed into a result sheet with Copy, Stop and Retry. Summarize and Translate use AI Writing; the rest work without it.
 - **Screenshot → table / code** — rebuild a table from a screenshot on your Mac (rows and columns recovered from the text positions) and copy it as Markdown or CSV, or turn a screenshot of code back into code with its indentation restored. With AI Writing on, AI refines the on-device result; the editor's AI menu has Extract table and Extract code too.
 - **Click ripples** — while recording, every click draws a springy ring (blue for left, orange for right) that appears in the video, while the border, stop button and toasts stay out of it. Toggle it in Settings → Recording. Each click is also logged with its time, position and app to a `<movie>.events.json` file next to the video, ready for step-by-step tutorials.
 - **Keystroke HUD** — optional (Settings → Recording, off by default): shortcuts such as <kbd>⇧</kbd><kbd>⌘</kbd><kbd>4</kbd> and keys such as ↩ ⌫ ← appear in a small pill in the video (bottom center, bottom left / right or top center), repeats merge into `×N`, and it fades after about a second. Keys are labelled for your keyboard layout (AZERTY shows <kbd>⌘</kbd><kbd>W</kbd> for the key marked W; on Russian, Greek and other non-Latin layouts <kbd>⌘</kbd>/<kbd>⌃</kbd> shortcuts are shown with the Latin letter macOS uses, as in menus), and it follows layout switches mid-recording. Plain typing is never shown, nothing is shown while a password field has secure input on, and no keystroke is ever saved. Needs Input Monitoring; without it the recording simply goes ahead without keystrokes.
@@ -275,7 +280,7 @@ Everything below is written, type-checked and unit-tested, but **not yet run on 
 
 - [ ] Sparkle updates, Homebrew cask
 - [ ] Editor polish, recording pause/resume and webcam bubble, cloud links, Shortcuts automation
-- [ ] Mac App Store variant, more localisations (ja, zh-Hant, de, fr, es)
+- [ ] Mac App Store variant, more localisations (ja, de, fr, es)
 
 Full details in [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
