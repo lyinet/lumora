@@ -12,6 +12,8 @@
 //! Cells are built a page at a time ([`PAGE`] per "Show More") so a folder
 //! with thousands of captures still opens at once.
 
+mod keyboard;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -25,7 +27,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSAutoresizingMaskOptions, NSBezelStyle, NSBorderType, NSButton, NSColor, NSControlStateValueOff,
+    NSAccessibility, NSAccessibilityPostNotification, NSAccessibilityTitleChangedNotification, NSApplication,
+    NSAutoresizingMaskOptions, NSBezelStyle, NSBorderType, NSButton, NSColor, NSControlStateValueOff,
     NSControlStateValueOn, NSFont, NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSResponder, NSScrollView,
     NSSearchField, NSSegmentSwitchTracking, NSSegmentedControl, NSTextAlignment, NSTextField, NSView, NSWindow,
     NSWindowDelegate, NSWindowStyleMask,
@@ -131,6 +134,32 @@ impl WindowDelegate {
 #[derive(Clone, Default)]
 pub struct HistoryThumbnails(Rc<RefCell<ThumbnailCache<Retained<NSImage>>>>);
 
+struct Tile {
+    thumb: Retained<NSButton>,
+    check: Retained<NSButton>,
+}
+
+fn action_label(action: &str, name: &str, selected: bool) -> Retained<NSString> {
+    let msg = if selected { Msg::HistoryItemSelected } else { Msg::HistoryItemAction };
+    NSString::from_str(&trf(msg, &[&action, &name]))
+}
+
+fn open_tip(item: &HistoryItem) -> &'static str {
+    tr(if item.is_editable() { Msg::HistoryReopen } else { Msg::HistoryPlay })
+}
+
+impl Tile {
+    fn notify_selection(&self) {
+        // SAFETY: the focused thumbnail is a live accessibility element.
+        unsafe { NSAccessibilityPostNotification(&self.thumb, NSAccessibilityTitleChangedNotification) };
+    }
+
+    fn sync_selection(&self, item: &HistoryItem, selected: bool) {
+        self.check.setState(if selected { NSControlStateValueOn } else { NSControlStateValueOff });
+        self.thumb.setAccessibilityLabel(Some(&action_label(open_tip(item), &item.file_name(), selected)));
+    }
+}
+
 struct State {
     mtm: MainThreadMarker,
     sink: EventSink,
@@ -148,7 +177,9 @@ struct State {
     banner: Retained<NSView>,
     banner_label: Retained<NSTextField>,
     search: RefCell<HistorySearch>,
-    selected: RefCell<HashSet<PathBuf>>,
+    search_field: Retained<NSSearchField>,
+    /// In result order, only for the loaded pages.
+    tiles: RefCell<Vec<Tile>>,
     /// Cells shown (a multiple of [`PAGE`]).
     limit: Cell<usize>,
     loading: Cell<bool>,
@@ -216,7 +247,7 @@ impl State {
     }
 
     fn selected_paths(&self) -> Vec<PathBuf> {
-        let mut paths: Vec<PathBuf> = self.selected.borrow().iter().cloned().collect();
+        let mut paths: Vec<PathBuf> = self.search.borrow().selected().iter().cloned().collect();
         paths.sort();
         paths
     }
@@ -264,12 +295,9 @@ impl State {
         )));
     }
 
-    fn update_selection_controls(&self, visible: &HistorySearch) {
-        let selected = self.selected.borrow();
-        let selected_count = selected.len();
-        let all_visible =
-            !visible.is_empty() && selected_count > 0 && visible.iter().all(|item| selected.contains(&item.path));
-        drop(selected);
+    fn update_selection_summary(&self, visible: &HistorySearch) {
+        let selected_count = visible.selected().len();
+        let all_visible = visible.all_selected();
         self.selection_label.setStringValue(&NSString::from_str(&trf(Msg::HistorySelectedCount, &[&selected_count])));
         self.select_all.setTitle(&NSString::from_str(tr(if all_visible {
             Msg::HistoryDeselectAll
@@ -278,48 +306,60 @@ impl State {
         })));
         self.export_selected.setEnabled(selected_count > 0);
         self.trash_selected.setEnabled(selected_count > 0);
+    }
+
+    fn update_selection_controls(&self, visible: &HistorySearch) {
+        self.update_selection_summary(visible);
         // Select All stays reachable before the first individual selection.
         self.selection_bar.setHidden(visible.is_empty());
         self.update_layout();
     }
 
     fn update_query(self: &Rc<Self>, query: &str) {
-        let changed = self.search.borrow_mut().set_query(query);
-        let was_paged = self.limit.replace(PAGE) != PAGE;
-        let had_selection = !self.selected.borrow().is_empty();
-        if changed || was_paged || had_selection {
-            self.selected.borrow_mut().clear();
+        let mut search = self.search.borrow_mut();
+        let had_selection = !search.selected().is_empty();
+        let changed = search.set_query(query);
+        let cleared = had_selection && search.selected().is_empty();
+        drop(search);
+        if changed || cleared {
+            self.limit.set(PAGE);
             self.rebuild();
         }
     }
 
-    fn toggle_selection(self: &Rc<Self>, path: PathBuf, selected: bool) {
-        if selected {
-            self.selected.borrow_mut().insert(path);
-        } else {
-            self.selected.borrow_mut().remove(&path);
+    fn toggle_selection(&self, index: usize, selected: bool) {
+        self.search.borrow_mut().set_selected(index, selected);
+        let visible = self.search.borrow();
+        if let (Some(tile), Some(item)) = (self.tiles.borrow().get(index), visible.get(index)) {
+            tile.sync_selection(item, selected);
+            if self.focused_index() == Some(index) {
+                tile.notify_selection();
+            }
         }
-        // AppKit already changed this checkbox. Keep the cells and targets.
-        self.update_selection_controls(&self.search.borrow());
+        self.update_selection_summary(&visible);
     }
 
-    fn toggle_select_all_visible(self: &Rc<Self>) {
+    fn select_all(&self, selected: bool) {
+        self.search.borrow_mut().set_all_selected(selected);
         let visible = self.search.borrow();
-        let all_visible = {
-            let selected = self.selected.borrow();
-            !visible.is_empty() && visible.iter().all(|item| selected.contains(&item.path))
-        };
-        let mut selected = self.selected.borrow_mut();
-        if all_visible {
-            for item in visible.iter() {
-                selected.remove(&item.path);
+        // Preserve native focus and all loaded thumbnails and action targets.
+        let focus = self.focused_index();
+        for (index, (tile, item)) in self.tiles.borrow().iter().zip(visible.iter()).enumerate() {
+            if (tile.check.state() == NSControlStateValueOn) != selected {
+                tile.sync_selection(item, selected);
+                if focus == Some(index) {
+                    tile.notify_selection();
+                }
             }
-        } else {
-            selected.extend(visible.iter().map(|item| item.path.clone()));
         }
-        drop(selected);
-        drop(visible);
-        self.rebuild();
+        self.update_selection_summary(&visible);
+    }
+
+    fn export_selection(&self) {
+        let paths = self.search.borrow().selected().clone();
+        if !paths.is_empty() {
+            self.emit(HistoryAction::ExportMany(paths));
+        }
     }
 
     fn meta_line(&self, item: &HistoryItem) -> String {
@@ -361,6 +401,10 @@ impl State {
 
     /// Lay the cells out again from the items, filter and search.
     fn rebuild(self: &Rc<Self>) {
+        self.rebuild_at(self.focused_index());
+    }
+
+    fn rebuild_at(self: &Rc<Self>, focus: Option<usize>) {
         let visible = self.search.borrow();
         self.update_selection_controls(&visible);
         let mtm = self.mtm;
@@ -374,6 +418,8 @@ impl State {
         let total = visible.len();
         let shown = total.min(self.limit.get());
         let more = shown < total;
+        let mut tiles = Vec::with_capacity(shown);
+        let keyboard_help = NSString::from_str(tr(Msg::HistoryKeyboardHelp));
         let height = grid.content_height(shown, if more { 48.0 } else { 0.0 });
         self.grid_content.set(CGSize::new(width, height));
         self.fit_grid();
@@ -410,14 +456,14 @@ impl State {
 
             // Selection is independent from the thumbnail action, so the
             // checkbox sits above the image and never opens the item.
-            let selected = self.selected.borrow().contains(&item.path);
-            let selection_path = item.path.clone();
+            let selected = visible.selected().contains(&item.path);
+            let file_name = item.file_name();
             let weak = Rc::downgrade(self);
             let selection_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
                 let checked =
                     sender.downcast_ref::<NSButton>().is_some_and(|button| button.state() == NSControlStateValueOn);
                 if let Some(s) = weak.upgrade() {
-                    s.toggle_selection(selection_path.clone(), checked);
+                    s.toggle_selection(i, checked);
                 }
             });
             // SAFETY: the target is kept alive by `cell_targets`.
@@ -429,7 +475,7 @@ impl State {
                     mtm,
                 )
             };
-            checkbox.setState(if selected { NSControlStateValueOn } else { NSControlStateValueOff });
+            checkbox.setAccessibilityLabel(Some(&action_label(tr(Msg::HistorySelectItem), &file_name, false)));
             checkbox.setToolTip(Some(&NSString::from_str(tr(Msg::HistorySelectItem))));
             checkbox.setFrame(cg_rect(Rect::new(cw - 30.0, 6.0, 26.0, 22.0)));
             targets.push(selection_target);
@@ -442,7 +488,7 @@ impl State {
                     s.emit(HistoryAction::Reopen(path.clone()));
                 }
             });
-            let open_tip = if item.is_editable() { tr(Msg::HistoryReopen) } else { tr(Msg::HistoryPlay) };
+            let open_tip = open_tip(item);
             let cached = self.cache.0.borrow_mut().get(&key).cloned().or_else(|| previous.get(&key).cloned());
             let (image, missing) = if let Some(image) = cached {
                 displayed.insert(key, image.clone());
@@ -450,24 +496,15 @@ impl State {
             } else {
                 (crate::util::symbol(kind_symbol(item.kind), open_tip), Some(key))
             };
-            let thumb = match image {
-                // SAFETY: target kept alive in `cell_targets`.
-                Some(img) => unsafe {
-                    NSButton::buttonWithImage_target_action(&img, Some(&open), Some(ActionTarget::action()), mtm)
-                },
-                // SAFETY: as above.
-                None => unsafe {
-                    NSButton::buttonWithTitle_target_action(
-                        &NSString::from_str(""),
-                        Some(&open),
-                        Some(ActionTarget::action()),
-                        mtm,
-                    )
-                },
-            };
+            let thumb = self.thumbnail(i, &open);
+            thumb.setImage(image.as_deref());
+            thumb.setAccessibilityHelp(Some(&keyboard_help));
+            let tile = Tile { thumb: thumb.clone(), check: checkbox.clone() };
+            tile.sync_selection(item, selected);
+            tiles.push(tile);
             thumb.setBordered(false);
             thumb.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
-            thumb.setToolTip(Some(&NSString::from_str(open_tip)));
+            thumb.setToolTip(Some(&NSString::from_str(&format!("{open_tip}\n{keyboard_help}"))));
             thumb.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
             thumb.setFrame(cg_rect(Rect::new(0.0, 0.0, cw, thumb_h)));
             thumb.setWantsLayer(true);
@@ -496,6 +533,7 @@ impl State {
                 let symbol = if item.kind == ItemKind::Recording { "video.fill" } else { "pencil.and.outline" };
                 if let Some(img) = crate::util::symbol(symbol, "") {
                     let badge = NSImageView::imageViewWithImage(&img, mtm);
+                    badge.setAccessibilityElement(false);
                     badge.setFrame(cg_rect(Rect::new(6.0, 6.0, 22.0, 18.0)));
                     badge.setContentTintColor(Some(&NSColor::whiteColor()));
                     badge.setWantsLayer(true);
@@ -507,7 +545,7 @@ impl State {
                 }
             }
 
-            let name = NSTextField::labelWithString(&NSString::from_str(&item.file_name()), mtm);
+            let name = NSTextField::labelWithString(&NSString::from_str(&file_name), mtm);
             name.setFont(Some(&NSFont::systemFontOfSize_weight(typography::BODY, weight::MEDIUM)));
             name.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
             name.setToolTip(Some(&NSString::from_str(&item.path.display().to_string())));
@@ -548,6 +586,7 @@ impl State {
                     }
                 });
                 let b = symbol_button(mtm, symbol, tip, &t);
+                b.setAccessibilityLabel(Some(&action_label(tip, &file_name, false)));
                 b.setFrame(cg_rect(Rect::new(bx, thumb_h + 44.0, BUTTON + 4.0, BUTTON)));
                 cell.addSubview(&b);
                 targets.push(t);
@@ -586,8 +625,13 @@ impl State {
             self.grid.addSubview(&b);
             targets.push(t);
         }
+        *self.tiles.borrow_mut() = tiles;
         *self.displayed.borrow_mut() = displayed;
         *self.cell_targets.borrow_mut() = targets;
+        drop(visible);
+        if let Some(index) = focus {
+            self.restore_focus(index);
+        }
         if !wanted.is_empty() {
             self.emit(HistoryAction::NeedThumbnails(wanted));
         }
@@ -622,7 +666,7 @@ impl HistoryWindow {
         window.setContentMinSize(CGSize::new(MIN_W, MIN_H));
         window.setFrameAutosaveName(&NSString::from_str("LumoraHistoryWindow"));
 
-        let content = NSView::initWithFrame(NSView::alloc(mtm), CGRect::new(CGPoint::ZERO, CGSize::new(w, h)));
+        let content = keyboard::Content::new(mtm, CGRect::new(CGPoint::ZERO, CGSize::new(w, h)));
         let top_pin = NSAutoresizingMaskOptions::ViewMinYMargin;
 
         // Top bar: filter · count … search.
@@ -633,7 +677,7 @@ impl HistoryWindow {
             if let Some(seg) = sender.downcast_ref::<NSSegmentedControl>() {
                 let i = seg.selectedSegment().max(0) as usize;
                 s.search.borrow_mut().set_filter(Filter::ALL[i.min(Filter::ALL.len() - 1)]);
-                s.selected.borrow_mut().clear();
+                s.search.borrow_mut().set_all_selected(false);
                 s.limit.set(PAGE);
                 s.rebuild();
             }
@@ -649,6 +693,7 @@ impl HistoryWindow {
                 mtm,
             )
         };
+        seg.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::HistoryFilterLabel))));
         seg.setSelectedSegment(0);
         seg.sizeToFit();
         let seg_w = seg.frame().size.width;
@@ -676,6 +721,10 @@ impl HistoryWindow {
         search.setPlaceholderString(Some(&NSString::from_str(tr(Msg::HistorySearchPlaceholder))));
         // Search as the user types so OCR and file-name matches do not require
         // an extra Return key press.
+        search.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::HistorySearchPlaceholder))));
+        let search_help = NSString::from_str(tr(Msg::HistorySearchHelp));
+        search.setAccessibilityHelp(Some(&search_help));
+        search.setToolTip(Some(&search_help));
         search.setSendsSearchStringImmediately(true);
         search.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
         let slot = filter_target_slot.clone();
@@ -710,7 +759,8 @@ impl HistoryWindow {
         let slot = filter_target_slot.clone();
         let select_all_target = ActionTarget::new(mtm, move |_| {
             if let Some(s) = slot.borrow().upgrade() {
-                s.toggle_select_all_visible();
+                let all = s.search.borrow().all_selected();
+                s.select_all(!all);
             }
         });
         // SAFETY: the target is kept alive by the window state.
@@ -729,10 +779,7 @@ impl HistoryWindow {
         let slot = filter_target_slot.clone();
         let export_target = ActionTarget::new(mtm, move |_| {
             if let Some(s) = slot.borrow().upgrade() {
-                let paths = s.selected.borrow().clone();
-                if !paths.is_empty() {
-                    s.emit(HistoryAction::ExportMany(paths));
-                }
+                s.export_selection();
             }
         });
         // SAFETY: the target is retained by the window state.
@@ -879,7 +926,8 @@ impl HistoryWindow {
             banner,
             banner_label,
             search: RefCell::new(HistorySearch::default()),
-            selected: RefCell::new(HashSet::new()),
+            search_field: search,
+            tiles: RefCell::new(Vec::new()),
             limit: Cell::new(PAGE),
             loading: Cell::new(true),
             expired: Cell::new((0, 0)),
@@ -900,6 +948,7 @@ impl HistoryWindow {
             _delegate: RefCell::new(None),
             dates,
         });
+        *content.ivars().borrow_mut() = Rc::downgrade(&state);
         *filter_target_slot.borrow_mut() = Rc::downgrade(&state);
         *delegate.ivars().state.borrow_mut() = Rc::downgrade(&state);
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -910,8 +959,8 @@ impl HistoryWindow {
 
         NSApplication::sharedApplication(mtm).activate();
         window.makeKeyAndOrderFront(None);
-        // Nothing is being edited, so the first Esc closes the window; click
-        // the search field to type.
+        // Leave the field editor inactive. The initial snapshot can then
+        // focus its first thumbnail unless the user has started searching.
         window.makeFirstResponder(None);
         HistoryWindow { state }
     }
@@ -930,17 +979,27 @@ impl HistoryWindow {
     /// Share the main thread's snapshot, including its OCR strings.
     pub fn set_snapshot(&self, items: Rc<Vec<HistoryItem>>, expired: usize, days: u64) {
         let s = &self.state;
-        s.loading.set(false);
+        let initial = s.loading.replace(false);
+        let previous =
+            s.focused_index().and_then(|index| s.search.borrow().get(index).map(|item| (index, item.path.clone())));
         let changed = s.search.borrow_mut().replace_items(items, s.limit.get());
-        if !s.selected.borrow().is_empty() {
-            let search = s.search.borrow();
-            let paths: HashSet<_> = search.iter().map(|item| &item.path).collect();
-            s.selected.borrow_mut().retain(|path| paths.contains(path));
-        }
         s.expired.set((expired, days));
         s.update_banner();
         if changed {
-            s.rebuild();
+            let search = s.search.borrow();
+            let focus = if let Some((index, path)) = previous {
+                Some(crate::history_keys::restore(&search, s.limit.get(), index, &path).unwrap_or(0))
+            } else if initial
+                && !search.is_empty()
+                && s.window.firstResponder().is_some_and(|r| r.downcast_ref::<NSWindow>().is_some())
+            {
+                // Don't steal focus from someone already typing during the initial scan.
+                Some(0)
+            } else {
+                None
+            };
+            drop(search);
+            s.rebuild_at(focus);
         } else {
             s.update_selection_controls(&s.search.borrow());
             s.relayout_if_needed();

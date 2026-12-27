@@ -1,7 +1,8 @@
 //! Main-thread history state. The window and the app share one immutable
 //! snapshot. Search results store positions, never copies of OCR text.
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::{query_terms, Filter, HistoryItem};
@@ -12,6 +13,9 @@ pub struct HistorySearch {
     filter: Filter,
     terms: Vec<String>,
     hits: Vec<usize>,
+    // A primary path identifies one capture in HistoryIndex. Only hits can
+    // enter this set, including hits beyond the last materialised page.
+    selected: HashSet<PathBuf>,
     // One key per grid slot, tagged with the item index in this snapshot.
     // Size is bounded by the largest displayed prefix, even across searches.
     thumbnail_keys: RefCell<Vec<Option<(usize, String)>>>,
@@ -19,8 +23,7 @@ pub struct HistorySearch {
 
 impl HistorySearch {
     pub fn new(items: Rc<Vec<HistoryItem>>, filter: Filter, query: &str) -> Self {
-        let mut search =
-            Self { items, filter, terms: query_terms(query), hits: Vec::new(), thumbnail_keys: RefCell::default() };
+        let mut search = Self { items, filter, terms: query_terms(query), ..Self::default() };
         search.rescan();
         search
     }
@@ -49,6 +52,39 @@ impl HistorySearch {
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &HistoryItem> {
         self.hits.iter().map(|&i| &self.items[i])
+    }
+
+    /// Resolve a grid position in result order, independent of the current page.
+    pub fn get(&self, index: usize) -> Option<&HistoryItem> {
+        self.hits.get(index).map(|&i| &self.items[i])
+    }
+
+    pub fn selected(&self) -> &HashSet<PathBuf> {
+        &self.selected
+    }
+
+    /// Selection is always a subset of the results. Avoid walking the entire
+    /// prefix on every Space press near the end of a large selection.
+    pub fn all_selected(&self) -> bool {
+        !self.is_empty() && self.selected.len() == self.len()
+    }
+
+    pub fn set_selected(&mut self, index: usize, selected: bool) {
+        let Some(&i) = self.hits.get(index) else { return };
+        let path = &self.items[i].path;
+        if selected {
+            self.selected.insert(path.clone());
+        } else {
+            self.selected.remove(path);
+        }
+    }
+
+    pub fn set_all_selected(&mut self, selected: bool) {
+        if !selected {
+            self.selected.clear();
+        } else if !self.all_selected() {
+            self.selected.extend(self.hits.iter().map(|&i| self.items[i].path.clone()));
+        }
     }
 
     /// Resolve keys lazily for the displayed prefix, avoiding repeated
@@ -82,6 +118,7 @@ impl HistorySearch {
 
     pub fn set_filter(&mut self, filter: Filter) {
         if self.filter != filter {
+            self.selected.clear();
             self.filter = filter;
             self.rescan();
         }
@@ -93,6 +130,7 @@ impl HistorySearch {
         if self.terms == next {
             return false;
         }
+        self.selected.clear();
         let empty_message_changed = self.is_empty() && self.terms.is_empty() != next.is_empty();
 
         // Only narrow when the *lowercased* terms prove every new match
@@ -116,17 +154,24 @@ impl HistorySearch {
     /// Replace the snapshot even when the displayed cells can be reused.
     /// Return true when their content, order, count or empty state may differ.
     pub fn replace_items(&mut self, items: Rc<Vec<HistoryItem>>, limit: usize) -> bool {
-        let mut next = Self {
-            items,
-            filter: self.filter,
-            terms: std::mem::take(&mut self.terms),
-            hits: Vec::new(),
-            thumbnail_keys: RefCell::default(),
-        };
+        let mut next = Self { items, filter: self.filter, terms: std::mem::take(&mut self.terms), ..Self::default() };
         next.rescan();
         let changed = self.hits.is_empty()
             || self.hits.len() != next.hits.len()
             || self.iter().zip(next.iter()).take(limit).any(|(a, b)| !same_cell(a, b));
+        // Preserve selection by identity, even if an OCR refresh moves an
+        // item to another page. Don't copy paths for unselected captures.
+        if !self.selected.is_empty() {
+            next.selected.reserve(self.selected.len().min(next.len()));
+            for &i in &next.hits {
+                if let Some(path) = self.selected.take(&next.items[i].path) {
+                    next.selected.insert(path);
+                    if self.selected.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
         *self = next;
         changed
     }
@@ -194,6 +239,50 @@ mod tests {
         orphan.ocr_text = Some("needle ΟΜΟΣ example".into());
         let movie = HistoryItem::new("Needle.MOV".into(), ItemKind::Recording, meta);
         vec![shot, orphan, movie]
+    }
+
+    #[test]
+    fn selection_is_bounded_by_the_filtered_results() {
+        let mut search = HistorySearch::default();
+        search.set_all_selected(true);
+        assert!(!search.all_selected());
+        search.replace_items(Rc::new(sample()), 1);
+        search.set_selected(usize::MAX, true);
+        assert!(search.selected().is_empty());
+        search.set_all_selected(true);
+        assert_eq!(search.selected().len(), 3);
+        assert!(search.all_selected());
+        search.set_selected(2, false);
+        assert!(!search.all_selected());
+        search.set_selected(2, true);
+        search.set_selected(2, true);
+        assert!(search.all_selected());
+        search.set_query("mov");
+        assert!(search.selected().is_empty());
+        search.set_selected(0, true);
+        assert!(search.selected().contains(&sample()[2].path));
+        assert!(search.all_selected());
+        search.set_query("MOV ");
+        assert!(search.all_selected());
+        search.set_filter(Filter::ALL[1]);
+        assert!(search.selected().is_empty());
+        assert!(search.get(0).is_none());
+    }
+
+    #[test]
+    fn snapshot_reconciles_selection_even_outside_the_displayed_prefix() {
+        let mut search = HistorySearch::new(Rc::new(sample()), Filter::All, "");
+        search.set_selected(1, true);
+        let mut items = sample();
+        items.swap(1, 2);
+        assert!(!search.replace_items(Rc::new(items.clone()), 1));
+        assert!(search.selected().contains(&search.get(2).unwrap().path));
+        items[2].path = "different.lumora".into();
+        assert!(!search.replace_items(Rc::new(items), 1));
+        assert!(search.selected().is_empty());
+        search.set_all_selected(true);
+        search.set_all_selected(false);
+        assert!(search.selected().is_empty());
     }
 
     #[test]

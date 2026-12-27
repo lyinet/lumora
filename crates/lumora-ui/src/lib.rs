@@ -15,6 +15,9 @@
 
 pub mod tokens;
 
+#[cfg(any(target_os = "macos", test))]
+mod history_keys;
+
 // Exercise the editor's platform-independent rendering code on non-Apple hosts.
 #[cfg(all(test, not(target_os = "macos")))]
 #[path = "editor/composite.rs"]

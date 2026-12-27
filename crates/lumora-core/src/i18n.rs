@@ -642,6 +642,11 @@ messages! {
     HistoryFilterRecordings => "Recordings", "录屏", "錄影";
     HistoryFilterDocuments => "Editable", "可编辑", "可編輯";
     HistorySearchPlaceholder => "Search names and text", "搜索文件名和文字", "搜尋檔案名稱和文字";
+    HistoryFilterLabel => "Filter captures by type", "按类型筛选历史项目", "依類型篩選歷史項目";
+    HistorySearchHelp => "Press Command-Shift-F to focus the first result.", "按 Command-Shift-F 聚焦首个结果。", "按 Command-Shift-F 聚焦第一個結果。";
+    HistoryKeyboardHelp => "Use the arrow keys to browse, Space to select and Return to open. Command-F searches.", "方向键浏览，空格键选择，回车键打开，Command-F 搜索。", "方向鍵瀏覽，空白鍵選取，Return 鍵開啟，Command-F 搜尋。";
+    HistoryItemAction => "{0}, {1}", "{0}，{1}", "{0}，{1}";
+    HistoryItemSelected => "{0}, {1}, selected", "{0}，{1}，已选择", "{0}，{1}，已選取";
     HistoryCount => "{0} items", "共 {0} 项", "共 {0} 項";
     HistorySelectedCount => "{0} selected", "已选择 {0} 项", "已選擇 {0} 項";
     HistorySelectAll => "Select All", "全选", "全選";

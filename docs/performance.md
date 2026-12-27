@@ -7,6 +7,29 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## History selection · 历史选择 · 歷史選取
+
+**AD** · [TSV](performance-history-selection.tsv) · [Keyboard / 键盘 / 鍵盤](history-keyboard.md) · Linux x86_64 · CPU 1 · rustc 1.99.1 · 4786ef7 + history keyboard changes
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- history:: i18n:: --test-threads=1
+cargo test --locked -j 1 -p lumora-ui --lib -- history_keys:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-core --bench history_selection
+```
+
+| Rows · 项数 · 項數 | Starting selection and toggled item · 初始选择与切换位置 · 初始選取與切換位置 | A · scan → count (ns) | B · scan → count (ns) |
+| ---: | --- | ---: | ---: |
+| 1,024 | Only last · 仅末项 · 僅末項 | 114.859 → 87.156 (1.32×) | 115.484 → 86.234 (1.34×) |
+| 120 | All, first · 全选首项 · 全選首項 | 4065.172 → 88.422 (45.97×) | 4531.500 → 97.016 (46.71×) |
+| 120 | All, last · 全选末项 · 全選末項 | 8526.078 → 89.516 (95.25×) | 12260.891 → 133.016 (92.18×) |
+| 1,024 | All, last · 全选末项 · 全選末項 | 84895.844 → 103.750 (818.27×) | 80457.781 → 104.531 (769.70×) |
+
+**EN** · Two runs of the same isolated release build using cached dependencies. Each run alternates three pairs of the previous checkbox path clone and membership scan with the new indexed update and count check. Each method gets one warm-up and seven timed samples per pair. The table reports the median of three sample medians, in nanoseconds per toggle averaged over 64 toggles per sample. The benchmark checks every all-selected result and the final path sets. Sparse selection lets the scan stop early. Figures exclude setup, AppKit, accessibility announcements and file I/O. The full workspace was missing `toml` on this host.
+
+**简体中文** · 使用缓存依赖隔离构建，同一优化版本运行两次。每次交替测三组，对比原来的复选框路径克隆及逐项查找与现在的按索引更新及计数判断。每组每种方法预热一次、采样七次，每个样本切换 64 次后折算单次纳秒数。表中取三组中位数的中位数。逐次核对全选状态，并核对最终路径集合。少量勾选时扫描可提前结束。排除准备、AppKit、无障碍播报与文件读写。本机完整工作区缺少 `toml`。
+
+**繁體中文** · 使用快取相依套件隔離建置，同一最佳化版本執行兩次。每次交替測三組，比較先前複製路徑並逐項查找與現在依索引更新並比對數量。每組每種方法預熱一次、取樣七次，每個樣本切換 64 次後換算單次奈秒數。表中取三組中位數的中位數。逐次核對全選狀態，並核對最終路徑集合。少量勾選時掃描可提前結束。排除準備、AppKit、輔助使用播報與檔案讀寫。本機完整工作區缺少 `toml`。
+
 ## Export queue · 导出队列 · 匯出佇列
 
 **AC** · [TSV](performance-export-queue.tsv) · Linux x86_64 · CPU 1 · rustc 1.99.1 · 1bd7027 + export queue

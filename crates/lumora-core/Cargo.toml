@@ -35,3 +35,7 @@ harness = false
 [[bench]]
 name = "export_queue"
 harness = false
+
+[[bench]]
+name = "history_selection"
+harness = false
