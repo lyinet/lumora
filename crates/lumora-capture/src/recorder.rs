@@ -17,7 +17,8 @@
 //! (`SCContentFilter(display:excludingApplications:exceptingWindows:)`), so
 //! they are visible to the user but never appear in the video — except the
 //! window numbers listed in
-//! [`RecordOptions::allow_windows`] (the click-ripple overlays), which must.
+//! [`RecordOptions::allow_windows`] (the click-ripple overlays) in display or
+//! area mode. A desktop-independent window target records only that window.
 //!
 //! Microphone: on macOS 15+ ScreenCaptureKit delivers it; on macOS 14 an
 //! `AVCaptureSession` ([`crate::mic`]) delivers it on the same serial queue,
@@ -43,11 +44,11 @@ use objc2_av_foundation::{
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSObject, NSString};
 use objc2_screen_capture_kit::{
-    SCFrameStatus, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoStatus, SCStreamOutput,
-    SCStreamOutputType,
+    SCContentFilter, SCFrameStatus, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate,
+    SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 
-use crate::content::{ns_error, rect_to_cg, ShareableContent};
+use crate::content::{ns_error, rect_from_cg, rect_to_cg, ShareableContent};
 use crate::{CaptureError, SendBox};
 
 /// `kCVPixelFormatType_32BGRA` ('BGRA').
@@ -60,12 +61,16 @@ const AUDIO_FORMAT_AAC: u32 = 0x6161_6320;
 pub struct RecordOptions {
     /// Display to record (`CGDirectDisplayID`).
     pub display_id: u32,
+    /// A desktop-independent window target. `None` means display/area mode.
+    pub window_id: Option<u32>,
     /// Sub-rectangle in global top-left points; `None` records the display.
+    /// Ignored when `window_id` is set.
     pub area: Option<Rect>,
     pub settings: Recording,
     /// Destination `.mp4`; must not exist yet.
     pub output: PathBuf,
-    /// Lumora window numbers that must appear in the video (click ripples).
+    /// Lumora window numbers that must appear in display/area video (click
+    /// ripples). Desktop-independent window captures do not use this list.
     pub allow_windows: Vec<u32>,
 }
 
@@ -91,11 +96,77 @@ struct WriterState {
     video: SendBox<Retained<AVAssetWriterInput>>,
     audio: Option<SendBox<Retained<AVAssetWriterInput>>>,
     mic: Option<SendBox<Retained<AVAssetWriterInput>>>,
-    session_started: bool,
     /// Host-clock seconds of the first video frame.
     session_start: Option<f64>,
     /// Set once stop begins; no further appends are allowed.
     closed: bool,
+    output: PathBuf,
+}
+
+impl WriterState {
+    fn write_error(&self, source: &str) -> CaptureError {
+        // SAFETY: the writer is accessed under the state lock.
+        let reason = unsafe { self.writer.error() }
+            .map(|e| e.localizedDescription().to_string())
+            .unwrap_or_else(|| format!("{source} sample could not be appended"));
+        CaptureError::Write { path: self.output.display().to_string(), reason }
+    }
+
+    /// Called on the sample queue with a valid sample. Only a successful
+    /// first video append starts the user-visible clock and unlocks audio.
+    fn append(&mut self, sample: &CMSampleBuffer, kind: SCStreamOutputType) -> Result<Option<f64>, CaptureError> {
+        let (input, source) = if kind == SCStreamOutputType::Screen {
+            (Some(&self.video), "video")
+        } else if self.session_start.is_none() {
+            return Ok(None);
+        } else if kind == SCStreamOutputType::Audio {
+            (self.audio.as_ref(), "system audio")
+        } else {
+            (self.mic.as_ref(), "microphone")
+        };
+        let Some(input) = input else { return Ok(None) };
+        // SAFETY: the caller serialises access and checked the sample.
+        unsafe {
+            if self.writer.status() != AVAssetWriterStatus::Writing {
+                return Err(self.write_error(source));
+            }
+            if !input.isReadyForMoreMediaData() {
+                return Ok(None);
+            }
+            let first = self.session_start.is_none();
+            if first {
+                self.writer.startSessionAtSourceTime(sample.presentation_time_stamp());
+            }
+            if !input.appendSampleBuffer(sample) {
+                return Err(self.write_error(source));
+            }
+            if first {
+                self.session_start = Some(sample.presentation_time_stamp().seconds());
+                return Ok(self.session_start);
+            }
+        }
+        Ok(None)
+    }
+
+    fn discard(&mut self) {
+        self.closed = true;
+        // SAFETY: no more appends or finalisation after discarding.
+        unsafe {
+            if self.writer.status() == AVAssetWriterStatus::Writing {
+                self.writer.cancelWriting();
+            }
+        }
+        let _ = std::fs::remove_file(&self.output);
+    }
+}
+
+impl Drop for WriterState {
+    fn drop(&mut self) {
+        if !self.closed {
+            // Stream setup may fail before a Recorder exists.
+            self.discard();
+        }
+    }
 }
 
 struct Shared {
@@ -128,10 +199,8 @@ define_class!(
         #[unsafe(method(stream:didStopWithError:))]
         fn stream_did_stop(&self, _stream: &SCStream, error: &NSError) {
             let shared = &self.ivars().shared;
-            if !shared.failed.swap(true, Ordering::SeqCst) {
-                let err = ns_error(error as *const NSError as *mut NSError);
-                (shared.on_event)(RecorderEvent::Failed(err));
-            }
+            let err = ns_error(error as *const NSError as *mut NSError);
+            shared.notify_failed(err);
         }
     }
 );
@@ -166,50 +235,41 @@ fn is_complete_frame(sample: &CMSampleBuffer) -> bool {
 }
 
 impl Shared {
-    fn handle_sample(&self, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
-        let Ok(mut st) = self.state.lock() else { return };
-        if st.closed {
-            return;
-        }
-        // SAFETY: all writer calls happen on the serial sample queue while
-        // holding the lock; see module docs.
-        unsafe {
-            if kind == SCStreamOutputType::Screen {
-                if !is_complete_frame(sample) {
-                    return;
-                }
-                if !st.session_started {
-                    let pts = sample.presentation_time_stamp();
-                    st.writer.startSessionAtSourceTime(pts);
-                    st.session_started = true;
-                    st.session_start = Some(pts.seconds());
-                    (self.on_event)(RecorderEvent::Started { host_time: pts.seconds() });
-                }
-                if st.video.isReadyForMoreMediaData() && !st.video.appendSampleBuffer(sample) {
-                    log::warn!("video append failed: {:?}", st.writer.error().map(|e| e.localizedDescription()));
-                }
-            } else if st.session_started && sample.is_valid() {
-                let input = if kind == SCStreamOutputType::Audio { st.audio.as_ref() } else { st.mic.as_ref() };
-                if let Some(input) = input {
-                    if input.isReadyForMoreMediaData() {
-                        input.appendSampleBuffer(sample);
-                    }
-                }
-            }
+    fn notify_failed(&self, error: CaptureError) {
+        if !self.failed.swap(true, Ordering::SeqCst) {
+            (self.on_event)(RecorderEvent::Failed(error));
         }
     }
-}
 
-impl Shared {
-    /// macOS 14 microphone path: retime onto the host clock and append.
-    fn handle_mic(&self, sample: &CMSampleBuffer, clock: &crate::mic::HostClock) {
-        let Ok(st) = self.state.lock() else { return };
-        if st.closed || !st.session_started {
+    fn handle_sample(&self, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
+        let Ok(mut st) = self.state.lock() else { return };
+        if st.closed || self.failed.load(Ordering::SeqCst) {
             return;
         }
-        let Some(input) = st.mic.as_ref() else { return };
+        if kind == SCStreamOutputType::Screen {
+            if !is_complete_frame(sample) {
+                return;
+            }
+        } else if !unsafe { sample.is_valid() } {
+            return;
+        }
+        let result = st.append(sample, kind);
+        drop(st);
+        match result {
+            Ok(Some(host_time)) => (self.on_event)(RecorderEvent::Started { host_time }),
+            Err(error) => self.notify_failed(error),
+            Ok(None) => {}
+        }
+    }
+
+    /// macOS 14 microphone path: retime onto the host clock and append.
+    fn handle_mic(&self, sample: &CMSampleBuffer, clock: &crate::mic::HostClock) {
+        let Ok(mut st) = self.state.lock() else { return };
+        if st.closed || st.session_start.is_none() || self.failed.load(Ordering::SeqCst) {
+            return;
+        }
         // SAFETY: on the serial sample queue while holding the lock.
-        unsafe {
+        let result = unsafe {
             if !sample.is_valid() {
                 return;
             }
@@ -217,9 +277,11 @@ impl Shared {
             if !lumora_core::click_log::time::audio_overlaps_session(pts, dur, st.session_start) {
                 return;
             }
-            if input.isReadyForMoreMediaData() {
-                input.appendSampleBuffer(&buffer);
-            }
+            st.append(&buffer, SCStreamOutputType::Microphone)
+        };
+        drop(st);
+        if let Err(error) = result {
+            self.notify_failed(error);
         }
     }
 }
@@ -255,7 +317,30 @@ fn even(v: u32) -> u32 {
     (v & !1).max(2)
 }
 
+struct WriterSetupCleanup {
+    writer: Option<Retained<AVAssetWriter>>,
+    path: PathBuf,
+}
+
+impl Drop for WriterSetupCleanup {
+    fn drop(&mut self) {
+        if let Some(writer) = self.writer.take() {
+            // SAFETY: still owned by the setup code, no queued samples yet.
+            unsafe {
+                if writer.status() == AVAssetWriterStatus::Writing {
+                    writer.cancelWriting();
+                }
+            }
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 fn build_writer(path: &Path, width: u32, height: u32, s: &Recording) -> Result<WriterState, CaptureError> {
+    // Never arm a cleanup guard for a file that already belongs to the user.
+    if path.try_exists().unwrap_or(true) {
+        return Err(CaptureError::Write { path: path.display().to_string(), reason: "output unavailable".into() });
+    }
     let url = crate::clipboard::file_url(path)
         .ok_or(CaptureError::Write { path: path.display().to_string(), reason: "invalid path".into() })?;
     // SAFETY: constructing AVFoundation objects with valid arguments.
@@ -263,6 +348,7 @@ fn build_writer(path: &Path, width: u32, height: u32, s: &Recording) -> Result<W
         let file_type = constant(AVFileTypeMPEG4, "AVFileTypeMPEG4")?;
         let writer = AVAssetWriter::initWithURL_fileType_error(AVAssetWriter::alloc(), &url, file_type)
             .map_err(|e| CaptureError::Framework(e.localizedDescription().to_string()))?;
+        let mut cleanup = WriterSetupCleanup { writer: Some(writer.clone()), path: path.to_path_buf() };
 
         let codec = match s.codec {
             Codec::H264 => constant(AVVideoCodecTypeH264, "AVVideoCodecTypeH264")?,
@@ -304,7 +390,7 @@ fn build_writer(path: &Path, width: u32, height: u32, s: &Recording) -> Result<W
         }
         writer.addInput(&video);
 
-        let make_audio = || -> Result<Option<Retained<AVAssetWriterInput>>, CaptureError> {
+        let make_audio = || -> Result<Retained<AVAssetWriterInput>, CaptureError> {
             // Audio settings keys are plain strings equal to their names
             // (AVFAudio's AVFormatIDKey etc.).
             let fmt = NSNumber::numberWithUnsignedInt(AUDIO_FORMAT_AAC);
@@ -326,15 +412,14 @@ fn build_writer(path: &Path, width: u32, height: u32, s: &Recording) -> Result<W
                 Some(&settings),
             );
             input.setExpectsMediaDataInRealTime(true);
-            if writer.canAddInput(&input) {
-                writer.addInput(&input);
-                Ok(Some(input))
-            } else {
-                Ok(None)
+            if !writer.canAddInput(&input) {
+                return Err(CaptureError::RecordingAudioUnavailable);
             }
+            writer.addInput(&input);
+            Ok(input)
         };
-        let audio = if s.system_audio { make_audio()? } else { None };
-        let mic = if s.microphone { make_audio()? } else { None };
+        let audio = if s.system_audio { Some(make_audio()?) } else { None };
+        let mic = if s.microphone { Some(make_audio()?) } else { None };
 
         if !writer.startWriting() {
             let reason = writer.error().map(|e| e.localizedDescription().to_string()).unwrap_or_default();
@@ -343,15 +428,17 @@ fn build_writer(path: &Path, width: u32, height: u32, s: &Recording) -> Result<W
 
         // SAFETY (SendBox): only touched on the serial sample queue / after
         // the stream stops; see module docs.
-        Ok(WriterState {
+        let state = WriterState {
             writer: SendBox::new(writer),
             video: SendBox::new(video),
             audio: audio.map(|a| SendBox::new(a)),
             mic: mic.map(|m| SendBox::new(m)),
-            session_started: false,
             session_start: None,
             closed: false,
-        })
+            output: path.to_path_buf(),
+        };
+        cleanup.writer.take();
+        Ok(state)
     }
 }
 
@@ -366,16 +453,34 @@ impl Recorder {
         opts: RecordOptions,
         on_event: impl Fn(RecorderEvent) + Send + Sync + 'static,
     ) -> Result<Recorder, CaptureError> {
-        let display_info = content
-            .displays()
-            .into_iter()
-            .find(|d| d.id == opts.display_id)
-            .ok_or(CaptureError::TargetGone("display"))?;
-        let display = content.sc_display(opts.display_id).ok_or(CaptureError::TargetGone("display"))?;
-        let scale = display_info.scale;
-        let frame = match opts.area {
-            Some(a) => a.intersection(&display_info.frame).ok_or(CaptureError::Empty)?.integral(scale),
-            None => display_info.frame,
+        let (filter, display_frame, frame, scale) = if let Some(window_id) = opts.window_id {
+            let window = content.sc_window(window_id).ok_or(CaptureError::TargetGone("window"))?;
+            // A desktop-independent filter keeps the selected window's own
+            // pixels even when another window overlaps it.
+            // SAFETY: the window is retained from the current shareable content.
+            let (filter, mut frame, size, scale) = unsafe {
+                let filter = SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window);
+                let info = SCShareableContent::infoForFilter(&filter);
+                (filter, rect_from_cg(window.frame()), info.contentRect().size, f64::from(info.pointPixelScale()))
+            };
+            if size.width <= 0.0 || size.height <= 0.0 || !scale.is_finite() || scale <= 0.0 {
+                return Err(CaptureError::Empty);
+            }
+            frame.size = lumora_core::geometry::Size::new(size.width, size.height);
+            (filter, None, frame, scale)
+        } else {
+            let display_info = content
+                .displays()
+                .into_iter()
+                .find(|d| d.id == opts.display_id)
+                .ok_or(CaptureError::TargetGone("display"))?;
+            let display = content.sc_display(opts.display_id).ok_or(CaptureError::TargetGone("display"))?;
+            let scale = display_info.scale;
+            let frame = match opts.area {
+                Some(a) => a.intersection(&display_info.frame).ok_or(CaptureError::Empty)?.integral(scale),
+                None => display_info.frame,
+            };
+            (content.display_filter(&display, &opts.allow_windows), Some(display_info.frame), frame, scale)
         };
         let (pw, ph) = frame.pixel_size(scale);
         let (width, height) = (even(pw), even(ph));
@@ -389,18 +494,23 @@ impl Recorder {
 
         // SAFETY: configuring fresh objects, then handing them to SCStream.
         let stream = unsafe {
-            let filter = content.display_filter(&display, &opts.allow_windows);
             let config = SCStreamConfiguration::new();
             config.setWidth(width as usize);
             config.setHeight(height as usize);
-            if opts.area.is_some() {
-                config.setSourceRect(rect_to_cg(frame.relative_to(&display_info.frame)));
+            if let Some(display_frame) = display_frame {
+                if opts.area.is_some() {
+                    config.setSourceRect(rect_to_cg(frame.relative_to(&display_frame)));
+                }
             }
             config.setMinimumFrameInterval(CMTime::new(1, s.fps as i32));
             config.setPixelFormat(PIXEL_FORMAT_BGRA);
             config.setShowsCursor(s.show_cursor);
             config.setQueueDepth(6);
-            config.setScalesToFit(false);
+            // Keep a resized window inside the fixed movie dimensions.
+            config.setScalesToFit(opts.window_id.is_some());
+            if opts.window_id.is_some() {
+                config.setIgnoreShadowsSingleWindow(true);
+            }
             if s.system_audio {
                 config.setCapturesAudio(true);
                 config.setSampleRate(48_000);
@@ -458,8 +568,8 @@ impl Recorder {
 
         let shared_for_start = shared.clone();
         let started = RcBlock::new(move |error: *mut NSError| {
-            if !error.is_null() && !shared_for_start.failed.swap(true, Ordering::SeqCst) {
-                (shared_for_start.on_event)(RecorderEvent::Failed(ns_error(error)));
+            if !error.is_null() {
+                shared_for_start.notify_failed(ns_error(error));
             }
         });
         // SAFETY: valid stream and block.
@@ -527,13 +637,20 @@ fn finish(shared: &Shared, path: PathBuf, completion: impl FnOnce(Result<PathBuf
     let Ok(mut st) = shared.state.lock() else {
         return completion(Err(CaptureError::Framework("recorder state poisoned".into())));
     };
-    st.closed = true;
-    if !st.session_started {
-        // SAFETY: cancelling an unused writer.
-        unsafe { st.writer.cancelWriting() };
-        let _ = std::fs::remove_file(&path);
-        return completion(Err(CaptureError::Framework("no frames were recorded".into())));
+    // A failed writer must not be sent markAsFinished or finishWriting.
+    // SAFETY: we are on the sample queue under the state lock.
+    if unsafe { st.writer.status() } != AVAssetWriterStatus::Writing {
+        let error = st.write_error("recording");
+        st.discard();
+        drop(st);
+        return completion(Err(error));
     }
+    if st.session_start.is_none() {
+        st.discard();
+        drop(st);
+        return completion(Err(CaptureError::Cancelled));
+    }
+    st.closed = true;
     // SAFETY: we're on the sample queue and the stream has stopped, so no
     // concurrent appends can happen.
     unsafe {
@@ -554,6 +671,7 @@ fn finish(shared: &Shared, path: PathBuf, completion: impl FnOnce(Result<PathBuf
                 cb(Ok(path.clone()));
             } else {
                 let reason = writer.error().map(|e| e.localizedDescription().to_string()).unwrap_or_default();
+                let _ = std::fs::remove_file(&path);
                 cb(Err(CaptureError::Write { path: path.display().to_string(), reason }));
             }
         });
@@ -565,9 +683,7 @@ impl Drop for Recorder {
     fn drop(&mut self) {
         if !self.stopped {
             if let Ok(mut st) = self.shared.state.lock() {
-                st.closed = true;
-                // SAFETY: abandoning the writer; the file is discarded.
-                unsafe { st.writer.cancelWriting() };
+                st.discard();
             }
             // SAFETY: stopping a running stream with no completion handler.
             unsafe { self.stream.stopCaptureWithCompletionHandler(None) };

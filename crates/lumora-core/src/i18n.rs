@@ -182,7 +182,7 @@ messages! {
     HintCapture => "Drag to select  ·  Click a window  ·  Space move  ·  ⇧ lock ratio  ·  C copy colour  ·  Esc", "拖动选择  ·  点击窗口  ·  空格移动  ·  ⇧ 锁定比例  ·  C 复制颜色  ·  Esc", "拖動選擇  ·  點擊視窗  ·  空格移動  ·  ⇧ 鎖定比例  ·  C 複製顏色  ·  Esc";
     HintWindow => "Click a window to capture it  ·  Esc to cancel", "点击要截取的窗口  ·  Esc 取消", "點擊要擷取的視窗  ·  Esc 取消";
     HintText => "Drag over the text to copy  ·  Esc to cancel", "拖动框选要复制的文字  ·  Esc 取消", "拖動框選要複製的文字  ·  Esc 取消";
-    HintRecord => "Drag to choose an area to record  ·  Click for full screen  ·  Esc to cancel", "拖动选择录制区域  ·  点击录制全屏  ·  Esc 取消", "拖動選擇錄製區域  ·  點擊錄製全螢幕  ·  Esc 取消";
+    HintRecord => "Drag for an area  ·  Click a window to record it  ·  Click the desktop for full screen  ·  Esc to cancel", "拖动选区  ·  点窗口录制该窗口  ·  点桌面录制全屏  ·  Esc 取消", "拖動選區  ·  點視窗錄製該視窗  ·  點桌面錄製全螢幕  ·  Esc 取消";
     CopiedHex => "Copied {0}", "已复制 {0}", "已複製 {0}";
 
     // -- quick access -------------------------------------------------------------
@@ -307,6 +307,11 @@ messages! {
     Visualize => "Show:", "显示：", "顯示：";
     ToastMicUnavailable => "Recording without microphone", "本次录制不含麦克风声音", "本次錄製不含麥克風聲音";
     ErrMicPermission => "Allow Lumora in System Settings › Privacy & Security › Microphone.", "请在“系统设置 › 隐私与安全性 › 麦克风”中允许 Lumora。", "請在“系統設定 › 隱私權與安全性 › 麥克風”中允許 Lumora。";
+    ErrRecordingAudioUnavailable => "Couldn’t add an audio track. Check your recording settings and try again.", "无法添加音轨。请检查录屏设置后重试。", "無法加入音軌。請檢查錄影設定後再試一次。";
+    ErrRecordingStalled => "Recording didn’t start. Try again or check Screen Recording permission.", "录屏未能启动。请重试或检查“屏幕录制”权限。", "錄影未能啟動。請再試一次或檢查「螢幕錄製」權限。";
+    ErrRecordingFinalizeStalled => "The recording took too long to finish. Try again, or check the saved file in Finder.", "录屏收尾时间过长。请重试，或在访达中检查已保存的文件。", "錄影收尾時間過長。請重試，或在訪達中檢查已儲存的檔案。";
+    ToastRecordingPartial => "Recording ended early", "录制提前结束", "錄製提前結束";
+    ToastRecordingPartialDetail => "The portion recorded before the interruption was saved.", "已保存中断前录制的内容。", "已儲存中斷前錄製的內容。";
 
     // -- annotation editor --------------------------------------------------------
     EditorTitle => "Annotate — {0}", "标注 — {0}", "標注 — {0}";

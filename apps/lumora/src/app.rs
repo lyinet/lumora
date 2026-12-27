@@ -72,7 +72,10 @@ pub fn post_command(cmd: Command) {
 #[derive(Debug, Clone, Copy)]
 pub struct RecordTarget {
     pub display_id: u32,
-    /// Quartz global points; `None` = whole display.
+    /// A desktop-independent window target. `None` means display/area mode.
+    pub window_id: Option<u32>,
+    /// Quartz global points; `None` = whole display or desktop-independent
+    /// window capture.
     pub area: Option<Rect>,
     /// What is recorded, in AppKit global points (for chrome placement).
     pub appkit_frame: Rect,
@@ -103,7 +106,10 @@ pub enum Mode {
         clicks: Box<crate::record_flow::ClickSession>,
     },
     /// The writer is finalising the file.
-    Finishing,
+    Finishing {
+        click_log: crate::record_flow::ClickLogData,
+        failure: Option<lumora_capture::CaptureError>,
+    },
     /// Scrolling capture: frames are being taken and stitched.
     Scrolling(Box<crate::scroll_flow::ScrollSession>),
 }
@@ -117,7 +123,7 @@ impl Mode {
             Mode::Selecting { .. } => "selecting",
             Mode::Countdown { .. } => "countdown",
             Mode::Recording { .. } => "recording",
-            Mode::Finishing => "finishing",
+            Mode::Finishing { .. } => "finishing",
             Mode::Scrolling(_) => "scrolling",
         }
     }
@@ -226,8 +232,6 @@ pub struct App {
     prepare_gen: Cell<u64>,
     next_id: Cell<u64>,
     pub session: RefCell<RecordingSession>,
-    /// Click log of the recording being finalised (written next to the movie).
-    pub pending_click_log: RefCell<Option<crate::record_flow::ClickLogData>>,
     /// Running AI writing requests, by editor (capture) id.
     pub ai_jobs: RefCell<HashMap<u64, crate::ai_write_flow::AiJob>>,
     /// The Capture Text result panel (created on first use).
@@ -330,7 +334,6 @@ impl App {
                 prepare_gen: Cell::new(0),
                 next_id: Cell::new(1),
                 session: RefCell::new(RecordingSession::default()),
-                pending_click_log: RefCell::new(None),
                 ai_jobs: RefCell::new(HashMap::new()),
                 text_panel: RefCell::new(None),
                 text_job: RefCell::new(None),
@@ -512,13 +515,22 @@ impl App {
     /// Enter `Preparing` and arm a watchdog: if nothing moved the app out of
     /// this preparation within [`PREPARE_TIMEOUT_SECS`], reset to idle and
     /// say so (otherwise every later capture would be refused as busy).
-    pub fn begin_preparing(self: &Rc<Self>, what: &'static str) {
+    pub fn begin_preparing(self: &Rc<Self>, what: &'static str) -> u64 {
         self.set_mode(Mode::Preparing);
-        self.arm_prepare_watchdog(what);
+        self.arm_prepare_watchdog(what)
+    }
+
+    /// A timed-out screenshot must never reset a subsequent recording.
+    pub fn on_prepared(generation: u64, handler: impl FnOnce(&Rc<App>) + Send + 'static) {
+        on_main(move |app| {
+            if app.prepare_gen.get() == generation && matches!(*app.mode.borrow(), Mode::Preparing) {
+                handler(app);
+            }
+        });
     }
 
     /// Arm the watchdog for the `Preparing` state the app is already in.
-    pub fn arm_prepare_watchdog(self: &Rc<Self>, what: &'static str) {
+    pub fn arm_prepare_watchdog(self: &Rc<Self>, what: &'static str) -> u64 {
         let gen = self.prepare_gen.get().wrapping_add(1);
         self.prepare_gen.set(gen);
         let weak = Rc::downgrade(self);
@@ -532,6 +544,7 @@ impl App {
             }
             false
         });
+        gen
     }
 
     /// macOS refused the capture although the preflight says it is allowed:
@@ -574,7 +587,11 @@ impl App {
         log::debug!("ui event {event:?}");
         match event {
             UiEvent::OverlayConfirmed { mode, target } => self.on_overlay_confirmed(mode, target),
-            UiEvent::OverlayCancelled { .. } => self.set_mode(Mode::Idle),
+            UiEvent::OverlayCancelled { .. } => {
+                if matches!(*self.mode.borrow(), Mode::Selecting { .. }) {
+                    self.set_mode(Mode::Idle);
+                }
+            }
             UiEvent::Card { id, action } => self.on_card_action(id, action),
             UiEvent::CardDismissed(id) => {
                 // An open editor still needs the capture.

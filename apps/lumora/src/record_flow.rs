@@ -30,6 +30,7 @@ use lumora_core::geometry::{flip_point_y, Point};
 use lumora_core::keystroke::{HudPosition, KeyMods, KeystrokeFeed};
 use lumora_core::recording::{Event, Phase};
 use lumora_core::selection::Target;
+use lumora_core::settings::Recording;
 use lumora_ui::click_overlay::{ClickInfo, ClickMonitor, ClickOverlay};
 use lumora_ui::countdown::Countdown;
 use lumora_ui::key_layout::LayoutTranslator;
@@ -193,7 +194,7 @@ impl App {
         }
     }
 
-    /// Resolve the overlay's choice into a display + optional area.
+    /// Resolve the overlay's choice without flattening a window into an area.
     pub fn on_record_target(self: &Rc<Self>, content: &ShareableContent, target: Target) {
         // TODO(multi-display-recording): one SCStream records one display, so
         // an area spanning displays is clipped to the display it mostly
@@ -201,21 +202,37 @@ impl App {
         let resolved = match target {
             Target::Area(r) => content
                 .display_for_rect(r)
-                .and_then(|d| r.intersection(&d.frame).map(|a| (d, Some(a.integral(d.scale))))),
-            Target::Window(w) => content
+                .and_then(|d| r.intersection(&d.frame).map(|a| (d, Some(a.integral(d.scale)), None))),
+            Target::Window(ref w) => content
                 .display_for_rect(w.frame)
-                .and_then(|d| w.frame.intersection(&d.frame).map(|a| (d, Some(a.integral(d.scale))))),
-            Target::Display(frame) => content.displays().into_iter().find(|d| d.frame == frame).map(|d| (d, None)),
+                // Keep the window as a window target. Passing its frame as a
+                // display source rectangle would record whatever is behind
+                // the window when another app overlaps it.
+                .map(|d| (d, None, Some(w.id))),
+            Target::Display(frame) => {
+                content.displays().into_iter().find(|d| d.frame == frame).map(|d| (d, None, None))
+            }
         };
-        let Some((display, area)) = resolved else { return self.fail(CaptureError::TargetGone("display")) };
-        let appkit_frame = util::flip(area.unwrap_or(display.frame), self.mtm);
-        self.prepare_recording(RecordTarget { display_id: display.id, area, appkit_frame });
+        let Some((display, area, window_id)) = resolved else {
+            return self.fail(CaptureError::TargetGone("display"));
+        };
+        let global_frame = match target {
+            Target::Window(w) => w.frame,
+            _ => area.unwrap_or(display.frame),
+        };
+        let appkit_frame = util::flip(global_frame, self.mtm);
+        self.prepare_recording(RecordTarget { display_id: display.id, window_id, area, appkit_frame });
     }
 
     fn prepare_recording(self: &Rc<Self>, target: RecordTarget) {
-        let border = target.area.map(|_| RecordingBorder::show(self.mtm, target.appkit_frame));
+        let border = (target.area.is_some() || target.window_id.is_some())
+            .then(|| RecordingBorder::show(self.mtm, target.appkit_frame));
         let secs = self.settings.borrow().recording.countdown;
-        let _ = self.session.borrow_mut().apply(Event::Begin { countdown: secs });
+        let begin = self.session.borrow_mut().apply(Event::Begin { countdown: secs });
+        if let Err(e) = begin {
+            log::error!("recording could not begin from a stale session: {e}");
+            return self.report_recording_failure(CaptureError::RecordingStalled);
+        }
         if secs > 0 {
             let countdown = Countdown::start(self.mtm, secs, target.appkit_frame, self.sink.clone());
             self.set_mode(Mode::Countdown { _countdown: countdown, target, border });
@@ -239,17 +256,24 @@ impl App {
     }
 
     pub fn cancel_recording_setup(self: &Rc<Self>) {
+        if !matches!(*self.mode.borrow(), Mode::Countdown { .. }) {
+            return;
+        }
         let _ = self.session.borrow_mut().apply(Event::Cancel);
         self.set_mode(Mode::Idle);
     }
 
     fn start_recorder(self: &Rc<Self>, target: RecordTarget, border: Option<RecordingBorder>) {
+        let generation = self.session.borrow().generation();
         let visible =
             util::screen_under_mouse(self.mtm).map(|s| util::rect(s.visibleFrame())).unwrap_or(target.appkit_frame);
         let stop = StopControl::show(self.mtm, visible, target.appkit_frame, self.sink.clone());
         let weak = Rc::downgrade(self);
         let timer = util::schedule_timer(0.25, true, move || {
             let Some(app) = weak.upgrade() else { return false };
+            if !app.session.borrow().is_current(generation) {
+                return false;
+            }
             let elapsed = app.session.borrow().elapsed(util::now());
             let mode = app.mode.borrow();
             let Mode::Recording { stop, .. } = &*mode else { return false };
@@ -258,17 +282,77 @@ impl App {
             true
         });
         self.status.set_recording(Some(0.0));
-        let (show, keystrokes, position) = {
-            let r = &self.settings.borrow().recording;
-            (r.show_clicks, r.keystroke_hud, r.keystroke_hud_position)
-        };
-        let mut clicks = Box::new(ClickSession::start(self.mtm, show));
-        if keystrokes {
-            clicks.keys = self.start_keystrokes(target.appkit_frame, position);
+        let recording = self.settings.borrow().recording.clone();
+        let mut clicks = Box::new(ClickSession::start(self.mtm, recording.show_clicks));
+        if recording.keystroke_hud {
+            clicks.keys = self.start_keystrokes(target.appkit_frame, recording.keystroke_hud_position);
         }
         self.set_mode(Mode::Recording { recorder: None, target, _border: border, stop, timer, clicks });
-        // Fetch content *after* our chrome is on screen so it gets excluded.
-        ShareableContent::fetch(move |res| on_main(move |app| app.on_content_for_recording(res)));
+        // Time spent answering the system prompt is not a stalled stream.
+        // Fetch fresh content after permission is resolved and our chrome is visible.
+        match recording.microphone.then(mic::permission) {
+            Some(MicPermission::NotDetermined) => mic::request_permission(move |granted| {
+                on_main(move |app| app.fetch_recording_content(generation, recording, granted))
+            }),
+            permission => {
+                self.fetch_recording_content(generation, recording, permission == Some(MicPermission::Granted))
+            }
+        }
+    }
+
+    fn awaiting_recorder(&self, generation: u64) -> bool {
+        self.session.borrow().is_current(generation)
+            && matches!(*self.mode.borrow(), Mode::Recording { recorder: None, .. })
+    }
+
+    fn fetch_recording_content(self: &Rc<Self>, generation: u64, mut recording: Recording, mic_granted: bool) {
+        if !self.awaiting_recorder(generation) {
+            return;
+        }
+        if recording.microphone && !mic_granted {
+            recording.microphone = false;
+            self.notify(
+                Notice::Warning(Msg::ToastMicUnavailable),
+                Some(crate::capture_flow::error_text(&CaptureError::MicrophoneDenied)),
+            );
+        }
+        self.arm_recording_start_watchdog(generation);
+        ShareableContent::fetch(move |res| {
+            on_main(move |app| app.on_content_for_recording(generation, recording, res))
+        });
+    }
+
+    /// Reset a recording that never produced its first frame. This covers a
+    /// content query that never returns and a stream that starts but never
+    /// delivers a complete screen sample.
+    fn arm_recording_start_watchdog(self: &Rc<Self>, generation: u64) {
+        let weak = Rc::downgrade(self);
+        util::schedule_timer(15.0, false, move || {
+            let Some(app) = weak.upgrade() else { return false };
+            let stalled = app.session.borrow().is_current(generation)
+                && matches!(*app.mode.borrow(), Mode::Recording { .. })
+                && app.session.borrow().phase() == Phase::Starting;
+            if stalled {
+                log::error!("recording did not receive its first screen frame within 15 s");
+                app.finish_recording(Some(CaptureError::RecordingStalled));
+            }
+            false
+        });
+    }
+
+    /// Do not leave the app in `Finishing` if a stopped stream never calls
+    /// back. The generation check also makes a late completion harmless after
+    /// the user starts another recording.
+    fn arm_recording_finish_watchdog(self: &Rc<Self>, generation: u64) {
+        let weak = Rc::downgrade(self);
+        util::schedule_timer(30.0, false, move || {
+            let Some(app) = weak.upgrade() else { return false };
+            if app.session.borrow().is_current(generation) && matches!(*app.mode.borrow(), Mode::Finishing { .. }) {
+                log::error!("recording finalisation did not complete within 30 s");
+                app.report_recording_failure(CaptureError::RecordingFinalizeStalled);
+            }
+            false
+        });
     }
 
     /// Keystroke HUD: needs Input Monitoring. Without it, ask (the system
@@ -287,37 +371,24 @@ impl App {
         session
     }
 
-    fn on_content_for_recording(self: &Rc<Self>, res: Result<ShareableContent, CaptureError>) {
+    fn on_content_for_recording(
+        self: &Rc<Self>,
+        generation: u64,
+        recording: Recording,
+        res: Result<ShareableContent, CaptureError>,
+    ) {
+        if !self.awaiting_recorder(generation) {
+            return;
+        }
         let content = match res {
             Ok(c) => c,
-            Err(e) => {
-                self.status.set_recording(None);
-                let _ = self.session.borrow_mut().apply(Event::Cancel);
-                return self.fail_with(Msg::ToastRecordingFailed, e);
-            }
+            Err(e) => return self.report_recording_failure(e),
         };
         let (target, allow_windows) = match &*self.mode.borrow() {
             Mode::Recording { target, recorder: None, clicks, .. } => (*target, clicks.allow_windows()),
             _ => return, // stopped/cancelled meanwhile
         };
-        let mut s = self.settings.borrow().clone();
-        if s.recording.microphone {
-            match mic::permission() {
-                MicPermission::NotDetermined => {
-                    // Ask first, then come back with the same content.
-                    mic::request_permission(move |_| on_main(move |app| app.on_content_for_recording(Ok(content))));
-                    return;
-                }
-                MicPermission::Denied => {
-                    s.recording.microphone = false;
-                    self.notify(
-                        Notice::Warning(Msg::ToastMicUnavailable),
-                        Some(crate::capture_flow::error_text(&CaptureError::MicrophoneDenied)),
-                    );
-                }
-                MicPermission::Granted => {}
-            }
-        }
+        let s = self.settings.borrow().clone();
         let displays: Vec<DisplayGeometry> = content
             .displays()
             .into_iter()
@@ -329,12 +400,14 @@ impl App {
         let output = unique_path(&dir, &stem, CaptureKind::Recording.extension(), |p| p.exists());
         let opts = RecordOptions {
             display_id: target.display_id,
+            window_id: target.window_id,
             area: target.area,
-            settings: s.recording.clone(),
+            settings: recording,
             output,
             allow_windows,
         };
-        match Recorder::start(&content, opts, |event| on_main(move |app| app.on_recorder_event(event))) {
+        match Recorder::start(&content, opts, move |event| on_main(move |app| app.on_recorder_event(generation, event)))
+        {
             Ok(r) => {
                 if let Mode::Recording { recorder, clicks, .. } = &mut *self.mode.borrow_mut() {
                     let (video_width, video_height) = r.video_size();
@@ -348,15 +421,14 @@ impl App {
                     *recorder = Some(r);
                 }
             }
-            Err(e) => {
-                self.status.set_recording(None);
-                let _ = self.session.borrow_mut().apply(Event::Cancel);
-                self.fail_with(Msg::ToastRecordingFailed, e);
-            }
+            Err(e) => self.report_recording_failure(e),
         }
     }
 
-    fn on_recorder_event(self: &Rc<Self>, event: RecorderEvent) {
+    fn on_recorder_event(self: &Rc<Self>, generation: u64, event: RecorderEvent) {
+        if !self.session.borrow().is_current(generation) || !matches!(*self.mode.borrow(), Mode::Recording { .. }) {
+            return;
+        }
         match event {
             RecorderEvent::Started { host_time } => {
                 let _ = self.session.borrow_mut().apply(Event::Started { now: util::now() });
@@ -369,62 +441,69 @@ impl App {
             }
             RecorderEvent::Failed(e) => {
                 log::error!("recording stopped: {e}");
-                self.stop_recording();
-                self.notify(Notice::Error(Msg::ToastRecordingFailed), Some(crate::capture_flow::error_text(&e)));
+                self.finish_recording(Some(e));
             }
         }
     }
 
     pub fn stop_recording(self: &Rc<Self>) {
-        if !matches!(*self.mode.borrow(), Mode::Recording { .. }) {
-            return;
-        }
-        let Mode::Recording { recorder, target, timer, clicks, .. } = self.mode.replace(Mode::Finishing) else {
+        self.finish_recording(None);
+    }
+
+    fn finish_recording(self: &Rc<Self>, failure: Option<CaptureError>) {
+        // The log and any failure belong only to this finalisation. Replacing
+        // the mode (including on timeout) drops them together.
+        let click_log = match &*self.mode.borrow() {
+            Mode::Recording { clicks, .. } => clicks.log.clone(),
+            _ => return,
+        };
+        let now = util::now();
+        click_log.stop_host.set(Some(now));
+        let finishing = Mode::Finishing { click_log, failure };
+        let Mode::Recording { recorder, target, timer, clicks, .. } = self.mode.replace(finishing) else {
             return;
         };
-        // Monitor and overlay go away now; the log lives on until the file exists.
-        let log = clicks.log.clone();
-        log.stop_host.set(Some(util::now()));
         drop(clicks);
         timer.invalidate();
         self.status.set_recording(None);
-        let now = util::now();
+        let generation = self.session.borrow().generation();
         let duration = {
             let mut session = self.session.borrow_mut();
-            let _ = session.apply(Event::Stop { now });
+            if let Err(e) = session.apply(Event::Stop { now }) {
+                log::warn!("recording stop arrived from an unexpected phase: {e}");
+            }
             session.elapsed(now)
         };
         match recorder {
             Some(r) => {
-                // `ClickLogData` is main-thread only: park it on the app.
-                *self.pending_click_log.borrow_mut() = Some(log);
-                r.stop(move |res| on_main(move |app| app.on_recording_finished(res, target, duration)))
+                self.arm_recording_finish_watchdog(generation);
+                r.stop(move |res| on_main(move |app| app.on_recording_finished(generation, res, target, duration)))
             }
-            None => {
-                let _ = self.session.borrow_mut().apply(Event::Cancel);
-                self.set_mode(Mode::Idle);
-            }
+            None => self.on_recording_finished(generation, Err(CaptureError::Cancelled), target, duration),
         }
     }
 
     fn on_recording_finished(
         self: &Rc<Self>,
+        generation: u64,
         res: Result<std::path::PathBuf, CaptureError>,
         target: RecordTarget,
         duration: f64,
     ) {
+        if !self.session.borrow().is_current(generation) || !matches!(*self.mode.borrow(), Mode::Finishing { .. }) {
+            log::warn!("ignoring stale recording finalisation callback");
+            return;
+        }
         let _ = self.session.borrow_mut().apply(Event::Finished);
-        self.set_mode(Mode::Idle);
-        let click_log = self.pending_click_log.borrow_mut().take();
+        let Mode::Finishing { click_log, failure } = self.mode.replace(Mode::Idle) else { return };
         let path = match res {
             Ok(p) => p,
-            Err(e) => return self.fail(e),
+            Err(CaptureError::Cancelled) if failure.is_none() => return,
+            Err(e) => return self.report_recording_failure(failure.unwrap_or(e)),
         };
         log::info!("recorded {} ({duration:.1}s)", path.display());
         self.history_note(path.clone());
-        if let Some(data) = click_log {
-            write_event_log(&path, &data, duration);
-        }
+        write_event_log(&path, &click_log, duration);
         let s = self.settings.borrow().clone();
         if s.general.copy_to_clipboard {
             lumora_capture::clipboard::copy_file(&path);
@@ -433,5 +512,14 @@ impl App {
         let temp = !s.general.save_to_disk;
         // Poster frame off the main thread, then show the card.
         self.show_recording_card(path, temp, Some(frame), duration);
+        if failure.is_some() {
+            self.notify(Notice::Warning(Msg::ToastRecordingPartial), Some(tr(Msg::ToastRecordingPartialDetail).into()));
+        }
+    }
+
+    fn report_recording_failure(self: &Rc<Self>, error: CaptureError) {
+        self.status.set_recording(None);
+        let _ = self.session.borrow_mut().apply(Event::Cancel);
+        self.fail_with(Msg::ToastRecordingFailed, error);
     }
 }

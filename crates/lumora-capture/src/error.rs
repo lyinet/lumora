@@ -49,4 +49,13 @@ pub enum CaptureError {
     /// The operation was cancelled by the caller.
     #[error("cancelled")]
     Cancelled,
+    /// The writer could not add one of the requested audio tracks.
+    #[error("could not add the requested recording audio track")]
+    RecordingAudioUnavailable,
+    /// ScreenCaptureKit did not deliver a first frame in a reasonable time.
+    #[error("screen recording did not start")]
+    RecordingStalled,
+    /// AVAssetWriter did not finish finalising the movie in a reasonable time.
+    #[error("screen recording did not finish")]
+    RecordingFinalizeStalled,
 }

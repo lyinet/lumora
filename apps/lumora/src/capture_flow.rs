@@ -58,20 +58,19 @@ impl App {
         if !self.ready_for_capture(&format!("selection {mode:?}{}", if window_only { " (window)" } else { "" })) {
             return;
         }
-        self.begin_preparing("selection");
-        ShareableContent::fetch(move |res| on_main(move |app| app.on_content_for_selection(res, mode, window_only)));
+        let generation = self.begin_preparing("selection");
+        ShareableContent::fetch(move |res| {
+            App::on_prepared(generation, move |app| app.on_content_for_selection(generation, res, mode, window_only))
+        });
     }
 
     fn on_content_for_selection(
         self: &Rc<Self>,
+        generation: u64,
         res: Result<ShareableContent, CaptureError>,
         mode: OverlayMode,
         window_only: bool,
     ) {
-        if !matches!(*self.mode.borrow(), Mode::Preparing) {
-            log::warn!("shareable content arrived after the capture was reset ({})", self.mode.borrow().name());
-            return;
-        }
         let content = match res {
             Ok(c) => Arc::new(c),
             Err(e) => {
@@ -113,7 +112,7 @@ impl App {
                     if let Some(e) = &err {
                         log::warn!("freezing a display failed: {e} ({} display(s) captured)", shots.len());
                     }
-                    on_main(move |app| match (shots.is_empty(), err) {
+                    App::on_prepared(generation, move |app| match (shots.is_empty(), err) {
                         (true, Some(e)) => app.fail(e),
                         _ => app.open_overlay(mode, window_only, content_for_done, shots),
                     });
@@ -145,7 +144,9 @@ impl App {
             mode,
             show_magnifier: s.capture.show_magnifier,
             show_crosshair: s.capture.show_crosshair,
-            window_picking: window_only || s.capture.window_picking,
+            // Recording always keeps window picking available because the
+            // record overlay also uses a plain desktop click for fullscreen.
+            window_picking: window_only || s.capture.window_picking || mode == OverlayMode::Record,
             window_only,
         };
         drop(s);
@@ -184,9 +185,9 @@ impl App {
                 }
             }
             Target::Window(w) => {
-                self.arm_prepare_watchdog("window capture");
+                let generation = self.arm_prepare_watchdog("window capture");
                 screenshot::capture(&content, ShotTarget::Window(w.id), self.shot_options(), move |res| {
-                    on_main(move |app| {
+                    App::on_prepared(generation, move |app| {
                         app.set_mode(Mode::Idle);
                         match res {
                             Ok(shot) => app.finish_capture(shot.image, shot.scale, shot.frame),
@@ -220,7 +221,7 @@ impl App {
         if !self.ready_for_capture("fullscreen capture") {
             return;
         }
-        self.begin_preparing("fullscreen capture");
+        let generation = self.begin_preparing("fullscreen capture");
         let display_id = util::screen_under_mouse(self.mtm).map(|s| util::screen_id(&s)).unwrap_or(0);
         let opts = self.shot_options();
         ShareableContent::fetch(move |res| match res {
@@ -228,7 +229,7 @@ impl App {
                 let id =
                     if display_id == 0 { content.displays().first().map(|d| d.id).unwrap_or(0) } else { display_id };
                 screenshot::capture(&content, ShotTarget::Display(id), opts, move |res| {
-                    on_main(move |app| {
+                    App::on_prepared(generation, move |app| {
                         app.set_mode(Mode::Idle);
                         match res {
                             Ok(shot) => app.finish_capture(shot.image, shot.scale, shot.frame),
@@ -237,7 +238,7 @@ impl App {
                     })
                 });
             }
-            Err(e) => on_main(move |app| app.fail(e)),
+            Err(e) => App::on_prepared(generation, move |app| app.fail(e)),
         });
     }
 
@@ -469,6 +470,9 @@ pub fn error_text(e: &CaptureError) -> String {
         CaptureError::Speech(why) => trf(Msg::ErrSpeech, &[why]),
         CaptureError::NoAudio => tr(Msg::ErrNoAudio).to_string(),
         CaptureError::Cancelled => tr(Msg::ErrCancelled).to_string(),
+        CaptureError::RecordingAudioUnavailable => tr(Msg::ErrRecordingAudioUnavailable).to_string(),
+        CaptureError::RecordingStalled => tr(Msg::ErrRecordingStalled).to_string(),
+        CaptureError::RecordingFinalizeStalled => tr(Msg::ErrRecordingFinalizeStalled).to_string(),
     }
 }
 
