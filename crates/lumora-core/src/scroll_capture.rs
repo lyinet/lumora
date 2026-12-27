@@ -250,6 +250,121 @@ impl HintWindow {
     pub fn contains(&self, dy: isize) -> bool {
         dy.signum() == self.sign && (self.lo..=self.hi).contains(&dy.unsigned_abs())
     }
+
+    /// Search the window from the calibrated shift outwards. The expected
+    /// shift is visited first, while later candidates remain available for
+    /// tie-breaking and for matches that fail the score checks.
+    fn shifts_near(&self, expected: f64) -> HintShifts {
+        let center = (expected.abs().round() as usize).clamp(self.lo, self.hi);
+        HintShifts { sign: self.sign, center, lo: self.lo, hi: self.hi, radius: 0, side: 0 }
+    }
+}
+
+struct HintShifts {
+    sign: isize,
+    center: usize,
+    lo: usize,
+    hi: usize,
+    radius: usize,
+    side: u8,
+}
+
+impl Iterator for HintShifts {
+    type Item = isize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if self.radius == 0 {
+                self.radius = 1;
+                return Some(self.center as isize * self.sign);
+            }
+            if self.radius > self.center - self.lo && self.radius > self.hi - self.center {
+                return None;
+            }
+            if self.side == 0 {
+                self.side = 1;
+                if self.radius <= self.center - self.lo {
+                    return Some((self.center - self.radius) as isize * self.sign);
+                }
+            } else {
+                self.side = 0;
+                let result =
+                    (self.radius <= self.hi - self.center).then(|| (self.center + self.radius) as isize * self.sign);
+                self.radius += 1;
+                if result.is_some() {
+                    return result;
+                }
+            }
+        }
+    }
+}
+
+trait ShiftCandidates {
+    fn next_shift(&mut self) -> Option<isize>;
+
+    /// Upper bound for the informative rows of any candidate not visited yet.
+    fn max_remaining_overlap(&self, band: usize) -> usize;
+}
+
+impl ShiftCandidates for HintShifts {
+    fn next_shift(&mut self) -> Option<isize> {
+        self.next()
+    }
+
+    fn max_remaining_overlap(&self, band: usize) -> usize {
+        if self.radius == 0 {
+            return band.saturating_sub(self.lo);
+        }
+        let left_remaining = if self.side == 0 {
+            self.radius <= self.center - self.lo
+        } else {
+            self.radius.checked_add(1).is_some_and(|radius| radius <= self.center - self.lo)
+        };
+        if left_remaining {
+            return band.saturating_sub(self.lo);
+        }
+        if self.radius <= self.hi - self.center {
+            band.saturating_sub(self.center + self.radius)
+        } else {
+            0
+        }
+    }
+}
+
+struct AllShifts {
+    distance: usize,
+    max_distance: usize,
+    negative: bool,
+}
+
+impl AllShifts {
+    fn new(max_distance: usize) -> Self {
+        Self { distance: 1, max_distance, negative: false }
+    }
+}
+
+impl ShiftCandidates for AllShifts {
+    fn next_shift(&mut self) -> Option<isize> {
+        if self.distance > self.max_distance {
+            return None;
+        }
+        let dy = if self.negative { -(self.distance as isize) } else { self.distance as isize };
+        if self.negative {
+            self.distance += 1;
+            self.negative = false;
+        } else {
+            self.negative = true;
+        }
+        Some(dy)
+    }
+
+    fn max_remaining_overlap(&self, band: usize) -> usize {
+        if self.distance > self.max_distance {
+            0
+        } else {
+            band.saturating_sub(self.distance)
+        }
+    }
 }
 
 /// Whether a match `dy` with `mismatch` found by the full search (outside
@@ -654,17 +769,15 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     let still_band = cmp.score((top..bottom).map(|y| (y, y)), 1.0).unwrap_or_default().ratio();
 
     // The best shift among `shifts`: (ratio, info rows, |dy|, dy).
-    let search = |shifts: &mut dyn Iterator<Item = isize>| {
+    let search = |shifts: &mut dyn ShiftCandidates| {
         let mut best: Option<(f64, usize, usize, isize)> = None;
-        for dy in shifts {
+        while let Some(dy) = shifts.next_shift() {
             let d = dy.unsigned_abs();
             let n = band - d;
-            // Both searches visit shifts in increasing |dy|. A perfect
-            // match wins every remaining tie once overlap cannot beat its
-            // count of informative rows.
-            if matches!(best, Some((0.0, info, _, _)) if info >= n) {
-                break;
-            }
+            // A perfect match wins every remaining tie once its informative
+            // rows reach the maximum possible overlap of any unvisited shift.
+            // This bound keeps the center-first hint order safe as well as
+            // the full search's increasing-magnitude order.
             // Scrolled down by d: b[top+i] shows what a[top+i+d] showed.
             let pair = move |i: usize| if dy > 0 { (top + i + d, top + i) } else { (top + i, top + i + d) };
             // A sparse pass first rules out most shifts cheaply.
@@ -684,6 +797,9 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
             };
             if better {
                 best = Some((r, s.info, d, dy));
+            }
+            if matches!(best, Some((0.0, info, _, _)) if info >= shifts.max_remaining_overlap(band)) {
+                break;
             }
         }
         best
@@ -735,7 +851,8 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
         HintWindow::new(expected, h.raw.precise, max_shift)
     });
     if let Some(w) = window {
-        let mut shifts = (w.lo..=w.hi).map(|d| d as isize * w.sign);
+        let expected = hint.as_ref().map_or(0.0, |h| h.cal.expect(&h.raw));
+        let mut shifts = w.shifts_near(expected);
         if let Some((ratio, _, _, dy)) = search(&mut shifts) {
             if holds(ratio, dy) {
                 info.candidate = Some(dy);
@@ -750,7 +867,7 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     }
 
     // Every shift.
-    let mut all_shifts = (1..=max_shift).flat_map(|d| [d as isize, -(d as isize)]);
+    let mut all_shifts = AllShifts::new(max_shift);
     let Some((ratio, _, _, dy)) = search(&mut all_shifts) else { return fallback(info) };
     info.candidate = Some(dy);
     info.mismatch = Some(ratio);
@@ -1824,8 +1941,14 @@ mod tests {
         let w = HintWindow::new(80.0, true, 500).unwrap();
         assert_eq!(w, HintWindow { sign: 1, lo: 36, hi: 176 });
         assert!(w.contains(80) && w.contains(36) && !w.contains(35) && !w.contains(-80));
+        assert_eq!(w.shifts_near(80.0).take(5).collect::<Vec<_>>(), [80, 79, 81, 78, 82]);
+        let mut all = w.shifts_near(80.0).map(|n| n.unsigned_abs()).collect::<Vec<_>>();
+        all.sort_unstable();
+        assert_eq!(all, (36..=176).collect::<Vec<_>>());
         let w = HintWindow::new(-10.0, true, 500).unwrap();
         assert_eq!(w, HintWindow { sign: -1, lo: 1, hi: 36 });
+        assert_eq!(w.shifts_near(-10.0).take(5).collect::<Vec<_>>(), [-10, -9, -11, -8, -12]);
+        assert_eq!(w.shifts_near(-10.0).count(), 36);
         // Clamped to what the frame allows; beyond it, no window.
         assert_eq!(HintWindow::new(100.0, true, 60).unwrap().hi, 60);
         assert_eq!(HintWindow::new(400.0, true, 60), None);
@@ -1834,6 +1957,25 @@ mod tests {
         assert_eq!(HintWindow::new(0.0, false, 500), None);
         // Line-based: direction only.
         assert_eq!(HintWindow::new(-3.0, false, 90), Some(HintWindow { sign: -1, lo: 1, hi: 90 }));
+    }
+
+    #[test]
+    fn shift_candidate_bound_matches_unvisited_window() {
+        let w = HintWindow { sign: -1, lo: 1, hi: 6 };
+        let mut shifts = w.shifts_near(-4.0);
+        let mut seen = Vec::new();
+        while let Some(dy) = shifts.next_shift() {
+            seen.push(dy);
+            let actual = (w.lo..=w.hi)
+                .map(|distance| distance as isize * w.sign)
+                .filter(|candidate| !seen.contains(candidate))
+                .map(|candidate| 100usize - candidate.unsigned_abs())
+                .max()
+                .unwrap_or(0);
+            assert_eq!(shifts.max_remaining_overlap(100), actual);
+        }
+        assert_eq!(seen, [-4, -3, -5, -2, -6, -1]);
+        assert_eq!(AllShifts::new(0).max_remaining_overlap(100), 0);
     }
 
     #[test]
@@ -1906,6 +2048,21 @@ mod tests {
         assert!(m.to_string().contains("hint=80 (matched in window)"));
         assert_eq!(s.image(), expected(&p, 0, 80, 200, 0, 0));
         assert_eq!((s.summary().hinted, s.summary().hint_window), (1, 1));
+    }
+
+    #[test]
+    fn hint_window_keeps_searching_after_a_center_match() {
+        let p = periodic_page(600, 32, 2);
+        let mut s = ScrollStitcher::new(MAX_HEIGHT);
+        s.push(view(&p, 0, 200, 0, 0));
+        let mut later = view(&p, 80, 200, 0, 0);
+        for row in later.data.chunks_exact_mut(32).skip(122) {
+            for byte in row {
+                *byte = byte.wrapping_add(37);
+            }
+        }
+        assert_eq!(s.push_hinted(later, hint(80.0)), Push::Appended(78));
+        assert_eq!(s.last_match().unwrap().hint, Some((80, HintUse::Window)));
     }
 
     #[test]

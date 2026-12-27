@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -34,6 +34,26 @@ Other metrics are in the TSVs. Scroll P50 rose from 11.756 to 11.868 ms in C (0/
 其余指标见 TSV。C 的拼接 P50 从 11.756 升至 11.868 ms（0/9 更快），D 为 5/9 更快，E 为 3/9 更快。导出波动较大。两条路径未改动。
 
 其餘指標見 TSV。C 的拼接 P50 從 11.756 升至 11.868 ms（0/9 較快），D 為 5/9 較快，E 為 3/9 較快。匯出波動較大。兩條路徑未改動。
+
+## Scroll hint search · 滚动提示搜索 · 捲動提示搜尋
+
+| Run / 组 / 組 | 26b50b9 P50 (ms) | After P50 (ms) | 26b50b9 P95 (ms) | After P95 (ms) | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| F · `scroll_bgra` | 11.657 | 11.406 | 12.440 | 12.171 | 7/9 |
+
+**English** · F targets the next slow component found in the history-search review. The hint window now visits the calibrated shift first and expands outward. Candidates that fail the existing score checks leave the rest of the window available, and the existing full-search fallback remains. The score, overlap checks, fallback search and output bytes remain covered by the existing tests.
+
+On the same isolated Linux benchmark, the nine-run median fell from **11.657335 to 11.406337 ms** at P50, a **2.15%** reduction. P95 fell from **12.439991 to 12.171477 ms**, a **2.16%** reduction. P50 was lower in seven of nine pairs. OCR assembly was **0.614484 to 0.616357 ms**, so this slice changed no OCR code.
+
+**简体中文** · F 针对历史查询复核中发现的下一项慢路径。提示窗口现在先访问校准后的位移，再向两侧展开。候选未通过现有评分检查时，窗口其余部分仍会继续搜索，并保留原有的完整搜索回退。评分、重叠检查、回退搜索和输出字节均由现有测试覆盖。
+
+在相同的 Linux 隔离基准中，九组中位数的 P50 从 **11.657335 降至 11.406337 毫秒**，耗时下降 **2.15%**。P95 从 **12.439991 降至 12.171477 毫秒**，耗时下降 **2.16%**。九组中有七组 P50 更快。OCR 组装为 **0.614484 升至 0.616357 毫秒**，本切片没有修改 OCR 代码。
+
+**繁體中文** · F 針對歷史查詢複核中發現的下一項慢路徑。提示視窗現在先訪問校準後的位移，再向兩側展開。候選未通過現有評分檢查時，視窗其餘部分仍會繼續搜尋，並保留原有的完整搜尋回退。評分、重疊檢查、回退搜尋和輸出位元組均由現有測試覆蓋。
+
+在相同的 Linux 隔離基準中，九組中位數的 P50 從 **11.657335 降至 11.406337 毫秒**，耗時下降 **2.15%**。P95 從 **12.439991 降至 12.171477 毫秒**，耗時下降 **2.16%**。九組中有七組 P50 更快。OCR 組裝為 **0.614484 升至 0.616357 毫秒**，本切片沒有修改 OCR 程式碼。
+
+F · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · Btrfs · rustc 1.99.1 · thin LTO · 1 CGU · 9 × (3 + 41) · isolated offline build / 离线隔离构建 / 離線隔離建置
 
 ## Earlier runs · 早期测量 · 早期測量
 
