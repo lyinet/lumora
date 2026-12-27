@@ -24,7 +24,10 @@
 //! `AVCaptureSession` ([`crate::mic`]) delivers it on the same serial queue,
 //! retimed from its synchronisation clock to the host clock SC uses.
 
+mod video_retry;
+
 use std::path::{Path, PathBuf};
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -48,6 +51,7 @@ use objc2_screen_capture_kit::{
     SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 
+use self::video_retry::{VideoRetry, VIDEO_RETRY_DELAY};
 use crate::content::{ns_error, rect_from_cg, rect_to_cg, ShareableContent};
 use crate::{CaptureError, SendBox};
 
@@ -91,7 +95,14 @@ pub enum RecorderEvent {
 
 type EventSink = Box<dyn Fn(RecorderEvent) + Send + Sync>;
 
+enum Append {
+    Done(Option<f64>),
+    Busy,
+}
+
 struct WriterState {
+    // At most one retained screen surface, accessed under the writer lock.
+    retry: VideoRetry<SendBox<Retained<CMSampleBuffer>>>,
     writer: SendBox<Retained<AVAssetWriter>>,
     video: SendBox<Retained<AVAssetWriterInput>>,
     audio: Option<SendBox<Retained<AVAssetWriterInput>>>,
@@ -114,24 +125,24 @@ impl WriterState {
 
     /// Called on the sample queue with a valid sample. Only a successful
     /// first video append starts the user-visible clock and unlocks audio.
-    fn append(&mut self, sample: &CMSampleBuffer, kind: SCStreamOutputType) -> Result<Option<f64>, CaptureError> {
+    fn append(&mut self, sample: &CMSampleBuffer, kind: SCStreamOutputType) -> Result<Append, CaptureError> {
         let (input, source) = if kind == SCStreamOutputType::Screen {
             (Some(&self.video), "video")
         } else if self.session_start.is_none() {
-            return Ok(None);
+            return Ok(Append::Done(None));
         } else if kind == SCStreamOutputType::Audio {
             (self.audio.as_ref(), "system audio")
         } else {
             (self.mic.as_ref(), "microphone")
         };
-        let Some(input) = input else { return Ok(None) };
+        let Some(input) = input else { return Ok(Append::Done(None)) };
         // SAFETY: the caller serialises access and checked the sample.
         unsafe {
             if self.writer.status() != AVAssetWriterStatus::Writing {
                 return Err(self.write_error(source));
             }
             if !input.isReadyForMoreMediaData() {
-                return Ok(None);
+                return Ok(Append::Busy);
             }
             let start = self.session_start.is_none().then(|| {
                 let pts = sample.presentation_time_stamp();
@@ -144,14 +155,15 @@ impl WriterState {
             }
             if let Some(seconds) = start {
                 self.session_start = Some(seconds);
-                return Ok(Some(seconds));
+                return Ok(Append::Done(Some(seconds)));
             }
-            Ok(None)
+            Ok(Append::Done(None))
         }
     }
 
     fn discard(&mut self) {
         self.closed = true;
+        self.retry.take();
         // SAFETY: no more appends or finalisation after discarding.
         unsafe {
             if self.writer.status() == AVAssetWriterStatus::Writing {
@@ -172,9 +184,11 @@ impl Drop for WriterState {
 }
 
 struct Shared {
+    queue: dispatch2::DispatchRetained<DispatchQueue>,
     state: Mutex<WriterState>,
     on_event: EventSink,
     failed: AtomicBool,
+    stopping: AtomicBool,
 }
 
 pub struct OutputIvars {
@@ -243,7 +257,7 @@ impl Shared {
         }
     }
 
-    fn handle_sample(&self, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
+    fn handle_sample(self: &Arc<Self>, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
         // Idle screen samples need no writer access. Keep CoreMedia and
         // attachment lookups outside the lock shared with stop/discard.
         if kind == SCStreamOutputType::Screen {
@@ -258,12 +272,60 @@ impl Shared {
             return;
         }
         let result = st.append(sample, kind);
+        let schedule = kind == SCStreamOutputType::Screen
+            && st.retry.on_frame(matches!(result, Ok(Append::Busy)), || {
+                // SAFETY: the borrowed callback buffer is retained here. Only
+                // this serial queue reads it again, under the writer lock.
+                unsafe { SendBox::new(objc2::Message::retain(sample)) }
+            });
         drop(st);
-        match result {
-            Ok(Some(host_time)) => (self.on_event)(RecorderEvent::Started { host_time }),
-            Err(error) => self.notify_failed(error),
-            Ok(None) => {}
+        self.report_append(result);
+        if schedule {
+            self.schedule_retry();
         }
+    }
+
+    fn report_append(&self, result: Result<Append, CaptureError>) {
+        match result {
+            Ok(Append::Done(Some(host_time))) => (self.on_event)(RecorderEvent::Started { host_time }),
+            Err(error) => self.notify_failed(error),
+            Ok(Append::Done(None) | Append::Busy) => {}
+        }
+    }
+
+    fn schedule_retry(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        if let Ok(when) = dispatch2::DispatchTime::try_from(VIDEO_RETRY_DELAY) {
+            let scheduled = self.queue.after(when, move || {
+                if let Some(shared) = weak.upgrade() {
+                    shared.retry_video();
+                }
+            });
+            if scheduled.is_ok() {
+                return;
+            }
+        }
+        // If dispatch cannot accept the timer, allow the next frame to retry.
+        if let Ok(mut st) = self.state.lock() {
+            st.retry.take();
+        }
+    }
+
+    fn retry_video(&self) {
+        let Ok(mut st) = self.state.lock() else { return };
+        let Some(sample) = st.retry.take() else { return };
+        // SAFETY: still on the sample queue with an owned buffer. It was
+        // complete when captured, but may have been invalidated since.
+        if st.closed
+            || self.stopping.load(Ordering::Acquire)
+            || self.failed.load(Ordering::SeqCst)
+            || !unsafe { sample.is_valid() }
+        {
+            return;
+        }
+        let result = st.append(&sample, SCStreamOutputType::Screen);
+        drop(st);
+        self.report_append(result);
     }
 
     /// macOS 14 microphone path: retime onto the host clock and append.
@@ -296,7 +358,6 @@ pub struct Recorder {
     stream: SendBox<Retained<SCStream>>,
     /// Retained until the stream has fully stopped (taken in `stop`).
     output: Option<SendBox<Retained<StreamOutput>>>,
-    queue: dispatch2::DispatchRetained<DispatchQueue>,
     shared: Arc<Shared>,
     path: PathBuf,
     stopped: bool,
@@ -433,6 +494,7 @@ fn build_writer(path: &Path, width: u32, height: u32, s: &Recording) -> Result<W
         // SAFETY (SendBox): only touched on the serial sample queue / after
         // the stream stops; see module docs.
         let state = WriterState {
+            retry: VideoRetry::new(),
             writer: SendBox::new(writer),
             video: SendBox::new(video),
             audio: audio.map(|a| SendBox::new(a)),
@@ -491,10 +553,15 @@ impl Recorder {
         let s = &opts.settings;
 
         let state = build_writer(&opts.output, width, height, s)?;
-        let shared =
-            Arc::new(Shared { state: Mutex::new(state), on_event: Box::new(on_event), failed: AtomicBool::new(false) });
-        let output = StreamOutput::new(shared.clone());
         let queue = DispatchQueue::new("com.lumora.recorder", None);
+        let shared = Arc::new(Shared {
+            queue: queue.clone(),
+            state: Mutex::new(state),
+            on_event: Box::new(on_event),
+            failed: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+        });
+        let output = StreamOutput::new(shared.clone());
 
         // SAFETY: configuring fresh objects, then handing them to SCStream.
         let stream = unsafe {
@@ -584,7 +651,6 @@ impl Recorder {
         Ok(Recorder {
             stream: unsafe { SendBox::new(stream) },
             output: Some(unsafe { SendBox::new(output) }),
-            queue,
             shared,
             path: opts.output,
             stopped: false,
@@ -612,12 +678,14 @@ impl Recorder {
     /// with the finished file path.
     pub fn stop(mut self, completion: impl FnOnce(Result<PathBuf, CaptureError>) + Send + 'static) {
         self.stopped = true;
+        // Do not start a deferred write once the user has requested stop.
+        self.shared.stopping.store(true, Ordering::Release);
         if let Some(mic) = self.mic.take() {
             mic.stop();
         }
         let shared = self.shared.clone();
         let path = self.path.clone();
-        let queue = self.queue.clone();
+        let queue = shared.queue.clone();
         // Keep the output object alive until the stream has fully stopped.
         let keep_alive = Mutex::new(Some((self.output.take(), completion)));
         let block = RcBlock::new(move |_error: *mut NSError| {
@@ -655,6 +723,8 @@ fn finish(shared: &Shared, path: PathBuf, completion: impl FnOnce(Result<PathBuf
         return completion(Err(CaptureError::Cancelled));
     }
     st.closed = true;
+    // Finalisation never waits for the retry timer.
+    st.retry.take();
     // SAFETY: we're on the sample queue and the stream has stopped, so no
     // concurrent appends can happen.
     unsafe {

@@ -44,3 +44,7 @@ harness = false
 [[bench]]
 name = "scroll_memory"
 harness = false
+
+[[bench]]
+name = "recording_backpressure"
+harness = false

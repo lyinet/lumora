@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -99,6 +99,36 @@ I2 · SHA-256 · `document a93ab96925a6` · `path fe30b7b182ec` · `render d3a21
 **简体中文** · [编辑器基准](../crates/lumora-ui/benches/editor.rs) · I 和 I2 均在 Linux x86_64、CPU 1、Rust 1.99.1 上交替先后跑九组。I2 在补齐 macOS 像素检查后独立重编两版。每次预热 3 次、计时 41 次，表中为九组各分位数的中位数。每份文档有 32 或 1,024 条混合标注，包含不连续的 ID、重排的编号标注和裁剪区。`layer_steps` 收集预览图层的 ID 和编号，`render_all` 构建完整绘制指令表，`export_ops` 按顺序生成并消费指令，每层用完即释放。三项计时有重叠，不能相加。隔离核心构建排除设置模块和 6 项 TOML 测试。仅 macOS 的 `flatten_2x_96` 用全新的打码缓存，实测 96 条标注的两倍分辨率位图合成，像素校验在计时外。本表没有原生合成、PNG 编码或磁盘耗时。
 
 **繁體中文** · [編輯器基準](../crates/lumora-ui/benches/editor.rs) · I 與 I2 均在 Linux x86_64、CPU 1、Rust 1.99.1 上交替先後跑九組。I2 在補齊 macOS 像素檢查後獨立重編兩版。每次預熱 3 次、計時 41 次，表中為九組各百分位數的中位數。每份文件有 32 或 1,024 筆混合標註，包含不連續的 ID、重新排序的編號標註與裁切區。`layer_steps` 收集預覽圖層的 ID 和編號，`render_all` 建立完整繪製指令表，`export_ops` 依序產生並使用指令，每層用完即釋放。三項計時有重疊，不能相加。隔離核心建置排除設定模組和 6 項 TOML 測試。僅 macOS 的 `flatten_2x_96` 使用全新的遮蔽快取，實測 96 筆標註的兩倍解析度點陣圖合成，像素檢查在計時外。本表沒有原生合成、PNG 編碼或磁碟耗時。
+
+## Recording encoder backpressure · 录屏编码背压 · 錄影編碼背壓
+
+[M · TSV](performance-recording-backpressure.tsv) · [Replay / 回放 / 重播](../crates/lumora-capture/benches/recording_backpressure.rs) · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+~~~sh
+cargo test --locked -j 1 -p lumora-capture --test video_retry -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure
+~~~
+
+| M · Scenario / 场景 / 情境 | Busy ms / 忙碌毫秒 / 忙碌毫秒 | Written / 写入 / 寫入 | Dropped / 丢帧 / 掉格 | Extra checks / 额外检查 / 額外檢查 |
+| --- | --- | ---: | ---: | ---: |
+| ready | 0, 0, 0, 0 | 4,096 → 4,096 | 0 → 0 | 0 |
+| burst | 2, 6, 12, 0 | 1,024 → 3,072 | 3,072 → 1,024 | 3,072 |
+| sustained | 12, 12, 12, 0 | 1,024 → 1,024 | 3,072 → 3,072 | 3,072 |
+| blocked | 17, 17, 17, 17 | 0 → 0 | 4,096 → 4,096 | 4,096 |
+
+**English** · Each row compares the direct drop on a busy video input in `b350cc7` with one delayed attempt on the same serial queue. Only the newest pending complete frame is retained, with at most one timer. A newer write clears the slot. Audio still goes directly to the writer. Stop does not wait for a retry. ScreenCaptureKit queue depth stays at 6.
+
+The standalone Rust replay repeats each four-frame pattern over 4,096 frames at 60 fps. Each value gives the time from arrival until the input is ready. The replay assumes a prompt timer at 8 ms and checks every written frame ID. In the burst case, 2,048 frames are recovered and drops fall 66.67%. Longer stalls cost extra checks with no recovery. These are simulated counts. Actual dispatch delays, capture surface use, audio sync and codec throughput need a Mac.
+
+**简体中文** · 表中左侧为 `b350cc7` 在视频输入忙时直接丢帧的行为，右侧为同一串行队列上延迟重试一次的结果。只保留最新的待写完整帧，最多挂一个定时任务。写入更新帧会清空旧帧。音频仍直接写入，停止无需等待重试。ScreenCaptureKit 队列深度保持 6。
+
+独立 Rust 回放按 60 fps 模拟 4,096 帧，循环使用每行的四帧模式。各数值表示从帧到达至输入可写的毫秒数。假定定时任务在 8 ms 时准时执行，逐帧检查写入编号。短暂背压组挽回 2,048 帧，丢帧减少 66.67%。较长阻塞下额外检查没有挽回帧。以上为模拟计数，实际调度延迟、采集缓冲区占用、音画同步和编码吞吐量仍待 Mac 实测。
+
+**繁體中文** · 表中左側為 `b350cc7` 在影片輸入忙碌時直接捨棄畫格的行為，右側為同一序列佇列上延遲重試一次的結果。只保留最新的待寫完整畫格，最多排定一個計時任務。寫入更新的畫格會清除舊畫格。音訊仍直接寫入，停止時無須等待重試。ScreenCaptureKit 佇列深度維持 6。
+
+獨立 Rust 重播以 60 fps 模擬 4,096 個畫格，循環使用各列的四個畫格模式。各數值表示從畫格抵達至輸入可寫的毫秒數。假設計時任務在 8 ms 時準時執行，逐一檢查寫入的畫格編號。短暫背壓組挽回 2,048 個畫格，掉格減少 66.67%。阻塞較久時，額外檢查未能挽回畫格。以上為模擬計數，實際排程延遲、擷取緩衝區用量、影音同步與編碼吞吐量仍待 Mac 實測。
+
+M · Git blobs · `recording_backpressure.rs` de71cdde2b3f · `video_retry.rs` ed3ebc52a0c6 · `recorder.rs` bd3f54ee9b6f
 
 ## Recording frames and GIF export · 录屏帧与 GIF 导出 · 錄影畫格與 GIF 匯出
 

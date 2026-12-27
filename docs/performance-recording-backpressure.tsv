@@ -1,0 +1,9 @@
+case	policy	frames	probes	recovered	written	dropped	peak_pending
+ready	b350cc7	4096	0	0	4096	0	0
+ready	retry	4096	0	0	4096	0	0
+burst	b350cc7	4096	0	0	1024	3072	0
+burst	retry	4096	3072	2048	3072	1024	1
+sustained	b350cc7	4096	0	0	1024	3072	0
+sustained	retry	4096	3072	0	1024	3072	1
+blocked	b350cc7	4096	0	0	0	4096	0
+blocked	retry	4096	4096	0	0	4096	1
