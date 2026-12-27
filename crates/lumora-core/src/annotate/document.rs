@@ -1,11 +1,13 @@
 //! The annotation document: z-ordered annotations, the crop, and an
 //! undo/redo history built on the command pattern.
 //!
-//! Every mutation that should be undoable goes through [`Command`]. Live
+//! Public commands and compact reversible edits share one history. Live
 //! gestures (dragging out a rectangle, moving a selection) mutate the
-//! document *untracked* while the pointer moves and then [`Document::record`]
-//! a single command describing the whole gesture, so one ⌘Z undoes one
+//! document *untracked* while the pointer moves and then record
+//! a single step describing the whole gesture, so one ⌘Z undoes one
 //! gesture rather than sixty mouse-moved events.
+
+use std::collections::VecDeque;
 
 use crate::geometry::{Point, Rect, Size};
 
@@ -65,23 +67,41 @@ impl Command {
     }
 }
 
+/// The document owns the current values. For edits made here we need only
+/// the displaced values, which trade places with the live ones on replay.
+/// Caller-supplied commands retain both snapshots and their validation.
+#[derive(Debug, Clone)]
+enum Step {
+    Command(Command),
+    Replace {
+        index: usize,
+        other: Annotation,
+    },
+    /// A whole-document clear or one contiguous group added on top.
+    Tail {
+        start: usize,
+        ids: Vec<AnnotationId>,
+        detached: Vec<Annotation>,
+    },
+}
+
 /// Undo/redo stacks.
 #[derive(Debug, Clone, Default)]
 pub struct History {
-    undo: Vec<Command>,
-    redo: Vec<Command>,
+    undo: VecDeque<Step>,
+    redo: Vec<Step>,
 }
 
 /// Oldest steps are dropped beyond this.
 pub const HISTORY_LIMIT: usize = 200;
 
 impl History {
-    fn push(&mut self, cmd: Command) {
-        self.undo.push(cmd);
-        if self.undo.len() > HISTORY_LIMIT {
-            self.undo.remove(0);
-        }
+    fn push(&mut self, step: Step) {
         self.redo.clear();
+        if self.undo.len() == HISTORY_LIMIT {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(step);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -272,7 +292,7 @@ impl Document {
         if !self.apply(&cmd) {
             return false;
         }
-        self.history.push(cmd);
+        self.history.push(Step::Command(cmd));
         true
     }
 
@@ -280,25 +300,77 @@ impl Document {
     /// of a live gesture). No-ops are dropped.
     pub fn record(&mut self, cmd: Command) {
         if !cmd.is_noop() {
-            self.history.push(cmd);
+            self.history.push(Step::Command(cmd));
             self.revision += 1;
         }
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(cmd) = self.history.undo.pop() else { return false };
-        let ok = self.apply(&cmd.inverse());
-        debug_assert!(ok, "undo of {cmd:?} failed");
-        self.history.redo.push(cmd);
-        ok
+        let Some(mut step) = self.history.undo.pop_back() else { return false };
+        if !self.replay(&mut step, true) {
+            self.history.undo.push_back(step);
+            return false;
+        }
+        self.history.redo.push(step);
+        true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(cmd) = self.history.redo.pop() else { return false };
-        let ok = self.apply(&cmd);
-        debug_assert!(ok, "redo of {cmd:?} failed");
-        self.history.undo.push(cmd);
-        ok
+        let Some(mut step) = self.history.redo.pop() else { return false };
+        if !self.replay(&mut step, false) {
+            self.history.redo.push(step);
+            return false;
+        }
+        self.history.undo.push_back(step);
+        true
+    }
+
+    fn replay(&mut self, step: &mut Step, undo: bool) -> bool {
+        match step {
+            Step::Command(cmd) => return if undo { self.apply(&cmd.inverse()) } else { self.apply(cmd) },
+            Step::Replace { index, other } => {
+                // Untracked edits can shift a layer without changing its id.
+                if self.items.get(*index).map(|a| a.id) != Some(other.id) {
+                    let Some(current) = self.index_of(other.id) else { return false };
+                    *index = current;
+                }
+                std::mem::swap(&mut self.items[*index], other);
+            }
+            Step::Tail { start, ids, detached } => {
+                // Later commands have already been undone. The group is
+                // either the exact suffix or wholly owned by this step.
+                let attached = detached.is_empty();
+                if attached {
+                    let Some(tail) = self.items.get(*start..) else { return false };
+                    if !tail.iter().map(|a| a.id).eq(ids.iter().copied()) {
+                        return false;
+                    }
+                } else {
+                    if self.items.len() != *start {
+                        return false;
+                    }
+                    // Only add_many can leave a prefix. Its ids are consecutive,
+                    // so check for collisions in a single pass before restoring.
+                    if *start != 0 {
+                        let range = ids[0]..=ids[ids.len() - 1];
+                        if self.items.iter().any(|a| range.contains(&a.id)) {
+                            return false;
+                        }
+                    }
+                }
+                if *start == 0 {
+                    std::mem::swap(&mut self.items, detached);
+                } else if attached {
+                    detached.extend(self.items.drain(*start..));
+                } else {
+                    self.items.append(detached);
+                }
+                // Match the old per-item changes plus the enclosing batch.
+                self.revision += ids.len() as u64;
+            }
+        }
+        self.revision += 1;
+        true
     }
 
     /// Apply without touching history.
@@ -376,17 +448,20 @@ impl Document {
     /// Add several annotations on top as **one** undo step. Returns their
     /// ids (empty, and no history entry, when `shapes` is empty).
     pub fn add_many(&mut self, shapes: Vec<Shape>, style: Style) -> Vec<AnnotationId> {
-        let mut ids = Vec::with_capacity(shapes.len());
-        let mut cmds = Vec::with_capacity(shapes.len());
-        let base = self.items.len();
-        for (i, shape) in shapes.into_iter().enumerate() {
+        let count = shapes.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let start = self.items.len();
+        let mut ids = Vec::with_capacity(count);
+        self.items.reserve(count);
+        for shape in shapes {
             let id = self.new_id();
             ids.push(id);
-            cmds.push(Command::Insert { index: base + i, item: Annotation { id, shape, style } });
+            self.items.push(Annotation { id, shape, style });
         }
-        if !cmds.is_empty() {
-            self.execute(Command::Batch(cmds));
-        }
+        self.history.push(Step::Tail { start, ids: ids.clone(), detached: Vec::new() });
+        self.revision += count as u64 + 1;
         ids
     }
 
@@ -399,11 +474,26 @@ impl Document {
 
     /// Replace an annotation's contents as one undo step.
     pub fn update(&mut self, id: AnnotationId, f: impl FnOnce(&mut Annotation)) -> bool {
-        let Some(before) = self.get(id).cloned() else { return false };
-        let mut after = before.clone();
+        let Some(index) = self.index_of(id) else { return false };
+        let mut after = self.items[index].clone();
         f(&mut after);
         after.id = id;
-        self.execute(Command::Replace { before, after })
+        if self.items[index] == after {
+            return false;
+        }
+        let other = std::mem::replace(&mut self.items[index], after);
+        self.history.push(Step::Replace { index, other });
+        self.revision += 1;
+        true
+    }
+
+    /// Finish a move or resize without copying the live geometry.
+    pub(super) fn record_change(&mut self, before: Annotation) {
+        let Some(index) = self.index_of(before.id) else { return };
+        if self.items[index] != before {
+            self.history.push(Step::Replace { index, other: before });
+            self.revision += 1;
+        }
     }
 
     pub fn bring_to_front(&mut self, id: AnnotationId) -> bool {
@@ -427,17 +517,15 @@ impl Document {
 
     /// Delete everything (one undo step).
     pub fn clear(&mut self) -> bool {
-        let cmds: Vec<Command> = self
-            .items
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(index, item)| Command::Delete { index, item: item.clone() })
-            .collect();
-        if cmds.is_empty() {
+        let count = self.items.len();
+        if count == 0 {
             return false;
         }
-        self.execute(Command::Batch(cmds))
+        let ids = self.items.iter().map(|a| a.id).collect();
+        let detached = std::mem::take(&mut self.items);
+        self.history.push(Step::Tail { start: 0, ids, detached });
+        self.revision += count as u64 + 1;
+        true
     }
 
     // -- untracked edits for live gestures ----------------------------------------
@@ -678,12 +766,106 @@ mod tests {
     }
 
     #[test]
+    fn mixed_history_round_trips_in_order_with_batch_revisions() {
+        let mut d = doc();
+        let style = Style::default();
+        let pen = Shape::Pen { points: vec![Point::ZERO, Point::new(3.0, 4.0)] };
+        let mut states = vec![d.items().to_vec()];
+        let first = d.add_many(vec![pen, rect_shape(10.0)], style);
+        states.push(d.items().to_vec());
+        let more = d.add_many(vec![rect_shape(20.0), rect_shape(30.0)], style);
+        states.push(d.items().to_vec());
+        assert!(d.update(first[0], |a| {
+            a.id = 99;
+            a.shape = a.shape.translated(3.0, 2.0);
+        }));
+        assert_eq!(d.items()[0].id, first[0]);
+        states.push(d.items().to_vec());
+        assert!(d.bring_to_front(first[0]));
+        states.push(d.items().to_vec());
+        assert!(d.remove(more[0]));
+        states.push(d.items().to_vec());
+        assert!(d.clear());
+        states.push(d.items().to_vec());
+
+        let deltas = [3, 3, 1, 1, 1, 4];
+        assert_eq!(d.revision(), deltas.iter().sum::<u64>());
+        for _ in 0..3 {
+            for (i, delta) in deltas.iter().enumerate().rev() {
+                let revision = d.revision();
+                assert!(d.undo());
+                assert_eq!(d.revision(), revision + delta);
+                assert_eq!(d.items(), states[i]);
+                assert_eq!(d.history().undo_len(), i);
+            }
+            assert!(!d.undo());
+            assert!(!d.clear());
+            assert!(d.add_many(Vec::new(), style).is_empty());
+            assert!(d.history().can_redo());
+            for (i, delta) in deltas.iter().enumerate() {
+                let revision = d.revision();
+                assert!(d.redo());
+                assert_eq!(d.revision(), revision + delta);
+                assert_eq!(d.items(), states[i + 1]);
+            }
+            assert!(!d.redo());
+        }
+        assert!(d.undo());
+        let mut branch = d.clone();
+        assert!(!branch.update(first[0], |_| {}));
+        assert!(branch.history().can_redo());
+        assert!(branch.add_many(vec![rect_shape(50.0)], style)[0] > more[1]);
+        assert!(!branch.redo());
+        assert!(d.redo());
+        assert!(d.items().is_empty());
+    }
+
+    #[test]
+    fn stale_group_does_not_remove_other_layers_or_consume_history() {
+        let mut d = doc();
+        let style = Style::default();
+        let base = d.add(rect_shape(0.0), style);
+        let ids = d.add_many(vec![rect_shape(1.0), rect_shape(2.0)], style);
+        let last = d.remove_untracked(ids[1]).unwrap();
+        let extra = Annotation { id: d.new_id(), shape: rect_shape(3.0), style };
+        d.insert_untracked(extra.clone());
+        let before = d.items().to_vec();
+        let revision = d.revision();
+        assert!(!d.undo());
+        assert_eq!(d.items(), before);
+        assert_eq!(d.revision(), revision);
+        assert!(!d.history().can_redo());
+        d.remove_untracked(extra.id);
+        d.insert_untracked(last.clone());
+        assert!(d.undo());
+        let prefix = d.remove_untracked(base).unwrap();
+        d.insert_untracked(last);
+        assert!(!d.redo());
+        assert_eq!(d.items().len(), 1);
+        d.remove_untracked(ids[1]);
+        d.insert_untracked(prefix);
+        assert!(d.redo());
+        assert_eq!(d.items().iter().map(|a| a.id).collect::<Vec<_>>(), [base, ids[0], ids[1]]);
+    }
+
+    #[test]
     fn history_is_bounded() {
         let mut d = doc();
         for i in 0..(HISTORY_LIMIT + 10) {
             d.add(rect_shape(i as f64), Style::default());
         }
         assert_eq!(d.history().undo_len(), HISTORY_LIMIT);
+        let all = d.items().to_vec();
+        for _ in 0..HISTORY_LIMIT {
+            assert!(d.undo());
+        }
+        assert!(!d.undo());
+        assert_eq!(d.items(), &all[..10]);
+        for _ in 0..HISTORY_LIMIT {
+            assert!(d.redo());
+        }
+        assert!(!d.redo());
+        assert_eq!(d.items(), all);
     }
 
     #[test]

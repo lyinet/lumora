@@ -694,16 +694,12 @@ impl Editor {
             Gesture::Creating { id, .. } => self.commit_creation(id),
             Gesture::Moving { before, moved, .. } => {
                 if moved {
-                    if let Some(after) = self.doc.get(before.id).cloned() {
-                        self.doc.record(Command::Replace { before, after });
-                    }
+                    self.doc.record_change(before);
                 }
                 Effect::Redraw
             }
             Gesture::Resizing { before, .. } => {
-                if let Some(after) = self.doc.get(before.id).cloned() {
-                    self.doc.record(Command::Replace { before, after });
-                }
+                self.doc.record_change(before);
                 Effect::Redraw
             }
             Gesture::CropDrawing { .. } | Gesture::CropMoving { .. } | Gesture::CropResizing { .. } => {
@@ -741,9 +737,7 @@ impl Editor {
                 let _ = self.commit_creation(id);
             }
             Gesture::Moving { before, .. } | Gesture::Resizing { before, .. } => {
-                if let Some(after) = self.doc.get(before.id).cloned() {
-                    self.doc.record(Command::Replace { before, after });
-                }
+                self.doc.record_change(before);
             }
             _ => {}
         }
@@ -942,6 +936,33 @@ mod tests {
             e.document().items()[0].shape,
             Shape::Rect { rect: Rect::new(100.0, 100.0, 100.0, 100.0), rounded: false }
         );
+    }
+
+    #[test]
+    fn undo_mid_move_and_redo_resize_keep_the_selection() {
+        let mut e = editor();
+        e.set_tool(Tool::Rect);
+        drag(&mut e, p(100.0, 100.0), p(200.0, 200.0));
+        let selected = e.selected();
+        let original = e.document().items().to_vec();
+        e.handle(Input::Down { at: p(100.0, 130.0), clicks: 1, shift: false });
+        e.handle(Input::Drag { at: p(110.0, 150.0), shift: false });
+        let moved = e.document().items().to_vec();
+        assert_ne!(original, moved);
+        assert_eq!(e.undo(), Effect::Redraw);
+        assert!(!e.is_interacting());
+        assert_eq!(e.document().items(), original);
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.document().items(), moved);
+        drag(&mut e, p(210.0, 220.0), p(260.0, 280.0));
+        let resized = e.document().items().to_vec();
+        assert_ne!(moved, resized);
+        assert_eq!(e.document().history().undo_len(), 3);
+        assert_eq!(e.undo(), Effect::Redraw);
+        assert_eq!(e.document().items(), moved);
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.document().items(), resized);
+        assert_eq!(e.selected(), selected);
     }
 
     #[test]

@@ -32,19 +32,13 @@ const MANIFEST_FILE_NAME: &str = "share.json";
 /// URL. A `Private` link should use a signed URL or an equivalent access
 /// mechanism. `Public` means the configured bucket or gateway is expected to
 /// serve the object publicly. Lumora never changes bucket ACLs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SharePrivacy {
     Private,
+    /// Sharing privacy is opt-in. New links are public by default.
+    #[default]
     Public,
-}
-
-impl Default for SharePrivacy {
-    fn default() -> Self {
-        // Sharing privacy is an opt-in switch. New links are public unless the
-        // caller explicitly selects private access.
-        Self::Public
-    }
 }
 
 /// Controls privacy and link lifetime for one publish operation.
@@ -537,7 +531,7 @@ fn new_share_id() -> Result<ShareId, ShareError> {
     {
         let mut bytes = [0_u8; 16];
         File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        return Ok(ShareId(bytes.iter().map(|byte| format!("{byte:02x}")).collect()));
+        Ok(ShareId(bytes.iter().map(|byte| format!("{byte:02x}")).collect()))
     }
     #[cfg(not(unix))]
     {
@@ -626,8 +620,8 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(adapter.purge_expired(200), Ok(0));
-        assert_eq!(adapter.purge_expired(201), Ok(1));
+        assert_eq!(adapter.purge_expired(200).unwrap(), 0);
+        assert_eq!(adapter.purge_expired(201).unwrap(), 1);
         assert!(matches!(adapter.open_at(&link, 201), Err(ShareError::Expired)));
         assert!(!root.join(link.id.as_str()).exists());
 

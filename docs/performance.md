@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -67,6 +67,39 @@ TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-ui --bench pre
 - Opt in on an interactive desktop and keep the pointer still, away from the bottom left. The benchmark repeatedly shows a real panel. Timing starts with a prepared 2560 × 1440 image, includes path selection and card creation, and ends when AppKit reports the thumbnail inside the work area (0.5 ms run-loop polling). Capture, redaction, shutter, encoding and physical display scanout are excluded. Pending on Mac.
 - 在有桌面的 Mac 上按需启用，鼠标静止并远离左下角。基准会反复显示真实面板。从已准备好的 2560 × 1440 图像开始，包含选取路径和创建卡片，直到 AppKit 报告缩略图进入工作区，每 0.5 ms 轮询一次。排除采集、打码、快门、编码和屏幕实际出帧。尚待 Mac 验证。
 - 在有桌面的 Mac 上按需啟用，滑鼠靜止並遠離左下角。基準會反覆顯示實際面板。從已準備好的 2560 × 1440 影像開始，包含選取路徑和建立卡片，直到 AppKit 回報縮圖進入工作區，每 0.5 ms 輪詢一次。排除擷取、遮蔽、快門、編碼和螢幕實際出幀。尚待 Mac 驗證。
+
+## Editor undo and redo · 编辑器撤销与重做 · 編輯器復原與重做
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-redo
+```
+
+P · [TSV](performance-editor-undo.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · `ff72ebc` → 0.7.0 · `run=P`
+
+SHA-256 · `document 859a10da2036` · `editor 3a9e5bf31358` · `bench ad3fa1822607`
+
+| P · ms | ff72ebc P50 | After P50 | ff72ebc P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `undo_nudge_32` | 0.008843 | 0.003565 | 0.009173 | 0.003775 | 2.48× | 9/9 |
+| `redo_nudge_32` | 0.004848 | 0.003325 | 0.004938 | 0.004066 | 1.46× | 9/9 |
+| `undo_nudge_1024` | 0.302665 | 0.053330 | 0.344368 | 0.076354 | 5.68× | 9/9 |
+| `redo_nudge_1024` | 0.173962 | 0.052679 | 0.200681 | 0.068002 | 3.30× | 9/9 |
+| `undo_masks_512` | 0.016385 | 0.002704 | 0.017026 | 0.002844 | 6.06× | 9/9 |
+| `redo_masks_512` | 0.459901 | 0.001633 | 0.509196 | 0.001753 | 281.63× | 9/9 |
+| `undo_clear_1024` | 0.414704 | 0.000080 | 0.451650 | 0.000080 | 5183.80× | 9/9 |
+| `redo_clear_1024` | 0.016405 | 0.001022 | 0.017947 | 0.001072 | 16.05× | 9/9 |
+
+**English** · Each row times one direction of a warmed history. A nudge row covers 64 one-point moves of a selected pen stroke (32 layers and 32 points, or 1,024 layers and 2,048 points). The other rows replay a single batch of 512 blur masks over 1,024 layers or a single clear of 1,024 layers. Each pass checks redraw requests, layer order and content, crop, selection, revision and history depth. Setup and rendering are excluded.
+
+Both versions used the same benchmark in an isolated Linux x86_64 build on CPU 1 with Rust 1.99.1. Nine pairs alternated run order, with three warm-ups and 41 samples per run. The columns show the median of each percentile and the number of pairs with a lower P50. Undoing a clear swaps two vectors. Its 80 ns median is sensitive to timer overhead. These ratios describe history traversal alone.
+
+**简体中文** · 每行计时一次预热后的单向历史回放。微移组对选中的画笔轨迹连续移动 64 次，每次一个点，分别采用 32 层、32 个采样点和 1,024 层、2,048 个采样点。其余组回放一步操作，在 1,024 层上批量添加 512 个模糊遮罩，或清空 1,024 层。每次都核对重绘请求、图层顺序与内容、裁剪、选区、修订号及历史深度。计时排除准备和渲染。
+
+两版使用同一基准，在 Linux x86_64、CPU 1、Rust 1.99.1 隔离构建中交替先后运行 9 组，每次预热 3 次、采样 41 次。表中列出各分位数的中位数和 P50 更低的组数。撤销清空只需交换两个向量，80 纳秒的中位数易受计时开销影响。提速仅代表历史回放。
+
+**繁體中文** · 每列計時一次預熱後的單向歷程回放。微移組對選取的畫筆軌跡連續移動 64 次，每次一個點，分別採用 32 層、32 個取樣點和 1,024 層、2,048 個取樣點。其餘組回放一步操作，在 1,024 層上批次加入 512 個模糊遮罩，或清空 1,024 層。每次都核對重繪請求、圖層順序與內容、裁切、選取項目、修訂號及歷程深度。計時排除準備和繪製。
+
+兩版使用同一基準，在 Linux x86_64、CPU 1、Rust 1.99.1 隔離建置中交替先後執行 9 組，每次預熱 3 次、取樣 41 次。表中列出各分位數的中位數和 P50 較低的組數。復原清空只需交換兩個向量，80 奈秒的中位數易受計時成本影響。加速僅代表歷程回放。
 
 ## Editor rendering and export · 编辑器标注渲染与导出 · 編輯器標註繪製與匯出
 
@@ -372,6 +405,12 @@ A 是首次測量，B 是加入影格配置驗證後的複測，各自重新測�
 
 ## Paired runs · 配对复测 · 配對複測
 
+Set `run=P` for undo and redo against `ff72ebc`. Both builds use the current editor benchmark. The older rendering run `I` uses the benchmark and optimized document from `ff72ebc`.
+
+设置 `run=P` 与 `ff72ebc` 对比撤销和重做，两版都使用当前编辑器基准。旧渲染组 `I` 使用 `ff72ebc` 的基准与优化后文档实现。
+
+設定 `run=P` 與 `ff72ebc` 比較復原和重做，兩版都使用目前的編輯器基準。舊繪製組 `I` 使用 `ff72ebc` 的基準與最佳化後的文件實作。
+
 Set `run=O` for batch Smart Redact against `0602d62`. Both builds use the current benchmark. Set `run=N` to replay batch OCR with the benchmark and optimized sources from `0602d62` against `3b2043d`.
 
 设置 `run=O` 复测批量智能打码，与 `0602d62` 对比，两版均使用当前基准。设置 `run=N` 复测批量 OCR，使用 `0602d62` 的基准和优化后源码，与 `3b2043d` 对比。
@@ -399,6 +438,7 @@ mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
 bench=performance
 ref=4ae0fee
+if [[ $run == P ]]; then ref=ff72ebc; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == O ]]; then ref=0602d62; fi
 if [[ $run == N ]]; then ref=3b2043d; fi
 if [[ $run == K ]]; then ref=e993fb0; bench=history; fi
@@ -408,6 +448,15 @@ if [[ $run == H ]]; then ref=667a3ae; fi
 if [[ $run == G ]]; then ref=7445926; fi
 git archive "$ref" | tar -x -C "$work/after"
 case "$run" in
+    P)
+        git archive "$ref" | tar -x -C "$work/base"
+        for tree in base after; do
+            cp "$pkg/benches/editor.rs" "$work/$tree/$pkg/benches/"
+        done
+        for file in crates/lumora-core/src/annotate/{document,editor}.rs; do
+            cp "$file" "$work/after/$file"
+        done
+        ;;
     O)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
@@ -476,11 +525,11 @@ RS
         for tree in base after; do
             mkdir -p "$work/$tree/$pkg/benches"
             cp "$pkg/Cargo.toml" "$work/$tree/$pkg/"
-            cp "$pkg/benches/editor.rs" "$work/$tree/$pkg/benches/"
+            git show "ff72ebc:$pkg/benches/editor.rs" > "$work/$tree/$pkg/benches/editor.rs"
         done
         for file in crates/lumora-core/src/annotate/{document,path,render}.rs \
                     "$pkg"/src/{lib,editor/{mod,layers,composite,render}}.rs; do
-            cp "$file" "$work/after/$file"
+            git show "ff72ebc:$file" > "$work/after/$file"
         done
         cat >> "$work/base/crates/lumora-core/src/annotate/document.rs" <<'RS'
 
@@ -553,6 +602,7 @@ run_bench() {
     if [[ $run == I && $(uname -s) == Darwin && $# == 1 ]]; then
         local -x LUMORA_BENCH_EDITOR_PIXELS="$work/tmp/$pair-$1.bgra"
     fi
+    if [[ $run == P && $# == 1 ]]; then set -- "$1" -- --undo-redo; fi
     if [[ $run == O && $# == 1 ]]; then set -- "$1" -- --redact-batch; fi
     if [[ $run == N && $# == 1 ]]; then set -- "$1" -- --ocr-batch; fi
     if [[ $run == H && $# == 1 ]]; then set -- "$1" -- --recording-only; fi
@@ -564,7 +614,10 @@ run_bench() {
 run_bench base --no-run
 run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
-if [[ $run == O ]]; then
+if [[ $run == P ]]; then
+    metrics="undo_nudge_32 redo_nudge_32 undo_nudge_1024 redo_nudge_1024"
+    metrics+=" undo_masks_512 redo_masks_512 undo_clear_1024 redo_clear_1024"
+elif [[ $run == O ]]; then
     metrics="redact_batch_clean redact_batch_mixed redact_batch_dense"
 elif [[ $run == N ]]; then
     metrics="ocr_batch_lines ocr_batch_runs ocr_batch_history"

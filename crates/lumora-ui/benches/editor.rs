@@ -1,14 +1,23 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench editor
+//! Append `-- --undo-redo` to time history traversal alone.
 //! Times the shared Rust work separately from the macOS bitmap compositor.
 
 use std::hint::black_box;
 use std::time::Instant;
 
-use lumora_core::annotate::{Annotation, Document, Fill, RedactMode, Shape, Style};
+use lumora_core::annotate::{Annotation, Document, Editor, Effect, Fill, Input, Key, RedactMode, Shape, Style};
 use lumora_core::{Point, Rect, Size};
 
+fn iterations() -> (usize, usize) {
+    if std::env::args().any(|s| s == "--bench") {
+        (3, 41)
+    } else {
+        (0, 1)
+    }
+}
+
 fn measure<T>(name: &str, mut run: impl FnMut() -> T, check: impl Fn(T)) {
-    let (warmup, samples) = if std::env::args().any(|s| s == "--bench") { (3, 41) } else { (0, 1) };
+    let (warmup, samples) = iterations();
     let mut times = Vec::with_capacity(samples);
     for i in 0..warmup + samples {
         let start = Instant::now();
@@ -19,6 +28,11 @@ fn measure<T>(name: &str, mut run: impl FnMut() -> T, check: impl Fn(T)) {
             times.push(elapsed.as_secs_f64() * 1_000.0);
         }
     }
+    report(name, times);
+}
+
+fn report(name: &str, mut times: Vec<f64>) {
+    let samples = times.len();
     times.sort_by(f64::total_cmp);
     let p95 = times[(samples * 95).div_ceil(100) - 1];
     println!("{name}\t{samples}\t{:.6}\t{p95:.6}", times[samples / 2]);
@@ -83,6 +97,80 @@ fn editor(count: usize) {
     );
 }
 
+// Traverse the same history in both directions. Keep fixture construction,
+// state comparisons and view rendering out of the two timed intervals.
+fn history(name: &str, mut editor: Editor, before: &[Annotation], steps: usize) {
+    let after = editor.document().items().to_vec();
+    let crop = editor.document().crop();
+    let selected = editor.selected();
+    let (warmup, samples) = iterations();
+    let mut undo = Vec::with_capacity(samples);
+    let mut redo = Vec::with_capacity(samples);
+    assert_eq!(editor.document().history().undo_len(), steps);
+    // Each edit bumps the revision once, plus one per item in a batch.
+    let delta = (steps + before.len().abs_diff(after.len())) as u64;
+    assert_eq!(editor.document().revision(), delta);
+    for i in 0..warmup + samples {
+        for (action, expected, depth, times) in [
+            (Editor::undo as fn(&mut Editor) -> Effect, before, 0, &mut undo),
+            (Editor::redo, after.as_slice(), steps, &mut redo),
+        ] {
+            let revision = editor.document().revision();
+            let start = Instant::now();
+            let redrawn = (0..steps).all(|_| action(black_box(&mut editor)) == Effect::Redraw);
+            let elapsed = start.elapsed();
+            let doc = editor.document();
+            assert!(redrawn);
+            assert_eq!(doc.revision(), revision + delta);
+            assert_eq!(doc.items(), expected);
+            assert_eq!(doc.crop(), crop);
+            assert_eq!(editor.selected(), selected);
+            assert_eq!(doc.history().undo_len(), depth);
+            assert_eq!(doc.history().can_redo(), depth == 0);
+            if i >= warmup {
+                times.push(elapsed.as_secs_f64() * 1_000.0);
+            }
+        }
+    }
+    report(&format!("undo_{name}"), undo);
+    report(&format!("redo_{name}"), redo);
+}
+
+fn undo_redo() {
+    for (layers, points) in [(32, 32), (1024, 2048)] {
+        let doc = fixture(layers);
+        let mut items = doc.items().to_vec();
+        let item = items.last_mut().unwrap();
+        let id = item.id;
+        item.shape =
+            Shape::Pen { points: (0..points).map(|i| Point::new(f64::from(i) / 4.0, f64::from(i % 31))).collect() };
+        let mut editor = Editor::with_document(Document::from_parts(doc.size(), items.clone(), doc.crop()).unwrap());
+        editor.select(Some(id));
+        for _ in 0..64 {
+            assert_eq!(editor.handle(Input::Key { key: Key::Nudge(1, 0), shift: false }), Effect::Redraw);
+        }
+        assert_eq!(editor.document().get(id).unwrap().shape, items.last().unwrap().shape.translated(64.0, 0.0));
+        history(&format!("nudge_{layers}"), editor, &items, 64);
+    }
+    let mut doc = fixture(1024);
+    let mut editor = Editor::with_document(doc.clone());
+    let masks: Vec<_> =
+        (0..512).map(|i| Rect::new(f64::from(i % 32) * 30.0, f64::from(i / 32) * 30.0, 24.0, 18.0)).collect();
+    assert_eq!(editor.add_redactions(&masks, RedactMode::Blur), (512, Effect::Redraw));
+    let (prefix, added) = editor.document().items().split_at(1024);
+    assert_eq!(prefix, doc.items());
+    assert_eq!(added.len(), masks.len());
+    for (item, &rect) in added.iter().zip(&masks) {
+        assert_eq!(item.shape, Shape::Redact { rect, mode: RedactMode::Blur });
+    }
+    history("masks_512", editor, doc.items(), 1);
+
+    let before = doc.items().to_vec();
+    assert!(doc.clear());
+    assert!(doc.items().is_empty());
+    history("clear_1024", Editor::with_document(doc), &before, 1);
+}
+
 #[cfg(target_os = "macos")]
 fn native() {
     use lumora_capture::image::{from_bgra, try_bgra_pixels};
@@ -134,6 +222,9 @@ fn native() {
 
 fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
+    if std::env::args().any(|s| s == "--undo-redo") {
+        return undo_redo();
+    }
     editor(32);
     editor(1024);
     #[cfg(target_os = "macos")]
