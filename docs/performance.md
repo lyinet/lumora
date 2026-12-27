@@ -1,11 +1,46 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## History search, second pass · 历史搜索第二轮 · 歷史搜尋第二輪
+
+[Y · TSV](performance-history-search.tsv) · [Rust](../crates/lumora-capture/benches/history.rs) · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench history -- --search
+```
+
+| Y · ms | 7e24625 P50 | After P50 | 7e24625 P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `history_cold` | 1.434868 | 1.042288 | 1.491703 | 1.350791 | 1.38× | 5/5 |
+| `history_typing` | 2.689916 | 1.619586 | 3.210278 | 1.732786 | 1.66× | 5/5 |
+| `history_name` | 0.431059 | 0.272470 | 0.449967 | 0.281212 | 1.58× | 5/5 |
+| `history_cjk` | 0.957870 | 0.307382 | 1.058001 | 0.348083 | 3.12× | 5/5 |
+| `history_miss` | 1.045162 | 0.823899 | 1.134957 | 0.875947 | 1.27× | 5/5 |
+| `history_unicode` | 17.438598 | 5.542175 | 19.490984 | 5.674424 | 3.15× | 5/5 |
+
+**English** · Run the command in both revisions, copying the current `benches/history.rs` into the `7e24625` capture crate first. Use `--search` alone. The older `--baseline` flag replays K's window behavior. Each revision gets one warmup and nine samples per case in each of five pairs, alternating which runs first. The table gives the medians of five P50s and five P95s. Each P95 is the maximum of nine. Wins compare paired P50s.
+
+Cold and typing reuse K's 5,000 synthetic records. Cold runs `lumora 截图 NEEDLE` once. Typing runs six prefixes from N to NEEDLE. N also matches .png, then NE narrows the results to 250. The next three cases search for `LUMORA`, `擷取畫面` and `summary` (no hits). Unicode inserts `İstanbul ΟΣ` at the start, middle or end of the repeated OCR lines to test lowercase expansion and final sigma. Short ASCII names use borrowed bytes. Literal Chinese matches can skip OCR conversion. Full Unicode conversion covers the blocks that need it, extended to surrounding spaces.
+
+The isolated Linux build times query updates on an existing snapshot and up to 120 thumbnail keys per step. Outside timing, it checks counts and displayed keys at each step and all final matches in order. Loading, OCR recognition, image decoding and AppKit are excluded.
+
+**简体中文** · 先把当前的 `benches/history.rs` 复制到 `7e24625` 的采集包中，在两版分别执行上面的命令。只用 `--search`，旧参数 `--baseline` 用于回放 K 组窗口行为。共五组，轮换两版的先后顺序，每组每版每项预热一次、采样九次。表中为五组 P50 和 P95 各自的中位数，每组 P95 是九次中的最大值。胜出数按组比较 P50。
+
+首次查询和连续输入沿用 K 组的 5,000 条合成记录。首次完整查询一次 `lumora 截图 NEEDLE`。连续输入从 N 到 NEEDLE 共六次，N 也命中 .png，输入 NE 后缩到 250 条。接着分别查 `LUMORA`、`擷取畫面` 和无命中的 `summary`。Unicode 项在重复 OCR 行的开头、中间或末尾插入 `İstanbul ΟΣ`，覆盖小写展开和希腊语词尾 σ 的变体。短 ASCII 文件名直接借用字节，中文原文命中可跳过 OCR 转换。需要完整 Unicode 转换的区块向两侧扩到空格。
+
+Linux 隔离构建只计已有快照上的查询更新和每步最多 120 个缩略图键的准备时间。计时外逐步核对命中数、显示键和最终全部结果的顺序。不含加载、OCR 识别、图片解码或 AppKit。
+
+**繁體中文** · 先將目前的 `benches/history.rs` 複製到 `7e24625` 的擷取套件中，在兩版分別執行上面的指令。只用 `--search`，舊參數 `--baseline` 用於重播 K 組視窗行為。共五組，輪換兩版的先後順序，每組每版每項暖機一次、取樣九次。表中為五組 P50 與 P95 各自的中位數，每組 P95 是九次中的最大值。勝出數按組比較 P50。
+
+首次查詢和連續輸入沿用 K 組的 5,000 筆合成記錄。首次完整查詢一次 `lumora 截图 NEEDLE`。連續輸入從 N 到 NEEDLE 共六次，N 也符合 .png，輸入 NE 後縮至 250 筆。接著分別查詢 `LUMORA`、`擷取畫面` 和無結果的 `summary`。Unicode 項在重複 OCR 行的開頭、中間或末尾插入 `İstanbul ΟΣ`，涵蓋小寫展開和希臘語字尾 σ 的變體。短 ASCII 檔名直接借用位元組，中文原文相符時可略過 OCR 轉換。需要完整 Unicode 轉換的區塊向兩側擴至空格。
+
+Linux 隔離建置只計算既有快照上的查詢更新和每步最多 120 個縮圖鍵的準備時間。在計時外逐步核對符合的筆數、顯示鍵和最後全部結果的順序。不含載入、OCR 辨識、圖片解碼或 AppKit。
 
 ## Live editor layers, second pass · 编辑器图层合成第二轮 · 編輯器圖層合成第二輪
 
@@ -278,6 +313,8 @@ cargo test --locked -j 1 -p lumora-capture --lib -- image::tests:: --test-thread
 ¹ Linux 的 JPEG 列是單獨測量的參考值，使用 `image` 0.25.10 的 `JpegEncoder`、品質 90、預先排列的 RGB8 和 144 DPI。上述指令在 Linux 測可攜式 PNG。在 macOS 還會用同一張 CGImage 測原 ImageIO PNG、目前 PNG 匯出和 ImageIO JPEG Q90。應用程式 PNG 編碼加速幅度需以 Mac 配對實測為準，原生結果待測。JPEG 為新增介面，沒有應用程式舊版基準。
 
 ## History thumbnails and search · 历史缩略图与搜索 · 歷史縮圖與搜尋
+
+K · `e993fb0` → `7bd77a1`
 
 ```sh
 mkdir -p target/perf-tmp
@@ -756,7 +793,7 @@ RS
     K)
         mkdir -p "$work/after/crates/lumora-core/src/history"
         for file in crates/lumora-core/src/{history.rs,history/browse.rs,lumora_doc.rs} "$pkg"/{Cargo.toml,benches/history.rs}; do
-            cp "$file" "$work/after/$file"
+            git show "7bd77a1:$file" > "$work/after/$file"
         done
         ;;
     J)

@@ -1,5 +1,6 @@
 //! cargo bench --locked -j 1 -p lumora-capture --bench history
 //! Append `-- --baseline` to replay the e993fb0 window and document paths.
+//! Use `-- --search` for a short search-only run on each core revision.
 //! Preparation and verification are outside each timed interval.
 
 use std::hint::black_box;
@@ -13,10 +14,18 @@ use lumora_core::lumora_doc::{self, ImageInfo, LumoraDoc};
 
 const PAGE: usize = 120;
 const QUERY: &str = "lumora 截图 NEEDLE";
+const TYPING: [&str; 6] =
+    ["lumora 截图 N", "lumora 截图 NE", "lumora 截图 NEE", "lumora 截图 NEED", "lumora 截图 NEEDL", QUERY];
 
 fn measure<I, O>(name: &str, prepare: impl Fn() -> I, run: impl Fn(I) -> O, check: impl Fn(O)) {
     let bench = std::env::args().any(|arg| arg == "--bench");
-    let (warmup, samples) = if bench { (3, 41) } else { (0, 1) };
+    let (warmup, samples) = if !bench {
+        (0, 1)
+    } else if std::env::args().any(|arg| arg == "--search") {
+        (1, 9)
+    } else {
+        (3, 41)
+    };
     let mut times = Vec::with_capacity(samples);
     for i in 0..warmup + samples {
         let input = black_box(prepare());
@@ -44,13 +53,19 @@ fn page<'a>(items: impl ExactSizeIterator<Item = &'a HistoryItem>, limit: usize)
     (items.len(), items.take(limit).map(HistoryItem::thumb_key).collect())
 }
 
-fn window(baseline: bool) {
-    let items: Rc<Vec<_>> = Rc::new(
+fn snapshot(unicode: bool) -> Rc<Vec<HistoryItem>> {
+    Rc::new(
         (0..5_000)
             .map(|i| {
                 let meta = FileMeta { len: 1024, modified: i, created: i };
                 let mut item = HistoryItem::new(format!("Lumora-{i}.png").into(), ItemKind::Screenshot, meta);
-                let mut text = "Screenshot 截图 擷取畫面 ".repeat(16);
+                let line = "Screenshot 截图 擷取畫面 ";
+                let mut text = line.repeat(16);
+                if unicode {
+                    // Vary the location of expanding and context-sensitive casing.
+                    let offset = [0, 8, 16][i as usize % 3] * line.len();
+                    text.insert_str(offset, "İstanbul ΟΣ ");
+                }
                 if i % 20 == 0 {
                     text.push_str("Needle");
                 }
@@ -58,7 +73,51 @@ fn window(baseline: bool) {
                 item
             })
             .collect(),
-    );
+    )
+}
+
+fn search_only() {
+    let items = snapshot(false);
+    let unicode = snapshot(true);
+    let all: Vec<_> = items.iter().collect();
+    let hits: Vec<_> = items.iter().step_by(20).collect();
+    let unicode_hits: Vec<_> = unicode.iter().step_by(20).collect();
+    // Keep K's input and page preparation. Check counts and displayed keys
+    // at each step and the entire final result in snapshot order.
+    for (metric, items, queries, expected) in [
+        ("history_cold", &items, &[QUERY][..], &hits[..]),
+        ("history_typing", &items, &TYPING[..], &hits),
+        ("history_name", &items, &["LUMORA"], &all),
+        ("history_cjk", &items, &["擷取畫面"], &all),
+        ("history_miss", &items, &["summary"], &[]),
+        ("history_unicode", &unicode, &["i\u{307}st ος NEEDLE"], &unicode_hits),
+    ] {
+        let found = page(expected.iter().copied(), PAGE);
+        let all = page(items.iter(), PAGE);
+        measure(
+            metric,
+            || HistorySearch::new(items.clone(), Filter::All, ""),
+            |mut search| {
+                let mut pages = Vec::with_capacity(queries.len());
+                for query in queries {
+                    search.set_query(black_box(query));
+                    pages.push(page(search.iter(), PAGE));
+                }
+                (pages, search)
+            },
+            |(pages, search)| {
+                for (result, query) in pages.iter().zip(queries) {
+                    // N still matches .png on every item.
+                    assert_eq!(result, if *query == TYPING[0] { &all } else { &found });
+                }
+                assert!(search.iter().eq(expected.iter().copied()));
+            },
+        );
+    }
+}
+
+fn window(baseline: bool) {
+    let items = snapshot(false);
     let first = page(items.iter(), PAGE);
     let found = page(items.iter().step_by(20), PAGE);
     let more = page(items.iter().step_by(20), PAGE * 2);
@@ -78,12 +137,11 @@ fn window(baseline: bool) {
         },
         |(p, _, _)| assert_eq!(p, first),
     );
-    let typing = ["lumora 截图 N", "lumora 截图 NE", "lumora 截图 NEE", "lumora 截图 NEED", "lumora 截图 NEEDL", QUERY];
     // "N" also matches the .png extension. Only "NE" and longer restrict
     // the result to the 250 captures containing Needle.
     for (metric, queries, limit) in [
         ("history_cold", &[QUERY][..], PAGE),
-        ("history_typing", &typing[..], PAGE),
+        ("history_typing", &TYPING[..], PAGE),
         ("history_more", &[QUERY][..], PAGE * 2),
     ] {
         let paging = limit > PAGE;
@@ -110,7 +168,7 @@ fn window(baseline: bool) {
                 for (p, &query) in pages.iter().zip(queries) {
                     let expected = if paging {
                         &more
-                    } else if query == typing[0] {
+                    } else if query == TYPING[0] {
                         &first
                     } else {
                         &found
@@ -193,6 +251,10 @@ fn document(baseline: bool) {
 fn main() {
     let baseline = std::env::args().any(|arg| arg == "--baseline");
     println!("metric\tsamples\tp50_ms\tp95_ms");
+    if std::env::args().any(|arg| arg == "--search") {
+        assert!(!baseline, "compare core revisions with --search alone");
+        return search_only();
+    }
     window(baseline);
     document(baseline);
 }

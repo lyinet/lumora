@@ -172,17 +172,13 @@ impl HistoryItem {
         if terms.is_empty() {
             return true;
         }
-        let name = self.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let document = self.document.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().to_lowercase());
-        // Most name searches need no OCR. Lowercase it at most once per item.
-        let mut text = None;
+        let name = SearchName::new(&self.path);
+        let document = self.document.as_deref().map(SearchName::new);
+        let mut lowered = None;
         terms.iter().all(|t| {
-            name.contains(t.as_str())
-                || document.as_deref().is_some_and(|name| name.contains(t.as_str()))
-                || self
-                    .ocr_text
-                    .as_deref()
-                    .is_some_and(|ocr| text.get_or_insert_with(|| lowercase_ocr(ocr)).contains(t.as_str()))
+            name.contains(t)
+                || document.as_ref().is_some_and(|doc| doc.contains(t))
+                || self.ocr_text.as_deref().is_some_and(|text| ocr_contains(text, t, &mut lowered))
         })
     }
 
@@ -223,17 +219,83 @@ pub fn matching_items<'a>(
     items.iter().filter(move |item| filter.accepts(item) && item.contains_terms(&terms))
 }
 
-fn lowercase_ocr(text: &str) -> String {
-    // In valid UTF-8, lead bytes E3..E9 cover U+3000..U+9FFF (including
-    // kana and Han), whose lowercase mappings are all identity. For any
-    // other non-ASCII lead byte, preserve full-string Unicode casing.
-    // The OR reduction lets the compiler check multiple bytes at a time.
-    let needs_unicode = text.bytes().fold(false, |other, b| other | (b >= 0xc0 && !(0xe3..=0xe9).contains(&b)));
-    if needs_unicode {
-        text.to_lowercase()
-    } else {
-        text.to_ascii_lowercase()
+// File names are short and commonly ASCII. Borrow their bytes without
+// allocating a lowercase String or decoding a valid ASCII name twice.
+enum SearchName<'a> {
+    Ascii(&'a [u8]),
+    Lower(String),
+}
+
+impl<'a> SearchName<'a> {
+    fn new(path: &'a Path) -> Self {
+        let name = path.file_name().unwrap_or_default();
+        let bytes = name.as_encoded_bytes();
+        // Bound the sliding comparison for unusually long imported names.
+        if bytes.len() <= 64 && bytes.is_ascii() {
+            Self::Ascii(bytes)
+        } else {
+            Self::Lower(name.to_string_lossy().to_lowercase())
+        }
     }
+
+    fn contains(&self, term: &str) -> bool {
+        match self {
+            Self::Lower(name) => name.contains(term),
+            Self::Ascii(name) => {
+                let needle = term.as_bytes();
+                let Some((&first, rest)) = needle.split_first() else { return true };
+                needle.len() <= name.len()
+                    && needle.is_ascii()
+                    && name
+                        .windows(needle.len())
+                        .any(|w| w[0].eq_ignore_ascii_case(&first) && w[1..].eq_ignore_ascii_case(rest))
+            }
+        }
+    }
+}
+
+fn ocr_contains(text: &str, term: &str, lowered: &mut Option<String>) -> bool {
+    if let Some(lower) = lowered {
+        return lower.contains(term);
+    }
+    // A literal occurrence of a lowercased term survives lowercasing.
+    // Common CJK matches can stop at the first occurrence.
+    if !term.is_ascii() && text.contains(term) {
+        return true;
+    }
+    lowered.get_or_insert_with(|| lowercase_ocr(text)).contains(term)
+}
+
+fn lowercase_ocr(text: &str) -> String {
+    // E3..E9 lead U+3000..U+9FFF, which all lowercase to themselves.
+    // Find the span of blocks needing full Unicode casing. The bitwise
+    // reduction lets the compiler check multiple bytes at a time.
+    const BLOCK: usize = 64;
+    let bytes = text.as_bytes();
+    let mut blocks = bytes
+        .chunks(BLOCK)
+        .enumerate()
+        .filter(|(_, block)| block.iter().fold(false, |other, &b| other | (b >= 0xc0 && !(0xe3..=0xe9).contains(&b))));
+    let Some((first, _)) = blocks.next() else {
+        return text.to_ascii_lowercase();
+    };
+    let last = blocks.next_back().map_or(first, |(i, _)| i);
+
+    // Expand to spaces so block boundaries never split UTF-8 or the
+    // case context of a Greek final sigma.
+    let start = bytes[..first * BLOCK].iter().rposition(|&b| b == b' ').map_or(0, |i| i + 1);
+    let tail = ((last + 1) * BLOCK).min(bytes.len());
+    let end = bytes[tail..].iter().position(|&b| b == b' ').map_or(bytes.len(), |i| tail + i);
+    if start == 0 && end == bytes.len() {
+        return text.to_lowercase();
+    }
+    let middle = text[start..end].to_lowercase();
+    let mut lower = String::with_capacity(text.len() - (end - start) + middle.len());
+    lower.push_str(&text[..start]);
+    lower.push_str(&middle);
+    lower.push_str(&text[end..]);
+    lower.make_ascii_lowercase();
+    lower
 }
 
 /// Thumbnail cache file stem for a file at `path` with `len` bytes, last
@@ -1135,6 +1197,58 @@ mod tests {
         shot.ocr_text = Some("İSTANBUL ΟΣ ΟΣΑ K".into());
         assert!(shot.matches(Filter::All, "example i\u{307}stanbul ος οσα k"));
         assert!(!shot.matches(Filter::All, "istanbul"));
+    }
+
+    #[test]
+    fn ocr_blocks_preserve_utf8_expansion_and_word_context() {
+        for offset in 0..128 {
+            let pad = "X".repeat(offset);
+            for word in ["İ", "AΣ", "AΣ'B", "A'Σ", "𐐀", "K", "截圖", "İΣ 截图 ΟΣ", "Σ\u{301}A"] {
+                let text = format!("{} {pad}{word}{} {}", "Hi 截图 ".repeat(12), "畫".repeat(24), "Z ".repeat(64));
+                assert_eq!(lowercase_ocr(&text), text.to_lowercase(), "{word} at {offset}");
+            }
+            let unbroken = format!("{pad}AΣ{}B", "'".repeat(130));
+            assert_eq!(lowercase_ocr(&unbroken), unbroken.to_lowercase());
+        }
+    }
+
+    #[test]
+    fn search_shortcuts_match_whole_field_lowercasing() {
+        for len in [1, 4, 62, 63, 64, 65, 96] {
+            let path = format!("{}Z", "A".repeat(len - 1));
+            let mut shot = item(&path, ItemKind::Screenshot, 1);
+            shot.document = Some("EdIt-計畫.LUMORA".into());
+            let text = format!("{} İstanbul ΟΣ ΟΣΑ KELVIN 𐐀", "Photo 截图 ".repeat(24));
+            shot.ocr_text = Some(text.clone());
+            let fields = [path.to_lowercase(), "EdIt-計畫.LUMORA".to_lowercase(), text.to_lowercase()];
+            for query in [
+                "",
+                &path,
+                "aZ",
+                "z edit 截图",
+                "Z計畫",
+                "ｚ",
+                "Z 计划",
+                "計畫 PHOTO",
+                "截图 kelvin",
+                "photo 截图",
+                "截圖",
+                "İst ος",
+                "ist",
+                "ΟΣΑ",
+                "𐐨",
+                "Α",
+                "截圖 z",
+                "z edit z",
+                "截图 absent",
+            ] {
+                let expected = query.split_whitespace().all(|term| {
+                    let lower = term.to_lowercase();
+                    fields.iter().any(|field| field.contains(&lower))
+                });
+                assert_eq!(shot.matches(Filter::All, query), expected, "{len} {query}");
+            }
+        }
     }
 
     #[cfg(unix)]
