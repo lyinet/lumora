@@ -1,11 +1,41 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## Screenshot to Quick Access · 截图到快速访问预览 · 截圖到快速取用預覽
+
+```sh
+mkdir -p target/perf-tmp
+TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-ui --bench preview
+```
+
+| [J · ms](performance-preview.tsv) | 7cdbd7b P50 | After P50 | 7cdbd7b P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `preview_path` | 0.006149 | 0.004617 | 0.006740 | 0.004757 | 1.33× | 9/9 |
+| `preview_layout_128` | 0.005158 | 0.001001 | 0.005168 | 0.001011 | 5.15× | 9/9 |
+
+**English** · The screenshot card uses one screen lookup for the shutter and landing slot. Hover creates the buttons once. Dragging creates the drag image. At ideal 120 Hz timer intervals, the thumbnail first crosses the visible work area on tick 1 instead of tick 4 (8.33 vs 33.33 ms after the spring starts). The 25 ms difference follows from the spring and rounded window positions. It is not measured display latency.
+
+**简体中文** · 截图卡片和快门动画共用一次屏幕查询和同一落点。首次悬停才创建按钮，开始拖拽才创建拖拽图。按理想 120 Hz 定时器计算，缩略图从第 4 次采样进入可见工作区提前到第 1 次，即弹簧启动后 33.33 → 8.33 ms。25 ms 差值来自弹簧曲线和取整后的窗口位置，实际显示延迟仍待实测。
+
+**繁體中文** · 截圖卡片和快門動畫共用一次螢幕查詢和同一落點。首次停留才建立按鈕，開始拖曳才建立拖曳影像。按理想 120 Hz 計時器計算，縮圖從第 4 次取樣進入可見工作區提前到第 1 次，即彈簧啟動後 33.33 → 8.33 ms。25 ms 差值來自彈簧曲線和取整後的視窗位置，實際顯示延遲仍待實測。
+
+**J** · Linux x86_64 · CPU 1 · Btrfs · rustc 1.99.1 · 9 × (3 warm-ups + 41 samples) · `run=J` · SHA-256 prefixes / 前缀 / 前綴 · `filename.rs 5f4a251e5129` · `layout.rs 30fa0dc7d988` · `preview.rs aea6e5576bd8` · `tokens.rs f0ee8583c0e4`
+
+- The table gives medians of nine alternating pairs. `preview_path` expands the default name at a fixed time and probes PNG and .lumora paths in an empty directory. `preview_layout_128` batches 128 placements of a new card with two older cards, including the off-screen start and stack reflow. It excludes window calls and the old extra shutter lookup. The isolated offline build omitted settings and six TOML tests. Neither row measures end-to-end latency.
+- 表中是九组交替配对的中位数。`preview_path` 用固定时间展开默认文件名，在空目录检查 PNG 和 .lumora 路径。`preview_layout_128` 每份样本计算 128 次新卡片与两张旧卡片的布局，包含屏外起点和堆叠重排，不含窗口调用及旧版额外的快门落点查询。离线隔离构建排除了设置模块和六项 TOML 测试。两行均为局部耗时。
+- 表中是九組交替配對的中位數。`preview_path` 用固定時間展開預設檔名，在空目錄檢查 PNG 和 .lumora 路徑。`preview_layout_128` 每份樣本計算 128 次新卡片與兩張舊卡片的版面，包含螢幕外起點和堆疊重排，不含視窗呼叫及舊版額外的快門落點查詢。離線隔離建置排除了設定模組和六項 TOML 測試。兩列均為局部耗時。
+
+**macOS** · `export LUMORA_BENCH_PREVIEW=1` · `preview_card_entry`
+
+- Opt in on an interactive desktop and keep the pointer still, away from the bottom left. The benchmark repeatedly shows a real panel. Timing starts with a prepared 2560 × 1440 image, includes path selection and card creation, and ends when AppKit reports the thumbnail inside the work area (0.5 ms run-loop polling). Capture, redaction, shutter, encoding and physical display scanout are excluded. Pending on Mac.
+- 在有桌面的 Mac 上按需启用，鼠标静止并远离左下角。基准会反复显示真实面板。从已准备好的 2560 × 1440 图像开始，包含选取路径和创建卡片，直到 AppKit 报告缩略图进入工作区，每 0.5 ms 轮询一次。排除采集、打码、快门、编码和屏幕实际出帧。尚待 Mac 验证。
+- 在有桌面的 Mac 上按需啟用，滑鼠靜止並遠離左下角。基準會反覆顯示實際面板。從已準備好的 2560 × 1440 影像開始，包含選取路徑和建立卡片，直到 AppKit 回報縮圖進入工作區，每 0.5 ms 輪詢一次。排除擷取、遮蔽、快門、編碼和螢幕實際出幀。尚待 Mac 驗證。
 
 ## Editor rendering and export · 编辑器标注渲染与导出 · 編輯器標註繪製與匯出
 
@@ -226,11 +256,43 @@ mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
 bench=performance
 ref=4ae0fee
+if [[ $run == J ]]; then ref=7cdbd7b; pkg=crates/lumora-ui; bench=preview; fi
 if [[ $run == I ]]; then ref=2e7aae4; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == H ]]; then ref=667a3ae; fi
 if [[ $run == G ]]; then ref=7445926; fi
 git archive "$ref" | tar -x -C "$work/after"
 case "$run" in
+    J)
+        git archive "$ref" | tar -x -C "$work/base"
+        for tree in base after; do
+            cp "$pkg/Cargo.toml" "$work/$tree/$pkg/"
+            cp "$pkg/benches/preview.rs" "$work/$tree/$pkg/benches/"
+        done
+        for file in crates/lumora-core/src/{filename,layout}.rs "$pkg"/src/{anim,quick_access,tokens}.rs; do
+            cp "$file" "$work/after/$file"
+        done
+        cat >> "$work/base/crates/lumora-core/src/layout.rs" <<'RS'
+
+// 7cdbd7b QuickAccess::push and QaInner::reflow, limited to their layout calls.
+pub fn first_card_frame(visible: Rect, size: Size, margin: f64) -> Rect {
+    stack_frames(visible, &[size], margin, 12.0)[0]
+}
+pub fn stack_slots(visible: Rect, sizes: impl IntoIterator<Item=Size>, margin: f64, spacing: f64)
+    -> impl Iterator<Item=Rect> {
+    let sizes: Vec<_> = sizes.into_iter().collect();
+    stack_frames(visible, &sizes, margin, spacing).into_iter()
+}
+RS
+        cat >> "$work/base/$pkg/src/quick_access.rs" <<'RS'
+
+impl QuickAccess {
+    pub fn push_capture(&self, content: CardContent, start_shutter: impl FnOnce(Rect)) {
+        start_shutter(self.next_frame(content.point_size));
+        self.push(content);
+    }
+}
+RS
+        ;;
     I)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
@@ -317,7 +379,10 @@ run_bench() {
 run_bench base --no-run
 run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
-if [[ $run == I ]]; then
+if [[ $run == J ]]; then
+    metrics="preview_path preview_layout_128"
+    if [[ $(uname -s) == Darwin && ${LUMORA_BENCH_PREVIEW:-} == 1 ]]; then metrics+=" preview_card_entry"; fi
+elif [[ $run == I ]]; then
     metrics="layer_steps_32 render_all_32 export_ops_32 layer_steps_1024 render_all_1024 export_ops_1024"
     if [[ $(uname -s) == Darwin ]]; then metrics+=" flatten_2x_96"; fi
 elif [[ $run == H ]]; then

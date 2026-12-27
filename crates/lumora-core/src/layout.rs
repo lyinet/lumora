@@ -27,20 +27,30 @@ pub fn quick_access_frames(visible: Rect, card: Size, count: usize, margin: f64,
         .collect()
 }
 
-/// Like [`quick_access_frames`] but for cards of differing heights (each
-/// card's height follows its image's aspect). Index 0 is the newest, at the
-/// bottom.
+/// The newest card always lands at the bottom, regardless of older cards.
+pub fn first_card_frame(visible: Rect, size: Size, margin: f64) -> Rect {
+    Rect::new(visible.min_x() + margin, visible.min_y() + margin, size.width, size.height)
+}
+
+/// Like [`quick_access_frames`] but for cards of differing heights.
 pub fn stack_frames(visible: Rect, sizes: &[Size], margin: f64, spacing: f64) -> Vec<Rect> {
-    let mut y = visible.min_y() + margin;
-    sizes
-        .iter()
-        .take(MAX_CARDS)
-        .map(|s| {
-            let r = Rect::new(visible.min_x() + margin, y, s.width, s.height);
-            y += s.height + spacing;
-            r
-        })
-        .collect()
+    stack_slots(visible, sizes.iter().copied(), margin, spacing).collect()
+}
+
+/// Stream the slots during reflow without intermediate size and frame lists.
+pub fn stack_slots(
+    visible: Rect,
+    sizes: impl IntoIterator<Item = Size>,
+    margin: f64,
+    spacing: f64,
+) -> impl Iterator<Item = Rect> {
+    let mut slot = first_card_frame(visible, Size::ZERO, margin);
+    sizes.into_iter().take(MAX_CARDS).map(move |size| {
+        slot.size = size;
+        let frame = slot;
+        slot.origin.y += size.height + spacing;
+        frame
+    })
 }
 
 /// Where a card starts before sliding in: just off the left edge of the
@@ -262,6 +272,22 @@ mod tests {
         assert_eq!(f[0], Rect::new(10.0, 10.0, 200.0, 100.0));
         assert_eq!(f[1].min_y(), 118.0);
         assert_eq!(f[2].min_y(), 276.0);
+    }
+
+    #[test]
+    fn landing_slot_is_independent_of_the_stack() {
+        let visible = Rect::new(-1920.0, -150.0, 1920.0, 1080.0);
+        let mut sizes = vec![Size::new(232.0, 130.5)];
+        for count in 1..=MAX_CARDS + 2 {
+            let slots = stack_frames(visible, &sizes, 18.0, 12.0);
+            assert_eq!(slots.len(), count.min(MAX_CARDS));
+            assert_eq!(slots[0], first_card_frame(visible, sizes[0], 18.0));
+            assert_eq!(slots[0], Rect::new(-1902.0, -132.0, 232.0, 130.5));
+            for pair in slots.windows(2) {
+                assert_eq!(pair[1].min_y(), pair[0].max_y() + 12.0);
+            }
+            sizes.push(Size::new(232.0, 96.0 + count as f64));
+        }
     }
 
     #[test]

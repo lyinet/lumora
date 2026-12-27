@@ -30,3 +30,7 @@ workspace = true
 [[bench]]
 name = "editor"
 harness = false
+
+[[bench]]
+name = "preview"
+harness = false

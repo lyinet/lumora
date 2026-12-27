@@ -50,6 +50,19 @@ impl WindowSpring {
     /// targets. In-flight animations are retargeted, keeping velocity.
     /// `on_done` replaces any pending completion.
     pub fn animate(&self, origin: (f64, f64), alpha: f64, spring: Spring, on_done: Option<Box<dyn FnOnce()>>) {
+        self.animate_with_lead(origin, alpha, spring, 0.0, on_done);
+    }
+
+    /// Skip a hidden prefix on entry. Retarget at real time so an in-flight
+    /// card never jumps backwards or loses its velocity.
+    pub(crate) fn animate_with_lead(
+        &self,
+        origin: (f64, f64),
+        alpha: f64,
+        spring: Spring,
+        lead: f64,
+        on_done: Option<Box<dyn FnOnce()>>,
+    ) {
         let t = now();
         {
             let mut inner = self.inner.borrow_mut();
@@ -57,7 +70,7 @@ impl WindowSpring {
             let current_alpha = inner.window.alphaValue();
             let step = |slot: &mut Option<SpringAnimator>, current: f64, target: f64| match slot {
                 Some(a) => a.retarget_with(spring, target, t),
-                None => *slot = Some(SpringAnimator::new(spring, current, target, t)),
+                None => *slot = Some(SpringAnimator::new(spring, current, target, t - lead)),
             };
             step(&mut inner.x, frame.origin.x, origin.0);
             step(&mut inner.y, frame.origin.y, origin.1);

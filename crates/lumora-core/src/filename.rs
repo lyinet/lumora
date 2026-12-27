@@ -56,6 +56,14 @@ impl CaptureKind {
 /// sanitised for Finder: `/` and `:` become `-`, control characters are
 /// dropped, and leading dots are removed so files are never hidden.
 pub fn render(template: &str, t: &DateTimeParts, kind: CaptureKind) -> String {
+    // The default is on the screenshot-to-card path. Its fixed text and
+    // numeric fields are already Finder-safe, even for extreme field values.
+    if template == DEFAULT_TEMPLATE {
+        return format!(
+            "Lumora {:04}-{:02}-{:02} at {:02}.{:02}.{:02}",
+            t.year, t.month, t.day, t.hour, t.minute, t.second
+        );
+    }
     let date = format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
     let time = format!("{:02}.{:02}.{:02}", t.hour, t.minute, t.second);
     let out = template
@@ -103,6 +111,18 @@ mod tests {
     #[test]
     fn default_template_matches_spec() {
         assert_eq!(render(DEFAULT_TEMPLATE, &T, CaptureKind::Screenshot), "Lumora 2026-11-15 at 04.30.12");
+    }
+
+    #[test]
+    fn default_matches_full_template_expansion() {
+        // A leading space takes the general path and is trimmed afterwards.
+        let expanded = format!(" {DEFAULT_TEMPLATE}");
+        for t in [T, DateTimeParts { year: 1, hour: 0, ..T }, DateTimeParts { year: i32::MIN, day: u32::MAX, ..T }] {
+            for kind in [CaptureKind::Screenshot, CaptureKind::Recording] {
+                assert_eq!(render(DEFAULT_TEMPLATE, &t, kind), render(&expanded, &t, kind));
+                assert_eq!(render("...", &t, kind), render(DEFAULT_TEMPLATE, &t, kind));
+            }
+        }
     }
 
     #[test]

@@ -180,6 +180,9 @@ pub mod motion {
     pub const SELECTION: Spring = Spring::SNAPPY;
     /// Quick Access card slide-in (stiffness 300, damping 26).
     pub const CARD: Spring = Spring::CARD;
+    /// At 120 Hz the first three positions are still entirely off-screen.
+    /// Start the screenshot spring here so its first tick exposes the image.
+    pub const SCREENSHOT_LEAD: f64 = 3.0 * FRAME_TICK;
     /// Card stack reflow and slide-out.
     pub const REFLOW: Spring = Spring::SMOOTH;
     /// Shutter thumbnail flight into the card.
@@ -238,6 +241,33 @@ mod tests {
         // Insertion is subtle: some life, far less than the countdown pop.
         assert!(motion::INSERT.overshoot() > 0.01 && motion::INSERT.overshoot() < 0.1);
         assert!(motion::TOAST.overshoot() < 0.1);
+    }
+
+    #[test]
+    fn screenshot_skips_only_hidden_ticks() {
+        use lumora_core::layout::{first_card_frame, offscreen_left};
+        use lumora_core::spring::SpringAnimator;
+        use lumora_core::{Rect, Size};
+
+        for left in [-1920.0, 0.0, 44.0] {
+            let screen = Rect::new(left, 0.0, 1440.0, 900.0);
+            let slot = first_card_frame(screen, Size::new(size::CARD_WIDTH, 130.5), size::CARD_MARGIN);
+            let start = offscreen_left(slot, screen);
+            let make = |lead: f64| SpringAnimator::new(motion::CARD, start.min_x(), slot.min_x(), -lead);
+            let original = make(0.0);
+            let entry = make(motion::SCREENSHOT_LEAD);
+            let right = |x: f64| x.round() + slot.width();
+            for tick in 0..=3 {
+                assert!(right(original.value(tick as f64 * motion::FRAME_TICK)) <= left);
+            }
+            assert!(right(entry.value(motion::FRAME_TICK)) - size::CARD_INSET > left);
+            for tick in 1..=120 {
+                let t = tick as f64 * motion::FRAME_TICK;
+                let old_t = t + 3.0 * motion::FRAME_TICK;
+                assert_eq!(entry.value(t), original.value(old_t));
+                assert_eq!(entry.velocity(t), original.velocity(old_t));
+            }
+        }
     }
 
     #[test]

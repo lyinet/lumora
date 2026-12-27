@@ -9,12 +9,12 @@
 //! * Up to three stack upward; pushing a fourth retires the oldest and the
 //!   rest reflow on [`motion::REFLOW`] with velocity-preserving retargeting.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use lumora_core::geometry::{Rect, Size};
-use lumora_core::layout::{card_size, offscreen_left, stack_frames, MAX_CARDS};
+use lumora_core::layout::{card_size, first_card_frame, offscreen_left, stack_slots, MAX_CARDS};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -70,7 +70,7 @@ pub struct CardViewIvars {
     id: u64,
     sink: EventSink,
     file: PathBuf,
-    drag_image: Option<Retained<NSImage>>,
+    image: Option<CFRetained<CGImage>>,
     on_hover: HoverHandler,
     /// Recordings open on double-click instead of annotating.
     video: bool,
@@ -196,14 +196,14 @@ impl CardView {
         id: u64,
         sink: EventSink,
         file: PathBuf,
-        drag_image: Option<Retained<NSImage>>,
+        image: Option<CFRetained<CGImage>>,
         video: bool,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(CardViewIvars {
             id,
             sink,
             file,
-            drag_image,
+            image,
             on_hover: RefCell::new(None),
             video,
             click_timer: RefCell::new(None),
@@ -225,9 +225,13 @@ impl CardView {
             CGPoint::new(b.size.width * 0.15, b.size.height * 0.15),
             CGSize::new(b.size.width * 0.7, b.size.height * 0.7),
         );
+        // The thumbnail layer already accepts a CGImage. Only a real drag
+        // needs an NSImage wrapper, at the original card's point size.
+        let drag_image =
+            self.ivars().image.as_ref().map(|img| NSImage::initWithCGImage_size(NSImage::alloc(), img, b.size));
         // SAFETY: contents is an NSImage (or nil), as the API expects.
         unsafe {
-            item.setDraggingFrame_contents(frame, self.ivars().drag_image.as_deref().map(|i| i as &AnyObject));
+            item.setDraggingFrame_contents(frame, drag_image.as_deref().map(|i| i as &AnyObject));
         }
         let source = ProtocolObject::from_ref(self);
         let _session =
@@ -239,17 +243,22 @@ impl CardView {
 // Card and stack
 // ---------------------------------------------------------------------------
 
+struct CardButtons {
+    view: Retained<NSView>,
+    // NSButton's target is not retained by AppKit.
+    _targets: Vec<Retained<ActionTarget>>,
+}
+
 struct Card {
     id: u64,
     panel: Retained<NSPanel>,
-    _view: Retained<CardView>,
-    buttons: Retained<NSView>,
+    view: Retained<CardView>,
+    buttons: OnceCell<CardButtons>,
     spring: WindowSpring,
     size: Size,
     hovered: Cell<bool>,
     dismissing: Cell<bool>,
     timer: RefCell<Option<Retained<NSTimer>>>,
-    _targets: Vec<Retained<ActionTarget>>,
 }
 
 struct QaInner {
@@ -297,10 +306,7 @@ impl QuickAccess {
     /// Where the next card will land (AppKit global points), so the shutter
     /// animation can fly the capture there.
     pub fn next_frame(&self, point_size: Size) -> Rect {
-        let visible = self.current_visible();
-        let mut sizes = vec![Self::card_size_for(point_size)];
-        sizes.extend(self.inner.cards.borrow().iter().filter(|c| !c.dismissing.get()).map(|c| c.size));
-        stack_frames(visible, &sizes, size::CARD_MARGIN, size::CARD_SPACING)[0]
+        first_card_frame(self.current_visible(), Self::card_size_for(point_size), size::CARD_MARGIN)
     }
 
     fn current_visible(&self) -> Rect {
@@ -315,20 +321,28 @@ impl QuickAccess {
 
     /// Show a new card (newest at the bottom).
     pub fn push(&self, content: CardContent) {
+        self.push_inner(content, 0.0, |_| {});
+    }
+
+    /// Use the same screen snapshot and slot for the shutter and the new card.
+    pub fn push_capture(&self, content: CardContent, start_shutter: impl FnOnce(Rect)) {
+        self.push_inner(content, motion::SCREENSHOT_LEAD, start_shutter);
+    }
+
+    fn push_inner(&self, content: CardContent, lead: f64, start_shutter: impl FnOnce(Rect)) {
         let inner = &self.inner;
         let mtm = inner.mtm;
         let visible = self.current_visible();
         let card_size = Self::card_size_for(content.point_size);
+        let frame = first_card_frame(visible, card_size, size::CARD_MARGIN);
+        start_shutter(frame);
 
         // Retire the oldest if we're at capacity.
-        let live: Vec<Rc<Card>> = inner.cards.borrow().iter().filter(|c| !c.dismissing.get()).cloned().collect();
-        if live.len() >= MAX_CARDS {
-            if let Some(oldest) = live.last() {
-                QaInner::dismiss(inner, oldest.id, false);
-            }
+        let oldest = inner.cards.borrow().iter().filter(|c| !c.dismissing.get()).nth(MAX_CARDS - 1).map(|c| c.id);
+        if let Some(id) = oldest {
+            QaInner::dismiss(inner, id, false);
         }
 
-        let frame = stack_frames(visible, &[card_size], size::CARD_MARGIN, size::CARD_SPACING)[0];
         let start = offscreen_left(frame, visible);
         let panel = make_panel(
             mtm,
@@ -338,16 +352,13 @@ impl QuickAccess {
         panel.setBecomesKeyOnlyIfNeeded(true);
 
         let local = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(card_size.width, card_size.height));
-        let drag_image = content.image.as_ref().map(|img| {
-            NSImage::initWithCGImage_size(NSImage::alloc(), img, CGSize::new(card_size.width, card_size.height))
-        });
         let view = CardView::new(
             mtm,
             local,
             content.id,
             inner.sink.clone(),
-            content.file.clone(),
-            drag_image,
+            content.file,
+            content.image,
             content.video_duration.is_some(),
         );
         view.setWantsLayer(true);
@@ -370,7 +381,7 @@ impl QuickAccess {
         thumb_layer.setMasksToBounds(true);
         thumb_layer.setContentsGravity(unsafe { kCAGravityResizeAspectFill });
         thumb_layer.setBackgroundColor(Some(&cg_color(color::PILL_BG)));
-        if let Some(img) = &content.image {
+        if let Some(img) = &view.ivars().image {
             // SAFETY: CGImage is a valid layer `contents`.
             unsafe { thumb_layer.setContents(Some(cf_as_object(&**img))) };
         }
@@ -394,18 +405,6 @@ impl QuickAccess {
             thumb_layer.addSublayer(&badge);
         }
 
-        // Hover buttons.
-        let (buttons, targets) = build_buttons(
-            mtm,
-            thumb_frame,
-            content.id,
-            content.video_duration.is_some(),
-            content.tutorial,
-            &inner.sink,
-        );
-        buttons.setAlphaValue(0.0);
-        view.addSubview(&buttons);
-
         panel.setContentView(Some(&view));
         panel.setAlphaValue(1.0);
         panel.orderFrontRegardless();
@@ -415,14 +414,13 @@ impl QuickAccess {
         let card = Rc::new(Card {
             id: content.id,
             panel,
-            _view: view.clone(),
-            buttons,
+            view: view.clone(),
+            buttons: OnceCell::new(),
             spring: WindowSpring::new(window),
             size: card_size,
             hovered: Cell::new(false),
             dismissing: Cell::new(false),
             timer: RefCell::new(None),
-            _targets: targets,
         });
 
         // Hover: reveal buttons, pause auto-dismiss.
@@ -430,20 +428,46 @@ impl QuickAccess {
         let weak_card = Rc::downgrade(&card);
         *view.ivars().on_hover.borrow_mut() = Some(Box::new(move |hovering| {
             let (Some(inner), Some(card)) = (weak_inner.upgrade(), weak_card.upgrade()) else { return };
-            card.hovered.set(hovering);
-            fade_view(&card.buttons, if hovering { 1.0 } else { 0.0 });
+            if card.dismissing.get() || card.hovered.replace(hovering) == hovering {
+                return;
+            }
             if hovering {
                 if let Some(t) = card.timer.borrow_mut().take() {
                     t.invalidate();
                 }
+                // Most cards expire without interaction. Resolve the symbols,
+                // localised tooltips and action targets once, on first entry.
+                let first_hover = card.buttons.get().is_none();
+                let buttons = card.buttons.get_or_init(|| {
+                    build_buttons(
+                        inner.mtm,
+                        thumb_frame,
+                        card.id,
+                        card.view.ivars().video,
+                        content.tutorial,
+                        &inner.sink,
+                    )
+                });
+                // Install only after publishing the targets. Adding a view
+                // can cause AppKit to refresh tracking areas synchronously.
+                if first_hover {
+                    buttons.view.setAlphaValue(0.0);
+                    card.view.addSubview(&buttons.view);
+                }
+                if card.hovered.get() {
+                    fade_view(&buttons.view, 1.0);
+                }
             } else {
+                if let Some(buttons) = card.buttons.get() {
+                    fade_view(&buttons.view, 0.0);
+                }
                 QaInner::arm_timer(&inner, &card);
             }
         }));
 
         inner.cards.borrow_mut().insert(0, card.clone());
         QaInner::arm_timer(inner, &card);
-        QaInner::reflow(inner, Some(content.id));
+        QaInner::reflow(inner, Some((content.id, lead)));
     }
 
     /// Animate a card away (button actions, drag-out, timeout).
@@ -460,15 +484,19 @@ impl QuickAccess {
 }
 
 impl QaInner {
-    /// Move every live card to its stack slot. `new_id` (if any) slides in on
+    /// Move every live card to its stack slot. The new card (if any) slides in on
     /// the card spring; the rest reflow on the smoother spring.
-    fn reflow(this: &Rc<QaInner>, new_id: Option<u64>) {
+    fn reflow(this: &Rc<QaInner>, new_card: Option<(u64, f64)>) {
         let live: Vec<Rc<Card>> = this.cards.borrow().iter().filter(|c| !c.dismissing.get()).cloned().collect();
-        let sizes: Vec<Size> = live.iter().map(|c| c.size).collect();
-        let frames = stack_frames(this.visible.get(), &sizes, size::CARD_MARGIN, size::CARD_SPACING);
+        let frames =
+            stack_slots(this.visible.get(), live.iter().map(|c| c.size), size::CARD_MARGIN, size::CARD_SPACING);
         for (card, frame) in live.iter().zip(frames) {
-            let spring = if Some(card.id) == new_id { motion::CARD } else { motion::REFLOW };
-            card.spring.animate((frame.min_x(), frame.min_y()), 1.0, spring, None);
+            let origin = (frame.min_x(), frame.min_y());
+            if let Some((_, lead)) = new_card.filter(|(id, _)| *id == card.id) {
+                card.spring.animate_with_lead(origin, 1.0, motion::CARD, lead, None);
+            } else {
+                card.spring.animate(origin, 1.0, motion::REFLOW, None);
+            }
         }
     }
 
@@ -529,7 +557,7 @@ fn fade_view(view: &NSView, to: f64) {
     NSAnimationContext::endGrouping();
 }
 
-/// The hover overlay with four round glyph buttons.
+/// The hover overlay with round glyph buttons.
 fn build_buttons(
     mtm: MainThreadMarker,
     frame: Rect,
@@ -537,7 +565,7 @@ fn build_buttons(
     is_video: bool,
     tutorial: bool,
     sink: &EventSink,
-) -> (Retained<NSView>, Vec<Retained<ActionTarget>>) {
+) -> CardButtons {
     let overlay = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(frame));
     overlay.setWantsLayer(true);
     if let Some(l) = overlay.layer() {
@@ -615,7 +643,7 @@ fn build_buttons(
         targets.push(target);
         x += b + gap;
     }
-    (overlay, targets)
+    CardButtons { view: overlay, _targets: targets }
 }
 
 /// Open a file with its default app (used for card clicks).

@@ -260,10 +260,13 @@ impl App {
     /// never the AI check) and their redactions are applied as editable
     /// annotations.
     pub fn finish_capture(self: &Rc<Self>, image: CFRetained<CGImage>, scale: f64, frame: Rect) {
-        let redact = self.settings.borrow().redact.clone();
-        if !redact.auto_redact {
+        let redact = {
+            let settings = self.settings.borrow();
+            settings.redact.auto_redact.then(|| settings.redact.clone())
+        };
+        let Some(redact) = redact else {
             return self.finish_capture_with(image, scale, frame, None);
-        }
+        };
         let request = self.begin_recognition(Msg::ToolSmartRedactBusy, Msg::AutoRedactStopped);
         background().exec_async(move || {
             let result = crate::redact_flow::detect_auto(&image, scale, &redact);
@@ -290,7 +293,6 @@ impl App {
         detection: Option<(Detection, lumora_core::annotate::RedactMode)>,
     ) {
         let id = self.next_id();
-        let s = self.settings.borrow().clone();
         let mut document = None;
         let mut image = original.clone();
         let mut ocr = None;
@@ -316,32 +318,41 @@ impl App {
                 self.notify(Notice::Warning(Msg::ToastRedactNothing), Some(tr(Msg::RedactCheckBeforeSharing).into()));
             }
         }
+        // Snapshot just the export options. Avoid cloning unrelated settings
+        // (including custom redaction rules) before presenting the card.
+        let s = self.settings.borrow();
         let stem = render(&s.general.filename_template, &system::now_parts(), CaptureKind::Screenshot);
-        let (dir, temp) =
-            if s.general.save_to_disk { (s.save_folder(&self.home), false) } else { (system::temp_dir(), true) };
+        let temp = !s.general.save_to_disk;
+        let dir = if temp { system::temp_dir() } else { s.save_folder(&self.home) };
+        let play_sounds = s.general.play_sounds;
+        let edit_now = s.general.open_editor_after_capture;
+        let show_card = s.general.show_quick_access && !edit_now;
+        let copy = s.general.copy_to_clipboard;
+        let style = s.beautify.clone();
+        drop(s);
         // Skip names whose `.lumora` sibling exists too (an orphaned document
         // must not be overwritten).
         let file = unique_path(&dir, &stem, CaptureKind::Screenshot.extension(), |p| {
             lumora_core::lumora_doc::pair_taken(p, |q| q.exists())
         });
 
-        if s.general.play_sounds {
+        if play_sounds {
             system::play_shutter();
         }
         let point_size = Size::new(frame.width(), frame.height());
         let appkit_frame = util::flip(frame, self.mtm);
-        let edit_now = s.general.open_editor_after_capture;
-        if s.general.show_quick_access && !edit_now {
-            let to = self.quick.next_frame(point_size);
-            shutter::play(self.mtm, &image, appkit_frame, Some(to), || {});
-            self.quick.push(CardContent {
-                id,
-                image: Some(image.clone()),
-                point_size,
-                file: file.clone(),
-                video_duration: None,
-                tutorial: false,
-            });
+        if show_card {
+            self.quick.push_capture(
+                CardContent {
+                    id,
+                    image: Some(image.clone()),
+                    point_size,
+                    file: file.clone(),
+                    video_duration: None,
+                    tutorial: false,
+                },
+                |to| shutter::play(self.mtm, &image, appkit_frame, Some(to), || {}),
+            );
         } else {
             shutter::play(self.mtm, &image, appkit_frame, None, || {});
         }
@@ -368,10 +379,8 @@ impl App {
         // beautified export) plus the beautify style, when enabled.
         let job = self.doc_job(&rec);
         self.captures.borrow_mut().insert(id, rec);
-        let copy = s.general.copy_to_clipboard;
         // The record, card and editor keep the plain capture; the saved file
         // and the clipboard get the beautified one (when enabled).
-        let style = s.beautify;
         // Plain capture and a `.lumora` to write: both files hold the same
         // PNG, so encode it once (below) and hand the bytes to the doc job.
         let shared_job = match job {
