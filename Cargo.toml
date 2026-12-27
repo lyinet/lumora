@@ -8,7 +8,7 @@ edition = "2021"
 rust-version = "1.80"
 license = "MIT"
 repository = "https://github.com/lyinet/lumora"
-authors = ["Lumora contributors"]
+authors = ["lyinet"]
 
 [workspace.dependencies]
 lumora-core = { path = "crates/lumora-core" }

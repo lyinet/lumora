@@ -10,6 +10,7 @@ cask "lumora" do
   name "Lumora"
   desc "Native macOS screen capture and recording tool"
   homepage "https://github.com/lyinet/lumora"
+  license "mit"
 
   app "Lumora.app"
 end
