@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build the release DMG with Developer ID signing + notarization when the
-# signing secrets are present, and fall back to today's ad-hoc build when
-# they are not. Used by CI; works locally with the same variables.
+# signing secrets are present. Non-tag builds may use the ad-hoc fallback.
+# Release tags must pass the complete signing and notarization preflight.
+# Used by CI; works locally with the same variables.
 #
 # Developer ID signing (all three required):
 #   MACOS_CERT_P12        base64 of the exported "Developer ID Application"
@@ -17,8 +18,7 @@
 #                                                text, or base64 of it)
 #
 # Optional:
-#   REQUIRE_NOTARIZATION=1   fail instead of shipping a signed but
-#                            un-notarized build when notary creds are missing
+#   REQUIRE_NOTARIZATION=1   require notarization for a non-tag build too
 #
 # Nothing here prints a secret. The certificate lives in a temporary keychain
 # that is deleted (and the keychain search list restored) on exit.
@@ -28,6 +28,25 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 BUNDLE_SCRIPT="${LUMORA_BUNDLE_SCRIPT:-scripts/bundle.sh}"
 IN_CI="${GITHUB_ACTIONS:-false}"
+
+is_release_tag() {
+  if [[ "${LUMORA_RELEASE_TAG:-0}" == "1" ||
+    "${GITHUB_REF_TYPE:-}" == "tag" ||
+    "${GITHUB_REF:-}" == refs/tags/* ]]; then
+    return 0
+  fi
+  if [[ -n "${GITHUB_REF:-}" || -n "${GITHUB_REF_TYPE:-}" ]]; then
+    return 1
+  fi
+  git describe --exact-match --tags HEAD >/dev/null 2>&1
+}
+
+TAG_BUILD=false
+if is_release_tag; then
+  TAG_BUILD=true
+  export REQUIRE_NOTARIZATION=1
+  scripts/release-preflight.sh
+fi
 
 notice() { if [[ "$IN_CI" == "true" ]]; then echo "::notice title=Signing::$*"; else echo "notice: $*"; fi; }
 warn() { if [[ "$IN_CI" == "true" ]]; then echo "::warning title=Signing::$*"; else echo "warning: $*" >&2; fi; }
@@ -41,8 +60,11 @@ for v in MACOS_CERT_P12 MACOS_CERT_PASSWORD APPLE_TEAM_ID; do
 done
 
 if (( ${#missing[@]} > 0 )); then
-  # CI passes only SIGNING_SECRETS_PARTIAL to this path, never the secrets.
-  if (( ${#missing[@]} < 3 )) || [[ "${SIGNING_SECRETS_PARTIAL:-false}" == "true" ]]; then
+  if [[ "$TAG_BUILD" == true ]]; then
+    missing_list="$(IFS=', '; echo "${missing[*]}")"
+    fail "Release tags require complete Developer ID signing credentials. Missing: $missing_list. 发布标签必须提供完整的 Developer ID 签名凭据。缺少：$missing_list。 發佈標籤必須提供完整的 Developer ID 簽名憑據。缺少：$missing_list。"
+  fi
+  if (( ${#missing[@]} < 3 )); then
     warn "Some of MACOS_CERT_P12, MACOS_CERT_PASSWORD and APPLE_TEAM_ID are set but not all three; building ad-hoc instead."
   fi
   notice "No Developer ID certificate configured: building an ad-hoc signed DMG. macOS will ask for Screen Recording again after every update. See docs/signing.md to enable signed + notarized builds."
@@ -59,7 +81,7 @@ if present NOTARY_KEY_ID && present NOTARY_ISSUER_ID && present NOTARY_KEY_P8; t
 elif present APPLE_ID && present APPLE_APP_PASSWORD; then
   notary_mode="apple-id"
 elif [[ "${REQUIRE_NOTARIZATION:-0}" == "1" ]]; then
-  fail "REQUIRE_NOTARIZATION=1 but no complete notary credentials (APPLE_ID + APPLE_APP_PASSWORD, or NOTARY_KEY_ID + NOTARY_ISSUER_ID + NOTARY_KEY_P8)."
+  fail "REQUIRE_NOTARIZATION=1 but no complete notary credentials (APPLE_ID + APPLE_APP_PASSWORD, or NOTARY_KEY_ID + NOTARY_ISSUER_ID + NOTARY_KEY_P8). 要求公证时必须提供完整凭据（APPLE_ID + APPLE_APP_PASSWORD，或 NOTARY_KEY_ID + NOTARY_ISSUER_ID + NOTARY_KEY_P8）。 要求公證時必須提供完整憑據（APPLE_ID + APPLE_APP_PASSWORD，或 NOTARY_KEY_ID + NOTARY_ISSUER_ID + NOTARY_KEY_P8）。"
 else
   warn "Developer ID certificate found but no complete notary credentials: the build is signed (stable identity) but NOT notarized, so Gatekeeper will block its first open."
 fi

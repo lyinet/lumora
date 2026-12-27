@@ -131,7 +131,11 @@
 
 ## 安装
 
-**Homebrew cask —— 即将推出。** 签名并公证的版本会在真机调试完成后发布（见[路线图](#路线图)）。在此之前，可以从 Releases 页面最新的预发布版本下载 `Lumora-<版本>.dmg`（ad-hoc 签名：把 Lumora 拖到“应用程序”，首次启动请看[故障排除](#故障排除)），或从源码构建。
+**Homebrew cask —— 仅有草案。** cask 模板位于
+[`packaging/homebrew/lumora.rb`](packaging/homebrew/lumora.rb)，目前尚未发布。
+在签名并公证的版本准备好之前，可以从 Releases 页面最新的预发布版本下载
+`Lumora-<版本>.dmg`（ad-hoc 签名：把 Lumora 拖到“应用程序”，首次启动请看
+[故障排除](#故障排除)），或从源码构建。
 
 ### 从源码构建
 
@@ -160,7 +164,7 @@ NOTARY_PROFILE=lumora-notary scripts/bundle.sh
 
 ### 签名版本
 
-CI 可以用 Developer ID 证书为 Lumora 签名并提交 Apple 公证：这样更新后 macOS 会保留“屏幕录制”“麦克风”等权限，打开应用时也不会出现 Gatekeeper 警告。只要仓库里配置了签名密钥（`MACOS_CERT_P12`、`MACOS_CERT_PASSWORD`、`APPLE_TEAM_ID`，以及用于公证的 App Store Connect API 密钥或 Apple ID 专用密码），它就会自动启用；没有这些密钥时，CI 仍和以前一样构建 ad-hoc 签名的 DMG。需要付费的 Apple 开发者账号。配置方法见 [docs/signing.md](docs/signing.md)（英文）。
+CI 可以用 Developer ID 证书为 Lumora 签名并提交 Apple 公证：这样更新后 macOS 会保留“屏幕录制”“麦克风”等权限，打开应用时也不会出现 Gatekeeper 警告。分支和拉取请求在缺少签名密钥时会使用 ad-hoc 构建。发布标签会先运行预检，只有在签名和公证凭据完整时才会继续构建。需要付费的 Apple 开发者账号。配置方法见 [docs/signing.md](docs/signing.md)（英文）。
 
 ### 权限
 

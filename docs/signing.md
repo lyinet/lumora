@@ -1,9 +1,9 @@
 # Signed and notarized builds
 
 Lumora's CI can sign the app with a **Developer ID** certificate and have
-Apple **notarize** it. The pipeline is optional: it switches on only when the
-secrets below exist in the repository. Without them CI keeps building the
-same ad-hoc signed DMG as before and says so in the run's annotations.
+Apple **notarize** it. Branch and pull-request builds keep the ad-hoc fallback
+when the secrets below are absent. Release tags run a signing preflight and
+fail before building if the complete credentials are absent.
 
 ## Why it matters
 
@@ -86,6 +86,31 @@ With the signing secrets but no notary secrets, branch and PR builds are
 Developer ID signed (stable identity) but **not notarized**, and CI warns;
 Gatekeeper will block their first open. Tag builds (`v*`) fail instead
 (`REQUIRE_NOTARIZATION=1`), so a release can't go out un-notarized.
+
+## Release tag preflight
+
+The macOS workflow runs `scripts/release-preflight.sh` for every `v*` tag
+before the bundle step. It requires all three Developer ID secrets and one
+complete notarization method. The preflight checks names and basic shape only,
+never prints a secret, and never publishes a release. The same rule is enforced
+again by `scripts/sign-and-notarize.sh` and `scripts/bundle.sh`, so an ad-hoc
+fallback cannot be reached through a tag entry point.
+
+### 简体中文
+
+macOS 工作流会在每个 `v*` 标签的构建前运行
+`scripts/release-preflight.sh`。它要求三个 Developer ID 签名密钥全部存在，
+并要求一套完整的公证凭据。预检只检查名称和基本格式，不会打印密钥，也不会
+发布版本。`scripts/sign-and-notarize.sh` 与 `scripts/bundle.sh` 还会再次执行
+同一规则，因此标签入口无法绕过检查降级为 ad-hoc 签名。
+
+### 繁體中文
+
+macOS 工作流程會在每個 `v*` 標籤建置前執行
+`scripts/release-preflight.sh`。它要求三個 Developer ID 簽名密鑰全部存在，
+並要求一套完整的公證憑據。預檢只檢查名稱和基本格式，不會列印密鑰，也不會
+發布版本。`scripts/sign-and-notarize.sh` 與 `scripts/bundle.sh` 還會再次執行
+相同規則，因此標籤入口無法繞過檢查降級為 ad-hoc 簽名。
 
 ## Exporting the certificate
 

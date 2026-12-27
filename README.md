@@ -131,7 +131,12 @@ Option-Shift avoids clashing with macOS's own <kbd>⇧</kbd><kbd>⌘</kbd><kbd>3
 
 ## Install
 
-**Homebrew cask — coming soon.** A signed and notarized build will follow hardware bring-up ([roadmap](#roadmap)). Until then, download `Lumora-<version>.dmg` from the latest pre-release on the Releases page (ad-hoc signed: drag Lumora to Applications, then see [Troubleshooting](#troubleshooting) for the first launch) or build from source.
+**Homebrew cask — draft only.** The cask template is in
+[`packaging/homebrew/lumora.rb`](packaging/homebrew/lumora.rb) and is not
+published yet. Until a signed and notarized release is ready, download
+`Lumora-<version>.dmg` from the latest pre-release on the Releases page
+(ad-hoc signed: drag Lumora to Applications, then see
+[Troubleshooting](#troubleshooting) for the first launch) or build from source.
 
 ### Build from source
 
@@ -160,7 +165,7 @@ NOTARY_PROFILE=lumora-notary scripts/bundle.sh
 
 ### Signed builds
 
-CI can sign Lumora with a Developer ID certificate and notarize it, so macOS keeps Screen Recording, Microphone and other permissions across updates and opens the app without a Gatekeeper warning. It switches on by itself once the repository has the signing secrets (`MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `APPLE_TEAM_ID`, plus an App Store Connect API key or an Apple ID app-specific password for notarization); without them CI builds the ad-hoc DMG as before. It needs a paid Apple Developer account. Setup: [docs/signing.md](docs/signing.md).
+CI can sign Lumora with a Developer ID certificate and notarize it, so macOS keeps Screen Recording, Microphone and other permissions across updates and opens the app without a Gatekeeper warning. Branch and pull-request builds use the ad-hoc fallback when the signing secrets are absent. Release tags run a preflight and fail before building unless the complete signing and notarization credentials are present. It needs a paid Apple Developer account. Setup: [docs/signing.md](docs/signing.md).
 
 ### Permissions
 

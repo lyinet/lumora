@@ -40,6 +40,33 @@ SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 BUNDLE_ID="com.lumora.app"
 TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
 
+is_release_tag() {
+  if [[ "${LUMORA_RELEASE_TAG:-0}" == "1" ||
+    "${GITHUB_REF_TYPE:-}" == "tag" ||
+    "${GITHUB_REF:-}" == refs/tags/* ]]; then
+    return 0
+  fi
+  if [[ -n "${GITHUB_REF:-}" || -n "${GITHUB_REF_TYPE:-}" ]]; then
+    return 1
+  fi
+  git describe --exact-match --tags HEAD >/dev/null 2>&1
+}
+
+release_error() {
+  local english="$1" simplified="$2" traditional="$3"
+  printf 'error: %s\n错误：%s\n錯誤：%s\n' "$english" "$simplified" "$traditional" >&2
+  exit 1
+}
+
+if is_release_tag || [[ "${REQUIRE_NOTARIZATION:-0}" == "1" ]]; then
+  if [[ "$SIGN_IDENTITY" == "-" || -z "${NOTARY_PROFILE:-}" ]]; then
+    release_error \
+      "Release builds require a real Developer ID identity and a notarization profile. Ad-hoc signing is not allowed." \
+      "发布构建必须使用真实的 Developer ID 身份和公证配置。禁止使用 ad-hoc 签名。" \
+      "發佈建置必須使用真實的 Developer ID 身分和公證設定。禁止使用 ad-hoc 簽名。"
+  fi
+fi
+
 echo "==> Lumora $VERSION (CFBundleShortVersionString $SHORT_VERSION, build $BUILD)"
 for t in "${TARGETS[@]}"; do
   rustup target add "$t" >/dev/null 2>&1 || true
