@@ -692,14 +692,18 @@ pub fn write_atomic_with(
     path: &Path,
     write: impl FnOnce(&Path, &mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
+    // The save folder usually exists. Reserve the sibling directly, creating
+    // parents at most once if the open actually needs them.
+    let mut parent = path.parent().filter(|d| !d.as_os_str().is_empty());
     let (tmp, mut file) = loop {
         let tmp = temp_path_for(path);
         match std::fs::File::create_new(&tmp) {
             Ok(file) => break (tmp, file),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let Some(dir) = parent.take() else { return Err(e) };
+                std::fs::create_dir_all(dir)?;
+            }
             Err(e) => return Err(e),
         }
     };
@@ -1109,6 +1113,22 @@ mod tests {
         assert_eq!(t.parent(), Some(Path::new("/c")));
         let name = t.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with(".shot.lumora.") && name.ends_with(".tmp"), "{name}");
+    }
+
+    #[test]
+    fn atomic_save_creates_missing_parents_and_rejects_a_file_as_parent() {
+        let dir = std::env::temp_dir().join(format!("lumora-parents-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let nested = dir.join("nested").join("images");
+        let path = nested.join("shot.png");
+        write_atomic(&path, b"saved").unwrap();
+        let blocked = path.join("other.png");
+        assert!(write_atomic_with(&blocked, |_, _| panic!("writer must not run")).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"saved");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(nested).unwrap();
+        std::fs::remove_dir(dir.join("nested")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
