@@ -1,30 +1,35 @@
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
 
-use video_retry::{VideoRetry, VIDEO_RETRY_DELAY};
+use std::time::{Duration, Instant};
+use video_retry::{capture_queue_depth, VideoRetry, VIDEO_RETRY_DELAY};
 
 #[test]
 fn one_retry_fits_inside_a_60_fps_interval() {
     assert!(!VIDEO_RETRY_DELAY.is_zero());
-    assert!(VIDEO_RETRY_DELAY < std::time::Duration::from_secs(1) / 60);
+    assert!(VIDEO_RETRY_DELAY < Duration::from_secs(1) / 60);
 }
 
 #[test]
 fn writable_frames_never_retain() {
-    let mut queue = VideoRetry::<u32>::new();
-    assert!(!queue.on_frame(false, || panic!("unexpected retain")));
+    let mut queue = VideoRetry::<u32>::new(60);
+    assert_eq!(queue.on_frame(false, Instant::now, || panic!("unexpected retain")), None);
     assert_eq!(queue.take(), None);
 }
 
 #[test]
 fn busy_burst_coalesces_and_releases_the_old_surface() {
     use std::rc::Rc;
-    let mut queue = VideoRetry::new();
+    let mut queue = VideoRetry::new(60);
     let first = Rc::new(1);
-    assert!(queue.on_frame(true, || first.clone()));
+    assert_eq!(queue.on_frame(true, Instant::now, || first.clone()), Some(VIDEO_RETRY_DELAY));
     assert_eq!(Rc::strong_count(&first), 2);
     for n in 2..=4096 {
-        assert!(!queue.on_frame(true, || Rc::new(n)));
+        let delay = queue.on_frame(true, Instant::now, || {
+            assert_eq!(Rc::strong_count(&first), 1, "retained both old and new frames");
+            Rc::new(n)
+        });
+        assert_eq!(delay, None);
     }
     assert_eq!(Rc::strong_count(&first), 1);
     assert_eq!(queue.take().as_deref(), Some(&4096));
@@ -33,22 +38,128 @@ fn busy_burst_coalesces_and_releases_the_old_surface() {
 
 #[test]
 fn success_cancels_stale_retry_and_next_busy_frame_reuses_timer() {
-    let mut queue = VideoRetry::new();
-    assert!(queue.on_frame(true, || 1));
-    assert!(!queue.on_frame(false, || 2));
+    let mut queue = VideoRetry::new(60);
+    assert_eq!(queue.on_frame(true, Instant::now, || 1), Some(VIDEO_RETRY_DELAY));
+    assert_eq!(queue.on_frame(false, Instant::now, || 2), None);
     assert_eq!(queue.take(), None);
-    assert!(queue.on_frame(true, || 3));
-    assert!(!queue.on_frame(false, || 4));
-    assert!(!queue.on_frame(true, || 5));
+    assert_eq!(queue.on_frame(true, Instant::now, || 3), Some(VIDEO_RETRY_DELAY));
+    assert_eq!(queue.on_frame(false, Instant::now, || 4), None);
+    assert_eq!(queue.on_frame(true, Instant::now, || 5), None);
     assert_eq!(queue.take(), Some(5));
 }
 
 #[test]
 fn busy_retry_or_teardown_consumes_slot_once() {
-    let mut queue = VideoRetry::new();
+    let mut queue = VideoRetry::new(60);
     for i in 0..256 {
-        assert!(queue.on_frame(true, || i));
+        assert_eq!(queue.on_frame(true, Instant::now, || i), Some(VIDEO_RETRY_DELAY));
         assert_eq!(queue.take(), Some(i));
         assert_eq!(queue.take(), None);
+    }
+}
+
+#[test]
+fn queue_depth_uses_output_pixels_and_stays_bounded() {
+    for (w, h, expected) in [
+        (1920, 1080, 6),
+        (2560, 1440, 6),
+        (3072, 1536, 5),
+        (3072, 2048, 4),
+        (3072, 2050, 3),
+        (3840, 2160, 3),
+        (5120, 2880, 3),
+        (u32::MAX, u32::MAX, 3),
+        (0, 0, 6),
+    ] {
+        assert_eq!(capture_queue_depth(w, h), expected);
+        assert_eq!(capture_queue_depth(h, w), expected);
+    }
+}
+
+#[test]
+fn late_recovery_keeps_the_delay_until_a_direct_write() {
+    for (fps, micros) in [(30, 25_000), (60, 12_500)] {
+        let mut queue = VideoRetry::new(fps);
+        let late = Duration::from_micros(micros);
+        assert!(late < Duration::from_secs(1) / fps);
+        assert_eq!(queue.on_frame(true, Instant::now, || 1), Some(VIDEO_RETRY_DELAY));
+        assert_eq!(queue.take(), Some(1));
+        queue.on_retry_busy(Duration::ZERO);
+        assert_eq!(queue.take(), None);
+        assert_eq!(queue.on_frame(true, Instant::now, || 2), Some(late));
+        assert_eq!(queue.on_frame(true, Instant::now, || 3), None);
+        assert_eq!(queue.take(), Some(3));
+        assert_eq!(queue.on_frame(true, Instant::now, || 4), Some(late));
+        assert_eq!(queue.on_frame(false, Instant::now, || unreachable!()), None);
+        assert_eq!(queue.take(), None);
+        assert_eq!(queue.on_frame(true, Instant::now, || 5), Some(VIDEO_RETRY_DELAY));
+    }
+}
+
+#[test]
+fn subtract_dispatch_lateness_without_probing_earlier_than_eight_ms() {
+    for (lag, expected_us) in
+        [(Duration::from_millis(2), 10_500), (Duration::from_millis(5), 8_000), (Duration::MAX, 8_000)]
+    {
+        let mut queue = VideoRetry::new(60);
+        queue.on_retry_busy(lag);
+        assert_eq!(queue.on_frame(true, Instant::now, || ()), Some(Duration::from_micros(expected_us)));
+        assert_eq!(queue.take(), Some(()));
+    }
+}
+
+#[test]
+fn prolonged_stalls_alternate_instead_of_pinning_every_frame_for_longer() {
+    for (fps, late) in [(30, 25_000), (60, 12_500)] {
+        let mut queue = VideoRetry::new(fps);
+        for id in 0..256 {
+            let delay = queue.on_frame(true, Instant::now, || id).unwrap();
+            assert_eq!(delay.as_micros(), if id % 2 == 0 { 8_000 } else { late });
+            assert_eq!(queue.take(), Some(id));
+            queue.on_retry_busy(Duration::ZERO);
+        }
+    }
+}
+
+#[test]
+fn teardown_releases_a_pending_frame_without_waiting() {
+    let frame = std::rc::Rc::new(());
+    let mut queue = VideoRetry::new(60);
+    assert!(queue.on_frame(true, Instant::now, || frame.clone()).is_some());
+    drop(queue);
+    assert_eq!(std::rc::Rc::strong_count(&frame), 1);
+}
+
+#[test]
+fn a_late_extended_timer_can_defer_only_once_for_its_replacement() {
+    let mut queue = VideoRetry::new(60);
+    queue.on_retry_busy(Duration::ZERO);
+    let now = Instant::now();
+    let late = Duration::from_micros(12_500);
+    assert_eq!(queue.on_frame(true, || now, || 1), Some(late));
+    assert_eq!(queue.on_frame(true, || now, || 2), None);
+    let newer = now + Duration::from_millis(1);
+    assert_eq!(queue.on_frame(true, || newer, || 3), None);
+    assert_eq!(queue.defer_replacement(newer + Duration::from_millis(2)), Some(Duration::from_micros(10_500)));
+    assert_eq!(queue.on_frame(true, || unreachable!(), || 4), None);
+    assert_eq!(queue.defer_replacement(newer), None);
+    assert_eq!(queue.take(), Some(4));
+}
+
+#[test]
+fn expired_or_superseded_replacements_cannot_extend_the_timer() {
+    for direct in [false, true] {
+        let mut queue = VideoRetry::new(30);
+        let now = Instant::now();
+        queue.on_retry_busy(Duration::ZERO);
+        let delay = queue.on_frame(true, || now, || 1).unwrap();
+        assert_eq!(queue.on_frame(true, || now, || 2), None);
+        if direct {
+            assert_eq!(queue.on_frame(false, || unreachable!(), || unreachable!()), None);
+            assert_eq!(queue.defer_replacement(now), None);
+        } else {
+            assert_eq!(queue.defer_replacement(now + delay), None);
+        }
+        assert_eq!(queue.take(), (!direct).then_some(2));
     }
 }

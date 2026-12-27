@@ -1,11 +1,44 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## Recording frame drops and memory · 录屏丢帧与内存 · 錄影掉格與記憶體
+
+[S · TSV](performance-recording-frames.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · 9d1c809 → adaptive · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-capture --test video_retry -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --frames
+```
+
+| Case / 场景 / 情境 | fps | Busy ms / 忙碌毫秒 / 忙碌毫秒 | Late ms / 迟到毫秒 / 延遲毫秒 | Dropped / 丢帧 / 掉格 | Probes / 重试检查 / 重試檢查 | Peak retains / 持帧引用峰值 / 畫格引用峰值 |
+|---|---:|---|---|---:|---:|---:|
+| ready | 60 | 0 | 0 | 0 → 0 | 0 → 0 | 0 → 0 |
+| burst | 60 | 2,6,12,0 | 0 | 1,024 → 1,024 | 3,072 → 3,072 | 1 → 1 |
+| sustained | 60 | 12,12,12,0 | 0 | 3,072 → 1,024 | 3,072 → 3,072 | 1 → 1 |
+| sustained | 30 | 24,24,24,0 | 0 | 3,072 → 1,024 | 3,072 → 3,072 | 1 → 1 |
+| blocked | 60, 30 | 40 | 0 | 4,096 → 4,096 | 4,096 → 4,096 | 1 → 1 |
+| coalesced | 60 | 40 | 12 | 4,096 → 4,096 | 2,048 → 2,048 | 2 → 1 |
+| late | 60 | 15,10,10,0 | 5 | 1,024 → 1,024 | 3,072 → 3,072 | 1 → 1 |
+| jitter | 60 | 12,10,10,0 | 0,5,0,0 | 2,048 → 2,048 | 3,072 → 2,048 | 1 → 1 |
+| tail | 60 | 17,0,17,12 | 0 | 3,072 → 2,048 | 3,072 → 3,072 | 1 → 1 |
+
+**English** · Each row repeats a four-frame pattern over 4,096 complete frames on a virtual clock. Busy time starts at frame arrival. The replay checks every written ID and drains the last timer on a static screen. Both policies try once more at 8 ms initially. After a miss, the next delay targets ¾ of a frame interval minus observed lateness, with an 8 ms floor. Direct writes and missed extended probes restore 8 ms. Only the latest frame survives. An extended timer that fires too early for a replacement may wait out its remaining delay once. In jitter, 1,024 such deferrals preserve the write count with fresher frames.
+
+The 96 MiB target uses packed BGRA bytes × 3–6 capture slots. At 3840×2160, 6 → 3 slots means 189.84 → 94.92 MiB. At 5120×2880 the minimum still costs 168.75 MiB. The peak counts explicit retry references during replacement, including transient overlap. A reference does not copy pixels. Total simulated hold time is in `held_us`. When blocked, mean hold rises from 8 ms to 10.25 ms at 60 fps or 16.5 ms at 30 fps. The replay excludes capture-side drops and physical memory. Check queue pressure, RSS, dispatch timing, audio sync and both codecs on a Mac.
+
+**简体中文** · 每行按四帧模式循环回放 4,096 张完整帧，使用虚拟时钟，忙碌时间从帧到达起算。逐帧核对写入编号，画面静止后执行完尾帧定时任务。两版最初都在 8 ms 后重试一次。若仍忙，下次等待以帧间隔的四分之三减去观测到的迟到时间为目标，最短 8 ms。直接写入或延长等待后仍忙均恢复 8 ms。只保留最新帧。延长的定时任务对替换帧触发过早时，最多补等一次剩余时间。间歇迟到组补等 1,024 次，写入数持平，保留的帧更新。
+
+采集队列按紧密排列的 BGRA 字节数估算，目标 96 MiB，深度 3–6。3840×2160 从 6 降至 3，预算 189.84 → 94.92 MiB。5120×2880 取下限仍需 168.75 MiB。峰值统计重试时显式持有的引用，包含替换瞬间的重叠。引用不会复制像素。`held_us` 为模拟持帧总时长。完全阻塞时，每帧平均持有时间从 8 ms 增至 60 fps 的 10.25 ms 或 30 fps 的 16.5 ms。回放未测采集端丢帧与物理内存。队列压力、RSS、调度时序、音画同步及两种编码器仍待 Mac 实测。
+
+**繁體中文** · 每列按四個畫格的模式循環重播 4,096 個完整畫格，使用虛擬時鐘，忙碌時間從畫格抵達起算。逐一核對寫入編號，畫面靜止後執行完末格計時任務。兩版最初都在 8 ms 後重試一次。若仍忙碌，下次等待以畫格間隔的四分之三減去觀測到的延遲為目標，最短 8 ms。直接寫入或延長等待後仍忙碌都會恢復 8 ms。只保留最新畫格。延長的計時任務對替換畫格觸發過早時，最多再等一次剩餘時間。間歇延遲組補等 1,024 次，寫入數持平，保留的畫格更新。
+
+擷取佇列按緊密排列的 BGRA 位元組數估算，目標 96 MiB，深度 3–6。3840×2160 從 6 降至 3，預算 189.84 → 94.92 MiB。5120×2880 取下限仍需 168.75 MiB。峰值統計重試時明確持有的參照，包含替換瞬間的重疊。參照不會複製像素。`held_us` 為模擬持有畫格的總時長。完全阻塞時，每格平均持有時間從 8 ms 增至 60 fps 的 10.25 ms 或 30 fps 的 16.5 ms。重播未測擷取端掉格與實體記憶體。佇列壓力、RSS、排程時序、影音同步及兩種編碼器仍待 Mac 實測。
 
 ## History thumbnails · 历史缩略图 · 歷史縮圖
 

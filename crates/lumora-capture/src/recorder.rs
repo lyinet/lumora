@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -51,7 +52,7 @@ use objc2_screen_capture_kit::{
     SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 
-use self::video_retry::{VideoRetry, VIDEO_RETRY_DELAY};
+use self::video_retry::{capture_queue_depth, VideoRetry};
 use crate::content::{ns_error, rect_from_cg, rect_to_cg, ShareableContent};
 use crate::{CaptureError, SendBox};
 
@@ -272,16 +273,20 @@ impl Shared {
             return;
         }
         let result = st.append(sample, kind);
-        let schedule = kind == SCStreamOutputType::Screen
-            && st.retry.on_frame(matches!(result, Ok(Append::Busy)), || {
+        let delay = if kind == SCStreamOutputType::Screen {
+            let retry = matches!(result, Ok(Append::Busy)) && !self.stopping.load(Ordering::Acquire);
+            st.retry.on_frame(retry, Instant::now, || {
                 // SAFETY: the borrowed callback buffer is retained here. Only
                 // this serial queue reads it again, under the writer lock.
                 unsafe { SendBox::new(objc2::Message::retain(sample)) }
-            });
+            })
+        } else {
+            None
+        };
         drop(st);
         self.report_append(result);
-        if schedule {
-            self.schedule_retry();
+        if let Some(delay) = delay {
+            self.schedule_retry(delay);
         }
     }
 
@@ -293,12 +298,13 @@ impl Shared {
         }
     }
 
-    fn schedule_retry(self: &Arc<Self>) {
+    fn schedule_retry(self: &Arc<Self>, delay: Duration) {
         let weak = Arc::downgrade(self);
-        if let Ok(when) = dispatch2::DispatchTime::try_from(VIDEO_RETRY_DELAY) {
+        let due = Instant::now() + delay;
+        if let Ok(when) = dispatch2::DispatchTime::try_from(delay) {
             let scheduled = self.queue.after(when, move || {
                 if let Some(shared) = weak.upgrade() {
-                    shared.retry_video();
+                    shared.retry_video(due);
                 }
             });
             if scheduled.is_ok() {
@@ -311,19 +317,29 @@ impl Shared {
         }
     }
 
-    fn retry_video(&self) {
+    fn retry_video(self: &Arc<Self>, due: Instant) {
         let Ok(mut st) = self.state.lock() else { return };
+        if st.closed || self.stopping.load(Ordering::Acquire) || self.failed.load(Ordering::SeqCst) {
+            st.retry.take();
+            return;
+        }
+        let now = Instant::now();
+        if let Some(remaining) = st.retry.defer_replacement(now) {
+            drop(st);
+            self.schedule_retry(remaining);
+            return;
+        }
         let Some(sample) = st.retry.take() else { return };
         // SAFETY: still on the sample queue with an owned buffer. It was
         // complete when captured, but may have been invalidated since.
-        if st.closed
-            || self.stopping.load(Ordering::Acquire)
-            || self.failed.load(Ordering::SeqCst)
-            || !unsafe { sample.is_valid() }
-        {
+        if !unsafe { sample.is_valid() } {
             return;
         }
         let result = st.append(&sample, SCStreamOutputType::Screen);
+        if matches!(result, Ok(Append::Busy)) {
+            st.retry.on_retry_busy(now.saturating_duration_since(due));
+        }
+        drop(sample);
         drop(st);
         self.report_append(result);
     }
@@ -494,7 +510,7 @@ fn build_writer(path: &Path, width: u32, height: u32, s: &Recording) -> Result<W
         // SAFETY (SendBox): only touched on the serial sample queue / after
         // the stream stops; see module docs.
         let state = WriterState {
-            retry: VideoRetry::new(),
+            retry: VideoRetry::new(s.fps),
             writer: SendBox::new(writer),
             video: SendBox::new(video),
             audio: audio.map(|a| SendBox::new(a)),
@@ -576,7 +592,7 @@ impl Recorder {
             config.setMinimumFrameInterval(CMTime::new(1, s.fps as i32));
             config.setPixelFormat(PIXEL_FORMAT_BGRA);
             config.setShowsCursor(s.show_cursor);
-            config.setQueueDepth(6);
+            config.setQueueDepth(capture_queue_depth(width, height).into());
             // Keep a resized window inside the fixed movie dimensions.
             config.setScalesToFit(opts.window_id.is_some());
             if opts.window_id.is_some() {
