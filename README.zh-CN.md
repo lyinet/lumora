@@ -167,6 +167,8 @@ NOTARY_PROFILE=lumora-notary scripts/bundle.sh
 
 CI 可以用 Developer ID 证书为 Lumora 签名并提交 Apple 公证：这样更新后 macOS 会保留“屏幕录制”“麦克风”等权限，打开应用时也不会出现 Gatekeeper 警告。分支和拉取请求在缺少签名密钥时会使用 ad-hoc 构建。发布标签会先运行预检，只有在签名和公证凭据完整时才会继续构建。需要付费的 Apple 开发者账号。配置方法见 [docs/signing.md](docs/signing.md)（英文）。
 
+CI 质量门见 [英文](docs/ci.md)、[简体中文](docs/ci.zh-CN.md) 和 [繁體中文](docs/ci.zh-TW.md) 文档，其中说明了 SHA 固定的 action、最小权限、工作流与 shell 检查、依赖审计和核心 crate 覆盖率。
+
 ### 权限
 
 Lumora 只在某项功能第一次需要时才请求对应权限：

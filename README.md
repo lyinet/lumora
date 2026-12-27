@@ -168,6 +168,8 @@ NOTARY_PROFILE=lumora-notary scripts/bundle.sh
 
 CI can sign Lumora with a Developer ID certificate and notarize it, so macOS keeps Screen Recording, Microphone and other permissions across updates and opens the app without a Gatekeeper warning. Branch and pull-request builds use the ad-hoc fallback when the signing secrets are absent. Release tags run a preflight and fail before building unless the complete signing and notarization credentials are present. It needs a paid Apple Developer account. Setup: [docs/signing.md](docs/signing.md).
 
+The CI quality gates are documented in [English](docs/ci.md), [简体中文](docs/ci.zh-CN.md), and [繁體中文](docs/ci.zh-TW.md), including SHA-pinned actions, least-privilege permissions, workflow and shell lint, dependency audits, and core-crate coverage.
+
 ### Permissions
 
 Lumora asks for each permission only when a feature first needs it:
