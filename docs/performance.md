@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -167,6 +167,34 @@ H · Git blobs · `performance.rs` 8b28a6126313 · `core/clip.rs` 7068a260f309 �
 **繁體中文** · H2 使用複核後的原始碼重跑四項 Linux 基準，基準版也重新計時。目前 `run=H` 指令稿使用這版原始碼。在 macOS 上，GIF 計時現在包括檔案同步和原子替換，計時後檢查畫格數、尺寸及每個畫格的延遲。兩輪 Linux 資料均未測量這些原生操作。
 
 H2 · Git blobs · `performance.rs` 3e8a1a3b2c93 · `core/clip.rs` 7068a260f309 · `transcript/preview.rs` ac90b33740c8 · `capture/recorder.rs` f028b3794c8a · `capture/clip.rs` 33d133b82175 · `trim_window.rs` e6b64f8f9320
+
+## Batch OCR · 批量 OCR · 批次 OCR
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-batch
+```
+
+N · [TSV](performance-ocr-batch.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · `3b2043d` → 0.7.0 · `run=N`
+
+| 12 pages / 12 页 / 12 頁 | P50 ms ① | P50 ms ② | P95 ms ① | P95 ms ② | P50 × | Faster / 更快 / 較快 | Pages/s at P50 / 页每秒 / 頁每秒 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `ocr_batch_lines` | 0.114953 | 0.058257 | 0.144327 | 0.070757 | 1.97× | 9/9 | 104,390 → 205,984 |
+| `ocr_batch_runs` | 0.496687 | 0.469185 | 0.554433 | 0.539521 | 1.06× | 8/9 | 24,160 → 25,576 |
+| `ocr_batch_history` | 5.599999 | 1.034055 | 6.029263 | 1.111551 | 5.42× | 9/9 | 2,143 → 11,605 |
+
+**English** · Each batch has 12 pages of 128 mixed-language lines. Half arrive in reverse order. The first two tests assemble the same text from one or four boxes per line. The last selects the final 12 pending screenshots from 5,000 entries, assembles whole lines, updates the index and copies the window snapshot. Both builds use the same selection and fixtures. The baseline adapter forwards each result to the old path lookup. Text, index and snapshot checks run outside the timer.
+
+**简体中文** · 每批 12 页，每页 128 行混合语言文本，其中半数页面的文本框倒序输入。前两项分别用每行一框和四框组装相同文本。末项从 5,000 条历史记录中选出最后 12 张待处理截图，组装整行文本、回填索引并复制窗口快照。两版使用相同的筛选逻辑和样本，基线适配器将每条结果交给旧版按路径查找。文本、索引和快照校验均在计时外完成。
+
+**繁體中文** · 每批 12 頁，每頁 128 行混合語言文字，其中半數頁面的文字框倒序輸入。前兩項分別用每行一框和四框組合相同文字。末項從 5,000 筆歷史記錄中選出最後 12 張待處理截圖，組合整行文字、回填索引並複製視窗快照。兩版使用相同的篩選邏輯和樣本，基準版介面將每筆結果交給舊版依路徑查找。文字、索引和快照驗證均在計時外完成。
+
+**English** · Columns show before and after medians across nine alternating pairs. Rates use 12,000 divided by P50 in ms. Timings overlap and exclude file I/O, image decoding, Vision and rendering. These rates describe Rust processing of existing observations. The offline build omits settings and TOML tests.
+
+**简体中文** · 各列按优化前、后依次列出九组交替配对的中位数。每秒页数为 12,000 除以毫秒计的 P50。各项计时有重叠，仅衡量已有识别框的 Rust 处理，排除文件读写、图像解码、Vision 和渲染。离线构建排除设置模块和 TOML 测试。
+
+**繁體中文** · 各欄按最佳化前、後依序列出九組交替配對的中位數。每秒頁數為 12,000 除以毫秒計的 P50。各項計時有重疊，僅衡量既有辨識框的 Rust 處理，排除檔案讀寫、影像解碼、Vision 和繪製。離線建置排除設定模組和 TOML 測試。
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 9 × (3 + 41) · SHA-256 (12) · `ocr.rs 6fcdbdc2d484` · `history.rs 30e06965816d` · `performance.rs 3d31f8d69404`
 
 ## OCR and Smart Redact · OCR 与智能打码 · OCR 與智能打碼
 
@@ -337,6 +365,7 @@ mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
 bench=performance
 ref=4ae0fee
+if [[ $run == N ]]; then ref=3b2043d; fi
 if [[ $run == K ]]; then ref=e993fb0; bench=history; fi
 if [[ $run == J ]]; then ref=7cdbd7b; pkg=crates/lumora-ui; bench=preview; fi
 if [[ $run == I ]]; then ref=2e7aae4; pkg=crates/lumora-ui; bench=editor; fi
@@ -344,6 +373,21 @@ if [[ $run == H ]]; then ref=667a3ae; fi
 if [[ $run == G ]]; then ref=7445926; fi
 git archive "$ref" | tar -x -C "$work/after"
 case "$run" in
+    N)
+        git archive "$ref" | tar -x -C "$work/base"
+        for tree in base after; do
+            cp "$pkg/benches/performance.rs" "$work/$tree/$pkg/benches/"
+        done
+        cp crates/lumora-core/src/{ocr,history}.rs "$work/after/crates/lumora-core/src/"
+        cat >> "$work/base/crates/lumora-core/src/history.rs" <<'RS'
+
+impl HistoryIndex {
+    pub fn backfill_ocr(&mut self, _: usize, source: &HistoryItem, text: String) -> bool {
+        self.set_ocr_text(&source.path, &text)
+    }
+}
+RS
+        ;;
     K)
         mkdir -p "$work/after/crates/lumora-core/src/history"
         for file in crates/lumora-core/src/{history.rs,history/browse.rs,lumora_doc.rs} "$pkg"/{Cargo.toml,benches/history.rs}; do
@@ -410,7 +454,7 @@ RS
     H)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
-            cp "$pkg/benches/performance.rs" "$work/$tree/$pkg/benches/"
+            git show "3b2043d:$pkg/benches/performance.rs" > "$work/$tree/$pkg/benches/performance.rs"
         done
         for file in crates/lumora-core/src/{clip,transcript/preview}.rs "$pkg"/src/{clip,recorder}.rs; do
             cp "$file" "$work/after/$file"
@@ -463,6 +507,7 @@ run_bench() {
     if [[ $run == I && $(uname -s) == Darwin && $# == 1 ]]; then
         local -x LUMORA_BENCH_EDITOR_PIXELS="$work/tmp/$pair-$1.bgra"
     fi
+    if [[ $run == N && $# == 1 ]]; then set -- "$1" -- --ocr-batch; fi
     if [[ $run == H && $# == 1 ]]; then set -- "$1" -- --recording-only; fi
     if [[ ${run:-} == G && $# == 1 ]]; then set -- "$1" -- --ocr-only; fi
     TMPDIR="$work/tmp" CARGO_TARGET_DIR="$build" \
@@ -472,7 +517,9 @@ run_bench() {
 run_bench base --no-run
 run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
-if [[ $run == K ]]; then
+if [[ $run == N ]]; then
+    metrics="ocr_batch_lines ocr_batch_runs ocr_batch_history"
+elif [[ $run == K ]]; then
     metrics="history_open history_cold history_typing history_more history_thumb_payload"
     if [[ $(uname -s) == Darwin ]]; then metrics+=" history_thumb_imageio"; fi
 elif [[ $run == J ]]; then

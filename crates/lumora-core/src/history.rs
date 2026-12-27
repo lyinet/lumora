@@ -40,6 +40,17 @@ pub const THUMBNAIL_DIR_NAME: &str = "Thumbnails";
 pub const THUMB_MAX_PX: u32 = 480;
 /// OCR text kept per item (characters); longer text is cut.
 pub const OCR_TEXT_MAX_CHARS: usize = 20_000;
+/// Take a prefix at a UTF-8 boundary. Most captures fit even in bytes.
+fn ocr_excerpt(text: &str) -> &str {
+    let text = text.trim();
+    if text.len() > OCR_TEXT_MAX_CHARS {
+        if let Some((end, _)) = text.char_indices().nth(OCR_TEXT_MAX_CHARS) {
+            return &text[..end];
+        }
+    }
+    text
+}
+
 /// Seconds per day.
 const DAY: u64 = 24 * 60 * 60;
 
@@ -482,11 +493,33 @@ impl HistoryIndex {
         let Some(item) = self.items.iter_mut().find(|i| i.path == path || i.document.as_deref() == Some(path)) else {
             return false;
         };
-        let text: String = text.trim().chars().take(OCR_TEXT_MAX_CHARS).collect();
-        if item.ocr_text.as_deref() == Some(text.as_str()) {
+        let text = ocr_excerpt(text);
+        if item.ocr_text.as_deref() == Some(text) {
             return false;
         }
-        item.ocr_text = Some(text);
+        item.ocr_text = Some(text.to_owned());
+        true
+    }
+
+    /// Apply one background result. The snapshot position is a hint only.
+    /// A rescan can reorder or replace files while Vision is running.
+    pub fn backfill_ocr(&mut self, position: usize, source: &HistoryItem, text: String) -> bool {
+        let item = match self.items.get_mut(position) {
+            Some(item) if item.path == source.path => item,
+            _ => match self.get_mut(&source.path) {
+                Some(item) => item,
+                None => return false,
+            },
+        };
+        if !item.wants_ocr()
+            || item.kind != source.kind
+            || item.modified_at != source.modified_at
+            || item.size_bytes != source.size_bytes
+        {
+            return false;
+        }
+        let excerpt = ocr_excerpt(&text);
+        item.ocr_text = Some(if excerpt.len() == text.len() { text } else { excerpt.to_owned() });
         true
     }
 
@@ -1289,6 +1322,55 @@ mod tests {
         assert_eq!((c.size_bytes, c.modified_at, c.ocr_text.as_deref(), c.dimensions()), (7, 60, None, None));
         assert_eq!(c.document.as_deref(), Some(Path::new("/old/c.lumora")));
         assert_eq!(c.created_at, 50, "first-seen creation time kept");
+    }
+
+    #[test]
+    fn backfill_follows_the_primary_file_and_preserves_newer_text() {
+        let mut idx = HistoryIndex::default();
+        let source = item("/c/a.png", ItemKind::Screenshot, 1);
+        idx.upsert(source.clone());
+        idx.upsert(item("/c/b.png", ItemKind::Screenshot, 2));
+        let text = String::from("Hello 截图 擷取");
+        let ptr = text.as_ptr();
+        assert!(idx.backfill_ocr(0, &source, text));
+        assert!(idx.items[0].wants_ocr());
+        assert_eq!(idx.items[1].ocr_text.as_ref().unwrap().as_ptr(), ptr);
+        assert!(!idx.backfill_ocr(1, &source, String::new()));
+        assert_eq!(idx.items[1].ocr_text.as_deref(), Some("Hello 截图 擷取"));
+        idx.remove(&source.path);
+        idx.items[0].document = Some(source.path.clone());
+        assert!(!idx.backfill_ocr(1, &source, "stale".into()));
+        assert!(idx.items[0].wants_ocr());
+    }
+
+    #[test]
+    fn backfill_rejects_replacements_and_records_empty_results() {
+        let mut idx = HistoryIndex::default();
+        let source = item("/c/a.lumora", ItemKind::Document, 1);
+        idx.upsert(source.clone());
+        idx.items[0].size_bytes += 1;
+        assert!(!idx.backfill_ocr(0, &source, "old".into()));
+        idx.items[0] = source.clone();
+        idx.items[0].modified_at += 1;
+        assert!(!idx.backfill_ocr(0, &source, "old".into()));
+        idx.items[0] = source.clone();
+        idx.items[0].kind = ItemKind::Screenshot;
+        assert!(!idx.backfill_ocr(0, &source, "old".into()));
+        idx.items[0] = source.clone();
+        assert!(idx.backfill_ocr(0, &source, " \n ".into()));
+        assert_eq!(idx.items[0].ocr_text.as_deref(), Some(""));
+        assert!(!idx.items[0].wants_ocr());
+    }
+
+    #[test]
+    fn backfill_trims_before_counting_unicode_scalars() {
+        let mut idx = HistoryIndex::default();
+        let source = item("/c/a.png", ItemKind::Screenshot, 1);
+        idx.upsert(source.clone());
+        let expected = "圖🚀".repeat(OCR_TEXT_MAX_CHARS / 2);
+        assert!(idx.backfill_ocr(0, &source, format!("　{expected}多 \n")));
+        assert_eq!(idx.items[0].ocr_text.as_ref(), Some(&expected));
+        assert!(!idx.set_ocr_text(&source.path, &format!("{expected}more")));
     }
 
     #[test]

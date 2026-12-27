@@ -1,5 +1,6 @@
 //! cargo bench --locked -j 1 -p lumora-capture --bench performance
 //! Append `-- --ocr-only` for a short, platform-independent OCR and redaction run.
+//! Append `-- --ocr-batch` for twelve-page OCR assembly and history backfill.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
 //! set LUMORA_BENCH_MOVIE to include frame decoding and a real GIF export.
 //! Each TSV row is one operation. Fixture generation and verification are untimed.
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use lumora_core::clip::{GifEstimate, GifPlan, TrimRange, GIF_FPS, MAX_GIF_FRAMES};
-use lumora_core::history::{matching_items, FileMeta, Filter, HistoryItem, ItemKind};
+use lumora_core::history::{matching_items, FileMeta, Filter, HistoryIndex, HistoryItem, ItemKind};
 use lumora_core::lumora_doc::{temp_path_for, write_atomic};
 use lumora_core::ocr::{assemble, TextBox};
 use lumora_core::redact::{self, Category, Finding, RedactSettings};
@@ -93,6 +94,91 @@ fn ocr() {
     boxes.reverse();
     let expected = expected.join("\n");
     measure("ocr_assemble", || boxes.as_slice(), assemble, |text| assert_eq!(text, expected));
+}
+
+/// One history batch. Whole-line and split observations must produce identical text.
+fn ocr_batch() {
+    const PAGES: usize = 12;
+    const ROWS: usize = 128;
+    let mut whole = Vec::new();
+    let mut split = Vec::new();
+    let mut expected = Vec::new();
+    for page in 0..PAGES {
+        let mut lines = Vec::new();
+        let mut runs = Vec::new();
+        let mut text = Vec::new();
+        for row in 0..ROWS {
+            let y = (row * 24) as f64;
+            let label = format!("Page {page} row {row}");
+            let line = format!("{label} 截图擷取 Lumora");
+            lines.push(TextBox::new(&line, Rect::new(0.0, y, 560.0, 18.0)));
+            text.push(line);
+            for (col, word) in [label.as_str(), "截图", "擷取", "Lumora"].into_iter().enumerate() {
+                runs.push(TextBox::new(word, Rect::new(col as f64 * 140.0, y, 130.0, 18.0)));
+            }
+        }
+        if page % 2 == 1 {
+            lines.reverse();
+            runs.reverse();
+        }
+        whole.push(lines);
+        split.push(runs);
+        expected.push(text.join("\n"));
+    }
+    for (metric, pages) in [("ocr_batch_lines", &whole), ("ocr_batch_runs", &split)] {
+        measure(
+            metric,
+            || pages,
+            |pages| pages.iter().map(|page| assemble(page)).collect::<Vec<_>>(),
+            |texts| assert_eq!(texts, expected),
+        );
+    }
+
+    // Late batch in a large history. Include selection, assembly, updates
+    // and the window snapshot. The on-disk index and Vision are excluded.
+    let mut index = HistoryIndex::default();
+    let existing = 5_000 - PAGES;
+    for i in 0..5_000 {
+        let mut item = HistoryItem::new(
+            format!("/captures/screenshot-{i:04}.png").into(),
+            ItemKind::Screenshot,
+            FileMeta { created: 5_000 - i, ..FileMeta::default() },
+        );
+        if i < existing as u64 {
+            item.ocr_text = Some("Screenshot 截图 擷取畫面 ".repeat(4));
+        }
+        index.items.push(item);
+    }
+    let mut oracle = index.clone();
+    for (item, text) in oracle.items[existing..].iter_mut().zip(expected) {
+        item.ocr_text = Some(text);
+    }
+    measure(
+        "ocr_batch_history",
+        || index.clone(),
+        |mut idx| {
+            let results: Vec<_> = idx
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.wants_ocr())
+                .take(PAGES)
+                .zip(&whole)
+                .map(|((position, item), page)| (position, item.clone(), assemble(page)))
+                .collect();
+            let mut changed = false;
+            for (position, item, text) in results {
+                changed |= idx.backfill_ocr(position, &item, text);
+            }
+            let snapshot = idx.items.clone();
+            (idx, snapshot, changed)
+        },
+        |(idx, snapshot, changed)| {
+            assert!(changed);
+            assert_eq!(idx, oracle);
+            assert_eq!(snapshot, oracle.items);
+        },
+    );
 }
 
 fn redact() {
@@ -404,6 +490,10 @@ fn main() {
         if let Some(movie) = std::env::var_os("LUMORA_BENCH_MOVIE") {
             native_recording(Path::new(&movie));
         }
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch") {
+        ocr_batch();
         return;
     }
     if std::env::args().any(|s| s == "--ocr-only") {

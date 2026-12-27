@@ -138,7 +138,7 @@ fn save_thumbnail(cached: &Path, img: &CGImage) {
 fn full_image(path: &Path, kind: ItemKind) -> Option<CFRetained<CGImage>> {
     match kind {
         ItemKind::Screenshot => lumora_capture::image::read_file(path).map(|(img, _)| img),
-        ItemKind::Document => lumora_doc::read(path).ok().and_then(|d| lumora_capture::image::decode_image(&d.png)),
+        ItemKind::Document => lumora_doc::with_png(path, lumora_capture::image::decode_image).ok()?,
         ItemKind::Recording => None,
     }
 }
@@ -303,8 +303,14 @@ impl App {
             if h.ocr_running || h.window.is_none() {
                 return;
             }
-            let batch: Vec<(PathBuf, ItemKind)> =
-                h.snapshot.iter().filter(|i| i.wants_ocr()).take(OCR_BATCH).map(|i| (i.path.clone(), i.kind)).collect();
+            let batch: Vec<_> = h
+                .snapshot
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.wants_ocr())
+                .take(OCR_BATCH)
+                .map(|(position, item)| (position, item.clone()))
+                .collect();
             (batch, h.generation.clone(), h.index.clone())
         };
         if batch.is_empty() {
@@ -314,30 +320,36 @@ impl App {
         let gen = generation.load(Ordering::SeqCst);
         let index_path = self.history_index_path();
         utility().exec_async(move || {
-            let mut results = Vec::new();
-            for (path, kind) in batch {
+            let mut results = Vec::with_capacity(batch.len());
+            for (position, item) in batch {
                 if generation.load(Ordering::SeqCst) != gen {
                     break;
                 }
                 // An unreadable image or a Vision error still counts as
                 // "looked": it is retried only when the file changes.
-                let text = full_image(&path, kind)
-                    .and_then(|img| lumora_capture::ocr::recognize_sync(&img).ok())
-                    .unwrap_or_default();
-                results.push((path, text));
+                // Drain temporary ImageIO and Vision objects before the next image.
+                let text = objc2::rc::autoreleasepool(|_| {
+                    full_image(&item.path, item.kind)
+                        .and_then(|img| lumora_capture::ocr::recognize_sync(&img).ok())
+                        .unwrap_or_default()
+                });
+                results.push((position, item, text));
             }
             let snapshot = with_index(&shared, &index_path, |idx| {
                 let mut changed = false;
-                for (p, t) in &results {
-                    changed |= idx.set_ocr_text(p, t);
+                for (position, item, text) in results {
+                    changed |= idx.backfill_ocr(position, &item, text);
                 }
-                (idx.items.clone(), changed)
+                let snapshot = (generation.load(Ordering::SeqCst) == gen).then(|| idx.items.clone());
+                (snapshot, changed)
             });
-            let stopped = generation.load(Ordering::SeqCst) != gen;
             on_main(move |app| {
                 app.history.borrow_mut().ocr_running = false;
-                if !stopped && app.history.borrow().window.is_some() {
+                if let Some(snapshot) = snapshot.filter(|_| generation.load(Ordering::SeqCst) == gen) {
                     app.history_loaded(snapshot);
+                } else {
+                    // A reopened window may have been waiting for this batch.
+                    app.continue_history_ocr();
                 }
             });
         });

@@ -62,10 +62,18 @@ pub(crate) struct Line<'a> {
     pub(crate) boxes: Vec<&'a TextBox>,
 }
 
-/// Group observations into lines in reading order.
-pub(crate) fn lines(boxes: &[TextBox]) -> Vec<Line<'_>> {
+fn sorted_runs(boxes: &[TextBox]) -> Vec<(&TextBox, f64)> {
     let mut sorted: Vec<_> = boxes.iter().filter(|b| !b.text.trim().is_empty()).map(|b| (b, b.rect.min_y())).collect();
     sorted.sort_by(|(a, _), (b, _)| a.rect.mid().y.total_cmp(&b.rect.mid().y));
+    sorted
+}
+
+/// Group observations into lines in reading order.
+pub(crate) fn lines(boxes: &[TextBox]) -> Vec<Line<'_>> {
+    group_lines(sorted_runs(boxes))
+}
+
+fn group_lines(mut sorted: Vec<(&TextBox, f64)>) -> Vec<Line<'_>> {
     // Midpoints are ordered, but a taller box can still reach back up.
     // Bound the top of *all* remaining boxes before retiring any lines.
     let mut top = f64::INFINITY;
@@ -75,7 +83,8 @@ pub(crate) fn lines(boxes: &[TextBox]) -> Vec<Line<'_>> {
     }
     let mut out: Vec<Line> = Vec::new();
     let mut active = Vec::<usize>::new();
-    for (b, top) in sorted {
+    let mut runs = sorted.into_iter().peekable();
+    while let Some((b, top)) = runs.next() {
         // Retain creation order so equal overlaps still pick the last line.
         active.retain(|&i| {
             let bottom = out[i].rect.max_y();
@@ -94,7 +103,11 @@ pub(crate) fn lines(boxes: &[TextBox]) -> Vec<Line<'_>> {
             }
             None => {
                 active.push(out.len());
-                out.push(Line { rect: b.rect, boxes: vec![b] });
+                // Reserve extra slots only if another run can reach this line.
+                let may_join = runs.peek().is_some_and(|(_, top)| *top < b.rect.max_y());
+                let mut boxes = Vec::with_capacity(if may_join { 4 } else { 1 });
+                boxes.push(b);
+                out.push(Line { rect: b.rect, boxes });
             }
         }
     }
@@ -107,28 +120,42 @@ pub(crate) fn lines(boxes: &[TextBox]) -> Vec<Line<'_>> {
 
 /// Join observations into text in reading order.
 pub fn assemble(boxes: &[TextBox]) -> String {
-    let lines = lines(boxes);
-    if lines.is_empty() {
+    let sorted = sorted_runs(boxes);
+    if sorted.is_empty() {
         return String::new();
     }
-    let mut heights: Vec<f64> = lines.iter().map(|l| l.rect.height()).collect();
-    heights.sort_by(f64::total_cmp);
-    let median = heights[heights.len() / 2];
-    let mut out = String::new();
+    let capacity = sorted.iter().map(|(b, _)| b.text.len() + 2).sum();
+    // Vision often returns one observation per complete line. Check the
+    // entire page first, since a later tall box could join an earlier row.
+    if sorted.windows(2).all(|pair| {
+        let (a, top) = pair[0];
+        let next = pair[1].1;
+        top.total_cmp(&next).is_le() && a.rect.max_y() <= next
+    }) {
+        return join_lines(sorted.iter().map(|(b, _)| (&b.rect, std::slice::from_ref(b))), capacity);
+    }
+    let lines = group_lines(sorted);
+    join_lines(lines.iter().map(|line| (&line.rect, line.boxes.as_slice())), capacity)
+}
+
+fn join_lines<'a>(lines: impl Iterator<Item = (&'a Rect, &'a [&'a TextBox])> + Clone, capacity: usize) -> String {
+    let mut heights: Vec<_> = lines.clone().map(|(rect, _)| rect.height()).collect();
+    let middle = heights.len() / 2;
+    let gap = *heights.select_nth_unstable_by(middle, f64::total_cmp).1 * 0.9;
+    let mut out = String::with_capacity(capacity);
     let mut prev: Option<&Rect> = None;
-    for line in &lines {
+    for (rect, runs) in lines {
         if let Some(p) = prev {
-            let gap = line.rect.min_y() - p.max_y();
-            out.push_str(if gap > median * 0.9 { "\n\n" } else { "\n" });
+            out.push_str(if rect.min_y() - p.max_y() > gap { "\n\n" } else { "\n" });
         }
-        for (i, b) in line.boxes.iter().enumerate() {
+        for (i, b) in runs.iter().enumerate() {
             let t = b.text.trim();
             if i != 0 {
                 out.push_str(joiner(&out, t));
             }
             out.push_str(t);
         }
-        prev = Some(&line.rect);
+        prev = Some(rect);
     }
     out
 }
@@ -276,6 +303,19 @@ mod tests {
     fn big_gaps_become_paragraph_breaks() {
         let boxes = vec![tb("Title", 0.0, 0.1, 0.2), tb("Body one", 0.0, 0.25, 0.3), tb("Body two", 0.0, 0.295, 0.3)];
         assert_eq!(assemble(&boxes), "Title\n\nBody one\nBody two");
+    }
+
+    #[test]
+    fn separated_lines_ignore_blanks_and_use_the_upper_median_height() {
+        let boxes = [
+            TextBox::new(" C ", Rect::new(1.0, 36.0, 1.0, 10.0)),
+            TextBox::new("D", Rect::new(1.0, 56.0, 1.0, 3.0)),
+            TextBox::new("  ", Rect::new(0.0, 0.0, 1.0, 70.0)),
+            TextBox::new("A", Rect::new(0.0, 0.0, 1.0, 2.0)),
+            TextBox::new("B", Rect::new(1.0, 2.0, 1.0, 25.0)),
+        ];
+        // Median 10. A gap of exactly 9 still uses a single newline.
+        assert_eq!(assemble(&boxes), "A\nB\nC\n\nD");
     }
 
     #[test]
