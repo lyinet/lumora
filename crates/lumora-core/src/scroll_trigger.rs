@@ -64,6 +64,18 @@ impl Default for Timing {
 /// How often the platform should call [`ScrollScheduler::poll`], in seconds.
 pub const POLL_INTERVAL: f64 = 0.02;
 
+/// Backoff used for the first two automatic screenshot retries.
+const FRAME_RETRY_DELAYS: [f64; 2] = [0.25, 0.5];
+
+/// What the scrolling session should do after a failed screenshot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CaptureRecovery {
+    /// Retry after this many seconds.
+    Retry { delay: f64 },
+    /// Stop automatic attempts while keeping the current stitch available.
+    Pause,
+}
+
 /// One scroll-wheel / trackpad event.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct WheelEvent {
@@ -177,6 +189,10 @@ pub fn in_area(area: &Rect, point: Point) -> bool {
 #[derive(Debug, Clone)]
 pub struct ScrollScheduler {
     timing: Timing,
+    /// Consecutive failed attempts. Once the delays are exhausted, all
+    /// triggers stay paused until the next in-area wheel event.
+    failures: usize,
+    retry_at: Option<f64>,
     /// Time of the last frame started (`None`: none yet).
     last_capture: Option<f64>,
     /// Time of the last wheel event.
@@ -205,6 +221,8 @@ impl ScrollScheduler {
     pub fn new(timing: Timing) -> Self {
         ScrollScheduler {
             timing,
+            failures: 0,
+            retry_at: None,
             last_capture: None,
             last_event: None,
             pending: false,
@@ -221,8 +239,35 @@ impl ScrollScheduler {
         self.timing
     }
 
+    pub fn paused(&self) -> bool {
+        self.failures > FRAME_RETRY_DELAYS.len()
+    }
+
+    /// Report a failed frame before polling again. Backoff applies to
+    /// wheel events, pending settle timers and fallback alike.
+    pub fn frame_failed(&mut self, now: f64) -> CaptureRecovery {
+        let delay = FRAME_RETRY_DELAYS.get(self.failures).copied();
+        self.failures = (self.failures + 1).min(FRAME_RETRY_DELAYS.len() + 1);
+        self.retry_at = delay.map(|seconds| now + seconds);
+        delay.map_or(CaptureRecovery::Pause, |delay| CaptureRecovery::Retry { delay })
+    }
+
+    /// A successful screenshot (even an unchanged one) ends a failure streak.
+    pub fn frame_succeeded(&mut self) {
+        self.failures = 0;
+        self.retry_at = None;
+    }
+
     /// A wheel event inside the area at `now`.
     pub fn wheel(&mut self, now: f64, e: WheelEvent) {
+        if self.paused() {
+            // A horizontal gesture or a trailing trackpad phase update
+            // doesn't mean the user scrolled vertically to retry.
+            if e.delta_y == 0.0 {
+                return;
+            }
+            self.failures = 0;
+        }
         self.counts.events += 1;
         self.seen_wheel = true;
         self.last_event = Some(now);
@@ -260,6 +305,9 @@ impl ScrollScheduler {
     /// The frame to take at `now`, if any. Call only while no frame is in
     /// flight; a returned trigger must be followed by [`Self::captured`].
     pub fn poll(&self, now: f64) -> Option<Trigger> {
+        if self.paused() || self.retry_at.is_some_and(|at| now < at) {
+            return None;
+        }
         let since_capture = self.last_capture.map_or(f64::INFINITY, |t| now - t);
         if let Some(at) = self.momentum_end_at {
             if now >= at {
@@ -275,14 +323,15 @@ impl ScrollScheduler {
                 return Some(Trigger::Continuous);
             }
             // Events are arriving; the next one or the debounce decides.
-            return None;
+            return self.retry_at.map(|_| Trigger::Fallback);
         }
-        (since_capture >= self.fallback_interval(now)).then_some(Trigger::Fallback)
+        (self.retry_at.is_some() || since_capture >= self.fallback_interval(now)).then_some(Trigger::Fallback)
     }
 
     /// A frame for `trigger` started at `now`; returns the wheel deltas
     /// summed since the previous frame (the hint for this one).
     pub fn captured(&mut self, now: f64, trigger: Trigger) -> WheelDelta {
+        self.retry_at = None;
         self.last_capture = Some(now);
         self.pending = false;
         if matches!(trigger, Trigger::Settled | Trigger::MomentumEnd) {
@@ -309,6 +358,49 @@ mod tests {
 
     fn ev(dy: f64) -> WheelEvent {
         WheelEvent { delta_y: dy, precise: true, ..Default::default() }
+    }
+
+    #[test]
+    fn retries_gate_every_trigger_and_pause_until_an_in_area_wheel() {
+        let mut s = ScrollScheduler::default();
+        s.captured(0.0, Trigger::Fallback);
+        assert_eq!(s.frame_failed(0.0), CaptureRecovery::Retry { delay: 0.25 });
+        assert_eq!(s.poll(0.2), None); // Fast fallback was due.
+        s.wheel(0.21, WheelEvent { momentum_end: true, ..ev(-8.0) });
+        assert_eq!(s.poll(0.249), None); // Momentum end was due too.
+        assert_eq!(s.poll(0.25), Some(Trigger::MomentumEnd));
+        assert_eq!(s.captured(0.25, Trigger::MomentumEnd).delta_y, -8.0);
+        assert_eq!(s.frame_failed(0.25), CaptureRecovery::Retry { delay: 0.5 });
+        assert_eq!(s.poll(0.749), None); // Slow fallback was due.
+        assert_eq!(s.poll(0.75), Some(Trigger::Fallback));
+        s.captured(0.75, Trigger::Fallback);
+        s.wheel(0.76, ev(1.0));
+        assert_eq!(s.frame_failed(0.77), CaptureRecovery::Pause);
+        assert!(s.paused());
+        s.ignored();
+        s.wheel(1.0, WheelEvent { momentum_end: true, ..ev(0.0) });
+        assert!(s.paused());
+        assert_eq!(s.poll(60.0), None); // Even a pending settled frame waits.
+        s.wheel(61.0, ev(2.0));
+        assert!(!s.paused());
+        assert_eq!(s.poll(61.0), Some(Trigger::Continuous));
+        s.captured(61.0, Trigger::Continuous);
+        assert_eq!(s.frame_failed(61.0), CaptureRecovery::Retry { delay: 0.25 });
+    }
+
+    #[test]
+    fn retry_beats_slow_fallback_and_success_resets_backoff() {
+        let mut s = ScrollScheduler::default();
+        s.wheel(0.0, ev(10.0));
+        s.captured(0.24, Trigger::Settled);
+        s.frame_failed(0.25);
+        assert_eq!(s.poll(0.49), None);
+        assert_eq!(s.poll(0.5), Some(Trigger::Fallback));
+        s.captured(0.5, Trigger::Fallback);
+        s.frame_succeeded();
+        assert_eq!(s.poll(0.6), None);
+        s.captured(1.0, Trigger::Fallback);
+        assert_eq!(s.frame_failed(1.0), CaptureRecovery::Retry { delay: 0.25 });
     }
 
     /// Run the scheduler like the platform does: poll every 10 ms, a frame

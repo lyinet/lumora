@@ -729,12 +729,21 @@ messages! {
     HintScroll => "Drag to choose the area to scroll through  ·  Esc to cancel", "拖动选择要滚动截取的区域  ·  按 Esc 取消", "拖動選擇要滾動擷取的區域  ·  按 Esc 取消";
     ScrollPrompt => "Scroll slowly…", "请缓慢滚动…", "請緩慢滾動…";
     ScrollFrames => "{0} frames", "已截取 {0} 帧", "已擷取 {0} 畫格";
+    ScrollProgress => "{0} frames · {1} px", "{0} 帧 · {1} 像素", "{0} 畫格 · {1} 像素";
+    ScrollProgressOne => "1 frame · {0} px", "1 帧 · {0} 像素", "1 畫格 · {0} 像素";
+    ScrollRetrying => "Retrying…", "正在重试…", "正在重試…";
+    ScrollPaused => "Scroll to retry", "已暂停，滚动重试", "已暫停，滾動重試";
     ScrollDone => "Done", "完成", "完成";
     ScrollCancel => "Cancel", "取消", "取消";
     ToastScrollCapped => "Scrolling capture reached its height limit", "滚动截图已达到高度上限", "滾動截圖已達到高度上限";
     ToastScrollNoOverlap => "Lost track of the scrolling, so the capture stopped there", "无法衔接滚动内容，截图已在此处停止", "無法銜接滾動內容，截圖已在此處停止";
     ToastScrollNoOverlapDetail => "Scroll a little slower next time.", "下次请滚动得慢一些。", "下次請滾動得慢一些。";
     ToastScrollStopped => "Scrolling capture stopped: the screen could not be captured", "滚动截图已停止：无法截取屏幕", "滾動截圖已停止：無法擷取螢幕";
+    ToastScrollPaused => "Scrolling capture paused", "滚动截图已暂停", "滾動截圖已暫停";
+    ToastScrollPausedDetail => "Scroll in the selection to retry, or press Done to save.", "在选区内滚动重试，或按“完成”保留截图。", "在選取區內滾動重試，或按「完成」保留截圖。";
+    ToastScrollRetryDetail => "Scroll in the selection to retry the first frame.", "在选区内滚动，重新截取第一帧。", "在選取區內滾動，重新擷取第一個畫格。";
+    ToastScrollExporting => "Preparing long image…", "正在准备长图…", "正在準備長圖…";
+    ErrImageTooLarge => "The image is too large. Try a smaller selection.", "图像过大，请缩小截图范围。", "影像過大，請縮小擷取範圍。";
 }
 
 #[cfg(test)]

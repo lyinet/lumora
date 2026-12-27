@@ -64,6 +64,22 @@ use std::fmt;
 /// Default cap on the stitched height, in pixels.
 pub const MAX_HEIGHT: usize = 20_000;
 
+/// Maximum raw bitmap size accepted for one scrolling-capture result.
+///
+/// A tall Retina capture can otherwise allocate several hundred megabytes
+/// before ImageIO has a chance to report that it cannot encode it. The
+/// platform layer uses this check before making the final `CGImage`.
+pub const MAX_OUTPUT_BYTES: usize = 512 * 1024 * 1024;
+
+/// Whether a tightly packed output bitmap fits the scrolling-capture budget.
+pub fn output_size_fits(width: usize, height: usize, bpp: usize) -> bool {
+    fits_budget(width, height, bpp, MAX_OUTPUT_BYTES)
+}
+
+fn fits_budget(width: usize, height: usize, bpp: usize, limit: usize) -> bool {
+    width.checked_mul(height).and_then(|n| n.checked_mul(bpp)).is_some_and(|n| (1..=limit).contains(&n))
+}
+
 /// Consecutive frames that line up with nothing (after scrolling started)
 /// before the session gives up with [`Push::NoOverlap`]: about 1.5–5
 /// seconds, depending on how fast frames come (wheel-driven or timer).
@@ -277,7 +293,8 @@ pub struct Frame {
 impl Frame {
     /// `None` when `data` doesn't hold exactly `width × height × bpp` bytes.
     pub fn new(width: usize, height: usize, bpp: usize, data: Vec<u8>) -> Option<Frame> {
-        (width > 0 && height > 0 && (1..=4).contains(&bpp) && data.len() == width * height * bpp).then_some(Frame {
+        let bytes = width.checked_mul(height)?.checked_mul(bpp)?;
+        (width > 0 && height > 0 && (1..=4).contains(&bpp) && data.len() == bytes).then_some(Frame {
             width,
             height,
             bpp,
@@ -316,6 +333,9 @@ pub enum Push {
     Moved,
     /// Added this many rows and reached the height cap: stop.
     Capped(usize),
+    /// The requested pixels would exceed the byte budget. Do not export a
+    /// truncated image as though the capture had succeeded.
+    TooLarge,
     /// After scrolling started, nothing lines up with the last kept frame
     /// (scrolled too fast, a torn frame, the content changed); dropped.
     /// Carries how many frames in a row did this. Not final.
@@ -330,7 +350,7 @@ pub enum Push {
 impl Push {
     /// The session should end after this frame.
     pub fn is_final(self) -> bool {
-        matches!(self, Push::Capped(_) | Push::NoOverlap)
+        matches!(self, Push::Capped(_) | Push::TooLarge | Push::NoOverlap)
     }
 }
 
@@ -783,6 +803,8 @@ impl fmt::Display for Summary {
 #[derive(Debug, Clone)]
 pub struct ScrollStitcher {
     max_height: usize,
+    max_bytes: usize,
+    too_large: bool,
     width: usize,
     bpp: usize,
     /// Fixed bands, known once the content first scrolled (`None` before).
@@ -815,6 +837,8 @@ impl ScrollStitcher {
     pub fn new(max_height: usize) -> Self {
         ScrollStitcher {
             max_height: max_height.max(1),
+            max_bytes: MAX_OUTPUT_BYTES,
+            too_large: false,
             width: 0,
             bpp: 0,
             bands: None,
@@ -902,7 +926,6 @@ impl ScrollStitcher {
         }
         out.extend_from_slice(&self.down);
         out.extend_from_slice(&self.footer);
-        out.truncate(self.max_height * rb);
         out
     }
 
@@ -912,15 +935,37 @@ impl ScrollStitcher {
         (self.width, self.height(), px)
     }
 
+    /// Consume the stitcher only when the final packed bitmap fits the
+    /// platform export budget. This check runs before the large output
+    /// vector is assembled.
+    pub fn into_image_checked(self) -> Option<(usize, usize, Vec<u8>)> {
+        let height = self.height();
+        if self.too_large || !output_size_fits(self.width, height, self.bpp) {
+            return None;
+        }
+        Some(self.into_image())
+    }
+
+    /// Check before cloning the first frame or growing either end. Remember
+    /// the failure in case Done races the main queue's frame notification.
+    fn fits_rows(&mut self, rows: usize) -> bool {
+        self.too_large = !fits_budget(self.width, rows, self.bpp, self.max_bytes);
+        !self.too_large
+    }
+
     /// Start (or restart) the stitch from `frame`.
     fn start(&mut self, frame: Frame) -> Push {
         self.width = frame.width;
         self.bpp = frame.bpp;
+        let rows = frame.height.min(self.max_height);
+        if !self.fits_rows(rows) {
+            return Push::TooLarge;
+        }
         self.bands = None;
         self.header.clear();
         self.footer.clear();
         self.up.clear();
-        self.down = frame.data.clone();
+        self.down = frame.rows(0, rows).to_vec();
         self.view = 0;
         self.frames = 1;
         self.lost = 0;
@@ -944,6 +989,9 @@ impl ScrollStitcher {
     /// Push a frame with what the scroll events since the previous frame
     /// said (see the module docs); `None` matches as [`Self::push`].
     pub fn push_hinted(&mut self, frame: Frame, hint: Option<ScrollHint>) -> Push {
+        if self.too_large {
+            return Push::TooLarge;
+        }
         self.summary.pushed += 1;
         if let Some(h) = hint {
             self.summary.hinted += 1;
@@ -1033,11 +1081,15 @@ impl ScrollStitcher {
         let new_view = self.view + off.dy;
         let down_rows = self.rows_of(&self.down) as isize;
         let up_rows = self.rows_of(&self.up) as isize;
-        let room = self.max_height.saturating_sub(self.total_rows());
+        let rows = self.total_rows();
+        let room = self.max_height.saturating_sub(rows);
         let result = if new_view + band as isize > down_rows {
             // New rows below. The footer comes from the lowest view.
             let new = (new_view + band as isize - down_rows) as usize;
             let take = new.min(room);
+            if !self.fits_rows(rows + take) {
+                return Push::TooLarge;
+            }
             let from = hd + (down_rows - new_view) as usize;
             self.down.extend_from_slice(frame.rows(from, from + take));
             self.footer = frame.rows(h - ft, h).to_vec();
@@ -1052,6 +1104,9 @@ impl ScrollStitcher {
             // New rows above. The header comes from the highest view.
             let new = (-up_rows - new_view) as usize;
             let take = new.min(room);
+            if !self.fits_rows(rows + take) {
+                return Push::TooLarge;
+            }
             for k in 0..take {
                 let y = hd + (-up_rows - 1 - k as isize - new_view) as usize;
                 self.up.extend_from_slice(frame.rows(y, y + 1));
@@ -1539,6 +1594,54 @@ mod tests {
         let (w, h, px) = s.into_image();
         assert_eq!((w, h, px.len()), (10, 113, 10 * 113 * 4));
         assert!(Frame::new(3, 3, 4, vec![0; 5]).is_none());
+    }
+
+    #[test]
+    fn output_budget_is_checked_before_final_image_allocation() {
+        assert!(output_size_fits(8192, 16384, 4));
+        assert!(!output_size_fits(8192, 16385, 4));
+        assert!(!output_size_fits(0, 1, 4));
+        assert!(!output_size_fits(10, 10, 0));
+        assert!(!output_size_fits(16_384, 20_000, 4));
+        assert!(!output_size_fits(usize::MAX, 2, 4));
+        assert!(!output_size_fits(usize::MAX / 2, 2, 4));
+        assert!(Frame::new(usize::MAX, 2, 4, Vec::new()).is_none());
+        assert!(Frame::new(usize::MAX / 2, 2, 4, Vec::new()).is_none());
+        assert!(ScrollStitcher::new(MAX_HEIGHT).into_image_checked().is_none());
+    }
+
+    #[test]
+    fn byte_limit_rejects_growth_in_either_direction_without_partial_export() {
+        let p = page(400, 8);
+        for next in [50, 150] {
+            let mut s = ScrollStitcher::new(MAX_HEIGHT);
+            s.max_bytes = 149 * 8;
+            s.push(view(&p, 100, 100, 0, 0));
+            assert_eq!(s.push(view(&p, next, 100, 0, 0)), Push::TooLarge);
+            assert_eq!(s.height(), 100);
+            assert_eq!(s.frames(), 1);
+            assert_eq!(s.push(view(&p, 100, 100, 0, 0)), Push::TooLarge);
+            assert!(s.into_image_checked().is_none());
+        }
+    }
+
+    #[test]
+    fn checked_export_respects_exact_budget_and_caps_the_first_frame() {
+        let p = page(240, 8);
+        let mut s = ScrollStitcher::new(usize::MAX);
+        s.max_bytes = 150 * 8;
+        s.push(view(&p, 0, 100, 0, 0));
+        assert_eq!(s.push(view(&p, 50, 100, 0, 0)), Push::Appended(50));
+        assert_eq!(s.into_image_checked().unwrap(), (8, 150, p[..150].concat()));
+
+        let mut s = ScrollStitcher::new(70);
+        assert_eq!(s.push(view(&p, 0, 100, 0, 0)), Push::Capped(70));
+        assert_eq!(s.into_image_checked().unwrap(), (8, 70, p[..70].concat()));
+
+        let mut s = ScrollStitcher::new(MAX_HEIGHT);
+        s.max_bytes = 799;
+        assert_eq!(s.push(view(&p, 0, 100, 0, 0)), Push::TooLarge);
+        assert!(s.into_image_checked().is_none());
     }
 
     #[test]

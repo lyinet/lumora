@@ -5,6 +5,7 @@ use std::path::Path;
 
 use lumora_core::color::Rgb8;
 use lumora_core::geometry::Rect;
+use lumora_core::scroll_capture::output_size_fits;
 use objc2_core_foundation::{CFData, CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType, CFURL};
 use objc2_core_graphics::{CGDataProvider, CGImage, CGImageByteOrderInfo};
 use objc2_image_io::{kCGImagePropertyDPIHeight, kCGImagePropertyDPIWidth, CGImageDestination, CGImageSource};
@@ -44,22 +45,8 @@ pub struct StitchPart<'a> {
 /// Compose a `width`×`height` image from parts of several display frames
 /// (a selection spanning displays). Uncovered pixels are transparent.
 pub fn stitch(width: u32, height: u32, parts: &[StitchPart<'_>]) -> Result<CFRetained<CGImage>, CaptureError> {
-    use objc2_core_graphics::{
-        CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImageAlphaInfo,
-        CGInterpolationQuality,
-    };
-    if width == 0 || height == 0 {
-        return Err(CaptureError::Empty);
-    }
-    let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))
-        .or_else(CGColorSpace::new_device_rgb)
-        .ok_or_else(|| CaptureError::Framework("no colour space".into()))?;
-    let info = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0;
-    // SAFETY: null data lets CG allocate; 8 bpc BGRA, CG computes row bytes.
-    let ctx = unsafe {
-        CGBitmapContextCreate(std::ptr::null_mut(), width as usize, height as usize, 8, 0, Some(&space), info)
-    }
-    .ok_or_else(|| CaptureError::Framework("could not create bitmap context".into()))?;
+    use objc2_core_graphics::{CGBitmapContextCreateImage, CGContext, CGInterpolationQuality};
+    let ctx = bgra_context(width as usize, height as usize)?;
     CGContext::set_interpolation_quality(Some(&ctx), CGInterpolationQuality::High);
     let h = f64::from(height);
     for p in parts {
@@ -75,6 +62,12 @@ pub fn stitch(width: u32, height: u32, parts: &[StitchPart<'_>]) -> Result<CFRet
 /// buffer CG allocates.
 fn bgra_context(width: usize, height: usize) -> Result<CFRetained<objc2_core_graphics::CGContext>, CaptureError> {
     use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGImageAlphaInfo};
+    if width == 0 || height == 0 {
+        return Err(CaptureError::Empty);
+    }
+    if !output_size_fits(width, height, 4) {
+        return Err(CaptureError::ImageTooLarge);
+    }
     let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))
         .or_else(CGColorSpace::new_device_rgb)
         .ok_or_else(|| CaptureError::Framework("no colour space".into()))?;
@@ -85,19 +78,22 @@ fn bgra_context(width: usize, height: usize) -> Result<CFRetained<objc2_core_gra
 }
 
 /// The image's pixels as tightly packed 8-bit BGRA rows (scrolling capture
-/// compares and stitches these). `None` for an empty image.
+/// compares and stitches these). `None` if the pixels are unavailable.
 pub fn bgra_pixels(image: &CGImage) -> Option<(usize, usize, Vec<u8>)> {
+    try_bgra_pixels(image).ok()
+}
+
+/// As [`bgra_pixels`], preserving the distinction between a permanent size
+/// limit and a transient failure to read a frame.
+pub fn try_bgra_pixels(image: &CGImage) -> Result<(usize, usize, Vec<u8>), CaptureError> {
     use objc2_core_graphics::{CGBitmapContextGetBytesPerRow, CGBitmapContextGetData, CGContext};
     let (w, h) = pixel_size(image);
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let ctx = bgra_context(w, h).ok()?;
+    let ctx = bgra_context(w, h)?;
     CGContext::draw_image(Some(&ctx), rect_to_cg(Rect::new(0.0, 0.0, w as f64, h as f64)), Some(image));
     let base = CGBitmapContextGetData(Some(&ctx)) as *const u8;
     let stride = CGBitmapContextGetBytesPerRow(Some(&ctx));
     if base.is_null() || stride < w * 4 {
-        return None;
+        return Err(CaptureError::Empty);
     }
     let mut out = Vec::with_capacity(w * h * 4);
     for y in 0..h {
@@ -105,14 +101,20 @@ pub fn bgra_pixels(image: &CGImage) -> Option<(usize, usize, Vec<u8>)> {
         // slice stays inside it. Bitmap rows run top to bottom in memory.
         out.extend_from_slice(unsafe { std::slice::from_raw_parts(base.add(y * stride), w * 4) });
     }
-    Some((w, h, out))
+    Ok((w, h, out))
 }
 
 /// An image from tightly packed 8-bit premultiplied BGRA rows (the
 /// [`bgra_pixels`] layout).
 pub fn from_bgra(width: usize, height: usize, data: &[u8]) -> Result<CFRetained<CGImage>, CaptureError> {
     use objc2_core_graphics::{CGBitmapContextCreateImage, CGBitmapContextGetBytesPerRow, CGBitmapContextGetData};
-    if width == 0 || height == 0 || data.len() != width * height * 4 {
+    if width == 0 || height == 0 {
+        return Err(CaptureError::Empty);
+    }
+    if !output_size_fits(width, height, 4) {
+        return Err(CaptureError::ImageTooLarge);
+    }
+    if data.len() != width * height * 4 {
         return Err(CaptureError::Empty);
     }
     // CG owns the buffer, so the image's copy-on-write stays valid.
@@ -198,20 +200,25 @@ impl PixelBuffer {
 /// the file's DPI is set to `72 × scale` so a 2× capture displays at its
 /// point size in Preview, Keynote, browsers, etc.
 pub fn write_png(image: &CGImage, path: &Path, scale: f64) -> Result<(), CaptureError> {
-    let err = |reason: &str| CaptureError::Write { path: path.display().to_string(), reason: reason.to_string() };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| err(&e.to_string()))?;
+    use std::io::Error;
+    let (width, height) = pixel_size(image);
+    if !output_size_fits(width, height, 4) {
+        return Err(CaptureError::ImageTooLarge);
     }
-    let url = CFURL::from_file_path(path).ok_or_else(|| err("invalid path"))?;
-    let png = CFString::from_static_str("public.png");
-    // SAFETY: valid URL and UTI; options may be NULL.
-    let dest = unsafe { CGImageDestination::with_url(&url, &png, 1, None) }.ok_or_else(|| err("cannot create file"))?;
-    add_png_image(&dest, image, scale);
-    if unsafe { dest.finalize() } {
+    lumora_core::lumora_doc::write_atomic_with(path, |tmp, _| {
+        let url = CFURL::from_file_path(tmp).ok_or_else(|| Error::other("invalid path"))?;
+        let png = CFString::from_static_str("public.png");
+        // SAFETY: valid URL and UTI; options may be NULL.
+        let dest = unsafe { CGImageDestination::with_url(&url, &png, 1, None) }
+            .ok_or_else(|| Error::other("cannot create file"))?;
+        add_png_image(&dest, image, scale);
+        // SAFETY: one image was added. Drop the destination before rename.
+        if !unsafe { dest.finalize() } {
+            return Err(Error::other("encoding failed"));
+        }
         Ok(())
-    } else {
-        Err(err("encoding failed"))
-    }
+    })
+    .map_err(|e| CaptureError::Write { path: path.display().to_string(), reason: e.to_string() })
 }
 
 /// Add `image` to `dest` with DPI = `72 × scale`.
@@ -229,6 +236,10 @@ fn add_png_image(dest: &CGImageDestination, image: &CGImage, scale: f64) {
 /// used for the original capture inside `.lumora` documents.
 pub fn png_bytes(image: &CGImage, scale: f64) -> Result<Vec<u8>, CaptureError> {
     let err = || CaptureError::Framework("PNG encoding failed".into());
+    let (width, height) = pixel_size(image);
+    if !output_size_fits(width, height, 4) {
+        return Err(CaptureError::ImageTooLarge);
+    }
     let data = CFMutableData::new(None, 0).ok_or_else(err)?;
     let png = CFString::from_static_str("public.png");
     // SAFETY: valid mutable data and UTI; options may be NULL.
@@ -312,4 +323,34 @@ pub fn read_file(path: &Path) -> Option<(CFRetained<CGImage>, f64)> {
         v.downcast_ref::<CFNumber>()?.as_f64()
     });
     Some((image, lumora_core::history::scale_for_dpi(dpi)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_bgra_is_rejected_before_context_creation() {
+        for (w, h) in [(8192, 16385), (usize::MAX, 2)] {
+            assert!(matches!(from_bgra(w, h, &[]), Err(CaptureError::ImageTooLarge)));
+        }
+        assert!(matches!(from_bgra(0, 1, &[]), Err(CaptureError::Empty)));
+        assert!(matches!(from_bgra(2, 1, &[0; 4]), Err(CaptureError::Empty)));
+    }
+
+    #[test]
+    fn atomic_image_io_replaces_png_and_preserves_retina_scale() {
+        let dir = std::env::temp_dir().join(format!("lumora-png-test-{}", std::process::id()));
+        let file = dir.join("capture.png");
+        let first = from_bgra(1, 1, &[255; 4]).unwrap();
+        write_png(&first, &file, 1.0).unwrap();
+        let tall = from_bgra(2, 128, &[255; 2 * 128 * 4]).unwrap();
+        write_png(&tall, &file, 2.0).unwrap();
+        let (image, scale) = read_file(&file).unwrap();
+        assert_eq!(pixel_size(&image), (2, 128));
+        assert_eq!(scale, 2.0);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
 }

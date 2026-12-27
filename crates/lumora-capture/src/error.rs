@@ -22,6 +22,9 @@ pub enum CaptureError {
     /// The selection was empty after clipping.
     #[error("nothing to capture")]
     Empty,
+    /// The raw bitmap is too large for a safe in-memory export.
+    #[error("the image is too large to export safely")]
+    ImageTooLarge,
     /// The user has not granted Speech Recognition permission.
     #[error("Lumora needs Speech Recognition permission")]
     SpeechDenied,

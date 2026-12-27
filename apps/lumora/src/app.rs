@@ -86,6 +86,8 @@ pub enum Mode {
     Idle,
     /// Fetching shareable content / freezing displays.
     Preparing,
+    /// Assembling a long image, independent of the selection watchdog.
+    ExportingScroll,
     /// Capture Text or the local check before a screenshot leaves the app.
     Recognizing {
         request: u64,
@@ -125,6 +127,7 @@ impl Mode {
         match self {
             Mode::Idle => "idle",
             Mode::Preparing => "preparing",
+            Mode::ExportingScroll => "exporting scroll",
             Mode::Recognizing { .. } => "recognizing",
             Mode::Selecting { .. } => "selecting",
             Mode::Countdown { .. } => "countdown",
@@ -448,6 +451,16 @@ impl App {
     pub fn notify_text(&self, kind: ToastKind, title: &str, detail: Option<&str>) {
         log::info!("toast: {title}");
         self.toasts.show(kind, title, detail);
+    }
+
+    /// Finish only the active scroll export, leaving any later warning visible.
+    pub(crate) fn end_scroll_export(&self) -> bool {
+        if !matches!(*self.mode.borrow(), Mode::ExportingScroll) {
+            return false;
+        }
+        self.toasts.clear_progress();
+        self.set_mode(Mode::Idle);
+        true
     }
 
     pub fn shutdown(&self) {

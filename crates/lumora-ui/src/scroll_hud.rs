@@ -21,13 +21,14 @@ use crate::util::{cg_rect, glass_view, make_panel, spring_scalar, ActionTarget, 
 const KEY_ESCAPE: u16 = 53;
 const KEY_RETURN: u16 = 36;
 const KEY_ENTER: u16 = 76;
-const WIDTH: f64 = 380.0;
+const WIDTH: f64 = 480.0;
 const HEIGHT: f64 = 44.0;
 const BUTTON_W: f64 = 72.0;
 
 /// The floating control. Dropping it closes the panel.
 pub struct ScrollControl {
     panel: Retained<NSPanel>,
+    prompt: Retained<NSTextField>,
     count: Retained<NSTextField>,
     _targets: [Retained<ActionTarget>; 2],
     _catcher: Retained<KeyCatcherView>,
@@ -105,9 +106,9 @@ impl ScrollControl {
         // NSVisualEffectView is not flipped: y is bottom-up.
         let text_h = 17.0;
         let ty = (HEIGHT - text_h) / 2.0;
-        let prompt = label(mtm, tr(Msg::ScrollPrompt), Rect::new(16.0, ty, 104.0, text_h), true);
+        let prompt = label(mtm, tr(Msg::ScrollPrompt), Rect::new(16.0, ty, 116.0, text_h), true);
         glass.addSubview(&prompt);
-        let count = label(mtm, &trf(Msg::ScrollFrames, &[&1]), Rect::new(120.0, ty, 96.0, text_h), false);
+        let count = label(mtm, &trf(Msg::ScrollProgress, &[&0, &0]), Rect::new(140.0, ty, 176.0, text_h), false);
         count.setTextColor(Some(&NSColor::colorWithWhite_alpha(1.0, 0.7)));
         glass.addSubview(&count);
 
@@ -134,7 +135,7 @@ impl ScrollControl {
         if let Some(l) = glass.layer() {
             spring_scalar(&l, "transform.scale", 0.9, 1.0, motion::POP);
         }
-        ScrollControl { panel, count, _targets: [done_t, cancel_t], _catcher: catcher, inside }
+        ScrollControl { panel, prompt, count, _targets: [done_t, cancel_t], _catcher: catcher, inside }
     }
 
     /// The panel had to go inside the captured area (and ignores the mouse).
@@ -147,9 +148,20 @@ impl ScrollControl {
         self.panel.windowNumber()
     }
 
-    /// Show how many frames are stitched so far.
-    pub fn set_frames(&self, n: usize) {
-        self.count.setStringValue(&NSString::from_str(&trf(Msg::ScrollFrames, &[&n])));
+    /// Show the live stitch progress in frames and output pixels.
+    pub fn set_progress(&self, frames: usize, height: usize) {
+        let progress = if frames == 1 {
+            trf(Msg::ScrollProgressOne, &[&height])
+        } else {
+            trf(Msg::ScrollProgress, &[&frames, &height])
+        };
+        self.count.setStringValue(&NSString::from_str(&progress));
+    }
+
+    /// Change the short status while a transient capture failure is being
+    /// recovered or the user needs to resume it.
+    pub fn set_state(&self, state: Msg) {
+        self.prompt.setStringValue(&NSString::from_str(tr(state)));
     }
 }
 

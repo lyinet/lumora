@@ -668,30 +668,44 @@ pub fn pair_taken(image: &Path, exists: impl Fn(&Path) -> bool) -> bool {
     exists(image) || exists(&doc_path_for(image))
 }
 
-/// The hidden sibling an atomic write of `path` goes through:
-/// `.<file name>.<pid>.tmp` in the same directory (so the final rename
-/// never crosses volumes).
+/// A hidden sibling for an atomic write. Overlapping saves of the same
+/// image must never share a file, even within one process.
 pub fn temp_path_for(path: &Path) -> PathBuf {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document".into());
-    path.with_file_name(format!(".{name}.{}.tmp", std::process::id()))
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    // Leave room for the suffix when the target already approaches NAME_MAX.
+    let name = path.file_name().and_then(|n| n.to_str()).filter(|n| n.len() <= 200).unwrap_or("lumora");
+    path.with_file_name(format!(".{name}.{}.{id}.tmp", std::process::id()))
 }
 
-/// Write `bytes` to `path` atomically: write and sync a temp sibling, then
-/// rename it over `path`. Readers see the old file or the new one, never a
-/// partial write. The temp file is removed on failure.
+/// Write and sync a temporary sibling before replacing `path`.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    write_atomic_with(path, |_, file| file.write_all(bytes))
+}
+
+/// Reserve a unique file, then let a writer use its handle or a path-based
+/// encoder (ImageIO) use its URL. Publish only after the writer has finished.
+/// Failure leaves the previous destination and any other writers untouched.
+pub fn write_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&Path, &mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = temp_path_for(path);
-    let result = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, path)
-    })();
+    let (tmp, mut file) = loop {
+        let tmp = temp_path_for(path);
+        match std::fs::File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let result = write(&tmp, &mut file).and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| std::fs::rename(&tmp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -1095,6 +1109,32 @@ mod tests {
         assert_eq!(t.parent(), Some(Path::new("/c")));
         let name = t.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with(".shot.lumora.") && name.ends_with(".tmp"), "{name}");
+    }
+
+    #[test]
+    fn atomic_encode_failure_and_overlapping_saves_preserve_complete_files() {
+        let dir = std::env::temp_dir().join(format!("lumora-atomic-test-{}", std::process::id()));
+        let path = dir.join("shot.png");
+        write_atomic(&path, b"previous").unwrap();
+        let result = write_atomic_with(&path, |tmp, _| {
+            std::fs::write(tmp, b"partial")?;
+            assert_eq!(std::fs::read(&path)?, b"previous");
+            write_atomic(&path, b"complete")?;
+            assert_eq!(std::fs::read(tmp)?, b"partial");
+            Err(std::io::Error::other("encoding failed"))
+        });
+        assert_eq!(result.unwrap_err().to_string(), "encoding failed");
+        assert_eq!(std::fs::read(&path).unwrap(), b"complete");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        let blocked = dir.join("folder.png");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(write_atomic(&blocked, b"cannot replace a directory").is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir(&blocked).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

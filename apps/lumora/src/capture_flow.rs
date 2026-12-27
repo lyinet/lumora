@@ -38,10 +38,7 @@ use crate::system;
 /// Write already-encoded PNG bytes to `path` (creating its folder).
 fn write_png_file(png: &[u8], path: &std::path::Path) -> Result<(), CaptureError> {
     let err = |reason: String| CaptureError::Write { path: path.display().to_string(), reason };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| err(e.to_string()))?;
-    }
-    std::fs::write(path, png).map_err(|e| err(e.to_string()))
+    lumora_core::lumora_doc::write_atomic(path, png).map_err(|e| err(e.to_string()))
 }
 
 fn background() -> dispatch2::DispatchRetained<DispatchQueue> {
@@ -396,7 +393,10 @@ impl App {
             let png = match lumora_capture::image::png_bytes(&image, scale) {
                 Ok(png) => std::sync::Arc::new(png),
                 Err(e) => {
-                    let e = CaptureError::Write { path: file.display().to_string(), reason: e.to_string() };
+                    let e = match e {
+                        CaptureError::ImageTooLarge => e,
+                        _ => CaptureError::Write { path: file.display().to_string(), reason: e.to_string() },
+                    };
                     on_main(move |app| {
                         log::error!("{e}");
                         if copy {
@@ -487,6 +487,7 @@ pub fn error_text(e: &CaptureError) -> String {
             trf(Msg::ErrWrite, &[&name.unwrap_or_else(|| path.clone())])
         }
         CaptureError::Empty => tr(Msg::ErrNothing).to_string(),
+        CaptureError::ImageTooLarge => tr(Msg::ErrImageTooLarge).to_string(),
         CaptureError::SpeechDenied => tr(Msg::ErrSpeechPermission).to_string(),
         CaptureError::SpeechOnDeviceUnavailable(locale) => {
             trf(Msg::ErrSpeechUnavailableStrict, &[&speech_language_name(locale)])

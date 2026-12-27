@@ -43,6 +43,11 @@ pub fn render_beautified(
     if w == 0 || h == 0 {
         return Err(CaptureError::Empty);
     }
+    // Padding and shadows can push an otherwise valid long capture over
+    // the export budget. Let the existing fallback keep the plain image.
+    if !lumora_core::scroll_capture::output_size_fits(w as usize, h as usize, 4) {
+        return Err(CaptureError::ImageTooLarge);
+    }
     let ch = f64::from(h);
 
     let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))

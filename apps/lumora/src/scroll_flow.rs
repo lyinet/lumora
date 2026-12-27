@@ -11,10 +11,10 @@
 //! The session never ends on its own before the content has scrolled:
 //! identical frames, in-place changes (a click that focuses the window, a
 //! hover, a caret) and single failed frames are skipped. After scrolling
-//! started it stops by itself only at the height cap, after
-//! [`LOST_LIMIT`] frames in a row that line up with nothing, or after
-//! [`MAX_FRAME_ERRORS`] failed screenshots in a row. Every end is logged at
-//! info with its reason.
+//! started it stops by itself only at the height cap or after
+//! [`LOST_LIMIT`] frames in a row that line up with nothing. Screenshot
+//! failures are retried and then pause the session so the stitched content is
+//! still available for Done or for recovery with another scroll.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -30,11 +30,12 @@ use lumora_core::i18n::{tr, Msg};
 use lumora_core::scroll_capture::{
     Frame, MatchInfo, Push, ScrollHint, ScrollStitcher, Summary, LOST_LIMIT, MAX_HEIGHT,
 };
-use lumora_core::scroll_trigger::{self, ScrollScheduler, Trigger, WheelDelta, POLL_INTERVAL};
+use lumora_core::scroll_trigger::{self, CaptureRecovery, ScrollScheduler, Trigger, WheelDelta, POLL_INTERVAL};
 use lumora_core::selection::Target;
 use lumora_ui::recording_hud::RecordingBorder;
 use lumora_ui::scroll_hud::ScrollControl;
 use lumora_ui::scroll_monitor::{ScrollMonitor, WheelInfo};
+use lumora_ui::toast::ToastKind;
 use lumora_ui::util;
 use objc2::rc::Retained;
 use objc2_foundation::NSTimer;
@@ -47,9 +48,6 @@ const DEBUG_EVENTS: usize = 40;
 /// Seconds after the first content fetch before the one frames use, so the
 /// control and border are on screen in it.
 const CONTENT_REFETCH: f64 = 0.12;
-
-/// Failed screenshots in a row before the session stops.
-const MAX_FRAME_ERRORS: u32 = 3;
 
 /// Done arriving sooner than this after the control appeared is the tail of
 /// the selection gesture (a held ↩, a double-click's second up), not the
@@ -79,8 +77,6 @@ const INFO_FRAMES: usize = 5;
 struct Shared {
     /// The stitch so far and the frames' pixels per point.
     stitch: Mutex<(ScrollStitcher, f64)>,
-    /// A screenshot is in flight; skip ticks until it lands.
-    busy: AtomicBool,
     /// Done or cancelled: late frames are ignored.
     stopped: AtomicBool,
     /// Fetched after our chrome is on screen (refetched once), so it is
@@ -103,8 +99,8 @@ pub struct ScrollSession {
     /// The same area in AppKit global points (wheel events' space).
     appkit_area: Rect,
     started: std::time::Instant,
-    /// Failed screenshots in a row.
-    errors: Cell<u32>,
+    /// Set on the main thread until the result has updated the scheduler.
+    busy: Cell<bool>,
 }
 
 impl std::fmt::Debug for ScrollSession {
@@ -118,7 +114,7 @@ impl App {
     pub fn toggle_scrolling_capture(self: &Rc<Self>) {
         let scrolling = matches!(*self.mode.borrow(), Mode::Scrolling(_));
         if scrolling {
-            self.finish_scrolling_capture("shortcut or menu pressed again");
+            self.finish_scrolling_capture("shortcut or menu pressed again", None);
         } else {
             self.begin_selection(lumora_ui::events::OverlayMode::Scroll, false);
         }
@@ -144,7 +140,6 @@ impl App {
         let control = ScrollControl::show(self.mtm, visible, appkit, self.sink.clone());
         let shared = Arc::new(Shared {
             stitch: Mutex::new((ScrollStitcher::new(MAX_HEIGHT), 1.0)),
-            busy: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             content: Mutex::new(None),
         });
@@ -167,27 +162,30 @@ impl App {
             control,
             _border: border,
             timer,
-            shared,
+            shared: shared.clone(),
             scheduler: RefCell::new(ScrollScheduler::default()),
             _monitor: monitor,
             area,
             appkit_area: appkit,
             started: std::time::Instant::now(),
-            errors: Cell::new(0),
+            busy: Cell::new(false),
         })));
         // Frames start once content is fetched with our chrome on screen.
         // Captures exclude Lumora as an application, so its windows never
         // show; the snapshot is still refetched once the control and border
         // have been ordered in, so the window-list fallback (Lumora not
         // listed as an application) covers them too.
-        self.fetch_scroll_content(true);
+        self.fetch_scroll_content(true, shared);
     }
 
     /// Fetch the content frames are taken from. `first`: refetch once more
     /// after a short delay, once the control and border are surely on screen.
-    fn fetch_scroll_content(self: &Rc<Self>, first: bool) {
+    fn fetch_scroll_content(self: &Rc<Self>, first: bool, shared: Arc<Shared>) {
         ShareableContent::fetch(move |res| {
             on_main(move |app| match res {
+                // A cancelled session's late fetch must never populate or
+                // tear down a subsequent session.
+                _ if shared.stopped.load(Ordering::Acquire) => {}
                 Ok(c) => {
                     let mode = app.mode.borrow();
                     let Mode::Scrolling(s) = &*mode else { return };
@@ -195,8 +193,8 @@ impl App {
                         let weak = Rc::downgrade(app);
                         let _ = util::schedule_timer(CONTENT_REFETCH, false, move || {
                             if let Some(app) = weak.upgrade() {
-                                if matches!(*app.mode.borrow(), Mode::Scrolling(_)) {
-                                    app.fetch_scroll_content(false);
+                                if !shared.stopped.load(Ordering::Acquire) {
+                                    app.fetch_scroll_content(false, shared.clone());
                                 }
                             }
                             false
@@ -217,9 +215,8 @@ impl App {
                     };
                 }
                 Err(e) => {
-                    if app.end_scrolling().is_some() {
+                    if app.end_scrolling(Mode::Idle).is_some() {
                         log::info!("scrolling capture ended: shareable content failed: {e}");
-                        app.set_mode(Mode::Idle);
                         app.fail(e);
                     }
                 }
@@ -236,7 +233,12 @@ impl App {
             sched.ignored();
             return;
         }
+        let paused = sched.paused();
         sched.wheel(s.started.elapsed().as_secs_f64(), w.event);
+        if paused && !sched.paused() {
+            s.control.set_state(Msg::ScrollPrompt);
+            log::info!("scrolling capture: resumed after a frame failure");
+        }
         if sched.counts().events <= DEBUG_EVENTS {
             log::debug!(
                 "scrolling capture: wheel Δy {:.1} {}{}",
@@ -263,15 +265,13 @@ impl App {
             Err(_) => return false,
         };
         let Some(content) = content else { return true };
-        if s.shared.busy.load(Ordering::Acquire) {
+        if s.busy.get() {
             return true;
         }
         let now = s.started.elapsed().as_secs_f64();
         let Ok(mut sched) = s.scheduler.try_borrow_mut() else { return true };
         let Some(trigger) = sched.poll(now) else { return true };
-        if s.shared.busy.swap(true, Ordering::AcqRel) {
-            return true;
-        }
+        s.busy.set(true);
         let delta = sched.captured(now, trigger);
         drop(sched);
         if trigger.is_scroll() {
@@ -298,95 +298,103 @@ impl App {
         let shared = s.shared.clone();
         let opts = self.shot_options();
         screenshot::capture(&content, ShotTarget::Area(s.area), opts, move |res| {
-            let outcome = match res {
-                Ok(shot) if !shared.stopped.load(Ordering::Acquire) => {
-                    match lumora_capture::image::bgra_pixels(&shot.image).and_then(|(w, h, px)| Frame::new(w, h, 4, px))
-                    {
-                        Some(frame) => match shared.stitch.lock() {
-                            Ok(mut st) => {
-                                st.1 = shot.scale;
-                                let hint = ScrollHint::from_wheel(&delta, shot.scale);
-                                let push = st.0.push_hinted(frame, hint);
-                                Some(Ok(FrameOutcome {
-                                    push,
-                                    frames: st.0.frames(),
-                                    scrolled: st.0.scrolled(),
-                                    matched: st.0.last_match().copied(),
-                                    summary: st.0.summary(),
-                                    scale: shot.scale,
-                                    trigger,
-                                }))
-                            }
-                            Err(_) => None,
-                        },
-                        None => None,
-                    }
-                }
-                Ok(_) => None,
-                Err(e) => Some(Err(e)),
-            };
-            shared.busy.store(false, Ordering::Release);
-            if let Some(outcome) = outcome {
-                on_main(move |app| app.on_scroll_frame(outcome));
+            if shared.stopped.load(Ordering::Acquire) {
+                return;
             }
+            let outcome = res.and_then(|shot| {
+                let (w, h, px) = lumora_capture::image::try_bgra_pixels(&shot.image)?;
+                let frame = Frame::new(w, h, 4, px).ok_or(CaptureError::Empty)?;
+                let mut st = shared
+                    .stitch
+                    .lock()
+                    .map_err(|_| CaptureError::Framework("scrolling stitch lock poisoned".into()))?;
+                if shared.stopped.load(Ordering::Acquire) {
+                    return Err(CaptureError::Cancelled);
+                }
+                let hint = ScrollHint::from_wheel(&delta, shot.scale);
+                let push = st.0.push_hinted(frame, hint);
+                if push != Push::Mismatch {
+                    st.1 = shot.scale;
+                }
+                Ok(FrameOutcome {
+                    push,
+                    frames: st.0.frames(),
+                    scrolled: st.0.scrolled(),
+                    matched: st.0.last_match().copied(),
+                    summary: st.0.summary(),
+                    scale: shot.scale,
+                    trigger,
+                })
+            });
+            on_main(move |app| {
+                if !shared.stopped.load(Ordering::Acquire) {
+                    app.on_scroll_frame(outcome);
+                }
+            });
         });
     }
 
     fn on_scroll_frame(self: &Rc<Self>, outcome: Result<FrameOutcome, CaptureError>) {
-        let outcome = {
-            let mode = self.mode.borrow();
-            let Mode::Scrolling(s) = &*mode else { return };
-            match outcome {
-                Ok(o) => {
-                    s.errors.set(0);
-                    s.control.set_frames(o.frames);
-                    // The content moved on a timer frame: scrolling without
-                    // wheel events (keys, scroll bar); keep the timer fast.
-                    let moved = matches!(o.push, Push::Appended(_) | Push::Prepended(_) | Push::Moved);
-                    if moved && o.trigger == Trigger::Fallback {
-                        if let Ok(mut sched) = s.scheduler.try_borrow_mut() {
-                            sched.moved_without_wheel(s.started.elapsed().as_secs_f64());
-                        }
+        let mode = self.mode.borrow();
+        let Mode::Scrolling(s) = &*mode else { return };
+        let now = s.started.elapsed().as_secs_f64();
+        let o = match outcome {
+            Ok(o) => o,
+            Err(CaptureError::ImageTooLarge) => {
+                drop(mode);
+                self.scroll_image_too_large();
+                return;
+            }
+            Err(e) => {
+                let recovery = s.scheduler.borrow_mut().frame_failed(now);
+                s.busy.set(false);
+                match recovery {
+                    CaptureRecovery::Retry { delay } => {
+                        s.control.set_state(Msg::ScrollRetrying);
+                        log::info!("scrolling capture: frame failed, retrying in {delay:.2}s: {e}");
                     }
-                    Ok(o)
+                    CaptureRecovery::Pause => {
+                        s.control.set_state(Msg::ScrollPaused);
+                        log::info!("scrolling capture paused after repeated failures; keeping the stitch: {e}");
+                        let detail = if s.shared.stitch.lock().is_ok_and(|st| st.0.frames() > 0) {
+                            Msg::ToastScrollPausedDetail
+                        } else {
+                            Msg::ToastScrollRetryDetail
+                        };
+                        drop(mode);
+                        self.notify(Notice::Warning(Msg::ToastScrollPaused), Some(tr(detail).into()));
+                    }
                 }
-                Err(e) => {
-                    let n = s.errors.get() + 1;
-                    s.errors.set(n);
-                    let scrolled = s.shared.stitch.lock().map(|st| st.0.scrolled()).unwrap_or(false);
-                    Err((e, n, scrolled))
-                }
+                return;
             }
         };
-        match outcome {
-            Err((e, n, _)) if n < MAX_FRAME_ERRORS => {
-                log::info!("scrolling capture: frame failed ({n} in a row), still going: {e}");
-            }
-            Err((e, n, true)) => {
-                log::info!("scrolling capture ended: {n} failed frames in a row, keeping the stitch: {e}");
-                self.notify(Notice::Warning(Msg::ToastScrollStopped), Some(e.to_string()));
-                self.finish_scrolling_capture("frames kept failing");
-            }
-            Err((e, n, false)) => {
-                // Nothing scrolled yet: don't save a single frame the user
-                // never asked for.
-                log::info!("scrolling capture ended before any scroll: {n} failed frames in a row: {e}");
-                if self.end_scrolling().is_some() {
-                    self.set_mode(Mode::Idle);
-                    self.fail(e);
-                }
-            }
-            Ok(FrameOutcome { push, frames, scrolled, matched, summary, scale, trigger }) => {
-                let matched = matched.map_or_else(|| "first frame".to_string(), |m| m.to_string());
-                log::debug!(
-                    "scrolling capture: frame {} ({}): {push:?}; {matched}; {}x{} px @{scale}x, {frames} kept",
-                    summary.pushed,
-                    trigger.label(),
-                    summary.width,
-                    summary.height
-                );
-                self.on_scroll_push(push, frames, scrolled, &matched, &summary);
-            }
+        let mut sched = s.scheduler.borrow_mut();
+        sched.frame_succeeded();
+        // Motion on a timer frame (keys, scroll bar) keeps the timer fast.
+        if o.trigger == Trigger::Fallback && matches!(o.push, Push::Appended(_) | Push::Prepended(_) | Push::Moved) {
+            sched.moved_without_wheel(now);
+        }
+        drop(sched);
+        s.busy.set(false);
+        s.control.set_state(Msg::ScrollPrompt);
+        s.control.set_progress(o.frames, o.summary.height);
+        drop(mode);
+
+        let FrameOutcome { push, frames, scrolled, matched, summary, scale, trigger } = o;
+        let matched = matched.map_or_else(|| "first frame".to_string(), |m| m.to_string());
+        log::debug!(
+            "scrolling capture: frame {} ({}): {push:?}; {matched}; {}x{} px @{scale}x, {frames} kept",
+            summary.pushed,
+            trigger.label(),
+            summary.width,
+            summary.height
+        );
+        self.on_scroll_push(push, frames, scrolled, &matched, &summary);
+    }
+
+    fn scroll_image_too_large(self: &Rc<Self>) {
+        if self.end_scrolling(Mode::Idle).is_some() {
+            self.fail(CaptureError::ImageTooLarge);
         }
     }
 
@@ -394,19 +402,18 @@ impl App {
     /// helps a report; every frame is logged at debug).
     fn on_scroll_push(self: &Rc<Self>, push: Push, frames: usize, scrolled: bool, matched: &str, summary: &Summary) {
         match push {
+            Push::TooLarge => self.scroll_image_too_large(),
             Push::Capped(_) if scrolled => {
-                self.notify(Notice::Warning(Msg::ToastScrollCapped), None);
-                self.finish_scrolling_capture("height cap reached");
+                self.finish_scrolling_capture("height cap reached", Some((Msg::ToastScrollCapped, None)));
             }
             Push::Capped(_) => {
                 log::info!("scrolling capture: the area alone reaches the height cap; waiting for Done");
             }
             Push::NoOverlap => {
-                self.notify(
-                    Notice::Warning(Msg::ToastScrollNoOverlap),
-                    Some(tr(Msg::ToastScrollNoOverlapDetail).into()),
+                self.finish_scrolling_capture(
+                    &format!("{LOST_LIMIT} frames in a row lined up with nothing"),
+                    Some((Msg::ToastScrollNoOverlap, Some(Msg::ToastScrollNoOverlapDetail))),
                 );
-                self.finish_scrolling_capture(&format!("{LOST_LIMIT} frames in a row lined up with nothing"));
             }
             Push::Restarted if summary.restarted <= INFO_FRAMES => {
                 log::info!(
@@ -434,15 +441,15 @@ impl App {
             log::info!("scrolling capture: Done {age:.2} s after the control appeared; ignored (selection gesture)");
             return;
         }
-        self.finish_scrolling_capture("Done or ↩ pressed");
+        self.finish_scrolling_capture("Done or ↩ pressed", None);
     }
 
     /// Stop taking frames and close the chrome; returns the session.
-    fn end_scrolling(self: &Rc<Self>) -> Option<Box<ScrollSession>> {
+    fn end_scrolling(&self, next: Mode) -> Option<Box<ScrollSession>> {
         if !matches!(*self.mode.borrow(), Mode::Scrolling(_)) {
             return None;
         }
-        let Mode::Scrolling(s) = self.mode.replace(Mode::Preparing) else { return None };
+        let Mode::Scrolling(s) = self.mode.replace(next) else { return None };
         s.shared.stopped.store(true, Ordering::Release);
         s.timer.invalidate();
         Some(s)
@@ -450,24 +457,16 @@ impl App {
 
     /// Stitch what we have and send it down the capture pipeline. `reason`
     /// is logged.
-    pub fn finish_scrolling_capture(self: &Rc<Self>, reason: &str) {
-        let Some(session) = self.end_scrolling() else { return };
+    fn finish_scrolling_capture(self: &Rc<Self>, reason: &str, warning: Option<(Msg, Option<Msg>)>) {
+        let Some(session) = self.end_scrolling(Mode::ExportingScroll) else { return };
         let ScrollSession { shared, area, started, scheduler, .. } = *session;
         let triggers = scheduler.into_inner().counts();
-        let (frames, height, summary, last) = shared
-            .stitch
-            .lock()
-            .map(|st| (st.0.frames(), st.0.height(), st.0.summary(), st.0.last_match().copied()))
-            .unwrap_or_default();
-        log::info!(
-            "scrolling capture finished after {:.1} s: {reason} ({frames} frame(s), {height} px)",
-            started.elapsed().as_secs_f64()
-        );
-        log::info!(
-            "scrolling capture summary: {summary}; last match: {}",
-            last.map_or_else(|| "none".to_string(), |m| m.to_string())
-        );
-        log::info!("scrolling capture frames: {triggers}");
+        log::info!("scrolling capture finished after {:.1} s: {reason}; {triggers}", started.elapsed().as_secs_f64());
+        if let Some((title, detail)) = warning {
+            self.notify(Notice::Warning(title), detail.map(|msg| tr(msg).into()));
+        } else {
+            self.notify_text(ToastKind::Progress, tr(Msg::ToastScrollExporting), None);
+        }
         DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::UserInitiated)).exec_async(
             move || {
                 // Waits for a frame still being stitched.
@@ -478,13 +477,26 @@ impl App {
                     .ok();
                 let result = match taken {
                     Some((st, scale)) if st.frames() > 0 => {
-                        let (w, h, px) = st.into_image();
-                        lumora_capture::image::from_bgra(w, h, &px).map(|img| (img, scale, w, h))
+                        log::info!(
+                            "scrolling capture summary: {} frame(s), {} px; {}; last match: {}",
+                            st.frames(),
+                            st.height(),
+                            st.summary(),
+                            st.last_match().map_or_else(|| "none".to_string(), |m| m.to_string())
+                        );
+                        match st.into_image_checked() {
+                            Some((w, h, px)) => {
+                                lumora_capture::image::from_bgra(w, h, &px).map(|img| (img, scale, w, h))
+                            }
+                            None => Err(CaptureError::ImageTooLarge),
+                        }
                     }
                     _ => Err(CaptureError::Empty),
                 };
                 on_main(move |app| {
-                    app.set_mode(Mode::Idle);
+                    if !app.end_scroll_export() {
+                        return;
+                    }
                     match result {
                         Ok((img, scale, w, h)) => {
                             let s = if scale > 0.0 { scale } else { 1.0 };
@@ -500,9 +512,8 @@ impl App {
 
     /// Cancel / Esc: throw the frames away.
     pub fn cancel_scrolling_capture(self: &Rc<Self>) {
-        if self.end_scrolling().is_some() {
+        if self.end_scrolling(Mode::Idle).is_some() {
             log::info!("scrolling capture cancelled (Cancel or Esc)");
-            self.set_mode(Mode::Idle);
         }
     }
 }
