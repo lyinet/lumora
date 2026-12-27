@@ -15,6 +15,15 @@
 
 pub mod tokens;
 
+// Exercise the editor's platform-independent rendering code on non-Apple hosts.
+#[cfg(all(test, not(target_os = "macos")))]
+#[path = "editor/composite.rs"]
+mod editor_composite;
+
+#[cfg(all(test, not(target_os = "macos")))]
+#[path = "editor/layers.rs"]
+mod editor_layers;
+
 #[cfg(target_os = "macos")]
 mod ai_sheet;
 #[cfg(target_os = "macos")]

@@ -37,6 +37,7 @@ use objc2_quartz_core::{
     kCALineJoinRound, CALayer, CAShapeLayer, CATextLayer,
 };
 
+use super::composite::ExportClip;
 use crate::util::{cf_as_object, cg_path, cg_rect, cg_rgb8, weight};
 
 /// Shadow under ink: black @ 30 %, 3 pt blur, 1 pt down.
@@ -387,13 +388,14 @@ pub fn flatten(
         CGContext::restore_g_state(Some(&ctx));
     };
     draw_upright(base, canvas);
-    for (_, ops) in doc.render_all() {
-        for op in &ops {
+    let clip = ExportClip::new(doc, scale);
+    doc.for_each_rendered(|_, ops| {
+        for op in ops {
             match op {
                 RenderOp::Shape(s) => draw_shape(&ctx, s, scale),
                 RenderOp::Text(t) => draw_text(&ctx, t, scale),
                 RenderOp::Redact { rect, mode, amount } => {
-                    let Some(clipped) = rect.intersection(&canvas) else { continue };
+                    let Some(clipped) = clip.redaction(*rect) else { continue };
                     if let Some(img) = redactions.get(base, scale, *rect, *mode, *amount) {
                         draw_upright(&img, clipped);
                     } else {
@@ -406,6 +408,6 @@ pub fn flatten(
                 }
             }
         }
-    }
+    });
     CGBitmapContextCreateImage(Some(&ctx))
 }

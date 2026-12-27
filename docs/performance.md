@@ -1,11 +1,43 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## Editor rendering and export · 编辑器标注渲染与导出 · 編輯器標註繪製與匯出
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench editor
+```
+
+| [I · ms](performance-editor.tsv) | 2e7aae4 P50 | After P50 | 2e7aae4 P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `layer_steps_32` | 0.000491 | 0.000200 | 0.000500 | 0.000260 | 2.46× | 9/9 |
+| `render_all_32` | 0.008153 | 0.005649 | 0.010746 | 0.005809 | 1.44× | 9/9 |
+| `export_ops_32` | 0.009074 | 0.004917 | 0.009524 | 0.005078 | 1.85× | 9/9 |
+| `layer_steps_1024` | 0.652471 | 0.007371 | 0.747354 | 0.007481 | 88.52× | 9/9 |
+| `render_all_1024` | 0.918210 | 0.211518 | 1.063288 | 0.254393 | 4.34× | 9/9 |
+| `export_ops_1024` | 1.002517 | 0.150547 | 1.165031 | 0.203726 | 6.66× | 9/9 |
+
+| [I2 · ms](performance-editor-review.tsv) | 2e7aae4 P50 | After P50 | 2e7aae4 P95 | After P95 | P50 speedup / 提速 / 加速 | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `layer_steps_32` | 0.000490 | 0.000200 | 0.000491 | 0.000251 | 2.45× | 9/9 |
+| `render_all_32` | 0.008203 | 0.005658 | 0.010306 | 0.005929 | 1.45× | 7/9 |
+| `export_ops_32` | 0.009213 | 0.004887 | 0.009514 | 0.005018 | 1.89× | 9/9 |
+| `layer_steps_1024` | 0.651049 | 0.007331 | 0.714624 | 0.007571 | 88.81× | 9/9 |
+| `render_all_1024` | 0.905001 | 0.214743 | 1.019432 | 0.254252 | 4.21× | 9/9 |
+| `export_ops_1024` | 0.967314 | 0.151337 | 1.109548 | 0.175614 | 6.39× | 9/9 |
+
+I2 · SHA-256 · `document a93ab96925a6` · `path fe30b7b182ec` · `render d3a21e0da902` · `editor 352ca85af516`
+
+**English** · [Editor benchmark](../crates/lumora-ui/benches/editor.rs) · I and I2 each use nine alternating pairs on Linux x86_64, CPU 1, Rust 1.99.1. I2 rebuilt both versions independently after the macOS pixel checks were added. Each cell is the median of nine percentiles, with 3 warmups and 41 timed samples per run. Each document has 32 or 1,024 mixed annotations, sparse IDs, reordered badges and a crop. `layer_steps` collects IDs and badge numbers for live layers. `render_all` builds the complete display list. `export_ops` generates and consumes drawing instructions in order, releasing each layer after use. These overlapping measurements cannot be added. The isolated core build omitted settings and six TOML tests. The macOS-only `flatten_2x_96` metric includes actual bitmap composition of 96 annotations at 2×, with a fresh redaction cache. Pixel checks run outside timing. No native, PNG or disk timings are reported here.
+
+**简体中文** · [编辑器基准](../crates/lumora-ui/benches/editor.rs) · I 和 I2 均在 Linux x86_64、CPU 1、Rust 1.99.1 上交替先后跑九组。I2 在补齐 macOS 像素检查后独立重编两版。每次预热 3 次、计时 41 次，表中为九组各分位数的中位数。每份文档有 32 或 1,024 条混合标注，包含不连续的 ID、重排的编号标注和裁剪区。`layer_steps` 收集预览图层的 ID 和编号，`render_all` 构建完整绘制指令表，`export_ops` 按顺序生成并消费指令，每层用完即释放。三项计时有重叠，不能相加。隔离核心构建排除设置模块和 6 项 TOML 测试。仅 macOS 的 `flatten_2x_96` 用全新的打码缓存，实测 96 条标注的两倍分辨率位图合成，像素校验在计时外。本表没有原生合成、PNG 编码或磁盘耗时。
+
+**繁體中文** · [編輯器基準](../crates/lumora-ui/benches/editor.rs) · I 與 I2 均在 Linux x86_64、CPU 1、Rust 1.99.1 上交替先後跑九組。I2 在補齊 macOS 像素檢查後獨立重編兩版。每次預熱 3 次、計時 41 次，表中為九組各百分位數的中位數。每份文件有 32 或 1,024 筆混合標註，包含不連續的 ID、重新排序的編號標註與裁切區。`layer_steps` 收集預覽圖層的 ID 和編號，`render_all` 建立完整繪製指令表，`export_ops` 依序產生並使用指令，每層用完即釋放。三項計時有重疊，不能相加。隔離核心建置排除設定模組和 6 項 TOML 測試。僅 macOS 的 `flatten_2x_96` 使用全新的遮蔽快取，實測 96 筆標註的兩倍解析度點陣圖合成，像素檢查在計時外。本表沒有原生合成、PNG 編碼或磁碟耗時。
 
 ## Recording frames and GIF export · 录屏帧与 GIF 导出 · 錄影畫格與 GIF 匯出
 
@@ -173,6 +205,12 @@ A 是首次測量，B 是加入影格配置驗證後的複測，各自重新測�
 
 ## Paired runs · 配对复测 · 配對複測
 
+Set `run=I` for the editor. The baseline adapter preserves the old per-item badge lookup and materializes the entire display list before export. On macOS both builds also time the native compositor. The script compares all 1,280 × 720 BGRA pixels after each pair and stops on a mismatch.
+
+设置 `run=I` 复测编辑器。基线适配器保留旧版的逐项编号查询和导出前完整指令表。macOS 上两版还会实测原生合成。每组结束后，脚本逐字节比较 1,280 × 720 的 BGRA 图像，发现差异立即停止。
+
+設定 `run=I` 複測編輯器。基準版介面保留舊版的逐項編號查詢和匯出前完整指令表。macOS 上兩版還會實測原生合成。每組結束後，腳本逐位元組比對 1,280 × 720 的 BGRA 影像，發現差異即停止。
+
 Run from the repository root with Bash and the locked dependencies. Use `run=H` for recording and GIF tests against `667a3ae`. The baseline adapter builds the original full plan for each estimate. Set `run=G` for OCR and Smart Redact against `7445926`, `run=C` for the window query (C and E), `D` for the original harness or `B` for the earlier comparison. The script writes `results.tsv` only after checking the metrics, sample counts and percentiles for all nine pairs. For Linux CPU pinning, launch Bash with `taskset -c 1 bash`.
 
 在仓库根目录用 Bash 和锁定依赖执行。`run=H` 与 `667a3ae` 对比录屏与 GIF，基线适配器每次估算都沿用旧版的完整帧计划。`run=G` 与 `7445926` 对比 OCR 和智能打码，`run=C` 测窗口查询（C 和 E），`D` 使用原始基准，`B` 复测早期对比。脚本核对全部九组的指标、样本数和分位数后才生成 `results.tsv`。Linux 可用 `taskset -c 1 bash` 固定 CPU。
@@ -186,11 +224,39 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/perf-pairs.XXXXXXXX")
 mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
+bench=performance
 ref=4ae0fee
+if [[ $run == I ]]; then ref=2e7aae4; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == H ]]; then ref=667a3ae; fi
 if [[ $run == G ]]; then ref=7445926; fi
 git archive "$ref" | tar -x -C "$work/after"
 case "$run" in
+    I)
+        git archive "$ref" | tar -x -C "$work/base"
+        for tree in base after; do
+            mkdir -p "$work/$tree/$pkg/benches"
+            cp "$pkg/Cargo.toml" "$work/$tree/$pkg/"
+            cp "$pkg/benches/editor.rs" "$work/$tree/$pkg/benches/"
+        done
+        for file in crates/lumora-core/src/annotate/{document,path,render}.rs \
+                    "$pkg"/src/{lib,editor/{mod,layers,composite,render}}.rs; do
+            cp "$file" "$work/after/$file"
+        done
+        cat >> "$work/base/crates/lumora-core/src/annotate/document.rs" <<'RS'
+
+impl Document {
+    pub fn items_with_steps(&self) -> impl Iterator<Item = (&Annotation, Option<u32>)> {
+        self.items().iter().map(|a| (a, self.step_number(a.id)))
+    }
+
+    pub fn for_each_rendered(&self, mut visit: impl FnMut(AnnotationId, &[RenderOp])) {
+        for (id, ops) in self.render_all() {
+            visit(id, &ops);
+        }
+    }
+}
+RS
+        ;;
     H)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
@@ -239,16 +305,22 @@ esac
 
 run_bench() {
     local tree="$work/$1"
+    if [[ $run == I && $(uname -s) == Darwin && $# == 1 ]]; then
+        local -x LUMORA_BENCH_EDITOR_PIXELS="$work/tmp/$pair-$1.bgra"
+    fi
     if [[ $run == H && $# == 1 ]]; then set -- "$1" -- --recording-only; fi
     if [[ ${run:-} == G && $# == 1 ]]; then set -- "$1" -- --ocr-only; fi
     TMPDIR="$work/tmp" CARGO_TARGET_DIR="$work/build-$1" \
         cargo bench --quiet --locked -j 1 --manifest-path "$tree/Cargo.toml" \
-        -p lumora-capture --bench performance "${@:2}"
+        -p "${pkg#crates/}" --bench "$bench" "${@:2}"
 }
 run_bench base --no-run
 run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
-if [[ $run == H ]]; then
+if [[ $run == I ]]; then
+    metrics="layer_steps_32 render_all_32 export_ops_32 layer_steps_1024 render_all_1024 export_ops_1024"
+    if [[ $(uname -s) == Darwin ]]; then metrics+=" flatten_2x_96"; fi
+elif [[ $run == H ]]; then
     metrics="recording_preview gif_estimate gif_plan_15 gif_plan_20"
     if [[ $(uname -s) == Darwin && -n ${LUMORA_BENCH_MOVIE:-} ]]; then
         metrics+=" recording_frame gif_export"
@@ -272,6 +344,10 @@ for pair in {1..9}; do
             END { if (NR!=n+1) exit 1 }
         ' >> "$work/results.tmp"
     done
+    if [[ $run == I && $(uname -s) == Darwin ]]; then
+        [[ $(wc -c < "$work/tmp/$pair-base.bgra") -eq $((1280 * 720 * 4)) ]]
+        cmp "$work/tmp/$pair-base.bgra" "$work/tmp/$pair-after.bgra"
+    fi
 done
 mv "$work/results.tmp" "$work/results.tsv"
 printf '%s\n' "$work/results.tsv"

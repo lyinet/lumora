@@ -9,7 +9,7 @@
 
 use crate::geometry::{Point, Rect, Size};
 
-use super::render::{render, RenderOp};
+use super::render::{render, render_into, RenderOp};
 use super::shape::Shape;
 use super::style::Style;
 
@@ -204,6 +204,36 @@ impl Document {
         self.items.iter().filter(|a| matches!(a.shape, Shape::Step { .. })).count() as u32 + 1
     }
 
+    /// Walk in paint order, numbering badges in creation order. Most documents
+    /// keep the relative order of badges, even when other layers have moved.
+    /// Only collect and sort badge ids when that order has actually changed.
+    pub fn items_with_steps(&self) -> impl ExactSizeIterator<Item = (&Annotation, Option<u32>)> {
+        let badges = || self.items.iter().filter_map(|a| matches!(a.shape, Shape::Step { .. }).then_some(a.id));
+        let mut sorted = Vec::new();
+        let mut previous = 0;
+        for id in badges() {
+            if id < previous {
+                sorted.extend(badges());
+                sorted.sort_unstable();
+                break;
+            }
+            previous = id;
+        }
+
+        let mut number = 0;
+        self.items.iter().map(move |item| {
+            let step = matches!(item.shape, Shape::Step { .. }).then(|| {
+                if sorted.is_empty() {
+                    number += 1;
+                    number
+                } else {
+                    sorted.partition_point(|&id| id < item.id) as u32 + 1
+                }
+            });
+            (item, step)
+        })
+    }
+
     // -- rendering -------------------------------------------------------------
 
     /// Display list for one annotation.
@@ -216,7 +246,19 @@ impl Document {
 
     /// Display list for the whole document, bottom → top.
     pub fn render_all(&self) -> Vec<(AnnotationId, Vec<RenderOp>)> {
-        self.items.iter().map(|a| (a.id, render(a, self.canvas(), self.step_number(a.id)))).collect()
+        let canvas = self.canvas();
+        self.items_with_steps().map(|(a, step)| (a.id, render(a, canvas, step))).collect()
+    }
+
+    /// Replay in paint order without keeping every path and text string alive
+    /// until the last layer has been composited.
+    pub fn for_each_rendered(&self, mut visit: impl FnMut(AnnotationId, &[RenderOp])) {
+        let canvas = self.canvas();
+        let mut ops = Vec::new();
+        for (item, step) in self.items_with_steps() {
+            render_into(item, canvas, step, &mut ops);
+            visit(item.id, &ops);
+        }
     }
 
     // -- commands --------------------------------------------------------------
@@ -534,6 +576,39 @@ mod tests {
         d.send_to_back(three);
         assert_eq!(d.step_number(three), Some(3));
         assert_eq!(d.step_number(d.items()[2].id), None, "a rect has no number");
+    }
+
+    #[test]
+    fn streamed_and_collected_ops_match_individual_items_across_edits() {
+        let check = |doc: &Document| {
+            let expected: Vec<_> = doc.items().iter().map(|a| (a.id, doc.render_item(a.id))).collect();
+            let mut replay = Vec::new();
+            doc.for_each_rendered(|id, ops| replay.push((id, ops.to_vec())));
+            assert_eq!(replay, expected);
+            assert_eq!(doc.render_all(), expected);
+            for (a, step) in doc.items_with_steps() {
+                assert_eq!(step, doc.step_number(a.id));
+            }
+        };
+        let mut d = doc();
+        check(&d);
+        let style = Style::default();
+        let badge = Shape::Step { center: Point::new(20.0, 12.0) };
+        let first = d.add(badge.clone(), style);
+        let rect = d.add(rect_shape(18.0), style);
+        // A degenerate arrow still visits its layer with an empty op list.
+        d.add(Shape::Arrow { start: Point::ZERO, end: Point::ZERO, control: None }, style);
+        let last = d.add(badge.clone(), style);
+        check(&d);
+        assert!(d.send_to_back(last));
+        check(&d);
+        assert!(d.update(rect, |a| a.shape = badge));
+        assert!(d.remove(first));
+        check(&d);
+        assert!(d.undo());
+        check(&d);
+        assert!(d.redo());
+        check(&d);
     }
 
     #[test]

@@ -138,20 +138,20 @@ fn fill(path: Path, color: Rgb8, alpha: f64, shadow: bool) -> RenderOp {
 /// outline; every other combination is a constant-width shaft (dashed or
 /// not) trimmed so it doesn't poke through the heads, plus the heads:
 /// filled swallowtails or a stroked open chevron (never dashed).
-fn arrow_ops(start: Point, end: Point, control: Option<Point>, style: &Style) -> Vec<RenderOp> {
+fn arrow_ops(start: Point, end: Point, control: Option<Point>, style: &Style, ops: &mut Vec<RenderOp>) {
     let w = style.width.points();
     if style.heads == ArrowHeads::Filled && style.dash == Dash::Solid {
         let outline = arrow_outline(start, end, control, w);
-        if outline.is_empty() {
-            return Vec::new();
+        if !outline.is_empty() {
+            ops.push(fill(outline, style.color, 1.0, true));
         }
-        return vec![fill(outline, style.color, 1.0, true)];
+        return;
     }
     let line = arrow_centerline(start, end, control);
     let lengths = polyline_lengths(&line);
     let total = *lengths.last().unwrap_or(&0.0);
     if total <= 1e-6 {
-        return Vec::new();
+        return;
     }
     let both = style.heads == ArrowHeads::Both;
     let head = ArrowHead::for_width(w, if both { total / 2.0 } else { total });
@@ -164,7 +164,6 @@ fn arrow_ops(start: Point, end: Point, control: Option<Point>, style: &Style) ->
         ArrowHeads::Open => (0.0, w * 0.5),
         ArrowHeads::Both => (filled_trim, filled_trim),
     };
-    let mut ops = Vec::new();
     let shaft = sub_polyline(&line, trim_start, total - trim_end);
     if shaft.len() >= 2 {
         ops.push(stroke_dashed(Path::polyline(&shaft), style, w, style.dash.pattern(w), true));
@@ -187,19 +186,19 @@ fn arrow_ops(start: Point, end: Point, control: Option<Point>, style: &Style) ->
             ops.extend(aim(start, head.length).map(|d| filled_head(start, d)));
         }
     }
-    ops
 }
 
 /// A closed outline, with the style's fill (if any) painted underneath
 /// it. A solid fill carries the shadow so the stroke doesn't cast one onto
 /// its own fill; a translucent fill casts none (it would muddy the inside).
-fn filled_outline(path: Path, style: &Style, width: f64) -> Vec<RenderOp> {
+fn filled_outline(path: Path, style: &Style, width: f64, ops: &mut Vec<RenderOp>) {
     match style.fill.alpha() {
-        None => vec![stroke_dashed(path, style, width, style.dash.pattern(width), true)],
+        None => ops.push(stroke_dashed(path, style, width, style.dash.pattern(width), true)),
         Some(alpha) => {
             let solid = style.fill == Fill::Solid;
             let outline = stroke_dashed(path.clone(), style, width, style.dash.pattern(width), !solid);
-            vec![fill(path, style.color, alpha, solid), outline]
+            ops.push(fill(path, style.color, alpha, solid));
+            ops.push(outline);
         }
     }
 }
@@ -211,8 +210,17 @@ fn filled_outline(path: Path, style: &Style, width: f64) -> Vec<RenderOp> {
 /// live layers and the export (which both just honour `alpha`) can't
 /// disagree. Redactions stay opaque whatever the opacity says.
 pub fn render(a: &Annotation, canvas: Rect, step: Option<u32>) -> Vec<RenderOp> {
-    let mut ops = render_opaque(a, canvas, step);
-    apply_opacity(&mut ops, a.style.alpha());
+    // Keep collected lists compact. Streaming callers reuse one buffer.
+    let capacity = match &a.shape {
+        Shape::Step { .. } => 3,
+        Shape::Rect { .. } | Shape::Ellipse { .. } if a.style.fill != Fill::None => 2,
+        Shape::Text { background: true, .. } => 2,
+        Shape::Arrow { .. } if a.style.heads == ArrowHeads::Both => 3,
+        Shape::Arrow { .. } if a.style.heads == ArrowHeads::Open || a.style.dash != Dash::Solid => 2,
+        _ => 1,
+    };
+    let mut ops = Vec::with_capacity(capacity);
+    render_into(a, canvas, step, &mut ops);
     ops
 }
 
@@ -231,32 +239,33 @@ pub fn apply_opacity(ops: &mut [RenderOp], alpha: f64) {
     }
 }
 
-fn render_opaque(a: &Annotation, canvas: Rect, step: Option<u32>) -> Vec<RenderOp> {
+/// Replace the previous layer, including when the new shape draws nothing.
+pub(super) fn render_into(a: &Annotation, canvas: Rect, step: Option<u32>, ops: &mut Vec<RenderOp>) {
+    ops.clear();
     let style = &a.style;
     let w = style.width.points();
     match &a.shape {
-        Shape::Arrow { start, end, control } => arrow_ops(*start, *end, *control, style),
+        Shape::Arrow { start, end, control } => arrow_ops(*start, *end, *control, style, ops),
         Shape::Line { start, end } => {
-            vec![stroke_dashed(Path::polyline(&[*start, *end]), style, w, style.dash.pattern(w), true)]
+            ops.push(stroke_dashed(Path::polyline(&[*start, *end]), style, w, style.dash.pattern(w), true))
         }
         Shape::Rect { rect, rounded } => {
             let path = if *rounded { Path::rounded_rect(*rect, rect_radius(style)) } else { Path::rect(*rect) };
-            filled_outline(path, style, w)
+            filled_outline(path, style, w, ops)
         }
-        Shape::Ellipse { rect } => filled_outline(Path::ellipse(*rect), style, w),
-        Shape::Pen { points } => vec![stroke(smooth(points), style, w, true)],
-        Shape::Highlighter { points } => vec![RenderOp::Shape(ShapeOp {
+        Shape::Ellipse { rect } => filled_outline(Path::ellipse(*rect), style, w, ops),
+        Shape::Pen { points } => ops.push(stroke(smooth(points), style, w, true)),
+        Shape::Highlighter { points } => ops.push(RenderOp::Shape(ShapeOp {
             path: smooth(points),
             paint: Paint::Stroke { width: style.width.highlighter_points(), cap: LineCap::Butt, dash: None },
             color: style.color,
             alpha: HIGHLIGHTER_ALPHA,
             shadow: false,
             blend: Blend::Multiply,
-        })],
+        })),
         Shape::Text { text, background, .. } => {
-            let Some(rect) = a.shape.text_rect(style) else { return Vec::new() };
+            let Some(rect) = a.shape.text_rect(style) else { return };
             let f = style.width.font_size();
-            let mut ops = Vec::new();
             let color = if *background {
                 let pill = rect.inset(-f * TEXT_PILL_PAD.0, -f * TEXT_PILL_PAD.1);
                 ops.push(fill(Path::rounded_rect(pill, f * 0.45), style.color, 1.0, true));
@@ -274,13 +283,12 @@ fn render_opaque(a: &Annotation, canvas: Rect, step: Option<u32>) -> Vec<RenderO
                 shadow: !*background,
                 alpha: 1.0,
             }));
-            ops
         }
         Shape::Step { center } => {
             let d = style.width.badge_diameter();
             let r = d / 2.0;
             let n = step.unwrap_or(0);
-            vec![
+            ops.extend([
                 fill(Path::circle(*center, r), style.color, 1.0, true),
                 RenderOp::Shape(ShapeOp {
                     path: Path::circle(*center, r - 1.0),
@@ -300,29 +308,30 @@ fn render_opaque(a: &Annotation, canvas: Rect, step: Option<u32>) -> Vec<RenderO
                     shadow: false,
                     alpha: 1.0,
                 }),
-            ]
+            ]);
         }
         Shape::Redact { rect, mode } => {
             let amount = match mode {
                 RedactMode::Pixelate => REDACT_BLOCK,
                 RedactMode::Blur => REDACT_BLUR,
             };
-            vec![RenderOp::Redact { rect: rect.normalized(), mode: *mode, amount }]
+            ops.push(RenderOp::Redact { rect: rect.normalized(), mode: *mode, amount })
         }
         Shape::Spotlight { rect, ellipse } => {
             let mut path = Path::rect(canvas.inset(-1.0, -1.0));
             let hole = if *ellipse { Path::ellipse(*rect) } else { Path::rounded_rect(*rect, 6.0) };
             path.extend(&hole);
-            vec![RenderOp::Shape(ShapeOp {
+            ops.push(RenderOp::Shape(ShapeOp {
                 path,
                 paint: Paint::Fill { even_odd: true },
                 color: BLACK,
                 alpha: SPOTLIGHT_DIM,
                 shadow: false,
                 blend: Blend::Normal,
-            })]
+            }));
         }
     }
+    apply_opacity(ops, style.alpha());
 }
 
 /// Bounds of everything an op list paints (for layer frames), padded for

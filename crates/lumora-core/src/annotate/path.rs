@@ -34,6 +34,10 @@ impl Path {
         Path::default()
     }
 
+    fn with_capacity(elements: usize) -> Self {
+        Self { els: Vec::with_capacity(elements) }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.els.is_empty()
     }
@@ -71,7 +75,7 @@ impl Path {
 
     /// A closed polygon through `points`.
     pub fn polygon(points: &[Point]) -> Path {
-        let mut p = Path::new();
+        let mut p = Path::with_capacity(points.len() + usize::from(!points.is_empty()));
         if let Some((first, rest)) = points.split_first() {
             p.move_to(*first);
             for q in rest {
@@ -84,7 +88,7 @@ impl Path {
 
     /// An open polyline through `points`.
     pub fn polyline(points: &[Point]) -> Path {
-        let mut p = Path::new();
+        let mut p = Path::with_capacity(points.len());
         if let Some((first, rest)) = points.split_first() {
             p.move_to(*first);
             for q in rest {
@@ -112,7 +116,7 @@ impl Path {
         }
         let k = rad * (1.0 - KAPPA);
         let (x0, y0, x1, y1) = (r.min_x(), r.min_y(), r.max_x(), r.max_y());
-        let mut p = Path::new();
+        let mut p = Path::with_capacity(10); // move, four sides, four corners, close
         p.move_to(Point::new(x0 + rad, y0))
             .line_to(Point::new(x1 - rad, y0))
             .cubic_to(Point::new(x1 - k, y0), Point::new(x1, y0 + k), Point::new(x1, y0 + rad))
@@ -132,7 +136,7 @@ impl Path {
         let (cx, cy) = (r.mid().x, r.mid().y);
         let (rx, ry) = (r.width() / 2.0, r.height() / 2.0);
         let (kx, ky) = (rx * KAPPA, ry * KAPPA);
-        let mut p = Path::new();
+        let mut p = Path::with_capacity(6); // move, four arcs, close
         p.move_to(Point::new(cx + rx, cy))
             .cubic_to(Point::new(cx + rx, cy + ky), Point::new(cx + kx, cy + ry), Point::new(cx, cy + ry))
             .cubic_to(Point::new(cx - kx, cy + ry), Point::new(cx - rx, cy + ky), Point::new(cx - rx, cy))
@@ -337,7 +341,7 @@ pub fn simplify(points: &[Point], epsilon: f64) -> Vec<Point> {
 /// Smooth a freehand stroke: a Catmull-Rom spline through the points,
 /// converted to cubic Béziers (so the curve passes through every sample).
 pub fn smooth(points: &[Point]) -> Path {
-    let mut path = Path::new();
+    let mut path = Path::with_capacity(if points.len() == 1 { 2 } else { points.len() });
     match points {
         [] => return path,
         [p] => {
@@ -484,12 +488,7 @@ pub fn head_points(tip: Point, dir: (f64, f64), head: ArrowHead) -> [Point; 4] {
 /// Returns an empty path for a zero-length arrow.
 pub fn arrow_outline(start: Point, end: Point, control: Option<Point>, width: f64) -> Path {
     let line = arrow_centerline(start, end, control);
-    let lengths: Vec<f64> = std::iter::once(0.0)
-        .chain(line.windows(2).scan(0.0, |acc, w| {
-            *acc += w[0].distance(w[1]);
-            Some(*acc)
-        }))
-        .collect();
+    let lengths = polyline_lengths(&line);
     let total = *lengths.last().unwrap_or(&0.0);
     if total <= 1e-6 {
         return Path::new();
@@ -497,7 +496,7 @@ pub fn arrow_outline(start: Point, end: Point, control: Option<Point>, width: f6
     let head = ArrowHead::for_width(width, total);
     // The shaft ends where the head's notch is.
     let shaft_end = (total - head.length * (1.0 - head.notch)).max(0.0);
-    let mut shaft: Vec<(Point, f64)> = Vec::new();
+    let mut shaft = Vec::with_capacity(line.len());
     for (i, p) in line.iter().enumerate() {
         if lengths[i] >= shaft_end {
             let prev = if i == 0 { *p } else { line[i - 1] };
@@ -524,7 +523,8 @@ pub fn arrow_outline(start: Point, end: Point, control: Option<Point>, width: f6
         let b = shaft[(i + 1).min(shaft.len() - 1)].0;
         direction(a, b).map(|(x, y)| (-y, x)).unwrap_or((nx, ny))
     };
-    let mut left = Vec::with_capacity(shaft.len());
+    // The left edge becomes the polygon, including both wings and the tip.
+    let mut left = Vec::with_capacity(shaft.len() * 2 + 3);
     let mut right = Vec::with_capacity(shaft.len());
     for (i, (p, at)) in shaft.iter().enumerate() {
         let (ux, uy) = if i + 1 == shaft.len() { (nx, ny) } else { normal_at(i) };

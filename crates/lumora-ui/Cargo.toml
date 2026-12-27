@@ -26,3 +26,7 @@ objc2-uniform-type-identifiers.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "editor"
+harness = false

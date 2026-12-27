@@ -29,6 +29,8 @@
 //! [`EditorAction`]s; the editor never writes the capture file itself.
 
 mod beautify_panel;
+mod composite;
+mod layers;
 mod render;
 mod toolbar;
 mod views;
@@ -65,6 +67,7 @@ use objc2_quartz_core::{CAGradientLayer, CALayer, CAShapeLayer, CATransaction, C
 use self::beautify_panel::{cg_rgba, choose_background_image, set_gradient, BeautifyPanel, PanelEvent, PanelHandler};
 use crate::ai_sheet::{AiSheet, Phase, SheetEvent, SheetHandler};
 
+use self::layers::Layers;
 use self::render::{annotation_font, build_layer, flatten, LayerContext, RedactionCache};
 pub use self::toolbar::ToolbarAction;
 use self::toolbar::{Toolbar, ToolbarHandler};
@@ -75,13 +78,6 @@ use crate::util::{
     cf_as_object, cg_color, cg_path, cg_rect, ease_scalar, rect, rgb8_of, spring_scalar, text_size, without_actions,
     ActionTarget,
 };
-
-/// A live annotation layer and what it was built from.
-struct Cached {
-    item: Annotation,
-    step: Option<u32>,
-    layer: Retained<CALayer>,
-}
 
 /// The inline text field while typing.
 struct TextEdit {
@@ -125,7 +121,7 @@ pub(crate) struct State {
     content: Retained<CALayer>,
     annotations: Retained<CALayer>,
     chrome: Retained<CALayer>,
-    layers: RefCell<Vec<Cached>>,
+    layers: RefCell<Layers<Retained<CALayer>>>,
     redactions: RefCell<RedactionCache>,
     zoom: Cell<f64>,
     stage_rect: Cell<Rect>,
@@ -417,7 +413,7 @@ impl EditorWindow {
                 content,
                 annotations,
                 chrome,
-                layers: RefCell::new(Vec::new()),
+                layers: RefCell::new(Layers::new()),
                 redactions: RefCell::new(RedactionCache::default()),
                 zoom: Cell::new(1.0),
                 stage_rect: Cell::new(Rect::ZERO),
@@ -1154,39 +1150,29 @@ impl State {
             let mut cache = self.layers.borrow_mut();
             let mut redactions = self.redactions.borrow_mut();
             let text_scale = self.window.backingScaleFactor();
-            let mut fresh: Vec<Cached> = Vec::with_capacity(doc.items().len());
             without_actions(|| {
-                for item in doc.items() {
-                    let step = doc.step_number(item.id);
-                    if let Some(pos) = cache.iter().position(|c| c.item.id == item.id) {
-                        let c = cache.swap_remove(pos);
-                        if c.item == *item && c.step == step {
-                            fresh.push(c);
-                            continue;
-                        }
-                    }
-                    let ops = render_ops(item, canvas, step);
-                    let mut ctx = LayerContext {
-                        base: &self.base,
-                        scale: self.scale,
-                        canvas,
-                        text_scale,
-                        redactions: &mut redactions,
-                    };
-                    let layer = build_layer(&ops, &mut ctx);
-                    fresh.push(Cached { item: item.clone(), step, layer });
+                let mut ctx = LayerContext {
+                    base: &self.base,
+                    scale: self.scale,
+                    canvas,
+                    text_scale,
+                    redactions: &mut redactions,
+                };
+                let changed = cache.sync(
+                    doc,
+                    text_scale,
+                    editing,
+                    |item, step| build_layer(&render_ops(item, canvas, step), &mut ctx),
+                    |layer, hidden| layer.setHidden(hidden),
+                );
+                if changed {
+                    let layers: Vec<_> = cache.entries().iter().map(|c| &*c.layer).collect();
+                    // SAFETY: an array of CALayers is a valid `sublayers` value.
+                    unsafe { self.annotations.setSublayers(Some(&NSArray::from_slice(&layers))) };
                 }
-                for c in &fresh {
-                    c.layer.setHidden(Some(c.item.id) == editing);
-                }
-                let layers: Vec<Retained<CALayer>> = fresh.iter().map(|c| c.layer.clone()).collect();
-                // SAFETY: an array of CALayers is a valid `sublayers` value.
-                unsafe { self.annotations.setSublayers(Some(&NSArray::from_retained_slice(&layers))) };
             });
-            cache.clear();
-            *cache = fresh;
             if let Some(id) = inserted {
-                if let Some(c) = cache.iter().find(|c| c.item.id == id) {
+                if let Some(c) = cache.entries().iter().find(|c| c.item.id == id) {
                     let ops = render_ops(&c.item, canvas, c.step);
                     if let Some(b) = ops_bounds(&ops) {
                         pop_in(&c.layer, b, canvas);
