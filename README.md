@@ -82,6 +82,7 @@ Each style adjustment is one undo step. By default Lumora saves an editable `.lu
 - **Capture Text** copies recognised text using Vision on your Mac. Recover a table as Markdown or CSV, restore indentation in code or make a checklist. Summaries and translation require AI Writing.
 - **Smart Redact** (<kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>R</kbd> in the editor) detects faces and sensitive text such as email addresses, phone numbers, IDs and credentials locally. Pixelate or blur matches in one undoable group. Choose categories and automatic redaction in **Settings → Capture**. Review the result before sharing.
 - **Capture History** searches saved captures by file name and screenshot text. Reopen the editable document when available. The optional 30- or 90-day retention setting asks before moving files to the Trash.
+- **[Batch export](docs/export-queue.md#english)** copies selected screenshots and recordings to a folder. Track progress, cancel remaining work or retry failures from the Export Queue menu.
 
 ### From recording to tutorial
 

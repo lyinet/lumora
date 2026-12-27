@@ -370,6 +370,11 @@ impl App {
                 }
             }
             HistoryAction::Delete(path) => self.history_delete(&path),
+            HistoryAction::ExportMany(paths) => {
+                let count = paths.len();
+                let sources = lumora_core::export::selected_sources(&self.history.borrow().snapshot, paths);
+                self.choose_export_folder(count - sources.len(), sources);
+            }
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
             HistoryAction::Trim(path) => {
                 if self.history_check_exists(&path) {

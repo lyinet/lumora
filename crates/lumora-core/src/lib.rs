@@ -20,6 +20,7 @@ pub mod cleanup;
 pub mod click_log;
 pub mod clip;
 pub mod color;
+pub mod export;
 pub mod extract;
 pub mod filename;
 pub mod format;

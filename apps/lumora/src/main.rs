@@ -23,6 +23,8 @@ mod doc_flow;
 #[cfg(target_os = "macos")]
 mod editor_flow;
 #[cfg(target_os = "macos")]
+mod export_flow;
+#[cfg(target_os = "macos")]
 mod history_flow;
 #[cfg(target_os = "macos")]
 mod hotkeys;

@@ -7,6 +7,30 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Export queue · 导出队列 · 匯出佇列
+
+**AC** · [TSV](performance-export-queue.tsv) · Linux x86_64 · CPU 1 · rustc 1.99.1 · 1bd7027 + export queue
+
+```sh
+mkdir -p target/perf-tmp
+TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-core --bench export_queue
+cargo test --locked -j 1 -p lumora-core --lib -- export:: history:: i18n:: --test-threads=1
+```
+
+| P50 (µs) | A single | A batch | × | B single | B batch | × |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `select_1_of_1024` | 132.950 | 68.312 | 1.95 | 145.609 | 68.312 | 2.13 |
+| `select_128_of_1024` | 9107.428 | 93.840 | 97.05 | 9257.033 | 93.670 | 98.83 |
+| `select_1024_of_1024` | 73275.284 | 240.971 | 304.08 | 73598.038 | 230.496 | 319.30 |
+| `copy_8_unique` | 122519.901 | 120683.986 | 1.02 | 309154.378 | 302176.095 | 1.02 |
+| `copy_8_same_name` | 126683.129 | 117015.080 | 1.08 | 283320.626 | 307787.787 | 0.92 |
+
+**English** · Two short runs of the same optimized build. Each value is the median of three paired P50s, with one warm-up and five timed samples per method per pair, alternating order each time. Selection resolves evenly spaced paths in 1,024 synthetic history rows. A single selection is the last row. Compare a linear search per path with one scan using the existing selection set. Input preparation and the UI are excluded. Copying uses eight 8 KiB files in separate source folders, with unique or identical names. Compare eight one-file batches with one batch of eight, including enqueue, copying, sync and no-clobber publication. Names and bytes are verified outside the timer. File timings varied substantially, including a slowdown for identical names in B. Only selection exceeded 100×. These are within-build comparisons on an isolated Linux harness with cached dependencies, not a previous release or macOS end-to-end results.
+
+**简体中文** · 同一优化构建短测两次。每次取三组配对 P50 的中位数，每组每种方法预热一次、采样五次，逐次交替顺序。在 1,024 行合成历史中等距选择，单选取最后一行。比较逐路径线性查找与用已有选择集合扫描一次，不计输入准备与界面。复制取不同源目录的八个 8 KiB 文件，分别测异名和同名。比较八次单项入队与一次批量入队，计入入队、复制、同步和防覆盖发布，计时外核对文件名和字节。磁盘波动大，B 同名组变慢。只有选择匹配超过 100 倍。数据来自 Linux 缓存依赖隔离构建，仅比较同版策略，不代表相对旧版或 macOS 端到端提速。
+
+**繁體中文** · 同一最佳化建置短測兩次。每次取三組配對 P50 的中位數，每組每種方法暖身一次、取樣五次，逐次交替順序。在 1,024 筆合成歷史中等距選取，單選取最後一筆。比較逐路徑線性查找與使用既有選取集合掃描一次，不計輸入準備與介面。複製使用不同來源資料夾的八個 8 KiB 檔案，分別測試不同檔名與相同檔名。比較八次單筆排入與一次批次排入，計入排入、複製、同步與防覆寫發布，計時外核對檔名與位元組。磁碟波動大，B 同名組變慢。只有選取比對超過 100 倍。資料來自 Linux 快取相依套件的隔離建置，僅比較同版策略，不代表相對舊版或 macOS 端對端加速。
+
 ## Share links · 分享链接 · 分享連結
 
 **AB** · [TSV](performance-share-links.tsv) · Linux x86_64 · CPU 1 · rustc 1.99.1 · 916773b + local link checks

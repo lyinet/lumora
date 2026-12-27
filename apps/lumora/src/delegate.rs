@@ -132,6 +132,11 @@ define_class!(
             post_command(Command::ShowHistory);
         }
 
+        #[unsafe(method(manageExports:))]
+        fn manage_exports(&self, _sender: Option<&AnyObject>) {
+            post_command(Command::ManageExports);
+        }
+
         #[unsafe(method(manageShares:))]
         fn manage_shares(&self, _sender: Option<&AnyObject>) {
             post_command(Command::ManageShares);

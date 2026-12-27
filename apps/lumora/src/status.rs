@@ -21,6 +21,7 @@ pub struct StatusBar {
     item: Retained<NSStatusItem>,
     _menu: Retained<NSMenu>,
     action_items: Vec<(Action, Retained<NSMenuItem>)>,
+    export_item: Retained<NSMenuItem>,
     record_item: Retained<NSMenuItem>,
     pause_item: Retained<NSMenuItem>,
     resume_item: Retained<NSMenuItem>,
@@ -124,6 +125,8 @@ impl StatusBar {
         let history = menu_item(mtm, tr(Msg::CaptureHistoryMenu), sel!(showHistory:), target);
         menu.addItem(&history);
         action_items.push((Action::History, history));
+        let export_item = menu_item(mtm, tr(Msg::ExportQueue), sel!(manageExports:), target);
+        menu.addItem(&export_item);
         let shares = menu_item(mtm, tr(Msg::ShareManage), sel!(manageShares:), target);
         menu.addItem(&shares);
         let open_doc = menu_item(mtm, tr(Msg::OpenDocumentMenu), sel!(openLumoraDocument:), target);
@@ -150,6 +153,7 @@ impl StatusBar {
             item,
             _menu: menu,
             action_items,
+            export_item,
             record_item: record_item.expect("record item exists"),
             pause_item: pause_item.clone(),
             resume_item: resume_item.clone(),
@@ -185,6 +189,10 @@ impl StatusBar {
         }
         let Some(window) = self.item.button(self.mtm).and_then(|b| b.window()) else { return false };
         window.screen().is_some() && window.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+    }
+
+    pub fn set_export_title(&self, title: &str) {
+        self.export_item.setTitle(&NSString::from_str(title));
     }
 
     pub fn relabel(&self) {

@@ -141,6 +141,7 @@ struct State {
     selection_bar: Retained<NSView>,
     selection_label: Retained<NSTextField>,
     select_all: Retained<NSButton>,
+    export_selected: Retained<NSButton>,
     trash_selected: Retained<NSButton>,
     empty_title: Retained<NSTextField>,
     empty_detail: Retained<NSTextField>,
@@ -275,6 +276,7 @@ impl State {
         } else {
             Msg::HistorySelectAll
         })));
+        self.export_selected.setEnabled(selected_count > 0);
         self.trash_selected.setEnabled(selected_count > 0);
         // Select All stays reachable before the first individual selection.
         self.selection_bar.setHidden(visible.is_empty());
@@ -702,7 +704,7 @@ impl HistoryWindow {
         let selection_label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         selection_label.setFont(Some(&NSFont::systemFontOfSize_weight(typography::BODY, weight::MEDIUM)));
         selection_label.setTextColor(Some(&NSColor::labelColor()));
-        selection_label.setFrame(cg_rect(Rect::new(PAD, 11.0, 150.0, 18.0)));
+        selection_label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         selection_bar.addSubview(&selection_label);
 
         let slot = filter_target_slot.clone();
@@ -722,7 +724,29 @@ impl HistoryWindow {
         };
         select_all.setBezelStyle(NSBezelStyle::Push);
         select_all.sizeToFit();
-        let select_w = select_all.frame().size.width.max(92.0);
+        let select_w = select_all.frame().size.width.max(112.0);
+
+        let slot = filter_target_slot.clone();
+        let export_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = slot.borrow().upgrade() {
+                let paths = s.selected.borrow().clone();
+                if !paths.is_empty() {
+                    s.emit(HistoryAction::ExportMany(paths));
+                }
+            }
+        });
+        // SAFETY: the target is retained by the window state.
+        let export_selected = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryExport)),
+                Some(&export_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        export_selected.setBezelStyle(NSBezelStyle::Push);
+        export_selected.sizeToFit();
+        let export_w = export_selected.frame().size.width.max(88.0);
 
         let slot = filter_target_slot.clone();
         let trash_selected_target = ActionTarget::new(mtm, move |_| {
@@ -746,7 +770,14 @@ impl HistoryWindow {
         trash_selected.sizeToFit();
         let trash_w = trash_selected.frame().size.width.max(150.0);
         trash_selected.setFrame(cg_rect(Rect::new(w - PAD - trash_w, 5.0, trash_w, 30.0)));
-        select_all.setFrame(cg_rect(Rect::new(w - PAD - trash_w - 10.0 - select_w, 5.0, select_w, 30.0)));
+        let export_x = w - PAD - trash_w - 8.0 - export_w;
+        let select_x = export_x - 8.0 - select_w;
+        selection_label.setFrame(cg_rect(Rect::new(PAD, 11.0, (select_x - PAD - 8.0).max(0.0), 18.0)));
+        select_all.setFrame(cg_rect(Rect::new(select_x, 5.0, select_w, 30.0)));
+        export_selected.setFrame(cg_rect(Rect::new(export_x, 5.0, export_w, 30.0)));
+        export_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        export_selected.setEnabled(false);
+        selection_bar.addSubview(&export_selected);
         select_all.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         trash_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         trash_selected.setEnabled(false);
@@ -841,6 +872,7 @@ impl HistoryWindow {
             selection_bar,
             selection_label,
             select_all,
+            export_selected,
             trash_selected,
             empty_title,
             empty_detail,
@@ -861,6 +893,7 @@ impl HistoryWindow {
                 filter_target,
                 search_target,
                 select_all_target,
+                export_target,
                 trash_selected_target,
                 trash_target,
             ]),

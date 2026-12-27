@@ -1,0 +1,276 @@
+use super::*;
+use crate::history::FileMeta;
+use std::fs;
+use std::sync::atomic::AtomicU64;
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static ID: AtomicU64 = AtomicU64::new(0);
+        let id = ID.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("lumora-export-test-{}-{id}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("out")).unwrap();
+        Self(root)
+    }
+
+    fn out(&self) -> PathBuf {
+        self.0.join("out")
+    }
+
+    fn source(&self, name: &str, bytes: &[u8]) -> ExportSource {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        let kind = if classify(&path) == Some(FileClass::Image) { ItemKind::Screenshot } else { ItemKind::Recording };
+        let meta = FileMeta::of(&path).unwrap();
+        ExportSource::from_item(&HistoryItem::new(path, kind, meta)).unwrap()
+    }
+
+    fn outputs(&self) -> usize {
+        fs::read_dir(self.out()).unwrap().count()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn drain(queue: &mut ExportQueue) {
+    while let Some(batch) = queue.start_next() {
+        let result = batch.run(|| {});
+        queue.finish(result);
+    }
+    assert!(queue.is_idle());
+    let (done, total) = queue.progress();
+    assert_eq!(done, total);
+    assert_eq!(done, queue.saved() + queue.cancelled() + queue.failed().len());
+}
+
+#[test]
+fn selection_is_ordered_unique_and_never_exports_sidecars_or_documents() {
+    let item = |name: &str, kind| HistoryItem::new(name.into(), kind, FileMeta { len: 7, modified: 2, created: 1 });
+    let mut screenshot = item("z.PNG", ItemKind::Screenshot);
+    screenshot.document = Some("z.lumora".into());
+    screenshot.ocr_text = Some("ignored".repeat(1000));
+    let items = [
+        screenshot.clone(),
+        screenshot,
+        item("original.lumora", ItemKind::Document),
+        item("other.lumora", ItemKind::Screenshot),
+        item("b.png", ItemKind::Recording),
+        item("a.MOV", ItemKind::Recording),
+        item("a.events.json", ItemKind::Recording),
+        item(".pending.mp4", ItemKind::Recording),
+        item("skip.png", ItemKind::Screenshot),
+    ];
+    let mut paths: HashSet<_> = items.iter().take(items.len() - 1).map(|i| i.path.clone()).collect();
+    paths.insert("unknown.png".into());
+    let selected = selected_sources(&items, paths);
+    assert_eq!(selected.iter().map(ExportSource::path).collect::<Vec<_>>(), [Path::new("z.PNG"), Path::new("a.MOV")]);
+    assert!(selected_sources(&items, HashSet::new()).is_empty());
+}
+
+#[test]
+fn fifo_one_worker_at_a_time_across_folders_and_window_lifetimes() {
+    let d = Scratch::new();
+    let a = d.source("a.png", b"one");
+    let b = d.source("b.m4v", b"two");
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![a]);
+    let batch = q.start_next().unwrap();
+    q.enqueue(d.0.clone(), vec![b]);
+    assert!(q.start_next().is_none());
+    assert_eq!(q.progress(), (0, 2));
+    let result = batch.run(|| assert_eq!(q.progress(), (1, 2)));
+    assert!(q.start_next().is_none());
+    q.finish(result);
+    assert_eq!(q.saved(), 1);
+    assert_eq!(fs::read(d.out().join("a.png")).unwrap(), b"one");
+    drain(&mut q);
+    assert_eq!(q.saved(), 2);
+    assert_eq!(q.last_output(), Some(d.0.join("b (2).m4v").as_path()));
+    assert_eq!(fs::read(q.last_output().unwrap()).unwrap(), b"two");
+}
+
+#[test]
+fn no_clobber_even_for_repeated_unicode_names_and_gaps() {
+    let d = Scratch::new();
+    fs::write(d.out().join("图.png"), b"old").unwrap();
+    fs::write(d.out().join("图 (3).png"), b"keep").unwrap();
+    let mut q = ExportQueue::default();
+    let sources = (0..6).map(|i| d.source(&format!("{i}/图.png"), &[i])).collect();
+    q.enqueue(d.out(), sources);
+    drain(&mut q);
+    assert_eq!(q.saved(), 6);
+    assert_eq!(fs::read(d.out().join("图.png")).unwrap(), b"old");
+    assert_eq!(fs::read(d.out().join("图 (3).png")).unwrap(), b"keep");
+    for (i, n) in [2, 4, 5, 6, 7, 8].into_iter().enumerate() {
+        let dest = d.out().join(format!("图 ({n}).png"));
+        assert_eq!(fs::read(&dest).unwrap(), [i as u8]);
+        fs::write(dest, b"independent").unwrap();
+        assert_eq!(fs::read(d.0.join(format!("{i}/图.png"))).unwrap(), [i as u8]);
+    }
+    assert_eq!(d.outputs(), 8);
+}
+
+#[test]
+fn cancel_stops_active_and_queued_work_but_preserves_later_additions() {
+    let d = Scratch::new();
+    let a = d.source("a.mp4", b"done");
+    let b = d.source("b.png", b"cancel");
+    let c = d.source("c.png", b"new");
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![a, b.clone()]);
+    q.enqueue(d.out(), vec![b]);
+    let batch = q.start_next().unwrap();
+    let result = batch.run(|| {
+        q.cancel_remaining();
+        q.cancel_remaining();
+        q.enqueue(d.out(), vec![c.clone()]);
+        assert!(q.start_next().is_none());
+    });
+    q.finish(result);
+    drain(&mut q);
+    assert_eq!(q.progress(), (4, 4));
+    assert_eq!(q.saved(), 2);
+    assert_eq!(q.cancelled(), 2);
+    assert!(!d.out().join("b.png").exists());
+    assert_eq!(d.outputs(), 2);
+}
+
+#[test]
+fn cancelled_in_the_middle_of_a_large_copy_removes_staging_file() {
+    let d = Scratch::new();
+    let src = d.source("a.mov", &vec![5; 1024 * 1024 + 17]);
+    let mut copier = copy::Copier::new(d.out());
+    let mut checks = 0;
+    let path = copier
+        .publish(&src, || {
+            checks += 1;
+            assert!(!d.out().join("a.mov").exists());
+            checks == 3
+        })
+        .unwrap();
+    assert!(path.is_none());
+    assert_eq!(d.outputs(), 0);
+    let path = copier.publish(&src, || false).unwrap().unwrap();
+    assert_eq!(fs::read(path).unwrap(), fs::read(src.path()).unwrap());
+}
+
+#[test]
+fn missing_changed_and_empty_sources_fail_individually() {
+    let d = Scratch::new();
+    let missing = d.source("a.png", b"one");
+    let changed = d.source("b.png", b"two");
+    let empty = d.source("c.mov", b"");
+    let good = d.source("d.mp4", b"ok");
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![missing.clone(), changed.clone(), empty.clone(), good]);
+    fs::remove_file(missing.path()).unwrap();
+    fs::write(changed.path(), b"longer").unwrap();
+    drain(&mut q);
+    assert_eq!(q.failed(), [missing, changed, empty].map(|s| (s, ExportFailure::Source)));
+    assert_eq!(q.saved(), 1);
+    assert_eq!(d.outputs(), 1);
+}
+
+#[test]
+fn changed_during_copy_is_not_published() {
+    let d = Scratch::new();
+    let a = d.source("a.png", b"before");
+    let mut copier = copy::Copier::new(d.out());
+    let mut n = 0;
+    let result = copier.publish(&a, || {
+        n += 1;
+        if n == 3 {
+            fs::write(a.path(), b"after edit").unwrap();
+        }
+        false
+    });
+    assert!(result.is_err());
+    assert_eq!(d.outputs(), 0);
+}
+
+#[test]
+fn failed_only_retry_uses_a_new_destination_and_resets_counts() {
+    let d = Scratch::new();
+    let a = d.source("a.png", b"a");
+    let b = d.source("b.mov", b"b");
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![a]);
+    q.enqueue(d.0.join("not-a-folder"), vec![b.clone()]);
+    drain(&mut q);
+    q.enqueue(d.out(), vec![]);
+    assert_eq!(q.progress(), (2, 2));
+    assert_eq!(q.failed(), &[(b, ExportFailure::Destination)]);
+    q.enqueue(d.out(), q.failed().iter().map(|(s, _)| s.clone()).collect());
+    drain(&mut q);
+    assert!(q.failed().is_empty());
+    assert_eq!(q.saved(), 1);
+    assert_eq!(d.outputs(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_are_neither_followed_nor_overwritten() {
+    use std::os::unix::fs::symlink;
+    let d = Scratch::new();
+    let a = d.source("a.png", b"abc");
+    let b = d.source("b.png", b"def");
+    fs::remove_file(a.path()).unwrap();
+    symlink(b.path(), a.path()).unwrap();
+    symlink(d.out().join("absent"), d.out().join("b.png")).unwrap();
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![a.clone(), b]);
+    drain(&mut q);
+    assert_eq!(q.failed(), &[(a, ExportFailure::Source)]);
+    assert!(d.out().join("b.png").is_symlink());
+    assert_eq!(fs::read(d.out().join("b (2).png")).unwrap(), b"def");
+    assert_eq!(d.outputs(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_source_during_copy_does_not_export_a_stale_revision() {
+    let d = Scratch::new();
+    let a = d.source("a.png", b"original");
+    let b = d.source("b.png", b"replaced");
+    let mut copier = copy::Copier::new(d.out());
+    let mut n = 0;
+    let result = copier.publish(&a, || {
+        n += 1;
+        if n == 3 {
+            fs::rename(b.path(), a.path()).unwrap();
+        }
+        false
+    });
+    assert_eq!(result, Err(ExportFailure::Source));
+    assert_eq!(d.outputs(), 0);
+}
+
+#[test]
+fn cancelling_before_dispatch_and_late_result_cannot_release_another_worker() {
+    let d = Scratch::new();
+    let a = d.source("a.png", b"one");
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![a.clone()]);
+    q.cancel_remaining();
+    assert_eq!(q.cancelled(), 1);
+    assert!(q.start_next().is_none());
+    q.enqueue(d.out(), vec![a.clone()]);
+    let mut other = ExportQueue::default();
+    other.enqueue(d.out(), vec![a]);
+    let batch = q.start_next().unwrap();
+    let foreign = other.start_next().unwrap();
+    other.cancel_remaining();
+    q.finish(foreign.run(|| unreachable!()));
+    assert!(!q.is_idle());
+    assert_eq!(q.progress(), (0, 1));
+    q.finish(batch.run(|| {}));
+    assert_eq!(q.saved(), 1);
+    assert_eq!(q.cancelled(), 0);
+}

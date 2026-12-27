@@ -1,0 +1,193 @@
+//! Session-only FIFO for exporting saved captures from History. The owner
+//! drives one batch at a time. Only the batch moves to the I/O queue.
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use crate::history::{classify, FileClass, HistoryItem, ItemKind};
+
+mod copy;
+#[cfg(test)]
+mod tests;
+
+/// A lightweight snapshot. Never keep OCR text, a document or recording
+/// sidecars alive in the queue, even when the history window closes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportSource {
+    path: PathBuf,
+    size: u64,
+    modified: u64,
+}
+
+impl ExportSource {
+    pub fn from_item(item: &HistoryItem) -> Option<Self> {
+        match (item.kind, classify(&item.path)?) {
+            (ItemKind::Screenshot, FileClass::Image) | (ItemKind::Recording, FileClass::Movie) => {
+                Some(Self { path: item.path.clone(), size: item.size_bytes, modified: item.modified_at })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Resolve a selection once in history order, including rows beyond the
+/// first page. Removing matches handles duplicate index rows as well.
+pub fn selected_sources(items: &[HistoryItem], mut selected: HashSet<PathBuf>) -> Vec<ExportSource> {
+    let mut sources = Vec::with_capacity(selected.len().min(items.len()));
+    for item in items {
+        if selected.is_empty() {
+            break;
+        }
+        if selected.remove(&item.path) {
+            if let Some(source) = ExportSource::from_item(item) {
+                sources.push(source);
+            }
+        }
+    }
+    sources
+}
+
+/// A compact reason for each retryable job. Paths and OS messages stay
+/// out of progress notifications and logs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFailure {
+    Source,
+    Destination,
+}
+
+#[derive(Default)]
+struct Progress {
+    cancel: AtomicBool,
+    processed: AtomicUsize,
+}
+
+#[derive(Default)]
+pub struct ExportQueue {
+    waiting: VecDeque<(PathBuf, Vec<ExportSource>)>,
+    active: Option<Arc<Progress>>,
+    total: usize,
+    saved: usize,
+    cancelled: usize,
+    failed: Vec<(ExportSource, ExportFailure)>,
+    last_output: Option<PathBuf>,
+}
+
+pub struct ExportBatch {
+    folder: PathBuf,
+    sources: Vec<ExportSource>,
+    progress: Arc<Progress>,
+}
+
+pub struct BatchResult {
+    progress: Arc<Progress>,
+    saved: usize,
+    cancelled: usize,
+    failed: Vec<(ExportSource, ExportFailure)>,
+    last_output: Option<PathBuf>,
+}
+
+impl ExportQueue {
+    /// A new run replaces the previous summary only after a real enqueue.
+    pub fn enqueue(&mut self, folder: PathBuf, sources: Vec<ExportSource>) {
+        if sources.is_empty() {
+            return;
+        }
+        if self.is_idle() {
+            *self = Self::default();
+        }
+        self.total += sources.len();
+        self.waiting.push_back((folder, sources));
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.active.is_none() && self.waiting.is_empty()
+    }
+
+    /// Finished (including failed and cancelled), total. Final counts and
+    /// retry sources are available once the worker has returned its result.
+    pub fn progress(&self) -> (usize, usize) {
+        let current = self.active.as_ref().map_or(0, |p| p.processed.load(Ordering::Relaxed));
+        (self.saved + self.failed.len() + self.cancelled + current, self.total)
+    }
+
+    pub fn saved(&self) -> usize {
+        self.saved
+    }
+
+    pub fn cancelled(&self) -> usize {
+        self.cancelled
+    }
+
+    pub fn failed(&self) -> &[(ExportSource, ExportFailure)] {
+        &self.failed
+    }
+
+    pub fn last_output(&self) -> Option<&Path> {
+        self.last_output.as_deref()
+    }
+
+    /// Drop waiting work and ask the worker to stop before publishing the
+    /// next file. Requests added afterwards get their own cancellation flag.
+    pub fn cancel_remaining(&mut self) {
+        if let Some(active) = &self.active {
+            active.cancel.store(true, Ordering::Relaxed);
+        }
+        self.cancelled += self.waiting.drain(..).map(|(_, sources)| sources.len()).sum::<usize>();
+    }
+
+    pub fn start_next(&mut self) -> Option<ExportBatch> {
+        if self.active.is_some() {
+            return None;
+        }
+        let (folder, sources) = self.waiting.pop_front()?;
+        let progress = Arc::new(Progress::default());
+        self.active = Some(progress.clone());
+        Some(ExportBatch { folder, sources, progress })
+    }
+
+    /// A result from another queue must never release this worker's slot.
+    pub fn finish(&mut self, result: BatchResult) {
+        if !self.active.as_ref().is_some_and(|p| Arc::ptr_eq(p, &result.progress)) {
+            return;
+        }
+        self.active = None;
+        self.saved += result.saved;
+        self.cancelled += result.cancelled;
+        self.failed.extend(result.failed);
+        if result.last_output.is_some() {
+            self.last_output = result.last_output;
+        }
+    }
+}
+
+impl ExportBatch {
+    /// Run off the UI thread. A failed source never blocks later items.
+    pub fn run(self, mut on_item: impl FnMut()) -> BatchResult {
+        let Self { folder, sources, progress } = self;
+        let mut copier = copy::Copier::new(folder);
+        let mut result = BatchResult { progress, saved: 0, failed: Vec::new(), cancelled: 0, last_output: None };
+        let mut remaining = sources.into_iter();
+        while let Some(source) = remaining.next() {
+            let cancel = &result.progress.cancel;
+            match copier.publish(&source, || cancel.load(Ordering::Relaxed)) {
+                Ok(Some(path)) => {
+                    result.saved += 1;
+                    result.last_output = Some(path);
+                }
+                Ok(None) => {
+                    result.cancelled = remaining.len() + 1;
+                    break;
+                }
+                Err(reason) => result.failed.push((source, reason)),
+            }
+            result.progress.processed.fetch_add(1, Ordering::Relaxed);
+            on_item();
+        }
+        result
+    }
+}

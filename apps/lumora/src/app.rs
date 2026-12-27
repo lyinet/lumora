@@ -265,6 +265,7 @@ pub struct App {
     pub transcribe_jobs: RefCell<HashMap<PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     /// Capture history: index, window and thumbnail cache.
     pub history: RefCell<crate::history_flow::HistoryState>,
+    pub exports: RefCell<lumora_core::export::ExportQueue>,
     /// Serialize local copies, cleanup and revocation without blocking AppKit.
     pub share_busy: Cell<bool>,
     pub next_share_cleanup: Cell<Option<u64>>,
@@ -365,6 +366,7 @@ impl App {
                 transcripts: RefCell::new(HashMap::new()),
                 transcribe_jobs: RefCell::new(HashMap::new()),
                 history: RefCell::new(Default::default()),
+                exports: RefCell::new(Default::default()),
                 share_busy: Cell::new(false),
                 next_share_cleanup: Cell::new(Some(0)),
                 trims: RefCell::new(HashMap::new()),
@@ -521,6 +523,7 @@ impl App {
     }
 
     pub fn shutdown(&self) {
+        self.exports.borrow_mut().cancel_remaining();
         // Do not cancel a writer with committed fragments on quit. If the
         // process exits before completion, the draft still holds pending.mp4.
         if let Mode::Recording { recorder: Some(recorder), timer, .. } = self.mode.replace(Mode::Idle) {
@@ -567,6 +570,7 @@ impl App {
                 system::open_folder(&folder);
             }
             Command::ShowHistory => self.show_history(),
+            Command::ManageExports => self.manage_exports(),
             Command::ManageShares => self.manage_shares(),
             Command::ScrollingCapture => self.toggle_scrolling_capture(),
             Command::OpenDocument => self.open_document_panel(),
@@ -986,6 +990,7 @@ impl App {
         let lang = system::apply_language(self.settings.borrow().general.language);
         log::info!("language: {}", lang.tag());
         self.status.relabel();
+        self.update_export_progress();
         let reopen = self.settings_window.borrow_mut().take();
         if let Some(old) = reopen.filter(|w| w.is_visible()) {
             let origin = old.origin();

@@ -1,0 +1,119 @@
+//! Short, paired comparison within this build. No real captures are read.
+use std::collections::HashSet;
+use std::fs;
+use std::hint::black_box;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use lumora_core::export::{selected_sources, ExportQueue, ExportSource};
+use lumora_core::history::{FileMeta, HistoryItem, ItemKind};
+
+const ROWS: usize = 1024;
+const FILES: usize = 8;
+const SAMPLES: usize = 5;
+
+fn measure(metric: &str, mut run: impl FnMut(bool) -> u128) {
+    for pair in 1..=3 {
+        // Interleave at the sample level as well as flipping the initial
+        // order across pairs. This limits drift from storage sync latency.
+        let mut samples = [[0; SAMPLES]; 2];
+        for iteration in 0..=SAMPLES {
+            let first = (iteration + pair) % 2 == 0;
+            for batch in [first, !first] {
+                let elapsed = run(batch);
+                if iteration > 0 {
+                    samples[usize::from(batch)][iteration - 1] = elapsed;
+                }
+            }
+        }
+        for (mode, mut times) in ["single", "batch"].into_iter().zip(samples) {
+            times.sort_unstable();
+            let micros = |index: usize| times[index] as f64 / 1000.0;
+            println!("{pair}\t{mode}\t{metric}\t{SAMPLES}\t{:.3}\t{:.3}", micros(SAMPLES / 2), micros(SAMPLES - 1));
+        }
+    }
+}
+
+fn selection(count: usize) {
+    let items: Vec<_> = (0..ROWS)
+        .map(|i| {
+            let path = PathBuf::from(format!("Captures/{i:05}/Screenshot.png"));
+            HistoryItem::new(path, ItemKind::Screenshot, FileMeta { len: 8192, modified: 2, created: 1 })
+        })
+        .collect();
+    let paths: Vec<_> = items.iter().skip(ROWS / count - 1).step_by(ROWS / count).map(|i| i.path.clone()).collect();
+    let expected: Vec<_> =
+        items.iter().skip(ROWS / count - 1).step_by(ROWS / count).filter_map(ExportSource::from_item).collect();
+    measure(&format!("select_{count}_of_{ROWS}"), |batch| {
+        // The history view already holds the set. Prepare equivalent inputs
+        // before the timer, and compare the full output in history order.
+        let selected: HashSet<_> = paths.iter().cloned().collect();
+        let start = Instant::now();
+        let actual = if batch {
+            selected_sources(black_box(&items), black_box(selected))
+        } else {
+            black_box(&paths)
+                .iter()
+                .filter_map(|path| items.iter().find(|item| &item.path == path).and_then(ExportSource::from_item))
+                .collect()
+        };
+        let ns = start.elapsed().as_nanos();
+        assert_eq!(actual, expected);
+        ns
+    });
+}
+
+fn copies(root: &Path, collide: bool) {
+    let mut sources = Vec::new();
+    let mut outputs = Vec::new();
+    let out = root.join("out");
+    for i in 0..FILES {
+        let parent = root.join(i.to_string());
+        fs::create_dir_all(&parent).unwrap();
+        let name = if collide { "Screenshot.png".to_owned() } else { format!("Screenshot-{i}.png") };
+        let path = parent.join(&name);
+        let data = vec![i as u8; 8192];
+        fs::write(&path, &data).unwrap();
+        let meta = FileMeta::of(&path).unwrap();
+        sources.push(ExportSource::from_item(&HistoryItem::new(path, ItemKind::Screenshot, meta)).unwrap());
+        let output = if collide && i > 0 { format!("Screenshot ({}).png", i + 1) } else { name };
+        outputs.push((out.join(output), data));
+    }
+    let names = if collide { "same_name" } else { "unique" };
+    measure(&format!("copy_{FILES}_{names}"), |batch| {
+        fs::create_dir(&out).unwrap();
+        let mut queue = ExportQueue::default();
+        let inputs = sources.clone();
+        let start = Instant::now();
+        if batch {
+            queue.enqueue(out.clone(), inputs);
+        } else {
+            for source in inputs {
+                queue.enqueue(out.clone(), vec![source]);
+            }
+        }
+        while let Some(work) = queue.start_next() {
+            queue.finish(work.run(|| {}));
+        }
+        let ns = start.elapsed().as_nanos();
+        assert_eq!(queue.saved(), FILES);
+        assert_eq!(fs::read_dir(&out).unwrap().count(), FILES);
+        for (path, data) in &outputs {
+            assert_eq!(&fs::read(path).unwrap(), data);
+        }
+        fs::remove_dir_all(&out).unwrap();
+        ns
+    });
+}
+
+fn main() {
+    let root = std::env::temp_dir().join(format!("lumora-export-bench-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    println!("pair\tmode\tmetric\tsamples\tp50_us\tmax_us");
+    for count in [1, 128, ROWS] {
+        selection(count);
+    }
+    copies(&root, false);
+    copies(&root, true);
+    fs::remove_dir_all(root).unwrap();
+}
