@@ -20,7 +20,6 @@ enum Timer {
     Armed,
     /// A replacement timer was already deferred once. Do not defer it again.
     Deferred,
-    Extended,
     Replaced(Instant),
 }
 
@@ -50,7 +49,8 @@ enum Cadence {
 pub(crate) struct VideoRetry<T> {
     latest: Option<T>,
     timer: Timer,
-    delay: Duration,
+    // None uses the short wait. Some holds the compensated long wait.
+    extended: Option<Duration>,
     late_delay: Duration,
     hint_window: Duration,
     recovery_ttl: Duration,
@@ -69,7 +69,7 @@ impl<T> VideoRetry<T> {
         Self {
             latest: None,
             timer: Timer::Idle,
-            delay: VIDEO_RETRY_DELAY,
+            extended: None,
             late_delay,
             hint_window,
             recovery_ttl,
@@ -93,10 +93,9 @@ impl<T> VideoRetry<T> {
         if !busy {
             // The first direct write resets delay. A second one also
             // clears the hint, even when callbacks arrive in a burst.
-            if self.delay == VIDEO_RETRY_DELAY {
+            if self.extended.take().is_none() {
                 self.hint = None;
             }
-            self.delay = VIDEO_RETRY_DELAY;
             self.cadence = Cadence::Alternating(0);
             self.burst = Burst::Learning;
             if !matches!(self.timer, Timer::Idle) {
@@ -108,28 +107,24 @@ impl<T> VideoRetry<T> {
         match self.timer {
             Timer::Idle => {
                 self.apply_hint(now);
-                self.timer = if self.delay > VIDEO_RETRY_DELAY { Timer::Extended } else { Timer::Armed };
-                Some(self.delay)
+                self.timer = Timer::Armed;
+                Some(self.extended.unwrap_or(VIDEO_RETRY_DELAY))
             }
-            Timer::Armed => {
+            Timer::Armed | Timer::Replaced(_) => {
                 // A delayed callback may still be queued when a newer busy
-                // frame arrives. Let that frame get its full short wait
+                // frame arrives. Let that frame get its full wait
                 // instead of probing it at the older frame's deadline.
-                self.timer = Timer::Replaced(now() + self.delay);
+                self.timer = Timer::Replaced(now() + self.extended.unwrap_or(VIDEO_RETRY_DELAY));
                 None
             }
             Timer::Deferred => None,
-            Timer::Extended | Timer::Replaced(_) => {
-                self.timer = Timer::Replaced(now() + self.delay);
-                None
-            }
         }
     }
 
     fn apply_hint(&mut self, now: impl FnOnce() -> Instant) {
         let Some((until, hint)) = self.hint.take() else { return };
         // Without an intervening direct write, normal backoff takes priority.
-        if self.delay != VIDEO_RETRY_DELAY {
+        if self.extended.is_some() {
             return;
         }
         let now = now();
@@ -139,7 +134,7 @@ impl<T> VideoRetry<T> {
         match hint {
             Hint::ShortMiss => self.burst = Burst::Confirming,
             Hint::Extend(delay) => {
-                self.delay = delay;
+                self.extended = Some(delay);
                 self.burst = Burst::Resumed;
                 // A borrowed timer may be overtaken before it even probes.
                 // Limit further trials for one second unless a write proves
@@ -153,19 +148,22 @@ impl<T> VideoRetry<T> {
     /// after 1.5 frame intervals so a static screen cannot carry the hint
     /// into a later burst. Keep any dispatch compensation already applied.
     pub(crate) fn on_retry_written(&mut self, now: Instant) {
-        self.cadence = match self.cadence {
-            Cadence::Shifted | Cadence::Recovered if self.delay > VIDEO_RETRY_DELAY => Cadence::Recovered,
-            _ => Cadence::Alternating(0),
-        };
-        if self.delay == VIDEO_RETRY_DELAY {
+        let Some(delay) = self.extended else {
+            self.cadence = Cadence::Alternating(0);
             self.burst = Burst::Uncertain;
-        } else if !matches!(self.burst, Burst::Uncertain) {
+            return;
+        };
+        self.cadence = match self.cadence {
+            Cadence::Shifted | Cadence::Recovered => Cadence::Recovered,
+            Cadence::Alternating(_) => Cadence::Alternating(0),
+        };
+        if !matches!(self.burst, Burst::Uncertain) {
             self.trial_after = None;
-            self.hint = Some((now + self.recovery_ttl, Hint::Extend(self.delay)));
+            self.hint = Some((now + self.recovery_ttl, Hint::Extend(delay)));
         }
     }
 
-    /// An extended timer can run just after a newer frame arrived. Wait
+    /// An armed timer can run just after a newer frame arrived. Wait
     /// out that frame's remaining delay once, without probing it too early.
     /// The replacement timer cannot defer again, even in a continuous burst.
     pub(crate) fn defer_replacement(&mut self, now: Instant) -> Option<Duration> {
@@ -177,10 +175,14 @@ impl<T> VideoRetry<T> {
     /// Change which frames get the longer wait without adding a timer.
     pub(crate) fn on_retry_busy(&mut self, now: Instant, due: Instant) {
         const MISSED_LONG_PROBES: u8 = 5;
-        if self.delay > VIDEO_RETRY_DELAY {
+        if self.extended.is_some() {
             match self.cadence {
                 Cadence::Alternating(n) if n + 1 < MISSED_LONG_PROBES => {
                     self.cadence = Cadence::Alternating(n + 1);
+                    // A regular long miss needs no dispatch lag or hint calculation.
+                    if self.finish_long_miss() {
+                        return;
+                    }
                 }
                 // Try the same compensated delay on the opposite frame.
                 // A successful switch earns another try after one miss.
@@ -192,7 +194,7 @@ impl<T> VideoRetry<T> {
                     // This trial replaced a short wait. Apply the usual
                     // backoff from that wait with the latest dispatch lag.
                     self.cadence = Cadence::Alternating(0);
-                    self.delay = VIDEO_RETRY_DELAY;
+                    self.extended = None;
                 }
             }
         }
@@ -204,20 +206,20 @@ impl<T> VideoRetry<T> {
     /// borrowing the adjusted delay. A single miss is often just jitter.
     pub(crate) fn backoff_after_miss(&mut self, now: Instant, due: Instant) {
         self.backoff(now.saturating_duration_since(due));
-        if self.delay == VIDEO_RETRY_DELAY {
+        let Some(delay) = self.extended else {
             // Dispatch already supplied the whole wait. Do not count a
             // subsequent busy frame in this burst as another isolated miss.
             if matches!(self.burst, Burst::Confirming) {
                 self.burst = Burst::Learning;
             }
             return;
-        }
+        };
         if self.trial_after.is_some_and(|until| now < until) {
             return;
         }
         let hint = match self.burst {
             Burst::Learning => Hint::ShortMiss,
-            Burst::Confirming => Hint::Extend(self.delay),
+            Burst::Confirming => Hint::Extend(delay),
             Burst::Uncertain | Burst::Resumed => return,
         };
         // An 8 ms probe can fire much earlier than an extended one. Allow
@@ -225,21 +227,24 @@ impl<T> VideoRetry<T> {
         self.hint = Some((now + self.hint_window, hint));
     }
 
+    /// Return true when the next wait is short. After a borrowed probe,
+    /// the next frame still needs the normal, lag-adjusted attempt.
+    fn finish_long_miss(&mut self) -> bool {
+        let borrowed = matches!(self.burst, Burst::Resumed);
+        self.extended = None;
+        self.burst = Burst::Uncertain;
+        !borrowed
+    }
+
     /// A busy probe drops its sample. If even the longer probe missed,
     /// release the next frame earlier during prolonged stalls.
     pub(crate) fn backoff(&mut self, lateness: Duration) {
-        if self.delay > VIDEO_RETRY_DELAY {
-            // A borrowed delay must not displace the normal extended
-            // attempt on the following frame if this burst starts slower.
-            let resumed = matches!(self.burst, Burst::Resumed);
-            self.burst = Burst::Uncertain;
-            if !resumed {
-                self.delay = VIDEO_RETRY_DELAY;
-                return;
-            }
+        if self.extended.is_some() && self.finish_long_miss() {
+            return;
         }
         // Dispatch may already be providing some or all of the extra wait.
-        self.delay = self.late_delay.saturating_sub(lateness).max(VIDEO_RETRY_DELAY);
+        let delay = self.late_delay.saturating_sub(lateness);
+        self.extended = (delay > VIDEO_RETRY_DELAY).then_some(delay);
     }
 
     /// Consume the timer even if the input is still busy. Only a new

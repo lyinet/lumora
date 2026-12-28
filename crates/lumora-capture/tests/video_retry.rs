@@ -425,6 +425,31 @@ fn missed_probe(slot: &mut VideoRetry<()>, at: Instant, lag: Duration) -> Durati
 }
 
 #[test]
+fn one_nanosecond_above_the_short_wait_still_counts_as_a_long_probe() {
+    let start = Instant::now();
+    let tick = Duration::from_millis(40);
+    let ns = Duration::from_nanos(1);
+    let next_lag = Duration::from_micros(750);
+    for fps in [30, 47, 60] {
+        let late = Duration::from_micros(750_000 / u64::from(fps));
+        let cutoff = late - VIDEO_RETRY_DELAY;
+        for lag in [cutoff - ns, cutoff, cutoff + ns] {
+            let mut slot = VideoRetry::new(fps);
+            assert_eq!(missed_probe(&mut slot, start, lag), VIDEO_RETRY_DELAY);
+            let second = missed_probe(&mut slot, start + tick, next_lag);
+            // Only a long miss resets to the short wait. A short miss must
+            // compensate for its own dispatch lag on the following probe.
+            let third = busy(&mut slot, start + tick * 2);
+            if lag < cutoff {
+                assert_eq!((second, third), (VIDEO_RETRY_DELAY + ns, VIDEO_RETRY_DELAY));
+            } else {
+                assert_eq!((second, third), (VIDEO_RETRY_DELAY, late - next_lag));
+            }
+        }
+    }
+}
+
+#[test]
 fn alternating_stalls_recover_in_either_phase_with_dispatch_lag() {
     for (fps, stall) in [(30, 24), (60, 12)] {
         for phase in [0, 1] {
