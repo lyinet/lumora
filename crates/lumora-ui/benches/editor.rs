@@ -4,12 +4,14 @@
 //! Pass `-- --layers` for a short paired live layer comparison.
 //! Pass `-- --layer-order` for a short paired reorder / undo / redo comparison.
 //! Pass `-- --layer-splice` for paired insertions, removals and badge renumbering.
+//! Pass `-- --layer-text` for inline text confirmation, replacement and deletion.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 #[allow(unused_imports)]
 #[path = "../src/editor/layers.rs"]
 mod layers;
 
+use std::cell::Cell;
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -290,6 +292,86 @@ fn splice_pass(count: usize, edit: Splice, incremental: bool, check_each: bool) 
     elapsed.as_secs_f64() * 1_000.0
 }
 
+#[derive(Clone, Copy)]
+enum TextEdit {
+    Confirm,
+    Replace,
+    Clear,
+}
+
+// Open an existing field, then commit through the editor. Restore the
+// original document outside the timed interval before moving to another id.
+fn text_pass(count: usize, edit: TextEdit, incremental: bool, check_each: bool) -> f64 {
+    let mut editor = Editor::with_document(fixture(count));
+    let doc = editor.document();
+    let targets: Vec<_> = doc
+        .items()
+        .iter()
+        .filter_map(|item| match &item.shape {
+            Shape::Text { text, size, .. } => Some((item.id, text.clone(), *size)),
+            _ => None,
+        })
+        .collect();
+    let canvas = doc.canvas();
+    let build = |item: &Annotation, step| (lumora_core::annotate::render::render(item, canvas, step), Cell::new(false));
+    let hide = |layer: &(Vec<RenderOp>, Cell<bool>), hidden| layer.1.set(hidden);
+    let mut cache = Layers::new();
+    cache.sync_all(doc, 2.0, None, build, hide);
+    let mut elapsed = std::time::Duration::ZERO;
+    const FIELDS: usize = 16;
+    for i in 0..FIELDS {
+        let (id, original, size) = &targets[i * 37 % targets.len()];
+        let text = match edit {
+            TextEdit::Confirm => original.as_str(),
+            TextEdit::Replace => "Edited text",
+            TextEdit::Clear => "",
+        };
+        for editing in [Some(*id), None] {
+            let start = Instant::now();
+            if editing.is_none() {
+                black_box(editor.commit_text(Some(*id), Point::ZERO, text, *size));
+            }
+            let doc = black_box(editor.document());
+            let update = if incremental {
+                cache.sync(doc, 2.0, editing, build, hide)
+            } else {
+                cache.sync_all(doc, 2.0, editing, build, hide)
+            };
+            let changed = match update {
+                LayerUpdate::Unchanged => false,
+                LayerUpdate::Reload => {
+                    black_box(cache.entries().iter().map(|c| &c.layer).collect::<Vec<_>>());
+                    true
+                }
+                LayerUpdate::Replace { index, old } => {
+                    black_box((&old, &cache.entries()[index].layer));
+                    true
+                }
+                LayerUpdate::Remove { old } => {
+                    black_box(&old);
+                    true
+                }
+                _ => panic!("unexpected text update"),
+            };
+            elapsed += start.elapsed();
+            assert_eq!(changed, editing.is_none() && !matches!(edit, TextEdit::Confirm));
+            if check_each || i + 1 == FIELDS {
+                assert_eq!(cache.entries().len(), doc.items().len());
+                for (c, (id, ops)) in cache.entries().iter().zip(doc.render_all()) {
+                    assert_eq!(c.item.id, id);
+                    assert_eq!(c.layer.0, ops);
+                    assert_eq!(c.layer.1.get(), editing == Some(id));
+                }
+            }
+        }
+        if !matches!(edit, TextEdit::Confirm) {
+            assert_eq!(editor.undo(), Effect::Redraw);
+            cache.sync(editor.document(), 2.0, None, build, hide);
+        }
+    }
+    elapsed.as_secs_f64() * 1_000.0
+}
+
 fn live_layers(count: usize, pass: impl Fn(usize, bool, bool) -> f64, names: [&str; 2]) {
     let (warmup, samples) = if std::env::args().any(|s| s == "--bench") { (1, 9) } else { (0, 1) };
     let mut full = Vec::new();
@@ -453,6 +535,18 @@ fn main() {
                 (Splice::Renumber, ["renumber_full", "renumber_cached"]),
             ] {
                 live_layers(count, |n, single, check| splice_pass(n, edit, single, check), names);
+            }
+        }
+        return;
+    }
+    if std::env::args().any(|s| s == "--layer-text") {
+        for count in [32, 1024] {
+            for (edit, names) in [
+                (TextEdit::Confirm, ["confirm_full", "confirm_single"]),
+                (TextEdit::Replace, ["replace_full", "replace_single"]),
+                (TextEdit::Clear, ["clear_full", "clear_single"]),
+            ] {
+                live_layers(count, |n, single, check| text_pass(n, edit, single, check), names);
             }
         }
         return;

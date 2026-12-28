@@ -41,19 +41,37 @@ pub(super) struct Layers<L> {
     revision: Option<u64>,
     text_scale: f64,
     editing: Option<AnnotationId>,
+    // A lookup hint only. Inserts, removals and moves can invalidate it.
+    text_index: usize,
 }
 
 impl<L> Layers<L> {
     pub fn new() -> Self {
-        Self { entries: Vec::new(), badge_count: 0, badge_id_bound: 0, revision: None, text_scale: 0.0, editing: None }
+        Self {
+            entries: Vec::new(),
+            badge_count: 0,
+            badge_id_bound: 0,
+            revision: None,
+            text_scale: 0.0,
+            editing: None,
+            text_index: 0,
+        }
     }
 
     pub fn entries(&self) -> &[Cached<L>] {
         &self.entries
     }
 
+    /// Called only when the cache and document already agree on paint order.
+    fn text_layer(&mut self, doc: &Document, id: AnnotationId) -> Option<&L> {
+        if !self.entries.get(self.text_index).is_some_and(|c| c.item.id == id) {
+            self.text_index = doc.index_of(id)?;
+        }
+        Some(&self.entries[self.text_index].layer)
+    }
+
     fn single_edit(&self, doc: &Document, text_scale: f64, editing: Option<AnnotationId>) -> Option<LayerEdit> {
-        if text_scale != self.text_scale || editing != self.editing {
+        if text_scale != self.text_scale {
             return None;
         }
         let edit = doc.layer_edit_since(self.revision?)?;
@@ -63,6 +81,14 @@ impl<L> Layers<L> {
             LayerEdit::Remove { .. } => len.checked_sub(1)?,
             _ => len,
         };
+        if editing != self.editing {
+            // Closing an inline field can replace or delete its hidden child.
+            // Otherwise a surviving layer may need its visibility updated.
+            let (LayerEdit::Replace(index) | LayerEdit::Remove { index, .. }) = edit else { return None };
+            if editing.is_some() || self.editing != Some(self.entries.get(index)?.item.id) {
+                return None;
+            }
+        }
         (doc.items().len() == expected).then_some(edit)
     }
 
@@ -102,6 +128,19 @@ impl<L> Layers<L> {
         mut build: impl FnMut(&Annotation, Option<u32>) -> L,
         mut hide: impl FnMut(&L, bool),
     ) -> LayerUpdate<L> {
+        if self.revision == Some(doc.revision()) && self.text_scale == text_scale {
+            // Opening or dismissing an unchanged field only affects visibility.
+            if editing != self.editing {
+                for id in [self.editing, editing].into_iter().flatten() {
+                    if let Some(layer) = self.text_layer(doc, id) {
+                        hide(layer, Some(id) == editing);
+                    }
+                }
+                self.editing = editing;
+            }
+            return LayerUpdate::Unchanged;
+        }
+
         let index = match self.single_edit(doc, text_scale, editing) {
             Some(LayerEdit::Insert(index)) if u32::try_from(index).is_ok() => {
                 let item = &doc.items()[index];
@@ -135,6 +174,7 @@ impl<L> Layers<L> {
                     return self.sync_all(doc, text_scale, editing, build, hide);
                 }
                 let entry = self.entries.remove(index);
+                self.editing = editing;
                 self.revision = Some(doc.revision());
                 if let Some(number) = entry.step {
                     self.badge_count -= 1;
@@ -167,9 +207,14 @@ impl<L> Layers<L> {
         if cached.item.id != item.id || cached.step.is_some() != matches!(item.shape, Shape::Step { .. }) {
             return self.sync_all(doc, text_scale, editing, build, hide);
         }
+        let previous = self.editing;
+        self.editing = editing;
+        self.revision = Some(doc.revision());
         // Finishing a live drag may only record its undo step.
         if cached.item == *item {
-            self.revision = Some(doc.revision());
+            if previous != editing {
+                hide(&cached.layer, false);
+            }
             return LayerUpdate::Unchanged;
         }
         let layer = build(item, cached.step);
@@ -177,7 +222,6 @@ impl<L> Layers<L> {
             hide(&layer, true);
         }
         cached.item = item.clone();
-        self.revision = Some(doc.revision());
         LayerUpdate::Replace { index, old: std::mem::replace(&mut cached.layer, layer) }
     }
 
@@ -565,6 +609,117 @@ mod tests {
     }
 
     #[test]
+    fn finishing_inline_text_only_detaches_the_hidden_child() {
+        use lumora_core::annotate::{Editor, Effect};
+
+        let size = Size::new(80.0, 20.0);
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let badge = Shape::Step { center: Point::ZERO };
+        let text = Shape::Text { origin: Point::ZERO, text: "A".into(), size, background: false };
+        let ids = doc.add_many(vec![badge.clone(), text, badge], Style::default());
+        let mut editor = Editor::with_document(doc);
+        let mut cache = Layers::new();
+        let mut serial = 0;
+        let mut sync = |editor: &Editor, editing| {
+            let doc = editor.document();
+            let update = cache.sync(
+                doc,
+                2.0,
+                editing,
+                |_, _| {
+                    serial += 1;
+                    (serial, Cell::new(false))
+                },
+                |layer, hidden| layer.1.set(hidden),
+            );
+            assert_eq!(cache.entries().len(), doc.items().len());
+            for (c, (item, step)) in cache.entries().iter().zip(doc.items_with_steps()) {
+                assert_eq!((&c.item, c.step), (item, step));
+                assert_eq!(c.layer.1.get(), editing == Some(item.id));
+            }
+            assert_eq!(cache.entries()[0].layer.0, 1);
+            assert_eq!(cache.entries().last().unwrap().layer.0, 3);
+            update
+        };
+        let id = Some(ids[1]);
+        assert!(matches!(sync(&editor, None), LayerUpdate::Reload));
+        assert!(matches!(sync(&editor, id), LayerUpdate::Unchanged));
+        assert_eq!(editor.commit_text(id, Point::ZERO, "A", size), Effect::Redraw);
+        assert!(matches!(sync(&editor, None), LayerUpdate::Unchanged));
+        assert!(matches!(sync(&editor, id), LayerUpdate::Unchanged));
+        assert_eq!(editor.commit_text(id, Point::ZERO, "B", size), Effect::Redraw);
+        assert!(matches!(sync(&editor, None), LayerUpdate::Replace { index: 1, old: (2, hidden) } if hidden.get()));
+        assert!(matches!(sync(&editor, id), LayerUpdate::Unchanged));
+        assert_eq!(editor.commit_text(id, Point::ZERO, "  ", size), Effect::Redraw);
+        assert!(matches!(sync(&editor, None), LayerUpdate::Remove { old: (4, hidden) } if hidden.get()));
+        assert_eq!(editor.undo(), Effect::Redraw);
+        assert!(matches!(sync(&editor, None), LayerUpdate::Insert { index: 1 }));
+        assert_eq!(editor.undo(), Effect::Redraw);
+        assert!(matches!(sync(&editor, None), LayerUpdate::Replace { index: 1, old: (5, _) }));
+    }
+
+    #[test]
+    fn recording_an_already_synced_move_reveals_the_same_child() {
+        use lumora_core::annotate::{Editor, Input, Tool};
+
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let text =
+            Shape::Text { origin: Point::ZERO, text: "A".into(), size: Size::new(80.0, 20.0), background: false };
+        let id = doc.add(text, Style::default());
+        let mut editor = Editor::with_document(doc);
+        editor.set_tool(Tool::Select);
+        let at = Point::new(50.0, 15.0);
+        editor.handle(Input::Down { at: Point::new(40.0, 10.0), clicks: 1, shift: false });
+        editor.handle(Input::Drag { at, shift: false });
+        let mut cache = Layers::new();
+        cache.sync(editor.document(), 1.0, Some(id), |_, _| Cell::new(false), Cell::set);
+        assert!(cache.entries()[0].layer.get());
+        let revision = editor.document().revision();
+        editor.handle(Input::Up { at, shift: false });
+        assert_eq!(editor.document().layer_edit_since(revision), Some(LayerEdit::Replace(0)));
+        let update = cache.sync(editor.document(), 1.0, None, |_, _| panic!("already drawn"), Cell::set);
+        assert!(matches!(update, LayerUpdate::Unchanged));
+        assert!(!cache.entries()[0].layer.get());
+    }
+
+    #[test]
+    fn closing_text_during_other_changes_restores_visibility() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let text = Shape::Text { origin: Point::ZERO, text: "A".into(), size: doc.size(), background: false };
+        let ids = doc.add_many(vec![text.clone(), text.clone(), text], Style::default());
+        let mut cache = Layers::new();
+        let mut sync = |doc: &Document, scale, editing| {
+            let update = cache.sync(doc, scale, editing, |_, _| Cell::new(false), Cell::set);
+            for (c, item) in cache.entries().iter().zip(doc.items()) {
+                assert_eq!(&c.item, item);
+                assert_eq!(c.layer.get(), editing == Some(item.id));
+            }
+            update
+        };
+        let id = Some(ids[0]);
+        assert!(matches!(sync(&doc, 1.0, id), LayerUpdate::Reload));
+        assert!(doc.update(ids[1], |a| a.style.opacity = 30));
+        assert!(matches!(sync(&doc, 1.0, None), LayerUpdate::Reload));
+        assert!(matches!(sync(&doc, 1.0, id), LayerUpdate::Unchanged));
+        assert!(doc.remove(ids[2]));
+        assert!(matches!(sync(&doc, 1.0, None), LayerUpdate::Reload));
+        assert!(matches!(sync(&doc, 1.0, id), LayerUpdate::Unchanged));
+        assert!(doc.update(ids[0], |a| a.style.opacity = 40));
+        assert!(matches!(sync(&doc, 1.0, Some(ids[1])), LayerUpdate::Reload));
+        assert!(doc.update(ids[1], |a| a.style.opacity = 50));
+        assert!(matches!(sync(&doc, 2.0, None), LayerUpdate::Reload));
+        assert!(matches!(sync(&doc, 2.0, id), LayerUpdate::Unchanged));
+        assert!(doc.update(ids[1], |a| a.style.opacity = 60));
+        assert!(doc.update(ids[0], |a| a.style.opacity = 70));
+        assert!(matches!(sync(&doc, 2.0, None), LayerUpdate::Reload));
+        // Closing the last field by deletion leaves its index out of bounds.
+        assert!(matches!(sync(&doc, 2.0, Some(ids[1])), LayerUpdate::Unchanged));
+        assert!(doc.remove(ids[1]));
+        assert!(matches!(sync(&doc, 2.0, None), LayerUpdate::Remove { .. }));
+        assert!(matches!(sync(&doc, 2.0, id), LayerUpdate::Unchanged));
+    }
+
+    #[test]
     fn text_visibility_is_independent_of_revision() {
         let mut doc = Document::new(Size::new(160.0, 90.0));
         let text =
@@ -580,8 +735,12 @@ mod tests {
         };
         check(&doc, Some(a), true, [true, false]);
         check(&doc, Some(b), false, [false, true]);
+        // The remembered index now belongs to a different child.
         doc.send_to_back(b);
         check(&doc, Some(b), true, [true, false]);
+        check(&doc, None, false, [false, false]);
+        check(&doc, Some(u64::MAX), false, [false, false]);
+        check(&doc, Some(b), false, [true, false]);
         doc.update(b, |item| item.style.opacity = 60);
         check(&doc, Some(b), true, [true, false]);
         check(&doc, None, false, [false, false]);

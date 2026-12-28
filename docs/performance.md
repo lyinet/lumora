@@ -1179,6 +1179,37 @@ A、B 两轮各三组配对，交替运行新旧版本。每组各路径预热�
 
 A、B 兩輪各三組配對，交替執行新舊版本。每組各路徑暖身一次、取樣九次。表中取六組 P50 和 P95 各自的中位數，倍率按 P50 中位數相除，勝場按配對 P50 統計。九個樣本的 P95 即最大值。TSV 也保留完整核對對照和未計入彙總的試測（`initial` 僅最佳化重新編號）。Linux 隔離建置使用快取的 itoa 1.0.18 和 syn 3.0.9。計時不含初始快取建置、Core Animation、顯示和匯出。
 
+## Live editor layers, fifth pass · 编辑器图层合成第五轮 · 編輯器圖層合成第五輪
+
+[TSV](performance-editor-text.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · [Layers](../crates/lumora-ui/src/editor/layers.rs) · Lumora 0.7.0 · c7b88c0 + Δ · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-ui --lib layers::tests -- --test-threads=1
+cargo test --locked -j 1 -p lumora-core --lib -- annotate::editor:: annotate::document:: i18n:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-text
+```
+
+| Layers · 图层 · 圖層 | Action · 操作 | Base P50 (µs) | After P50 (µs) | Base P95 (µs) | After P95 (µs) | P50 speedup · 提速 · 加速 | Faster · 更快 · 較快 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | Confirm · 原文确认 · 原文確認 | 4.558 | 4.091 | 5.134 | 4.568 | 1.11× | 6/6 |
+| 32 | Replace · 改字 | 21.778 | 8.222 | 32.854 | 9.024 | 2.65× | 6/6 |
+| 32 | Clear · 清空 | 38.925 | 6.572 | 58.212 | 7.591 | 5.92× | 6/6 |
+| 1024 | Confirm · 原文确认 · 原文確認 | 44.105 | 21.256 | 57.908 | 31.928 | 2.07× | 6/6 |
+| 1024 | Replace · 改字 | 529.004 | 26.414 | 656.450 | 32.874 | 20.03× | 6/6 |
+| 1024 | Clear · 清空 | 1098.835 | 58.832 | 1224.956 | 67.269 | 18.68× | 6/6 |
+
+**English** · Each sample totals 16 open-and-commit cycles on a warm cache. Confirm keeps the original text, Replace changes it and Clear deletes the annotation. Timing covers both layer syncs, `Editor::commit_text`, rendering commands and parent update preparation. Undo restores the fixture outside timing. Checks compare paint order, drawing commands and visibility. At 1,024 layers, replacing text took 26.414 µs per 16 cycles, down from 529.004 µs. An unchanged field reuses its last position after checking the ID. Replacing or deleting the hidden child only updates that child. Scale changes, missed revisions or simultaneous edits to another layer still trigger reconciliation.
+
+The same benchmark ran against `c7b88c0` and the updated layer cache in isolated builds. Six process pairs alternated version order. Each process alternated `full` and `single` with one warmup and nine samples per path. The table compares `single` across versions using medians of process P50s and P95s, the P50 ratio and paired P50 wins. Each P95 is the sample maximum. The TSV keeps milliseconds and includes three control pairs for `--layers`, `--layer-order` and `--layer-splice`. Their 12 incremental P50 ratios ranged from 0.97× to 1.03×. The Linux measurements exclude AppKit, Core Animation, display and export.
+
+**简体中文** · 每个样本在热缓存上累计计时 16 次打开并提交已有文字，分别测原文确认、改字和清空删除。计入两次图层同步、`Editor::commit_text`、绘制指令生成和父层更新准备。撤销复位在计时外执行，同时核对绘制顺序、指令和可见性。1,024 层时，16 次改字从 529.004 µs 降到 26.414 µs。原文确认时先核对 ID 再复用上次位置。改字或清空只替换或移除原先隐藏的子层。缩放变化、漏掉修订或同时改动其他图层时仍全量核对。
+
+两版隔离构建使用同一份新基准，基线为 `c7b88c0`。六对进程交替运行新旧版本。每个进程交替执行 `full` 和 `single`，各预热一次、采样九次。表格比较两版 `single`，列出各进程 P50 和 P95 的中位数、P50 比值和配对胜数。单进程 P95 为样本最大值。TSV 以毫秒记录，另含 `--layers`、`--layer-order`、`--layer-splice` 三对复测，12 项增量路径的 P50 比值为 0.97× 至 1.03×。Linux 短测不含 AppKit、Core Animation、屏幕显示和导出。
+
+**繁體中文** · 每個樣本在暖快取上累計計時 16 次開啟並送出既有文字，分別測原文確認、改字和清空刪除。計入兩次圖層同步、`Editor::commit_text`、繪製指令產生和父層更新準備。復原重設在計時外執行，並核對繪製順序、指令和可見性。1,024 層時，16 次改字從 529.004 µs 降至 26.414 µs。原文確認時先核對 ID 再沿用上次位置。改字或清空只替換或移除原先隱藏的子層。縮放變更、漏掉修訂或同時改動其他圖層時仍完整核對。
+
+兩版隔離建置使用同一份新基準，基線為 `c7b88c0`。六對行程交替執行新舊版本。每個行程交替執行 `full` 和 `single`，各暖身一次、取樣九次。表格比較兩版 `single`，列出各行程 P50 和 P95 的中位數、P50 比值和配對勝數。單一行程 P95 為樣本最大值。TSV 以毫秒記錄，另含 `--layers`、`--layer-order`、`--layer-splice` 三對複測，12 項增量路徑的 P50 比值為 0.97× 至 1.03×。Linux 短測不含 AppKit、Core Animation、螢幕顯示和匯出。
+
 ## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
 
 **AF** · [TSV](performance-history-cleanup.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d2be636 + AF · Linux x86_64 · CPU 1 · rustc 1.99.1
