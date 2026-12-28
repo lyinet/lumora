@@ -163,3 +163,101 @@ fn expired_or_superseded_replacements_cannot_extend_the_timer() {
         assert_eq!(queue.take(), (!direct).then_some(2));
     }
 }
+
+fn direct(slot: &mut VideoRetry<()>) {
+    assert_eq!(slot.on_frame(false, || unreachable!(), || unreachable!()), None);
+}
+
+fn busy(slot: &mut VideoRetry<()>, at: Instant) -> Duration {
+    let delay = slot.on_frame(true, || at, || ()).unwrap();
+    assert_eq!(slot.take(), Some(()));
+    delay
+}
+
+// One short miss, followed by a successful extended probe.
+fn recover(slot: &mut VideoRetry<()>, at: Instant, lag: Duration) -> Duration {
+    assert_eq!(busy(slot, at), VIDEO_RETRY_DELAY);
+    slot.on_retry_busy(lag);
+    let long = busy(slot, at + Duration::from_millis(16));
+    slot.on_retry_written(at + Duration::from_millis(16) + long);
+    long
+}
+
+#[test]
+fn one_direct_write_can_bridge_recurring_pressure_with_compensated_delay() {
+    let start = Instant::now();
+    for (fps, micros) in [(30, 23_000), (60, 10_500)] {
+        let mut slot = VideoRetry::new(fps);
+        direct(&mut slot);
+        let delay = recover(&mut slot, start, Duration::from_millis(2));
+        assert_eq!(delay, Duration::from_micros(micros));
+        let mut at = start + Duration::from_millis(16) + delay;
+        for _ in 0..10 {
+            direct(&mut slot);
+            at += Duration::from_secs(2) / fps - delay;
+            assert_eq!(busy(&mut slot, at), delay);
+            at += delay;
+            slot.on_retry_written(at);
+        }
+    }
+}
+
+#[test]
+fn startup_and_two_direct_writes_do_not_prime_the_next_burst() {
+    let start = Instant::now();
+    for startup in [true, false] {
+        let mut slot = VideoRetry::new(60);
+        if !startup {
+            direct(&mut slot);
+        }
+        recover(&mut slot, start, Duration::ZERO);
+        if !startup {
+            direct(&mut slot);
+        }
+        direct(&mut slot);
+        assert_eq!(slot.on_frame(true, || unreachable!(), || ()), Some(VIDEO_RETRY_DELAY));
+    }
+}
+
+#[test]
+fn static_gap_expires_recovery_at_both_frame_rates() {
+    let start = Instant::now();
+    for (fps, limit) in [(30, 50), (60, 25)] {
+        for expired in [false, true] {
+            let mut slot = VideoRetry::new(fps);
+            direct(&mut slot);
+            let long = recover(&mut slot, start, Duration::ZERO);
+            direct(&mut slot);
+            let deadline = start + Duration::from_millis(16 + limit) + long;
+            let at = if expired { deadline + Duration::from_nanos(1) } else { deadline };
+            assert_eq!(busy(&mut slot, at), if expired { VIDEO_RETRY_DELAY } else { long });
+        }
+    }
+}
+
+#[test]
+fn fast_recovery_prevents_a_later_stall_from_priming_the_burst() {
+    let start = Instant::now();
+    let mut slot = VideoRetry::new(60);
+    direct(&mut slot);
+    assert_eq!(busy(&mut slot, start), VIDEO_RETRY_DELAY);
+    slot.on_retry_written(start + VIDEO_RETRY_DELAY);
+    recover(&mut slot, start + Duration::from_millis(17), Duration::ZERO);
+    direct(&mut slot);
+    assert_eq!(busy(&mut slot, start + Duration::from_millis(66)), VIDEO_RETRY_DELAY);
+}
+
+#[test]
+fn a_failed_borrowed_probe_preserves_normal_backoff_but_cannot_prime_again() {
+    let start = Instant::now();
+    let mut slot = VideoRetry::new(60);
+    direct(&mut slot);
+    let long = recover(&mut slot, start, Duration::ZERO);
+    direct(&mut slot);
+    assert_eq!(busy(&mut slot, start + Duration::from_millis(50)), long);
+    slot.on_retry_busy(Duration::from_millis(2));
+    assert_eq!(busy(&mut slot, start + Duration::from_millis(67)), Duration::from_micros(10_500));
+    slot.on_retry_written(start + Duration::from_millis(78));
+    direct(&mut slot);
+    assert_eq!(busy(&mut slot, start + Duration::from_millis(100)), VIDEO_RETRY_DELAY);
+}

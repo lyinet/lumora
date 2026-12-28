@@ -1,0 +1,3 @@
+fps	clips	frames_per_clip	better	equal	worse	written_before	written_after	probes_before	probes_after	held_us_before	held_us_after
+30	4096	128	2769	1127	200	333318	339658	318510	316083	5661041035	5983145652
+60	4096	128	2108	1674	314	317485	321101	283292	281670	3662183920	3727271931

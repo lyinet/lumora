@@ -339,8 +339,10 @@ impl Shared {
             return;
         }
         let result = st.append(&sample, SCStreamOutputType::Screen);
-        if matches!(result, Ok(Append::Busy)) {
-            st.retry.on_retry_busy(now.saturating_duration_since(due));
+        match &result {
+            Ok(Append::Busy) => st.retry.on_retry_busy(now.saturating_duration_since(due)),
+            Ok(Append::Done(_)) => st.retry.on_retry_written(now),
+            Err(_) => {}
         }
         drop(sample);
         drop(st);

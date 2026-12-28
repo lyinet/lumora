@@ -7,6 +7,41 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Recording encoder backpressure, second pass · 录屏编码背压第二轮 · 錄影編碼背壓第二輪
+
+**AH** · [Periodic TSV · 周期 · 週期](performance-recording-encoding.tsv) · [Mixed TSV · 混合 · 混合](performance-recording-encoding-mixed.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · Lumora 0.7.0 · 980ed80 → AH · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-capture --test video_retry -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --encoding
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --encoding-mixed
+```
+
+| Case · 场景 · 情境 | fps | Busy + late (ms) · 忙碌及迟到 · 忙碌及延遲 | Dropped · 丢帧 · 掉格 | Probes · 重试检查 · 重試檢查 | Held total (s) · 持帧总秒数 · 持格總秒數 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| sustained | 60 | 12,12,12,0 + 0 | 1,024 → 2 | 3,072 | 33.792 → 38.391 |
+| sustained | 30 | 24,24,24,0 + 0 | 1,024 → 2 | 3,072 | 59.392 → 76.766 |
+| jitter | 60 | 12,10,10,0 + 0,5,0,0 | 2,048 → 1,026 | 2,048 | 38.059 → 42.658 |
+| adjusted | 60 | 12,10,10,0 + 2,0,0,0 | 1,024 → 2 | 3,072 | 31.744 → 34.299 |
+| slower | 60 | 19,12,12,0 + 0 | 1,024 → 1,024 | 3,072 | 33.792 → 36.092 |
+
+| Mixed · 混合回放 · 混合重播 | More / same / fewer writes · 写入增 / 平 / 减 · 寫入增 / 平 / 減 | Written · 写入帧数 · 寫入格數 | Probes · 重试检查 · 重試檢查 | Held total (s) · 持帧总秒数 · 持格總秒數 |
+| --- | ---: | ---: | ---: | ---: |
+| 30 fps | 2,769 / 1,127 / 200 | 333,318 → 339,658 | 318,510 → 316,083 | 5,661.041 → 5,983.146 |
+| 60 fps | 2,108 / 1,674 / 314 | 317,485 → 321,101 | 283,292 → 281,670 | 3,662.184 → 3,727.272 |
+
+**English** · After a direct write, a successful extended retry can carry its adjusted delay across one directly writable frame. The hint expires after 25 ms at 60 fps or 50 ms at 30 fps. Startup, successful short probes and failed extended probes cannot prime the next burst. One pending frame and one timer remain the limits.
+
+The first table samples 14 periodic cases of 4,096 frames each. Every written ID is checked. Probe counts match across all pairs. A slower burst can hold frames longer without saving any. For each frame rate the mixed test replays 4,096 independent 128-frame clips with synthetic stalls and timer jitter from a fixed seed. Across both rates, 514 clips lost writes and the net gain was 9,956 frames. Held time sums simulated retention. Three runs agreed using an isolated Cargo manifest. Measure actual H.264/HEVC throughput, audio sync and capture drops on macOS.
+
+**简体中文** · 直接写入后，延长等待并成功重试的帧可以让下一段背压沿用补偿过的等待时间，中间只允许一帧直接写入。60 fps 下有效期为 25 毫秒，30 fps 下为 50 毫秒。启动期、短等待已成功或长等待仍失败时均不沿用。最多保留一帧和一个定时任务。
+
+首表节选自 14 组各 4,096 帧的周期回放。逐帧核对写入编号，所有组的重试检查次数均与基线一致。阻塞加重时，持帧时间可能增加却没能多写入帧。混合回放在每个帧率下各用 4,096 段独立的 128 帧片段，以固定种子模拟阻塞和调度抖动。合计 514 段写入减少，总计净增 9,956 帧。持帧时间为模拟累计值。隔离 Cargo 清单复跑三次结果一致，H.264 和 HEVC 实际吞吐、音画同步与采集端丢帧待 macOS 实测。
+
+**繁體中文** · 直接寫入後，延長等待並成功重試的畫格可讓下一段背壓沿用補償過的等待時間，中間只允許一格直接寫入。60 fps 下有效期為 25 毫秒，30 fps 下為 50 毫秒。啟動期、短等待已成功或長等待仍失敗時均不沿用。最多保留一格和一個計時任務。
+
+首表節錄自 14 組各 4,096 格的週期重播。逐格核對寫入編號，所有組的重試檢查次數均與基準一致。阻塞加重時，保留畫格的時間可能增加卻沒能多寫入畫格。混合重播在每個畫格速率下各用 4,096 段獨立的 128 格片段，以固定種子模擬阻塞和排程抖動。合計 514 段寫入減少，總計淨增 9,956 格。保留畫格的時間為模擬累計值。使用隔離的 Cargo 清單重跑三次結果一致，H.264 和 HEVC 實際吞吐量、影音同步與擷取端掉格待 macOS 實測。
+
 ## Live editor layers, third pass · 编辑器图层合成第三轮 · 編輯器圖層合成第三輪
 
 **AG** · [TSV](performance-editor-order.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · Lumora 0.7.0 · f995ac4 + AG · Linux x86_64 · CPU 1 · rustc 1.99.1
