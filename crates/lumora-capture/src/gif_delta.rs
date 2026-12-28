@@ -18,36 +18,44 @@ impl Rect {
             .then_some(Self { x: 0, y: 0, width, height })
     }
 
-    fn opaque(self, pixels: &[u8]) -> bool {
-        pixels.len() == self.width * self.height * 4 && pixels.chunks_exact(4).all(|p| p[3] == 255)
+    fn rows(self, pixels: &[u8], screen_width: usize) -> impl Iterator<Item = &[u8]> {
+        (self.y..self.y + self.height).map(move |y| {
+            let start = (y * screen_width + self.x) * 4;
+            &pixels[start..start + self.width * 4]
+        })
     }
 
-    /// Both rasters have already passed the size and opacity checks.
+    fn opaque(self, pixels: &[u8], screen_width: usize) -> bool {
+        // Reduce whole BGRA words so the compiler can vectorise the scan.
+        // The high byte stays 0xff only if every alpha byte is 0xff.
+        self.rows(pixels, screen_width).all(|row| {
+            let mask = row.chunks_exact(4).fold(u32::MAX, |a, p| a & u32::from_le_bytes(p.try_into().unwrap()));
+            mask >> 24 == 255
+        })
+    }
+
+    /// Both rasters have passed the size check. Compare all four channels so
+    /// even a change to just the alpha byte is inside the returned rectangle.
     fn changes(self, before: &[u8], after: &[u8]) -> Option<Self> {
         let stride = self.width * 4;
         let mut left = self.width;
         let mut right = 0;
-        let mut top = self.height;
-        let mut bottom = 0;
-        for (y, (a, b)) in before.chunks_exact(stride).zip(after.chunks_exact(stride)).enumerate() {
-            if a == b {
-                continue;
+        let rows = before.chunks_exact(stride).zip(after.chunks_exact(stride));
+        let top = rows.clone().position(|(a, b)| a != b)?;
+        let bottom = rows.clone().rposition(|(a, b)| a != b).unwrap() + 1;
+        for (a, b) in rows.skip(top).take(bottom - top) {
+            if left == 0 && right == self.width {
+                break;
             }
-            top = top.min(y);
-            bottom = y + 1;
-            // Bound the searches by the edges found on previous rows.
-            if left != 0 {
-                if let Some(i) = a[..left * 4].iter().zip(b).position(|(p, q)| p != q) {
-                    left = i / 4;
-                }
+            // Only search individual bytes when a row extends an edge.
+            if a[..left * 4] != b[..left * 4] {
+                left = a.iter().zip(b).position(|(p, q)| p != q).unwrap() / 4;
             }
-            if right != self.width {
-                if let Some(i) = a[right * 4..].iter().zip(&b[right * 4..]).rposition(|(p, q)| p != q) {
-                    right += i / 4 + 1;
-                }
+            if a[right * 4..] != b[right * 4..] {
+                right = a.iter().zip(b).rposition(|(p, q)| p != q).unwrap() / 4 + 1;
             }
         }
-        (bottom != 0).then(|| Self { x: left, y: top, width: right - left, height: bottom - top })
+        Some(Self { x: left, y: top, width: right - left, height: bottom - top })
     }
 }
 
@@ -149,6 +157,52 @@ pub(crate) fn append(
     true
 }
 
+// Two alternating states cover a blinking caret. Keep only small stills
+// within this export. The writer supplies the new offset and delay on a hit.
+#[derive(Default)]
+struct CachedStill {
+    width: usize,
+    bgra: Vec<u8>,
+    gif: Vec<u8>,
+}
+
+fn small_still(
+    cache: &mut [CachedStill; 2],
+    area: Rect,
+    pixels: &[u8],
+    screen_width: usize,
+    compress: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    const MAX_BYTES: usize = 16 * 1024;
+    let len = area.width * area.height * 4;
+    if len > MAX_BYTES {
+        return compress();
+    }
+    for entry in cache.iter() {
+        if entry.width == area.width
+            && entry.bgra.len() == len
+            && area.rows(pixels, screen_width).eq(entry.bgra.chunks_exact(area.width * 4))
+        {
+            return Some(entry.gif.clone());
+        }
+    }
+    let bytes = compress()?;
+    if bytes.len() <= MAX_BYTES {
+        cache.swap(0, 1);
+        let entry = &mut cache[0];
+        entry.width = area.width;
+        entry.bgra.clear();
+        entry.bgra.reserve_exact(len);
+        for row in area.rows(pixels, screen_width) {
+            entry.bgra.extend_from_slice(row);
+        }
+        entry.gif.clear();
+        entry.gif.reserve_exact(bytes.len());
+        entry.gif.extend_from_slice(&bytes);
+    }
+    Some(bytes)
+}
+
 /// Try the cropped path only if the first pair saves at least half a frame.
 /// Unsupported frames return false. The caller must discard any partial output
 /// and retry with ImageIO. Decode, cancellation and file errors are terminal.
@@ -165,29 +219,36 @@ pub(crate) fn encode<F, E>(
     let first = load(0)?;
     let Some((width, height, mut previous)) = pixels(&first) else { return Ok(false) };
     let Some(screen) = Rect::screen(width, height) else { return Ok(false) };
-    if !screen.opaque(&previous) {
+    let len = width * height * 4;
+    if previous.len() != len || !screen.opaque(&previous, width) {
         return Ok(false);
     }
     let mut keyframe = Some(first);
     let mut block = Vec::new();
+    let mut cache = Default::default();
     for (i, &delay) in delays.iter().enumerate().skip(1) {
         let frame = load(i)?;
         let Some((w, h, current)) = pixels(&frame) else { return Ok(false) };
-        if (w, h) != (width, height) || !screen.opaque(&current) {
+        if (w, h) != (width, height) || current.len() != len {
             return Ok(false);
         }
         let area = screen.changes(&previous, &current);
-        if let Some(image) = keyframe.take() {
-            if area.is_some_and(|r| r.width * r.height > width * height / 2) {
+        // Everything outside the bounds is byte-identical to an opaque frame.
+        if let Some(r) = area {
+            if (keyframe.is_some() && r.width * r.height > width * height / 2) || !r.opaque(&current, width) {
                 return Ok(false);
             }
+        }
+        if let Some(image) = keyframe.take() {
             if !append(&mut block, true, Some(screen), delays[0] as u16, |r| compress(&image, r)) {
                 return Ok(false);
             }
             emit(0, &block)?;
         }
         block.clear();
-        if !append(&mut block, false, area, delay as u16, |r| compress(&frame, r)) {
+        if !append(&mut block, false, area, delay as u16, |r| {
+            small_still(&mut cache, r, &current, width, || compress(&frame, r))
+        }) {
             return Ok(false);
         }
         if i + 1 == delays.len() {
@@ -205,6 +266,9 @@ mod tests {
 
     // A black 1x1 with a two-entry global palette.
     const DOT: &[u8] = b"GIF87a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\x3b";
+    // A white 3x2 canvas. Clear before each pixel to keep three-bit codes.
+    const CANVAS: &[u8] =
+        b"GIF87a\x03\0\x02\0\x80\0\0\xff\xff\xff\0\0\0\x2c\0\0\0\0\x03\0\x02\0\0\x02\x05\x04\x41\x10\x04\x51\0\x3b";
 
     #[test]
     fn changes_match_pixel_bounds_for_every_small_mask() {
@@ -277,6 +341,122 @@ mod tests {
         assert_eq!(&blocks[2][..6], &[0x21, 0xf9, 4, 4, 255, 255]);
         assert_eq!(&blocks[3][..6], &[0x21, 0xf9, 4, 5, 1, 0]);
         assert_eq!(blocks[3].last(), Some(&0x3b));
+    }
+
+    #[test]
+    fn cached_crops_use_the_current_position_and_delay() {
+        let mut calls = Vec::new();
+        let mut blocks = Vec::new();
+        let result = encode(
+            &[7, 6, 7, 256, 65535],
+            Ok::<_, ()>,
+            |&i| {
+                let mut pixels = vec![255; 24];
+                if i == 1 {
+                    pixels[..3].fill(0);
+                } else if i == 3 {
+                    pixels[20..23].fill(0);
+                }
+                Some((3, 2, pixels))
+            },
+            |&i, r| {
+                calls.push(i);
+                if i == 0 {
+                    return Some(CANVAS.to_vec());
+                }
+                assert_eq!((r.width, r.height), (1, 1));
+                let mut data = DOT.to_vec();
+                if i == 2 {
+                    data[13..16].fill(255);
+                }
+                Some(data)
+            },
+            |_, bytes| {
+                blocks.push(bytes.to_vec());
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(true));
+        assert_eq!(calls, [0, 1, 2]);
+        assert_eq!(blocks.len(), 5);
+        for (i, delay, colour) in [(3, 256u16, 0), (4, 65535, 255)] {
+            assert_eq!(blocks[i][4..6], delay.to_le_bytes());
+            assert_eq!(blocks[i][9..17], [2, 0, 1, 0, 1, 0, 1, 0]);
+            assert_eq!(blocks[i][18], colour);
+        }
+        assert_eq!(blocks[4].last(), Some(&0x3b));
+    }
+
+    #[test]
+    fn cached_frame_still_propagates_cancellation_before_loading_another_frame() {
+        let mut calls = Vec::new();
+        let result = encode(
+            &[5; 6],
+            |i| {
+                assert!(i <= 4);
+                Ok(i)
+            },
+            |&i| Some((1, 1, vec![u8::from(i >= 2 && i % 2 == 0), 0, 0, 255])),
+            |&i, _| {
+                calls.push(i);
+                Some(DOT.to_vec())
+            },
+            |i, _| if i == 4 { Err("cancelled") } else { Ok(()) },
+        );
+        assert_eq!(result, Err("cancelled"));
+        assert_eq!(calls, [0, 2, 3]);
+    }
+
+    #[test]
+    fn cache_compares_every_row_and_bypasses_large_inputs_and_stills() {
+        let mut cache = Default::default();
+        let area = Rect { x: 1, y: 0, width: 2, height: 2 };
+        let mut pixels = vec![255; 24];
+        let mut next = 0;
+        let mut compress = || {
+            next += 1;
+            Some(vec![next])
+        };
+        assert_eq!(small_still(&mut cache, area, &pixels, 3, &mut compress), Some(vec![1]));
+        pixels[12] = 0; // left of crop
+        assert_eq!(small_still(&mut cache, area, &pixels, 3, &mut compress), Some(vec![1]));
+        pixels[22] = 0; // last colour channel of last pixel
+        assert_eq!(small_still(&mut cache, area, &pixels, 3, &mut compress), Some(vec![2]));
+        let wide = Rect::screen(4, 1).unwrap();
+        assert_eq!(small_still(&mut cache, wide, &[255; 16], 4, &mut compress), Some(vec![3]));
+        let large = Rect::screen(4097, 1).unwrap();
+        for n in [4, 5] {
+            assert_eq!(small_still(&mut cache, large, &[255; 4097 * 4], 4097, &mut compress), Some(vec![n]));
+        }
+        let dot = Rect::screen(1, 1).unwrap();
+        let bytes = small_still(&mut cache, dot, &[255; 4], 1, || Some(vec![0; 16385]));
+        assert_eq!(bytes.unwrap().len(), 16385);
+        assert_eq!(small_still(&mut cache, dot, &[255; 4], 1, || None), None);
+    }
+
+    #[test]
+    fn alpha_only_changes_and_invalid_lengths_decline_even_after_repeats() {
+        for i in 0..6 {
+            let mut transparent = vec![255; 24];
+            transparent[4 * i + 3] = 254;
+            for bad in [transparent, vec![255; 23], vec![255; 25]] {
+                for at in 0..3 {
+                    let mut emitted = 0;
+                    let result = encode(
+                        &[5; 3],
+                        Ok::<_, ()>,
+                        |&n| Some((3, 2, if n == at { bad.clone() } else { vec![255; 24] })),
+                        |_, _| Some(CANVAS.to_vec()),
+                        |_, _| {
+                            emitted += 1;
+                            Ok(())
+                        },
+                    );
+                    assert_eq!(result, Ok(false));
+                    assert_eq!(emitted, if at == 2 { 2 } else { 0 });
+                }
+            }
+        }
     }
 
     #[test]

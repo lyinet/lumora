@@ -7,6 +7,59 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## GIF export, second pass · GIF 导出第二轮 · GIF 匯出第二輪
+
+**AK** · [Raw data · 原始数据 · 原始資料](performance-gif-2.tsv) · [Rust](../crates/lumora-capture/src/gif_delta.rs) · [Python](../scripts/bench_gif.py) · `de47c08` → AK · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1 · Pillow 10.2.0
+
+```sh
+mkdir -p target/gif-ak
+git show de47c08:crates/lumora-capture/src/gif_delta.rs > target/gif-ak/base.rs
+taskset -c 1 python3 scripts/bench_gif.py --baseline target/gif-ak/base.rs
+# macOS · LUMORA_BENCH_MOVIE ≥ 1 s
+cargo test --locked -j 1 -p lumora-capture --lib gif -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --gif-only
+```
+
+480 × 270 · 15 fps · 0.6 s · 9 frames / 帧 / 影格 · P50 · base → auto
+
+**Primary · 首测 · 初測**
+
+| Case · 场景 · 情境 | B | Stills · 编码次数 · 編碼次數 | Rust ms | Rust × | Total ms · 合计 · 合計 | Total × |
+|---|---:|---:|---:|---:|---:|---:|
+| Paused · 静止 · 靜止 | 7,991 | 1 → 1 | 3.997 → 3.612 | 1.11× | 18.538 → 18.387 | 1.01× |
+| Cursor · 移动光标 · 移動游標 | 9,408 | 9 → 9 | 4.697 → 3.640 | 1.29× | 19.815 → 19.027 | 1.04× |
+| Border · 边框 · 邊框 | 75,210 | 9 → 9 | 1.905 → 1.831 | 1.04× | 145.906 → 126.526 | 1.15× |
+| Caret · 插入符闪烁 · 插入點閃爍 | 8,191 | 9 → 3 | 4.121 → 3.575 | 1.15× | 18.717 → 17.898 | 1.05× |
+| Paused → border · 静止转边框 · 靜止轉邊框 | 66,301 | 8 → 8 | 4.089 → 3.852 | 1.06× | 116.544 → 115.484 | 1.01× |
+
+**Repeat · 复测 · 複測**
+
+| Case · 场景 · 情境 | B | Stills · 编码次数 · 編碼次數 | Rust ms | Rust × | Total ms · 合计 · 合計 | Total × |
+|---|---:|---:|---:|---:|---:|---:|
+| Paused · 静止 · 靜止 | 7,991 | 1 → 1 | 4.374 → 3.957 | 1.11× | 37.505 → 27.343 | 1.37× |
+| Cursor · 移动光标 · 移動游標 | 9,408 | 9 → 9 | 5.166 → 3.719 | 1.39× | 26.762 → 45.166 | 0.59× |
+| Border · 边框 · 邊框 | 75,210 | 9 → 9 | 1.981 → 1.853 | 1.07× | 192.272 → 183.194 | 1.05× |
+| Caret · 插入符闪烁 · 插入點閃爍 | 8,191 | 9 → 3 | 4.513 → 3.576 | 1.26× | 23.610 → 18.265 | 1.29× |
+| Paused → border · 静止转边框 · 靜止轉邊框 | 66,301 | 8 → 8 | 4.352 → 3.862 | 1.13× | 119.459 → 118.899 | 1.00× |
+
+**English**
+
+Both builds use the automatic path. AK checks opacity on the first frame and inside later change bounds, including alpha-only edits. Two slots per export keep up to 64 KiB of BGRA and GIF payloads combined. A hit requires identical dimensions and pixels. The writer sets each offset and delay anew. The blinking caret took three still encodes for nine frames. A border spanning the canvas on frame two triggered full-frame fallback. A border starting on frame three kept the delta path.
+
+Each run used one warm-up pair and five alternating pairs per case. Rust includes BGRA copies and GIF assembly. Total adds Pillow cropping and encoding, excluding pipes, setup and checks. Rust won 46/50 pairs and total time won 32/50. On the cursor repeat, median codec time rose from 21.596 to 41.249 ms with nine calls on both sides. Total timings varied. Each pair produced identical bytes. Pillow checked RGB, timing and infinite looping. FFmpeg also matched all 54 frames across these cases and a four-corner test. Measure AVFoundation, ImageIO, photo colours and disk publication separately on the same Mac recording.
+
+**简体中文**
+
+两版都使用自动路径。AK 检查首帧的透明度，后续只检查变化矩形，也能识别仅透明度变化的像素。每次导出缓存两个小图块，BGRA 与 GIF 数据合计最多 64 KiB。尺寸和像素完全一致才复用，每次重新写入位置和延时。插入符闪烁的 9 帧只需编码 3 次。边框在第 2 帧变化时触发全帧回退，在第 3 帧才变化时沿用增量路径。
+
+每轮每个场景预热一对，再交替测五对。Rust 包含 BGRA 复制和 GIF 组装，合计另含 Pillow 裁剪与编码，排除管道传输、准备与校验。50 对中 Rust 有 46 对更快，合计有 32 对更快。移动光标复测中两版都调用编码器 9 次，编码耗时中位数从 21.596 升到 41.249 毫秒，总耗时有波动。每对输出逐字节一致。Pillow 核对 RGB、延时和无限循环，FFmpeg 另验上述场景和四角移位共 54 帧，像素全部一致。AVFoundation、ImageIO、照片色彩与磁盘发布仍需在 Mac 上用同一录屏验证。
+
+**繁體中文**
+
+兩版都使用自動路徑。AK 檢查第一張影格的透明度，後續只檢查變動矩形，也能識別僅透明度變動的像素。每次匯出快取兩個小圖塊，BGRA 與 GIF 資料合計最多 64 KiB。尺寸和像素完全一致才重用，每次重新寫入位置和延遲。插入點閃爍的 9 張影格只需編碼 3 次。邊框在第 2 張影格變動時會退回完整影格編碼，到第 3 張才變動時則沿用增量路徑。
+
+每輪每個情境暖機一對，再交替測五對。Rust 包含 BGRA 複製和 GIF 組裝，合計另含 Pillow 裁切與編碼，排除管線傳輸、準備與驗證。50 對中 Rust 有 46 對較快，合計有 32 對較快。移動游標複測中兩版都呼叫編碼器 9 次，編碼耗時中位數從 21.596 升到 41.249 毫秒，總耗時有波動。每對輸出逐位元組一致。Pillow 核對 RGB、延遲和無限循環，FFmpeg 另驗上述情境和四角位移共 54 張影格，像素全部一致。AVFoundation、ImageIO、照片色彩與磁碟寫入仍需在 Mac 上用同一錄影驗證。
+
 ## Scroll stitching, third pass · 滚动拼接第三轮 · 捲動拼接第三輪
 
 **AJ** · [Raw data · 原始数据 · 原始資料](performance-scroll-stitch-3.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · `12ffb2c` → AJ · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
