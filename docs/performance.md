@@ -7,6 +7,38 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Multipart uploads, second pass · 分享分片第二轮 · 分享分段第二輪
+
+**AR** · [Raw data · 原始数据 · 原始資料](performance-share-upload-2.tsv) · [Rust](../crates/lumora-core/benches/share_upload.rs) · `64db113` → AR · `run=AR`
+
+```sh
+cargo bench --locked -j 1 -p lumora-core --bench share_upload -- --parts
+```
+
+Lumora 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 3 × (3 + 41) · ms
+
+| Metric · 指标 · 指標 | measured P50 | repeat P50 | same P50 | same P95 | same P50 × |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `upload_clean` | 3.821412 → 3.659639 | 2.435393 → 3.054412 | 3.971648 → 3.739029 | 7.635814 → 5.240580 | 1.06× |
+| `upload_middle` | 3.661002 → 3.538738 | 2.349394 → 2.908933 | 3.734552 → 3.638198 | 4.128222 → 3.920241 | 1.03× |
+| `upload_tail` | 3.700841 → 3.438508 | 2.513210 → 2.834352 | 3.766420 → 3.609464 | 4.258478 → 4.092058 | 1.04× |
+| `upload_twice` | 3.898318 → 3.780381 | 2.562824 → 3.060651 | 3.663525 → 3.496645 | 4.031788 → 3.786659 | 1.05× |
+| `upload_exhausted` | 3.855753 → 3.674592 | 2.360480 → 3.052769 | 3.652639 → 3.482934 | 3.944958 → 3.702994 | 1.05× |
+| `upload_boundary` | 0.923786 → 0.665989 | 0.680651 → 0.506209 | 0.715954 → 0.557516 | 0.791568 → 0.645529 | 1.28× |
+| `upload_small` | 0.018989 → 0.019129 | 0.018828 → 0.018868 | 0.018628 → 0.018698 | 0.018898 → 0.026029 | 1.00× |
+
+**English** · The first part fills reserved capacity directly through a bounded read. Later parts overwrite the same buffer. Just above the cutoff (8 MiB + 1 byte), median time fell in all nine pairs. For 32 MiB + 64 KiB, results varied by run order. Clean P95 rose from 4.83 to 5.99 ms in the first series. In the same-process check all 18 multipart P50 pairs improved, with a 1.03–1.06× speedup for large files. The 64 KiB single PUT is a control. These local timings exclude HTTP, signing and backoff.
+
+Use the paired script below with `run=AR` for the separate builds (`measured`, then `repeat`). Both use this driver and differ only in `share/upload.rs`. The supplemental `same` check compiled both `send_parts` bodies into one local binary and switched before each timed publish, alternating which ran first on the same file. Each column shows the median of three group percentiles per build, with three warmups and 41 timed calls per group. The driver checks sent bytes, requests, completion and abort counts for clean uploads, one middle retry, one or two tail retries and three failed tail attempts. The isolated build omitted settings and TOML tests and used cached itoa 1.0.18 and syn 3.0.9. Omit `--parts` to run T.
+
+**简体中文** · 首片限长读取，直接填入预留空间，后续各片覆盖同一缓冲区。刚过阈值（8 MiB 加 1 字节）时，九对中位耗时均下降。32 MiB 加 64 KiB 的结果受运行顺序影响，首轮无故障 P95 从 4.83 升到 5.99 毫秒。同进程对照的 18 对分片 P50 均下降，大文件加速 1.03–1.06 倍。64 KiB 单次 PUT 为对照。本地计时不含 HTTP、签名和退避等待。
+
+下方配对脚本设置 `run=AR`，分别构建两版，运行两轮（`measured`、`repeat`）。两版驱动相同，仅 `share/upload.rs` 不同。补充对照 `same` 将两版 `send_parts` 函数体编入同一本地程序，每次计时发布前切换版本，使用同一文件并交替先后顺序。每版每组预热 3 次、计时 41 次，表中各分位数取三组中位数。驱动核对无故障、中段重试一次、尾片重试一或两次、尾片失败三次的发送量、请求数、合并及中止次数。隔离构建省略设置模块和 TOML 测试，使用缓存的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可运行 T 组。
+
+**繁體中文** · 首段限制讀取長度，直接填入預留空間，後續各段覆寫同一緩衝區。剛過門檻（8 MiB 加 1 位元組）時，九對耗時中位數均下降。32 MiB 加 64 KiB 的結果受執行順序影響，首輪無故障 P95 從 4.83 升至 5.99 毫秒。同一行程對照的 18 對分段 P50 均下降，大檔案加速 1.03–1.06 倍。64 KiB 單次 PUT 為對照。本機計時不含 HTTP、簽章及退避等待。
+
+下方配對指令碼設定 `run=AR`，分別建置兩版，執行兩輪（`measured`、`repeat`）。兩版使用相同的測試程式，僅 `share/upload.rs` 不同。補充對照 `same` 將兩版 `send_parts` 函式本體編入同一本機程式，每次計時發佈前切換版本，使用同一檔案並交替先後順序。每版每組預熱 3 次、計時 41 次，表中各百分位數取三組中位數。測試核對無故障、中段重試一次、尾段重試一或兩次、尾段失敗三次的傳送量、請求數、合併及中止次數。隔離建置省略設定模組與 TOML 測試，使用快取的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可執行 T 組。
+
 ## Editor undo and redo, third pass · 编辑器撤销与重做第三轮 · 編輯器復原與重做第三輪
 
 **AQ** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-3.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · `425796c` · `run=AQ`
@@ -1387,6 +1419,7 @@ mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
 bench=performance
 ref=4ae0fee
+if [[ $run == AR ]]; then ref=64db113; pkg=crates/lumora-core; bench=share_upload; fi
 if [[ $run == AQ ]]; then ref=425796c; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == P ]]; then ref=ff72ebc; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == O ]]; then ref=0602d62; fi
@@ -1400,6 +1433,13 @@ if [[ $run == H ]]; then ref=667a3ae; fi
 if [[ $run == G ]]; then ref=7445926; fi
 git archive "$ref" | tar -x -C "$work/after"
 case "$run" in
+    AR)
+        git archive "$ref" | tar -x -C "$work/base"
+        for tree in base after; do
+            cp "$pkg/benches/$bench.rs" "$work/$tree/$pkg/benches/"
+        done
+        cp "$pkg/src/share/upload.rs" "$work/after/$pkg/src/share/"
+        ;;
     AQ)
         git archive "$ref" | tar -x -C "$work/base"
         file=crates/lumora-core/src/annotate/document.rs
@@ -1567,6 +1607,7 @@ run_bench() {
     if [[ $run == I && $(uname -s) == Darwin && $# == 1 ]]; then
         local -x LUMORA_BENCH_EDITOR_PIXELS="$work/tmp/$pair-$1.bgra"
     fi
+    if [[ $run == AR && $# == 1 ]]; then set -- "$1" -- --parts; fi
     if [[ ( $run == P || $run == AQ ) && $# == 1 ]]; then set -- "$1" -- --undo-redo; fi
     if [[ ( $run == O || $run == AP ) && $# == 1 ]]; then set -- "$1" -- --redact-batch; fi
     if [[ $run == N && $# == 1 ]]; then set -- "$1" -- --ocr-batch; fi
@@ -1579,7 +1620,9 @@ run_bench() {
 run_bench base --no-run
 run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
-if [[ $run == P || $run == AQ ]]; then
+if [[ $run == AR ]]; then
+    metrics="upload_clean upload_middle upload_tail upload_twice upload_exhausted upload_boundary upload_small"
+elif [[ $run == P || $run == AQ ]]; then
     metrics="undo_nudge_32 redo_nudge_32 undo_nudge_1024 redo_nudge_1024"
     metrics+=" undo_masks_512 redo_masks_512 undo_clear_1024 redo_clear_1024"
 elif [[ $run == O || $run == AP ]]; then
@@ -1609,7 +1652,7 @@ elif [[ $(uname -s) == Darwin ]]; then
 fi
 printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$work/results.tmp"
 pairs=9
-if [[ $run == AQ ]]; then pairs=3; fi
+if [[ $run == AQ || $run == AR ]]; then pairs=3; fi
 if [[ $run == Z || $run == AP ]]; then pairs=5; fi
 for ((pair=1; pair<=pairs; pair++)); do
     order=(base after)

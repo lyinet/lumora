@@ -91,14 +91,21 @@ fn send_parts(
     file: &mut File,
     total_bytes: u64,
 ) -> Result<(), ShareError> {
-    let mut buffer = vec![0; PART_BYTES];
+    let mut buffer = Vec::with_capacity(PART_BYTES);
     let mut remaining = total_bytes;
     let mut number = 1;
     while remaining > 0 {
         let len = remaining.min(PART_BYTES as u64) as usize;
-        let part = &mut buffer[..len];
-        file.read_exact(part)?;
-        put_with_retry(store, || upload.put_part(number, part))?;
+        if buffer.is_empty() {
+            // Fill the allocation directly on the first read. The limit keeps
+            // the next part in the file even if the source grows.
+            if file.take(len as u64).read_to_end(&mut buffer)? != len {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+            }
+        } else {
+            file.read_exact(&mut buffer[..len])?;
+        }
+        put_with_retry(store, || upload.put_part(number, &buffer[..len]))?;
         remaining -= len as u64;
         number += 1;
     }

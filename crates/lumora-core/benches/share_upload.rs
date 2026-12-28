@@ -1,5 +1,6 @@
 //! Short, serial replay through the real share adapter. No HTTP or wall-clock backoff.
 //! Compare whole PUT retries against part PUT retries at the same logical offset.
+//! Pass `-- --parts` for a single build's multipart timings and a small-file control.
 
 use std::fs::{self, File};
 use std::hint::black_box;
@@ -148,6 +149,21 @@ impl Case {
         nanos
     }
 
+    fn run_parts(self, source: &ShareSource) {
+        const SAMPLES: usize = 41;
+        for _ in 0..3 {
+            self.measure(source, true);
+        }
+        let mut times = [0; SAMPLES];
+        for sample in &mut times {
+            *sample = self.measure(source, true);
+        }
+        times.sort_unstable();
+        let p50 = times[SAMPLES / 2] as f64 / 1e6;
+        let p95 = times[(SAMPLES * 95).div_ceil(100) - 1] as f64 / 1e6;
+        println!("upload_{}\t{SAMPLES}\t{p50:.6}\t{p95:.6}", self.name);
+    }
+
     fn run(self, source: &ShareSource, group: usize) {
         let mut samples = [[0; RUNS]; 2];
         // Warm both paths once, then alternate which path goes first.
@@ -192,19 +208,34 @@ fn main() {
     drop(block);
     drop(file);
     let source = ShareSource::from_path(&path).unwrap();
-    println!(
-        "group\tcase\tmode\tfile_bytes\tfaults\tputs\tsent_bytes\tbegins\tcompletes\taborts\tsuccess\truns\tp50_ns"
-    );
+    let parts_only = std::env::args().any(|arg| arg == "--parts");
+    if parts_only {
+        println!("metric\tsamples\tp50_ms\tp95_ms");
+    } else {
+        println!(
+            "group\tcase\tmode\tfile_bytes\tfaults\tputs\tsent_bytes\tbegins\tcompletes\taborts\tsuccess\truns\tp50_ns"
+        );
+    }
+    let run = |case: Case| {
+        if parts_only {
+            case.run_parts(&source);
+        } else {
+            for group in 1..=3 {
+                case.run(&source, group);
+            }
+        }
+    };
     for (name, fail_part, failures) in
         [("clean", 1, 0), ("middle", 3, 1), ("tail", 5, 1), ("twice", 5, 2), ("exhausted", 5, 3)]
     {
-        for group in 1..=3 {
-            Case { name, len: LARGE, fail_part, failures }.run(&source, group);
-        }
+        run(Case { name, len: LARGE, fail_part, failures });
     }
-    fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(TAIL as u64).unwrap();
-    for group in 1..=3 {
-        Case { name: "small", len: TAIL, fail_part: 1, failures: 0 }.run(&source, group);
+    let shrink = |len: usize| fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(len as u64).unwrap();
+    if parts_only {
+        shrink(PART_BYTES + 1);
+        run(Case { name: "boundary", len: PART_BYTES + 1, fail_part: 1, failures: 0 });
     }
+    shrink(TAIL);
+    run(Case { name: "small", len: TAIL, fail_part: 1, failures: 0 });
     fs::remove_file(path).unwrap();
 }

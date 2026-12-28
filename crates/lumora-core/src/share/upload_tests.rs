@@ -25,6 +25,8 @@ enum Fault {
     Start,
     Finish,
     Link,
+    TruncateOnBegin,
+    TruncateAndRetry,
     Resize(u32, u64),
 }
 
@@ -150,6 +152,9 @@ impl MultipartStore for Store {
         if self.fault == Fault::Start {
             return Err(Error::from(ErrorKind::TimedOut).into());
         }
+        if self.fault == Fault::TruncateOnBegin {
+            fs::OpenOptions::new().write(true).open(self.source.path())?.set_len(17)?;
+        }
         Ok(Box::new(self))
     }
 }
@@ -162,6 +167,10 @@ impl MultipartUpload for &Store {
         let address = bytes.as_ptr() as usize;
         assert_eq!(*self.buffer.lock().unwrap().get_or_insert(address), address);
         match self.fault {
+            Fault::TruncateAndRetry if self.source.path().metadata()?.len() > 0 => {
+                fs::OpenOptions::new().write(true).open(self.source.path())?.set_len(0)?;
+                return Err(Error::from(ErrorKind::TimedOut).into());
+            }
             Fault::Resize(part, len) if number == part => {
                 fs::OpenOptions::new().write(true).open(self.source.path())?.set_len(len)?;
             }
@@ -264,6 +273,19 @@ fn permanent_error_and_lifecycle_failures_do_not_replay() {
     let err =
         publish(Store::new(P + 1, Fault::Link), &[Begin, Part(1, P), Part(2, 1), Complete, Url, Delete]).unwrap_err();
     assert!(matches!(err, ShareError::Backend(s) if s == "link"));
+}
+
+#[test]
+fn short_first_read_aborts_without_sending_partial_bytes() {
+    let err = publish(Store::new(P + 1, Fault::TruncateOnBegin), &[Begin, Abort]).unwrap_err();
+    assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
+}
+
+#[test]
+fn first_retry_reuses_buffered_bytes_after_source_truncation() {
+    let err = publish(Store::new(P + 1, Fault::TruncateAndRetry), &[Begin, Part(1, P), Wait(50), Part(1, P), Abort])
+        .unwrap_err();
+    assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
 }
 
 #[test]
