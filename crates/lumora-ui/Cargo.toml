@@ -38,3 +38,7 @@ harness = false
 [[bench]]
 name = "gif_estimate"
 harness = false
+
+[[bench]]
+name = "history_a11y"
+harness = false

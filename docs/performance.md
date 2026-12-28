@@ -947,6 +947,39 @@ cargo bench --locked -j 1 -p lumora-core --bench onboarding
 
 **繁** · 使用快取相依套件隔離建置，同一最佳化版本跑兩次。比較每次格式化兩則提示與僅在顯示內容變更時格式化。每輪三組交替順序，各策略每組預熱一次、計時七次。每個樣本從空狀態重播 256 次合成更新，表中為三組單次更新 P50 的中位數，TSV 中 P95 為七個樣本中的最大值。每次都換語言時無穩定收益。只測 Rust 文案格式化，排除 AppKit、系統授權與啟動耗時。
 
+## History accessibility labels, third pass · 历史无障碍标签第三轮 · 歷史無障礙標籤第三輪
+
+**BC** · [Raw data · 原始数据 · 原始資料](performance-history-a11y-3.tsv) · [Rust](../crates/lumora-ui/benches/history_a11y.rs) · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core -p lumora-ui --lib history -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench history_a11y
+```
+
+| BC | Language · 语言 · 語言 | Labels · 标签 · 標籤 | P50 µs · A → B | P95 µs · A → B | P50 A/B |
+|---|---|---:|---:|---:|---:|
+| Page · 整页 · 整頁 | en | 840 | 345.548 → 18.864 | 366.169 → 19.319 | 18.32× |
+| Page · 整页 · 整頁 | zh-Hans | 840 | 345.829 → 19.073 | 364.537 → 23.020 | 18.13× |
+| Page · 整页 · 整頁 | zh-Hant | 840 | 349.059 → 19.900 | 361.677 → 20.046 | 17.54× |
+| Select all · 全选 · 全選 | en | 120 | 52.729 → 7.452 | 61.593 → 7.527 | 7.08× |
+| Select all · 全选 · 全選 | zh-Hans | 120 | 52.659 → 7.417 | 62.579 → 7.477 | 7.10× |
+| Select all · 全选 · 全選 | zh-Hant | 120 | 53.120 → 7.456 | 61.598 → 7.562 | 7.12× |
+| Space · 空格 · 空白鍵 | en | 64 | 26.585 → 7.261 | 27.106 → 7.316 | 3.66× |
+| Space · 空格 · 空白鍵 | zh-Hans | 64 | 26.325 → 6.590 | 30.641 → 6.645 | 3.99× |
+| Space · 空格 · 空白鍵 | zh-Hant | 64 | 26.260 → 6.590 | 31.147 → 6.650 | 3.98× |
+
+**EN** · A reproduces `bc41872` with owned filenames and `trf`. B borrows UTF-8 names and reuses a buffer and two template splits per batch. The 120 synthetic rows include 40 screenshots, 40 documents and 40 recordings. Page builds every label with half the rows selected. Select all updates 120 thumbnail labels. Space toggles the last recording 64 times with a fresh buffer per press. The benchmark checks each label against A before timing.
+
+Three rounds, each in AB and BA order, with 3 warmups and 21 adjacent sample pairs per order. Each column reports the median of six batch percentiles. B had a lower P50 in all 54 pairs. The isolated release build used cached dependencies. These times only cover Rust label preparation. They exclude selection bookkeeping, AppKit, NSString conversion and VoiceOver speech.
+
+**简体中文** · A 复现 `bc41872` 的文件名复制和 `trf` 格式化。B 借用 UTF-8 文件名，每批复用缓冲区，按需拆分两种模板。合成数据含截图、文档和录屏各 40 项。整页生成全部标签，其中一半项目已选中。全选更新 120 条缩略图标签。空格连续切换末项录屏 64 次，每次独立建缓冲区。计时前逐条与 A 核对。
+
+共三轮，每轮按 AB 和 BA 两种顺序测量，每种顺序预热 3 次、相邻配对采样 21 次。各列取六组每批分位数的中位数。54 对中 B 的 P50 均更低。使用缓存依赖隔离构建优化版，仅测 Rust 标签准备，不含选择集合操作、AppKit、NSString 转换和 VoiceOver 朗读。
+
+**繁體中文** · A 重現 `bc41872` 的檔名複製和 `trf` 格式化。B 借用 UTF-8 檔名，每批重用緩衝區，按需拆分兩種範本。合成資料含截圖、文件和錄影各 40 項。整頁產生全部標籤，其中一半項目已選取。全選更新 120 個縮圖標籤。空白鍵連續切換末項錄影 64 次，每次獨立建立緩衝區。計時前逐一與 A 核對。
+
+共三輪，每輪按 AB 和 BA 兩種順序測量，每種順序預熱 3 次、相鄰配對取樣 21 次。各欄取六組每批百分位數的中位數。54 對中 B 的 P50 均較低。使用快取相依套件隔離建置最佳化版本，僅測 Rust 標籤準備，不含選取集合操作、AppKit、NSString 轉換和 VoiceOver 朗讀。
+
 ## History selection · 历史选择 · 歷史選取
 
 **AD** · [TSV](performance-history-selection.tsv) · [Keyboard / 键盘 / 鍵盤](history-keyboard.md) · Linux x86_64 · CPU 1 · rustc 1.99.1 · 4786ef7 + history keyboard changes

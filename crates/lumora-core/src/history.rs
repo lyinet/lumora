@@ -18,6 +18,7 @@
 //! just says which files belong to an item ([`HistoryItem::files`]) and which
 //! items a retention setting would remove ([`expired`]).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -128,7 +129,12 @@ impl HistoryItem {
 
     /// The file name shown under the thumbnail.
     pub fn file_name(&self) -> String {
-        self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        self.file_name_lossy().into_owned()
+    }
+
+    /// Borrow UTF-8 names while building a tile and its accessibility labels.
+    pub fn file_name_lossy(&self) -> Cow<'_, str> {
+        self.path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default()
     }
 
     /// Pixel dimensions, when known.
@@ -1455,8 +1461,17 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let mut shot = item("/", ItemKind::Screenshot, 1);
         shot.path = std::ffi::OsStr::from_bytes(b"/a/A\xff.png").into();
+        assert_eq!(shot.file_name_lossy(), "A�.png");
         shot.document = Some(std::ffi::OsStr::from_bytes(b"/b/B\xfe.lumora").into());
         assert_eq!(matching_items(&[shot], Filter::Documents, "a� B�").count(), 1);
+    }
+
+    #[test]
+    fn tile_name_borrows_utf8_and_handles_missing_components() {
+        let shot = item("/c/截圖 {1}.png", ItemKind::Screenshot, 1);
+        assert!(matches!(shot.file_name_lossy(), Cow::Borrowed("截圖 {1}.png")));
+        assert_eq!(shot.file_name(), "截圖 {1}.png");
+        assert_eq!(item("/", ItemKind::Screenshot, 1).file_name_lossy(), "");
     }
 
     #[test]
