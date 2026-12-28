@@ -222,6 +222,38 @@ Use the paired script below with `run=AR` for the separate builds (`measured`, t
 
 下方配對指令碼設定 `run=AR`，分別建置兩版，執行兩輪（`measured`、`repeat`）。兩版使用相同的測試程式，僅 `share/upload.rs` 不同。補充對照 `same` 將兩版 `send_parts` 函式本體編入同一本機程式，每次計時發佈前切換版本，使用同一檔案並交替先後順序。每版每組預熱 3 次、計時 41 次，表中各百分位數取三組中位數。測試核對無故障、中段重試一次、尾段重試一或兩次、尾段失敗三次的傳送量、請求數、合併及中止次數。隔離建置省略設定模組與 TOML 測試，使用快取的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可執行 T 組。
 
+## Editor undo and redo, fourth pass · 编辑器撤销与重做第四轮 · 編輯器復原與重做第四輪
+
+**AX** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-4.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · `10d8766` → AX · 0.7.0 · `run=AX`
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-redo
+```
+
+| Metric · 指标 · 指標 | P50 ms · 10d8766 | P50 ms · AX | P95 ms · 10d8766 | P95 ms · AX | P50 × | AX P50 ↓ |
+|---|---:|---:|---:|---:|---:|---:|
+| `undo_nudge_32` | 0.002303 | 0.001332 | 0.002945 | 0.001523 | 1.73× | 3/3 |
+| `redo_nudge_32` | 0.002193 | 0.001332 | 0.002594 | 0.001372 | 1.65× | 3/3 |
+| `undo_nudge_1024` | 0.002304 | 0.001422 | 0.003004 | 0.001443 | 1.62× | 3/3 |
+| `redo_nudge_1024` | 0.002243 | 0.001372 | 0.002674 | 0.001383 | 1.63× | 3/3 |
+| `undo_masks_512` | 0.002243 | 0.002234 | 0.002314 | 0.002384 | 1.00× | 1/3 |
+| `redo_masks_512` | 0.000811 | 0.000751 | 0.000862 | 0.000792 | 1.08× | 3/3 |
+| `undo_clear_1024` | 0.000080 | 0.000051 | 0.000080 | 0.000060 | 1.57× | 3/3 |
+| `redo_clear_1024` | 0.000080 | 0.000060 | 0.000081 | 0.000061 | 1.33× | 3/3 |
+
+**English** · A cursor now separates applied steps from redo steps in one deque. Replay updates each step in place and moves the cursor only on success. A separate check counted one allocation and four reallocations on the first undo pass over 64 nudges of a 2,048-point pen stroke. Both counts fell to zero. For 1,024 layers, 64 nudges took 1.422 µs to undo and 1.372 µs to redo at P50. Mask undo improved in only one pair and its median P95 rose. Clear timings are close to timer overhead.
+
+Set `run=AX` in the paired script below. Only `annotate/document.rs` differs. Each sample replays 64 nudges, one mask batch or one clear, excluding setup and drawing. Each run uses three warm-ups and 41 samples. The table gives medians of the three alternating pairs and counts strictly lower P50s. Measurements used an isolated Linux x86_64 build on CPU 1 (AMD EPYC 9D25, Rust 1.99.1) with cached itoa 1.0.18 and syn 3.0.9. Native macOS timings remain unverified.
+
+**简体中文** · 在同一条双端队列中，游标分隔已执行和可重做的步骤。回放原地更新记录，成功后才移动游标。单独检查内存分配时，首次连续撤销 64 次对 2,048 点笔迹的微移，从 1 次分配、4 次重新分配降到两项均为零。1,024 层下，64 次微移的撤销和重做 P50 分别为 1.422 和 1.372 微秒。批量遮罩撤销仅一组更快，P95 中位数上升。清空回放耗时接近计时开销。
+
+下方配对脚本设置 `run=AX`，两版仅 `annotate/document.rs` 不同。每个样本回放 64 次微移、1 批遮罩或 1 次清空，不含准备和绘制。每轮预热 3 次、采样 41 次。表中取三组交替配对的中位数，末列统计 P50 严格降低的组数。Linux x86_64 隔离构建固定 CPU 1（AMD EPYC 9D25，Rust 1.99.1），使用缓存的 itoa 1.0.18 和 syn 3.0.9。macOS 原生耗时待验证。
+
+**繁體中文** · 在同一條雙端佇列中，游標分隔已執行和可重做的步驟。重播時就地更新紀錄，成功後才移動游標。單獨檢查記憶體配置時，首次連續復原 64 次對 2,048 點筆跡的微移，從 1 次配置、4 次重新配置降到兩項均為零。1,024 層下，64 次微移的復原與重做 P50 分別為 1.422 和 1.372 微秒。批次遮罩復原僅一組較快，P95 中位數上升。清空重播耗時接近計時開銷。
+
+下方配對指令稿設定 `run=AX`，兩版僅 `annotate/document.rs` 不同。每個樣本重播 64 次微移、1 批遮罩或 1 次清空，不含準備和繪製。每輪暖機 3 次、取樣 41 次。表中取三組交替配對的中位數，末欄統計 P50 嚴格降低的組數。Linux x86_64 隔離建置固定 CPU 1（AMD EPYC 9D25，Rust 1.99.1），使用快取的 itoa 1.0.18 和 syn 3.0.9。macOS 原生耗時待驗證。
+
 ## Editor undo and redo, third pass · 编辑器撤销与重做第三轮 · 編輯器復原與重做第三輪
 
 **AQ** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-3.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · `425796c` · `run=AQ`
@@ -1700,6 +1732,7 @@ pkg=crates/lumora-capture
 bench=performance
 ref=4ae0fee
 if [[ $run == AR ]]; then ref=64db113; pkg=crates/lumora-core; bench=share_upload; fi
+if [[ $run == AX ]]; then ref=10d8766; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == AQ ]]; then ref=425796c; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == P ]]; then ref=ff72ebc; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == O ]]; then ref=0602d62; fi
@@ -1720,10 +1753,14 @@ case "$run" in
         done
         cp "$pkg/src/share/upload.rs" "$work/after/$pkg/src/share/"
         ;;
-    AQ)
+    AX|AQ)
         git archive "$ref" | tar -x -C "$work/base"
         file=crates/lumora-core/src/annotate/document.rs
-        cp "$file" "$work/after/$file"
+        if [[ $run == AX ]]; then
+            cp "$file" "$work/after/$file"
+        else
+            git show "64db113:$file" > "$work/after/$file"
+        fi
         ;;
     P)
         git archive "$ref" | tar -x -C "$work/base"
@@ -1888,7 +1925,7 @@ run_bench() {
         local -x LUMORA_BENCH_EDITOR_PIXELS="$work/tmp/$pair-$1.bgra"
     fi
     if [[ $run == AR && $# == 1 ]]; then set -- "$1" -- --parts; fi
-    if [[ ( $run == P || $run == AQ ) && $# == 1 ]]; then set -- "$1" -- --undo-redo; fi
+    if [[ ( $run == P || $run == AQ || $run == AX ) && $# == 1 ]]; then set -- "$1" -- --undo-redo; fi
     if [[ ( $run == O || $run == AP ) && $# == 1 ]]; then set -- "$1" -- --redact-batch; fi
     if [[ $run == N && $# == 1 ]]; then set -- "$1" -- --ocr-batch; fi
     if [[ $run == H && $# == 1 ]]; then set -- "$1" -- --recording-only; fi
@@ -1902,7 +1939,7 @@ run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
 if [[ $run == AR ]]; then
     metrics="upload_clean upload_middle upload_tail upload_twice upload_exhausted upload_boundary upload_small"
-elif [[ $run == P || $run == AQ ]]; then
+elif [[ $run == P || $run == AQ || $run == AX ]]; then
     metrics="undo_nudge_32 redo_nudge_32 undo_nudge_1024 redo_nudge_1024"
     metrics+=" undo_masks_512 redo_masks_512 undo_clear_1024 redo_clear_1024"
 elif [[ $run == O || $run == AP ]]; then
@@ -1932,7 +1969,7 @@ elif [[ $(uname -s) == Darwin ]]; then
 fi
 printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$work/results.tmp"
 pairs=9
-if [[ $run == AQ || $run == AR ]]; then pairs=3; fi
+if [[ $run == AQ || $run == AR || $run == AX ]]; then pairs=3; fi
 if [[ $run == Z || $run == AP ]]; then pairs=5; fi
 for ((pair=1; pair<=pairs; pair++)); do
     order=(base after)

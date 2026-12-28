@@ -87,11 +87,11 @@ enum Step {
     },
 }
 
-/// Undo/redo stacks.
+/// The cursor counts applied steps. The remaining suffix is the redo stack.
 #[derive(Debug, Clone, Default)]
 pub struct History {
-    undo: VecDeque<Step>,
-    redo: Vec<Step>,
+    steps: VecDeque<Step>,
+    cursor: usize,
 }
 
 /// Oldest steps are dropped beyond this.
@@ -99,23 +99,26 @@ pub const HISTORY_LIMIT: usize = 200;
 
 impl History {
     fn push(&mut self, step: Step) {
-        self.redo.clear();
-        if self.undo.len() == HISTORY_LIMIT {
-            self.undo.pop_front();
+        // Branch before enforcing the limit so a new edit after undo
+        // never evicts an extra step from the front.
+        self.steps.truncate(self.cursor);
+        if self.steps.len() == HISTORY_LIMIT {
+            self.steps.pop_front();
         }
-        self.undo.push_back(step);
+        self.steps.push_back(step);
+        self.cursor = self.steps.len();
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.cursor != 0
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.cursor < self.steps.len()
     }
 
     pub fn undo_len(&self) -> usize {
-        self.undo.len()
+        self.cursor
     }
 }
 
@@ -135,13 +138,19 @@ pub enum LayerEdit {
 /// The document being edited.
 #[derive(Debug, Clone)]
 pub struct Document {
+    state: DocumentState,
+    history: History,
+}
+
+/// Replay borrows the live state and a single history entry independently.
+#[derive(Debug, Clone)]
+struct DocumentState {
     /// Image size in points.
     size: Size,
     /// Bottom → top.
     items: Vec<Annotation>,
     crop: Option<Rect>,
     next_id: AnnotationId,
-    history: History,
     /// Bumped on every change, so views can cheaply tell they're stale.
     revision: u64,
     /// Other mutations invalidate this hint by advancing the revision.
@@ -150,15 +159,8 @@ pub struct Document {
 
 impl Document {
     pub fn new(size: Size) -> Self {
-        Document {
-            size,
-            items: Vec::new(),
-            crop: None,
-            next_id: 1,
-            history: History::default(),
-            revision: 0,
-            last_edit: None,
-        }
+        let state = DocumentState { size, items: Vec::new(), crop: None, next_id: 1, revision: 0, last_edit: None };
+        Document { state, history: History::default() }
     }
 
     /// A document restored from saved state (e.g. a `.lumora` file):
@@ -172,39 +174,41 @@ impl Document {
             return None;
         }
         let next_id = ids.last().map_or(1, |m| m.saturating_add(1)).max(1);
-        let mut doc = Document { items, next_id, ..Self::new(size) };
-        doc.crop = crop.and_then(|r| r.normalized().intersection(&doc.canvas()));
+        let mut doc = Self::new(size);
+        doc.state.items = items;
+        doc.state.next_id = next_id;
+        doc.state.crop = crop.and_then(|r| r.normalized().intersection(&doc.canvas()));
         Some(doc)
     }
 
     pub fn size(&self) -> Size {
-        self.size
+        self.state.size
     }
 
     /// The full (uncropped) image rect.
     pub fn canvas(&self) -> Rect {
-        Rect { origin: Point::ZERO, size: self.size }
+        self.state.canvas()
     }
 
     pub fn crop(&self) -> Option<Rect> {
-        self.crop
+        self.state.crop
     }
 
     /// What is exported: the crop, or the whole canvas.
     pub fn visible_rect(&self) -> Rect {
-        self.crop.unwrap_or_else(|| self.canvas())
+        self.crop().unwrap_or_else(|| self.canvas())
     }
 
     pub fn items(&self) -> &[Annotation] {
-        &self.items
+        &self.state.items
     }
 
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.crop.is_none()
+        self.items().is_empty() && self.crop().is_none()
     }
 
     pub fn revision(&self) -> u64 {
-        self.revision
+        self.state.revision
     }
 
     /// Index of the only annotation that may have changed in place since
@@ -220,13 +224,8 @@ impl Document {
     /// Return a hint only for the immediately preceding revision of this
     /// document. A batch or a missed revision requires full reconciliation.
     pub fn layer_edit_since(&self, revision: u64) -> Option<LayerEdit> {
-        let (at, edit) = self.last_edit?;
-        (at == self.revision && revision.checked_add(1) == Some(at)).then_some(edit)
-    }
-
-    fn mark_edit(&mut self, edit: LayerEdit) {
-        self.revision += 1;
-        self.last_edit = Some((self.revision, edit));
+        let (at, edit) = self.state.last_edit?;
+        (at == self.state.revision && revision.checked_add(1) == Some(at)).then_some(edit)
     }
 
     pub fn history(&self) -> &History {
@@ -234,34 +233,23 @@ impl Document {
     }
 
     pub fn get(&self, id: AnnotationId) -> Option<&Annotation> {
-        self.index_of(id).map(|i| &self.items[i])
+        self.index_of(id).map(|i| &self.items()[i])
     }
 
     pub fn index_of(&self, id: AnnotationId) -> Option<usize> {
-        // Selection checks after undo/redo often ask for the layer we just edited.
-        if let Some((at, edit)) = self.last_edit {
-            let index = match edit {
-                LayerEdit::Insert(index) | LayerEdit::Replace(index) => Some(index),
-                LayerEdit::Reorder { to, .. } => Some(to),
-                LayerEdit::Remove { .. } => None,
-            };
-            if at == self.revision && index.is_some_and(|i| self.items[i].id == id) {
-                return index;
-            }
-        }
-        self.items.iter().position(|a| a.id == id)
+        self.state.index_of(id)
     }
 
     /// A fresh id (never reused, so undo/redo keep identities stable).
     pub fn new_id(&mut self) -> AnnotationId {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.state.next_id;
+        self.state.next_id += 1;
         id
     }
 
     /// The topmost annotation under `p`.
     pub fn hit_test(&self, p: Point, slop: f64) -> Option<AnnotationId> {
-        self.items.iter().rev().find(|a| a.shape.hit(p, &a.style, slop)).map(|a| a.id)
+        self.items().iter().rev().find(|a| a.shape.hit(p, &a.style, slop)).map(|a| a.id)
     }
 
     // -- steps ---------------------------------------------------------------
@@ -273,20 +261,20 @@ impl Document {
         if !matches!(a.shape, Shape::Step { .. }) {
             return None;
         }
-        let rank = self.items.iter().filter(|b| matches!(b.shape, Shape::Step { .. }) && b.id < id).count();
+        let rank = self.items().iter().filter(|b| matches!(b.shape, Shape::Step { .. }) && b.id < id).count();
         Some(rank as u32 + 1)
     }
 
     /// The number the next step badge will get.
     pub fn next_step_number(&self) -> u32 {
-        self.items.iter().filter(|a| matches!(a.shape, Shape::Step { .. })).count() as u32 + 1
+        self.items().iter().filter(|a| matches!(a.shape, Shape::Step { .. })).count() as u32 + 1
     }
 
     /// Walk in paint order, numbering badges in creation order. Most documents
     /// keep the relative order of badges, even when other layers have moved.
     /// Only collect and sort badge ids when that order has actually changed.
     pub fn items_with_steps(&self) -> impl ExactSizeIterator<Item = (&Annotation, Option<u32>)> {
-        let badges = || self.items.iter().filter_map(|a| matches!(a.shape, Shape::Step { .. }).then_some(a.id));
+        let badges = || self.items().iter().filter_map(|a| matches!(a.shape, Shape::Step { .. }).then_some(a.id));
         let mut sorted = Vec::new();
         let mut previous = 0;
         for id in badges() {
@@ -299,7 +287,7 @@ impl Document {
         }
 
         let mut number = 0;
-        self.items.iter().map(move |item| {
+        self.items().iter().map(move |item| {
             let step = matches!(item.shape, Shape::Step { .. }).then(|| {
                 if sorted.is_empty() {
                     number += 1;
@@ -347,7 +335,7 @@ impl Document {
         if cmd.is_noop() {
             return false;
         }
-        if !self.apply(&cmd) {
+        if !self.state.apply(&cmd) {
             return false;
         }
         self.history.push(Step::Command(cmd));
@@ -359,28 +347,52 @@ impl Document {
     pub fn record(&mut self, cmd: Command) {
         if !cmd.is_noop() {
             self.history.push(Step::Command(cmd));
-            self.revision += 1;
+            self.state.revision += 1;
         }
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(mut step) = self.history.undo.pop_back() else { return false };
-        if !self.replay(&mut step, true) {
-            self.history.undo.push_back(step);
+        let history = &mut self.history;
+        if !history.can_undo() || !self.state.replay(&mut history.steps[history.cursor - 1], true) {
             return false;
         }
-        self.history.redo.push(step);
+        history.cursor -= 1;
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(mut step) = self.history.redo.pop() else { return false };
-        if !self.replay(&mut step, false) {
-            self.history.redo.push(step);
+        let history = &mut self.history;
+        if !history.can_redo() || !self.state.replay(&mut history.steps[history.cursor], false) {
             return false;
         }
-        self.history.undo.push_back(step);
+        history.cursor += 1;
         true
+    }
+}
+
+impl DocumentState {
+    fn canvas(&self) -> Rect {
+        Rect { origin: Point::ZERO, size: self.size }
+    }
+
+    fn mark_edit(&mut self, edit: LayerEdit) {
+        self.revision += 1;
+        self.last_edit = Some((self.revision, edit));
+    }
+
+    fn index_of(&self, id: AnnotationId) -> Option<usize> {
+        // Selection checks after undo/redo often ask for the layer we just edited.
+        if let Some((at, edit)) = self.last_edit {
+            let index = match edit {
+                LayerEdit::Insert(index) | LayerEdit::Replace(index) => Some(index),
+                LayerEdit::Reorder { to, .. } => Some(to),
+                LayerEdit::Remove { .. } => None,
+            };
+            if at == self.revision && index.is_some_and(|i| self.items[i].id == id) {
+                return index;
+            }
+        }
+        self.items.iter().position(|a| a.id == id)
     }
 
     fn replay(&mut self, step: &mut Step, undo: bool) -> bool {
@@ -441,7 +453,7 @@ impl Document {
     fn apply(&mut self, cmd: &Command) -> bool {
         let edit = match cmd {
             Command::Insert { index, item } => {
-                if *index > self.items.len() || self.get(item.id).is_some() {
+                if *index > self.items.len() || self.index_of(item.id).is_some() {
                     return false;
                 }
                 self.items.insert(*index, item.clone());
@@ -500,13 +512,15 @@ impl Document {
         }
         true
     }
+}
 
+impl Document {
     // -- conveniences (each one undo step) ---------------------------------------
 
     /// Add an annotation on top. Returns its id.
     pub fn add(&mut self, shape: Shape, style: Style) -> AnnotationId {
         let id = self.new_id();
-        let index = self.items.len();
+        let index = self.state.items.len();
         self.execute(Command::Insert { index, item: Annotation { id, shape, style } });
         id
     }
@@ -518,51 +532,56 @@ impl Document {
         if count == 0 {
             return Vec::new();
         }
-        let start = self.items.len();
+        let start = self.state.items.len();
         let mut ids = Vec::with_capacity(count);
-        self.items.reserve(count);
+        self.state.items.reserve(count);
         for shape in shapes {
             let id = self.new_id();
             ids.push(id);
-            self.items.push(Annotation { id, shape, style });
+            self.state.items.push(Annotation { id, shape, style });
         }
-        self.revision += count as u64 + 1;
-        self.history.push(Step::Tail { start, ids: ids.clone(), detached: Vec::new(), verified_at: self.revision });
+        self.state.revision += count as u64 + 1;
+        self.history.push(Step::Tail {
+            start,
+            ids: ids.clone(),
+            detached: Vec::new(),
+            verified_at: self.state.revision,
+        });
         ids
     }
 
     pub fn remove(&mut self, id: AnnotationId) -> bool {
         let Some(index) = self.index_of(id) else { return false };
-        self.execute(Command::Delete { index, item: self.items[index].clone() })
+        self.execute(Command::Delete { index, item: self.state.items[index].clone() })
     }
 
     /// Replace an annotation's contents as one undo step.
     pub fn update(&mut self, id: AnnotationId, f: impl FnOnce(&mut Annotation)) -> bool {
         let Some(index) = self.index_of(id) else { return false };
-        let mut after = self.items[index].clone();
+        let mut after = self.state.items[index].clone();
         f(&mut after);
         after.id = id;
-        if self.items[index] == after {
+        if self.state.items[index] == after {
             return false;
         }
-        let other = std::mem::replace(&mut self.items[index], after);
+        let other = std::mem::replace(&mut self.state.items[index], after);
         self.history.push(Step::Replace { index, other });
-        self.mark_edit(LayerEdit::Replace(index));
+        self.state.mark_edit(LayerEdit::Replace(index));
         true
     }
 
     /// Finish a move or resize without copying the live geometry.
     pub(super) fn record_change(&mut self, before: Annotation) {
         let Some(index) = self.index_of(before.id) else { return };
-        if self.items[index] != before {
+        if self.state.items[index] != before {
             self.history.push(Step::Replace { index, other: before });
-            self.mark_edit(LayerEdit::Replace(index));
+            self.state.mark_edit(LayerEdit::Replace(index));
         }
     }
 
     pub fn bring_to_front(&mut self, id: AnnotationId) -> bool {
         match self.index_of(id) {
-            Some(from) => self.execute(Command::Reorder { id, from, to: self.items.len() - 1 }),
+            Some(from) => self.execute(Command::Reorder { id, from, to: self.state.items.len() - 1 }),
             None => false,
         }
     }
@@ -576,19 +595,19 @@ impl Document {
 
     pub fn set_crop(&mut self, crop: Option<Rect>) -> bool {
         let after = crop.and_then(|r| r.normalized().intersection(&self.canvas())).filter(|r| *r != self.canvas());
-        self.execute(Command::Crop { before: self.crop, after })
+        self.execute(Command::Crop { before: self.state.crop, after })
     }
 
     /// Delete everything (one undo step).
     pub fn clear(&mut self) -> bool {
-        let count = self.items.len();
+        let count = self.state.items.len();
         if count == 0 {
             return false;
         }
-        let ids = self.items.iter().map(|a| a.id).collect();
-        let detached = std::mem::take(&mut self.items);
-        self.revision += count as u64 + 1;
-        self.history.push(Step::Tail { start: 0, ids, detached, verified_at: self.revision });
+        let ids = self.state.items.iter().map(|a| a.id).collect();
+        let detached = std::mem::take(&mut self.state.items);
+        self.state.revision += count as u64 + 1;
+        self.history.push(Step::Tail { start: 0, ids, detached, verified_at: self.state.revision });
         true
     }
 
@@ -597,19 +616,19 @@ impl Document {
     /// Insert without history (start of a creation drag).
     pub fn insert_untracked(&mut self, item: Annotation) {
         if self.get(item.id).is_none() {
-            self.next_id = self.next_id.max(item.id + 1);
-            let index = self.items.len();
-            self.items.push(item);
-            self.mark_edit(LayerEdit::Insert(index));
+            self.state.next_id = self.state.next_id.max(item.id + 1);
+            let index = self.state.items.len();
+            self.state.items.push(item);
+            self.state.mark_edit(LayerEdit::Insert(index));
         }
     }
 
     /// Replace without history (during a drag).
     pub fn set_untracked(&mut self, item: Annotation) {
         if let Some(i) = self.index_of(item.id) {
-            if self.items[i] != item {
-                self.items[i] = item;
-                self.mark_edit(LayerEdit::Replace(i));
+            if self.state.items[i] != item {
+                self.state.items[i] = item;
+                self.state.mark_edit(LayerEdit::Replace(i));
             }
         }
     }
@@ -617,8 +636,8 @@ impl Document {
     /// Remove without history (a creation drag that was too small).
     pub fn remove_untracked(&mut self, id: AnnotationId) -> Option<Annotation> {
         let i = self.index_of(id)?;
-        let item = self.items.remove(i);
-        self.mark_edit(LayerEdit::Remove { index: i, id });
+        let item = self.state.items.remove(i);
+        self.state.mark_edit(LayerEdit::Remove { index: i, id });
         Some(item)
     }
 }
@@ -1083,6 +1102,57 @@ mod tests {
         }
         assert!(!d.redo());
         assert_eq!(d.items(), all);
+    }
+
+    #[test]
+    fn branching_at_the_limit_preserves_the_oldest_retained_step() {
+        let mut d = doc();
+        let id = d.add(rect_shape(0.0), Style::default());
+        for i in 1..=2 * HISTORY_LIMIT {
+            assert!(d.update(id, |a| a.shape = rect_shape(i as f64)));
+        }
+        for _ in 0..HISTORY_LIMIT / 2 {
+            assert!(d.undo());
+        }
+        assert!(d.history().can_redo());
+        assert!(d.clear());
+        assert_eq!(d.history().undo_len(), HISTORY_LIMIT / 2 + 1);
+        assert!(!d.redo());
+        assert!(d.undo());
+        for i in (HISTORY_LIMIT..HISTORY_LIMIT + HISTORY_LIMIT / 2).rev() {
+            assert!(d.undo());
+            assert_eq!(d.get(id).unwrap().shape, rect_shape(i as f64));
+        }
+        assert!(!d.undo());
+        for _ in 0..=HISTORY_LIMIT / 2 {
+            assert!(d.redo());
+        }
+        assert!(d.is_empty());
+        assert!(!d.redo());
+    }
+
+    #[test]
+    fn failed_replay_keeps_both_sides_of_the_cursor_retryable() {
+        let mut d = doc();
+        let id = d.add(rect_shape(0.0), Style::default());
+        assert!(d.update(id, |a| a.shape = rect_shape(1.0)));
+        assert!(d.update(id, |a| a.shape = rect_shape(2.0)));
+        assert!(d.undo());
+        let item = d.remove_untracked(id).unwrap();
+        let revision = d.revision();
+        assert!(!d.undo());
+        assert!(!d.redo());
+        assert_eq!(d.revision(), revision);
+        assert_eq!(d.history().undo_len(), 2);
+        assert!(d.history().can_redo());
+        d.insert_untracked(item);
+        assert!(d.undo());
+        assert_eq!(d.get(id).unwrap().shape, rect_shape(0.0));
+        assert!(d.redo());
+        assert_eq!(d.get(id).unwrap().shape, rect_shape(1.0));
+        assert!(d.redo());
+        assert_eq!(d.get(id).unwrap().shape, rect_shape(2.0));
+        assert!(!d.redo());
     }
 
     #[test]
