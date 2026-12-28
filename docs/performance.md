@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1042,6 +1042,103 @@ Timing covers synthetic OCR line grouping, detection, coordinate mapping, automa
 计时包括合成 OCR 分行、检测、坐标映射、自动裁剪和去重，不包括识别、Vision、绘制和读写。每个进程预热 3 次并采样 41 次，5 组进程配对交替 base 与 after 的先后顺序。工作区离线构建因未缓存 `toml` 无法运行，因此两版使用相同缓存依赖的隔离基准。
 
 計時包括合成 OCR 分列、偵測、座標映射、自動裁切和去重，不包括辨識、Vision、繪製和讀寫。每個行程預熱 3 次並取樣 41 次，5 組行程配對交替 base 與 after 的先後順序。工作區離線建置因未快取 `toml` 無法執行，因此兩版使用相同快取相依套件的隔離基準。
+
+## Batch redaction, fifth pass · 批量打码第五轮 · 批次遮罩第五輪
+
+**AP5** · [Raw data · 原始数据 · 原始資料](performance-redact-batch-5.tsv) · [Detection · 检测 · 偵測](../crates/lumora-core/src/redact/detect.rs) · [Layout · 映射 · 對應](../crates/lumora-core/src/redact/layout.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/performance.rs) · AP4 (`67cdb22`) → AP5
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 5 × (3 + 41) · ms / 12 pages · 毫秒 / 12 页 · 毫秒 / 12 頁
+
+| Metric · 场景 · 情境 | P50 AP4 | P50 AP5 | P95 AP4 | P95 AP5 | P50 × | Faster P50 · 更快 · 較快 | Faster P95 · 更快 · 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `redact_batch_clean` | 0.052409 | 0.041482 | 0.054241 | 0.041993 | 1.26× | 5/5 | 4/5 |
+| `redact_batch_mixed` | 0.424676 | 0.361061 | 0.502243 | 0.410005 | 1.18× | 5/5 | 5/5 |
+| `redact_batch_dense` | 0.536274 | 0.376454 | 0.630134 | 0.435512 | 1.42× | 5/5 | 5/5 |
+
+**EN** — P50 fell 20.8% on clean pages, 15.0% on mixed pages and 29.8% on dense pages. Clean P95 rose from 0.054241 to 0.073841 ms in pair 2. One byte scan now selects detectors before decoding characters, including short IPv4 addresses whose fourth digit follows the last dot. Each octet is parsed once. Multiple hits in one box share a single glyph pass, preserving the order of floating-point additions. In a separate allocation check per 12 pages, mixed pages requested 108 KiB less memory. Dense pages requested 2.25 KiB more for one reusable buffer per page.
+
+**简体** — 无命中、混合、密集页的 P50 分别下降 20.8%、15.0%、29.8%。第 2 组无命中页 P95 从 0.054241 升至 0.073841 毫秒。现在先用一次字节扫描选择检测器，再按需解码字符，修复了第四个数字出现在末尾点号之后时的 IPv4 漏检。每段地址只解析一次。同一框内多处命中只遍历一次字形，保持浮点加法顺序。另测每 12 页的内存申请量，混合页少 108 KiB，密集页因每页增加一个可复用缓冲区而多 2.25 KiB。
+
+**繁體** — 無命中、混合、密集頁的 P50 分別下降 20.8%、15.0%、29.8%。第 2 組無命中頁 P95 從 0.054241 升至 0.073841 毫秒。現在先用一次位元組掃描選擇偵測器，再按需解碼字元，修正了第四個數字出現在最後一個句點之後時的 IPv4 漏檢。每段位址只解析一次。同一框內多處命中只走訪一次字形，維持浮點加法順序。另測每 12 頁的記憶體請求量，混合頁少 108 KiB，密集頁因每頁新增一個可重用的緩衝區而多 2.25 KiB。
+
+Each pair alternates which build runs first. Each process warms up 3 times per case and takes 41 samples. Columns show medians of the five process percentiles. Speedup divides the AP4 P50 by the AP5 P50. Timings cover synthetic OCR grouping, detection, mapping, clipping and deduplication. Recognition, drawing and I/O are excluded.
+
+五组交替先后顺序，每个进程每场景预热 3 次、采样 41 次。各列取五个进程对应分位数的中位数，倍数为 AP4 与 AP5 的 P50 之比。仅计合成 OCR 分行、检测、映射、裁剪和去重，不含识别、绘制和读写。
+
+五組交替先後順序，每個程序每情境預熱 3 次、取樣 41 次。各欄取五個程序對應百分位數的中位數，倍數為 AP4 與 AP5 的 P50 之比。僅計合成 OCR 分列、偵測、對應、裁切和去重，不含辨識、繪製和讀寫。
+
+<details>
+<summary>Reproduce AP5 · 复现 AP5 · 重現 AP5</summary>
+
+Run Bash at the repository root with local revision `67cdb22`, cached crates and CPU 1 available. The offline workspace lacked `toml`, so both builds isolate the same benchmark and local detectors. The script prints a header and 30 TSV records.
+
+在项目根目录用 Bash 运行，需本地版本 `67cdb22`、缓存依赖和可用的 CPU 1。工作区离线缺少 `toml`，两版均隔离构建同一基准和本地检测器。脚本输出表头及 30 条 TSV 记录。
+
+在專案根目錄用 Bash 執行，需本機版本 `67cdb22`、快取相依套件和可用的 CPU 1。工作區離線缺少 `toml`，兩版均隔離建置相同基準和本機偵測器。指令碼輸出標頭及 30 筆 TSV 紀錄。
+
+```bash
+set -euo pipefail
+a=67cdb22
+src=crates/lumora-core/src
+mkdir -p target
+d=$(mktemp -d "$PWD/target/redact-ap5.XXXXXX")
+export CARGO_TARGET_DIR="$d/build" TMPDIR="$d/tmp" CARGO_BUILD_JOBS=1
+mkdir -p "$TMPDIR" "$d/src/redact" "$d/benches"
+cp -r "$src/annotate" "$d/src/"
+cp "$src"/{geometry,color,snap,selection,i18n,ocr}.rs "$d/src/"
+printf 'pub mod %s;\n' geometry color snap selection annotate i18n ocr redact > "$d/src/lib.rs"
+echo 'pub use geometry::{Rect,Size,Point};' >> "$d/src/lib.rs"
+cat > "$d/Cargo.toml" <<'TOML'
+[workspace]
+[package]
+name = "lumora-core"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.80"
+[dependencies]
+serde = {version="=1.0.229", features=["derive"]}
+serde_json = {version="=1.0.154", features=["float_roundtrip"]}
+thiserror = "=2.0.21"
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+[[bench]]
+name = "performance"
+harness = false
+TOML
+{
+    echo 'use std::hint::black_box; use std::time::Instant;'
+    echo 'use lumora_core::{Rect, ocr::TextBox, redact::{self, Category, Finding, RedactSettings}};'
+    git show "$a:crates/lumora-capture/benches/performance.rs" | sed -n '27,75p;439,505p'
+    echo 'fn main() { redact_batch() }'
+} > "$d/benches/performance.rs"
+cargo generate-lockfile -q --offline --manifest-path "$d/Cargo.toml"
+for version in base after; do
+    for f in mod detect layout; do
+        p="$src/redact/$f.rs"
+        if [[ $version == base ]]; then git show "$a:$p"; else sed '/^#\[cfg(test)\]/q' "$p"; fi |
+            sed '/^pub mod ai;/d; /^#\[cfg(test)\]/,$d' > "$d/src/redact/$f.rs"
+    done
+    cargo build -q -j 1 --offline --locked --manifest-path "$d/Cargo.toml" --profile bench \
+        --bench performance --message-format=json > "$d/build.json"
+    bin=$(python3 -c 'import sys,json; print(next(m["executable"] for m in map(json.loads,sys.stdin) if m.get("executable")))' < "$d/build.json")
+    cp "$bin" "$d/$version"
+    "$d/$version" --redact-batch > "$d/$version.smoke"
+done
+printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n'
+for pair in 1 2 3 4 5; do
+    order=(base after)
+    if (( pair % 2 == 0 )); then order=(after base); fi
+    for v in "${order[@]}"; do
+        taskset -c 1 "$d/$v" --bench --redact-batch |
+            awk -v p="$pair" -v v="$v" 'BEGIN{OFS="\t"} {print p,v,$0}'
+    done
+done
+```
+
+</details>
 
 ## Export encoding, second pass · 导出编码第二轮 · 匯出編碼第二輪
 

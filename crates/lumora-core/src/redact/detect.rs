@@ -43,11 +43,6 @@ pub(super) struct Detector {
 
 impl Detector {
     pub(super) fn scan(&mut self, text: &str, settings: &RedactSettings) -> (&[char], &[Hit]) {
-        if !may_contain_candidate(text, settings) {
-            self.chars.clear();
-            self.hits.clear();
-            return (&self.chars, &self.hits);
-        }
         self.candidates(text, |c| settings.enabled(c));
         if self.hits.is_empty() {
             return (&self.chars, &self.hits);
@@ -65,91 +60,70 @@ impl Detector {
         let (mut digits, mut most_digits, mut dots) = (0usize, 0usize, 0usize);
         let (mut at, mut query) = (false, false);
         let (mut run, mut longest) = (0usize, 0usize);
-        chars.extend(text.chars().inspect(|&c| {
-            // A token (including any trailing padding) cannot cross an
-            // ASCII space, an at sign or a non-ASCII character.
-            run = if c.is_ascii() && c != ' ' && c != '@' { run + 1 } else { 0 };
-            longest = longest.max(run);
-            // Count digits that could belong to one number or IPv4 address.
-            // Keep the union of the separators accepted by both parsers.
-            match c {
-                '0'..='9' => {
+        // All candidate markers and separators are ASCII. Each non-ASCII
+        // byte breaks the same runs as its decoded character. Defer building
+        // the character index until at least one enabled scanner needs it.
+        for &b in text.as_bytes() {
+            // Keep the union of separators accepted by numbers and IPv4.
+            match b {
+                b'0'..=b'9' => {
                     digits += 1;
                     most_digits = most_digits.max(digits);
                 }
-                '.' => dots += 1,
-                ' ' | '-' => {}
-                _ => {
-                    digits = 0;
-                    if c == '@' {
-                        at = true;
-                    } else if c == '?' {
-                        query = true;
-                    }
+                b'.' => dots += 1,
+                b'-' => {}
+                b' ' => {
+                    run = 0;
+                    continue;
                 }
+                b'@' => {
+                    at = true;
+                    digits = 0;
+                    run = 0;
+                    continue;
+                }
+                128.. => {
+                    digits = 0;
+                    run = 0;
+                    continue;
+                }
+                b'?' => {
+                    query = true;
+                    digits = 0;
+                }
+                _ => digits = 0,
             }
-        }));
-        if at && enabled(Category::Email) {
+            run += 1;
+            longest = longest.max(run);
+        }
+        let email = at && enabled(Category::Email);
+        let number =
+            most_digits >= 8 && (enabled(Category::Phone) || enabled(Category::IdCard) || enabled(Category::BankCard));
+        // The fourth digit can arrive after the last dot.
+        let ip = dots >= 3 && most_digits >= 4 && enabled(Category::IpAddress);
+        let url = query && enabled(Category::UrlToken);
+        let secret = longest >= MIN_SECRET_LEN && enabled(Category::Secret);
+        if !(email || number || ip || url || secret) {
+            return;
+        }
+
+        chars.extend(text.chars());
+        if email {
             emails(chars, hits);
         }
-        // The shortest accepted number is an international phone number.
-        if most_digits >= 8 && (enabled(Category::Phone) || enabled(Category::IdCard) || enabled(Category::BankCard)) {
+        if number {
             numbers(chars, hits);
         }
-        if dots >= 3 && most_digits >= 4 && enabled(Category::IpAddress) {
+        if ip {
             ipv4(chars, hits);
         }
-        if query && enabled(Category::UrlToken) {
+        if url {
             url_tokens(text, chars, hits);
         }
-        if longest >= MIN_SECRET_LEN && enabled(Category::Secret) {
+        if secret {
             secrets(text, chars, hits);
         }
     }
-}
-
-fn may_contain_candidate(text: &str, settings: &RedactSettings) -> bool {
-    let mut digits = 0usize;
-    let mut most_digits = 0usize;
-    let mut dots = 0usize;
-    let mut longest = 0usize;
-    let mut run = 0usize;
-
-    for &b in text.as_bytes() {
-        run = if b.is_ascii() && b != b' ' && b != b'@' { run + 1 } else { 0 };
-        longest = longest.max(run);
-        match b {
-            b'0'..=b'9' => {
-                digits += 1;
-                most_digits = most_digits.max(digits);
-                if most_digits >= 8 && (settings.phone || settings.id_card || settings.bank_card) {
-                    return true;
-                }
-            }
-            b'.' => {
-                dots += 1;
-                if dots >= 3 && most_digits >= 4 && settings.ip_address {
-                    return true;
-                }
-            }
-            b' ' | b'-' => {}
-            _ => {
-                digits = 0;
-                if b == b'@' {
-                    if settings.email {
-                        return true;
-                    }
-                } else if b == b'?' && settings.url_token {
-                    return true;
-                }
-            }
-        }
-        if longest >= MIN_SECRET_LEN && settings.secret {
-            return true;
-        }
-    }
-
-    false
 }
 
 fn resolve_overlaps(hits: &mut Vec<Hit>, enabled: impl Fn(Category) -> bool) {
@@ -514,8 +488,7 @@ fn numbers(s: &[char], out: &mut Vec<Hit>) {
 fn ipv4(s: &[char], out: &mut Vec<Hit>) {
     let mut i = 0;
     while i < s.len() {
-        let prev_ok = i == 0 || !(s[i - 1].is_ascii_alphanumeric() || s[i - 1] == '.');
-        if !s[i].is_ascii_digit() || !prev_ok {
+        if !s[i].is_ascii_digit() || (i > 0 && (s[i - 1].is_ascii_alphanumeric() || s[i - 1] == '.')) {
             i += 1;
             continue;
         }
@@ -524,18 +497,18 @@ fn ipv4(s: &[char], out: &mut Vec<Hit>) {
         let mut ok = true;
         let mut j = i;
         loop {
-            let digits = s[j..].iter().take_while(|c| c.is_ascii_digit()).count();
-            if digits == 0 || digits > 3 {
-                ok = false;
-                break;
+            let part = j;
+            let mut value = 0;
+            // A fourth digit fails the required dot or final boundary below.
+            while j < s.len() && s[j].is_ascii_digit() && j - part < 3 {
+                value = value * 10 + (s[j] as u32 - '0' as u32);
+                j += 1;
             }
-            let v = s[j..j + digits].iter().fold(0, |n, &c| n * 10 + (c as u32 - '0' as u32));
-            if v > 255 || (digits > 1 && s[j] == '0') {
+            if j == part || value > 255 || (j - part > 1 && s[part] == '0') {
                 ok = false;
                 break;
             }
             parts += 1;
-            j += digits;
             if parts == 4 {
                 break;
             }

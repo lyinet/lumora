@@ -127,13 +127,20 @@ pub fn hit_rects(line: &OcrLine, range: Range<usize>, pad: f64) -> Vec<Rect> {
     segment_rects(&line.segments, &chars, range, pad)
 }
 
-/// Hits arrive sorted and disjoint. When a whole OCR run holds several
-/// matches, share the total width and advance the prefix in glyph order.
-/// Sum each interior from scratch to preserve the scalar rounding exactly.
-pub(super) fn append_findings(out: &mut Vec<Finding>, segments: &[Segment], chars: &[char], hits: &[Hit]) {
+/// Hits arrive sorted and disjoint. Measure each glyph once when several
+/// hits share a box. Save (prefix, interior) widths until we know the total.
+/// Adding each interior from scratch keeps scalar rounding at mask edges.
+pub(super) fn append_findings(
+    out: &mut Vec<Finding>,
+    widths: &mut Vec<(f64, f64)>,
+    segments: &[Segment],
+    chars: &[char],
+    hits: &[Hit],
+) {
     if let [seg] = segments {
         if hits.len() > 1 && seg.chars == (0..chars.len()) {
-            let total = chars.iter().copied().map(char_weight).sum();
+            widths.clear();
+            widths.reserve(hits.len());
             let mut prefix = -0.0;
             let mut pos = 0;
             let pad = seg.rect.height() * TEXT_PAD;
@@ -150,6 +157,13 @@ pub(super) fn append_findings(out: &mut Vec<Finding>, segments: &[Segment], char
                     inside += weight;
                 }
                 pos = hit.range.end;
+                widths.push((before, inside));
+            }
+            for &c in &chars[pos..] {
+                prefix += char_weight(c);
+            }
+            let total = prefix;
+            for (hit, &(before, inside)) in hits.iter().zip(widths.iter()) {
                 let r = measured_rect(seg.rect, total, before, inside);
                 out.push(Finding { category: hit.category, rects: vec![r.inset(-pad, -pad * 0.8)] });
             }
@@ -165,26 +179,26 @@ pub(super) fn append_findings(out: &mut Vec<Finding>, segments: &[Segment], char
 }
 
 fn segment_rects(segments: &[Segment], chars: &[char], range: Range<usize>, pad: f64) -> Vec<Rect> {
-    segments
-        .iter()
-        .filter_map(|seg| {
-            let s = range.start.max(seg.chars.start);
-            let e = range.end.min(seg.chars.end);
-            if s >= e {
-                return None;
-            }
-            let text = chars[seg.chars.clone()].iter().copied();
-            let r = if s == seg.chars.start && e == seg.chars.end {
-                // Keep the same floating-point rounding as a partial hit.
-                let total = text.map(char_weight).sum();
-                measured_rect(seg.rect, total, -0.0, total)
-            } else {
-                weighted_rect(text, seg.rect, s - seg.chars.start..e - seg.chars.start)
-            };
-            let p = seg.rect.height() * pad;
-            Some(r.inset(-p, -p * 0.8))
-        })
-        .collect()
+    // Most matches touch a single box. Grow only for split matches.
+    let mut rects = Vec::with_capacity(1);
+    for seg in segments {
+        let s = range.start.max(seg.chars.start);
+        let e = range.end.min(seg.chars.end);
+        if s >= e {
+            continue;
+        }
+        let text = chars[seg.chars.clone()].iter().copied();
+        let r = if s == seg.chars.start && e == seg.chars.end {
+            // Keep the same floating-point rounding as a partial hit.
+            let total = text.map(char_weight).sum();
+            measured_rect(seg.rect, total, -0.0, total)
+        } else {
+            weighted_rect(text, seg.rect, s - seg.chars.start..e - seg.chars.start)
+        };
+        let p = seg.rect.height() * pad;
+        rects.push(r.inset(-p, -p * 0.8));
+    }
+    rects
 }
 
 #[cfg(test)]

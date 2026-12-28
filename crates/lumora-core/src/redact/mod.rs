@@ -144,6 +144,7 @@ pub fn find_in_text(boxes: &[TextBox], settings: &RedactSettings) -> Vec<Finding
     }
     let mut findings = Vec::new();
     let mut detector = detect::Detector::default();
+    let mut widths = Vec::new();
     let mut text = String::new();
     let mut segments = Vec::new();
     crate::ocr::for_each_line(boxes, |runs| {
@@ -153,12 +154,12 @@ pub fn find_in_text(boxes: &[TextBox], settings: &RedactSettings) -> Vec<Finding
                 return;
             }
             let segment = layout::Segment { chars: 0..chars.len(), rect: b.rect };
-            layout::append_findings(&mut findings, &[segment], chars, hits);
+            layout::append_findings(&mut findings, &mut widths, &[segment], chars, hits);
         } else {
             layout::join_runs(runs, &mut text, &mut segments);
             let (chars, hits) = detector.scan(&text, settings);
             if !hits.is_empty() {
-                layout::append_findings(&mut findings, &segments, chars, hits);
+                layout::append_findings(&mut findings, &mut widths, &segments, chars, hits);
             }
         }
     });
@@ -172,9 +173,10 @@ pub fn find_in_lines(lines: &[OcrLine], settings: &RedactSettings) -> Vec<Findin
         return findings;
     }
     let mut detector = detect::Detector::default();
+    let mut widths = Vec::new();
     for line in lines {
         let (chars, hits) = detector.scan(&line.text, settings);
-        layout::append_findings(&mut findings, &line.segments, chars, hits);
+        layout::append_findings(&mut findings, &mut widths, &line.segments, chars, hits);
     }
     findings
 }
@@ -334,6 +336,48 @@ mod tests {
 
     fn tb(t: &str, x: f64, y: f64, w: f64) -> TextBox {
         TextBox::new(t, Rect::new(x, y, w, 20.0))
+    }
+
+    #[test]
+    fn short_ipv4_and_dense_lines_match_scalar_rects_in_both_ocr_paths() {
+        let boxes = [
+            tb("0.0.0.0", 0.0, 0.0, 90.0),
+            tb("標籤", 0.0, 40.0, 40.0),
+            tb("1.2.3.4", 50.0, 40.0, 90.0),
+            tb("1.2.3", 0.0, 80.0, 60.0),
+            tb("中 0.0.0.0 · 1.2.3.4 / 192.0.2.1 後", 4.5, 120.0, 430.25),
+            tb("1.2.3.4, 0.0.0.0 🙂", 9.0, 160.0, 210.75),
+        ];
+        let lines = ocr_lines(&boxes);
+        let mut settings = RedactSettings::default();
+        for ip_address in [true, false] {
+            settings.ip_address = ip_address;
+            let mut expected = Vec::new();
+            for line in &lines {
+                for hit in detect(&line.text, |c| settings.enabled(c)) {
+                    assert_eq!(hit.category, Category::IpAddress);
+                    let rects = layout::hit_rects(line, hit.range, TEXT_PAD);
+                    expected.push(Finding { category: hit.category, rects });
+                }
+            }
+            assert_eq!(expected.len(), if ip_address { 7 } else { 0 });
+            assert_eq!(find_in_text(&boxes, &settings), expected);
+            assert_eq!(find_in_lines(&lines, &settings), expected);
+        }
+    }
+
+    #[test]
+    fn ipv4_checks_each_octet_and_the_trailing_boundary() {
+        let ips = |text: &str| detect(text, |c| c == Category::IpAddress);
+        for invalid in
+            ["01.2.3.4", "1.256.3.4", "1.2.3456.7", "1.2.3.1234", "1.2.3.", "1.2..4", "1.2.3.4.5", "1.2.3.4a"]
+        {
+            assert!(ips(invalid).is_empty(), "{invalid}");
+        }
+        let hits = ips("字 255.0.1.2. 1.2.3.4");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].range, 2..11);
+        assert_eq!(hits[1].range, 13..20);
     }
 
     #[test]
