@@ -225,7 +225,7 @@ pub fn spring_animation(
     anim.setStiffness(spring.stiffness);
     anim.setDamping(spring.damping);
     anim.setInitialVelocity(spring.initial_velocity);
-    anim.setDuration(spring.settling_time(motion::SETTLE_EPSILON));
+    anim.setDuration(motion::animation_duration(spring));
     // SAFETY: from/to are valid objects of the type the key path expects
     // (NSNumber for scalars, CGPath for paths) — guaranteed by callers.
     unsafe {

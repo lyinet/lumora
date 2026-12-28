@@ -371,9 +371,84 @@ Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · thin LTO · 1 codegen 
 - **简体中文** · 沿用 Y 组六个场景和 5,000 条合成记录，增加 OCR 全部命中（`sCreenShot`）与同为 `ot` 结尾的无命中（`snapshot`）。计时包含已有快照上的查询更新和每步最多 120 个缩略图键。计时外核对数量、显示键和最终顺序。排除加载、识别、解码与 AppKit。
 - **繁體中文** · 沿用 Y 組六個情境與 5,000 筆合成記錄，增加 OCR 全部命中（`sCreenShot`）與同為 `ot` 結尾的無命中（`snapshot`）。計時包含既有快照的查詢更新與每步最多 120 個縮圖鍵。計時外核對數量、顯示鍵與最終順序。排除載入、辨識、解碼與 AppKit。
 
+## Screenshot shutter timing · 捕获首帧快门时长 · 擷取首幀快門時長
+
+**BA** · [Raw data · 原始数据 · 原始資料](performance-first-frame-ba.tsv) · [Motion](../crates/lumora-ui/src/tokens.rs) · [Core Animation](../crates/lumora-ui/src/util.rs) · [Benchmark](../crates/lumora-ui/benches/preview.rs) · `4a7eb14` → BA · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-ui --lib tokens::tests -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench preview -- --first-frame --uncached
+cargo bench --locked -j 1 -p lumora-ui --bench preview -- --first-frame
+```
+
+| Metric · 指标 · 指標 | P50 µs | P95 µs | P50 × · 1 / 2 / 3 | Faster · 更快 · 較快 |
+|---|---:|---:|---:|---:|
+| `preview_prepare_first` | 22.063 → 12.268 | 26.309 → 31.187 | 1.75 / 1.88 / 1.69 | 25/27 |
+| `preview_prepare` | 17.076 → 4.847 | 17.386 → 5.078 | 3.53 / 3.53 / 3.51 | 27/27 |
+| `preview_fly_3x64` | 807.130 → 1.082 | 892.788 → 1.102 | 745.96 / 765.96 / 743.23 | 27/27 |
+
+**English** · The same binary compares three independent solves (`--uncached`) with one lazy calculation per process for the fixed flight spring. Translation and scale still use the exact 542 ms sample. Other springs keep their own solver. Preparation includes naming, two file checks in an empty directory, geometry, durations and card placement. Path lookup is already warm. The last row times 64 groups of three durations only. These measurements exclude screen capture, AppKit, rendering and display latency.
+
+Three rounds of nine fresh process pairs alternate order. Each process times its first preparation once before any flight lookup. Each round uses the median and maximum of those nine times. First-use P95 rose, with cached maxima of 55.092, 31.187 and 15.864 µs. Each warm metric has one warmup and nine samples per process. Its round values are medians of process P50 and P95. The table reports medians across rounds, individual round P50 ratios and faster pairs. The TSV includes unchanged control paths and uses milliseconds.
+
+**简体中文** · 同一程序比较三次独立求解（`--uncached`）与进程内首次使用时只求解一次的固定飞入弹簧。平移和缩放仍取原来的 542 毫秒采样值。其他弹簧照常单独求解。准备耗时包含命名、空目录下两次文件检查、几何变换、时长和卡片定位。路径查询已经预热。末行仅计 64 组三项时长。计时不含屏幕采集、AppKit、绘制和显示延迟。
+
+三轮各启动九对新进程，交替先后顺序。每个进程在首次查询飞入时长时测一次准备耗时，每轮取九次的中位数和最大值。首次 P95 上升，缓存版三轮最大值为 55.092、31.187 和 15.864 微秒。后续每项在各进程预热一次、采样九次，每轮分别取各进程 P50 和 P95 的中位数。表中列出三轮中位数、各轮 P50 倍数及更快的配对数。TSV 以毫秒记录，含未改动的对照项。
+
+**繁體中文** · 同一程式比較三次獨立求解（`--uncached`）與行程內首次使用時只求解一次的固定飛入彈簧。平移和縮放仍取原來的 542 毫秒取樣值。其他彈簧照常個別求解。準備時間包含命名、空目錄下兩次檔案檢查、幾何變換、時長和卡片定位。路徑查詢已暖機。末列僅計 64 組三項時長。計時不含螢幕擷取、AppKit、繪製和顯示延遲。
+
+三輪各啟動九對新行程，交替先後順序。每個行程在首次查詢飛入時長時量一次準備時間，每輪取九次的中位數和最大值。首次 P95 上升，快取版三輪最大值為 55.092、31.187 和 15.864 微秒。後續每項在各行程暖機一次、取樣九次，每輪分別取各行程 P50 和 P95 的中位數。表中列出三輪中位數、各輪 P50 倍數及較快的配對數。TSV 以毫秒記錄，含未變動的對照項。
+
+<details>
+<summary>Reproduce on Linux · Linux 复现 · Linux 重現</summary>
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d "$PWD/target/preview-ba.XXXXXX")
+export TMPDIR="$d"
+core="$PWD/crates/lumora-core/src"
+ui="$PWD/crates/lumora-ui"
+{
+    for m in geometry layout spring filename; do
+        echo "#[path=\"$core/$m.rs\"] pub mod $m;"
+    done
+    echo 'pub use geometry::{Point, Rect, Size};'
+    echo 'pub mod lumora_doc { use std::path::{Path, PathBuf};'
+    sed -n '/^pub const EXTENSION:/p; /^pub fn doc_path_for(/,/^}/p; /^pub fn pair_taken(/,/^}/p' "$core/lumora_doc.rs"
+    echo '}'
+} > "$d/core.rs"
+echo "#[path=\"$ui/src/tokens.rs\"] pub mod tokens;" > "$d/ui.rs"
+flags=(--edition 2021 -O -Clto=thin -Ccodegen-units=1 -D warnings)
+for m in core ui; do
+    lib=lumora_$m
+    rustc "${flags[@]}" --crate-name "$lib" --crate-type rlib "$d/$m.rs" -o "$d/lib$lib.rlib"
+    flags+=(--extern "$lib=$d/lib$lib.rlib")
+done
+bench="$d/preview"
+rustc "${flags[@]}" "$ui/benches/preview.rs" -o "$bench"
+printf 'round\tpair\tmode\tmetric\tsamples\tp50_ms\tp95_ms\n'
+for round in 1 2 3; do
+    for pair in {1..9}; do
+        order=(uncached cached)
+        if (( (round + pair) % 2 )); then order=(cached uncached); fi
+        for mode in "${order[@]}"; do
+            args=(--bench --first-frame)
+            if [[ $mode == uncached ]]; then args+=(--uncached); fi
+            taskset -c 1 "$bench" "${args[@]}" |
+                awk -v r="$round" -v p="$pair" -v m="$mode" 'NR>1 {print r "\t" p "\t" m "\t" $0}'
+        done
+    done
+done
+```
+
+</details>
+
 ## Screenshot preview, third pass · 捕获首帧第三轮 · 擷取首幀第三輪
 
 **AM** · [Raw data · 原始数据 · 原始資料](performance-first-frame-3.tsv) · [Spring](../crates/lumora-core/src/spring.rs) · [Shutter](../crates/lumora-ui/src/shutter.rs) · [Benchmark](../crates/lumora-ui/benches/preview.rs)
+
+`2f6d10e` · Historical driver · 历史基准程序 · 歷史基準程式
 
 ```sh
 cargo bench --locked -j 1 -p lumora-ui --bench preview -- --first-frame
@@ -406,6 +481,7 @@ d=$(mktemp -d "$PWD/target/preview.XXXXXX")
 export TMPDIR="$d"
 core="$PWD/crates/lumora-core/src"
 ui="$PWD/crates/lumora-ui"
+git show 2f6d10e:crates/lumora-ui/benches/preview.rs > "$d/preview.rs"
 git show 6980fae:crates/lumora-core/src/spring.rs > "$d/before.rs"
 flags=(--edition 2021 -O -Clto=thin -Ccodegen-units=1 -D warnings)
 for rev in before after; do
@@ -429,7 +505,7 @@ for rev in before after; do
         rustc "${args[@]}" --crate-name "$lib" --crate-type rlib "$d/$rev/$m.rs" -o "$d/$rev/lib$lib.rlib"
         args+=(--extern "$lib=$d/$rev/lib$lib.rlib")
     done
-    rustc "${args[@]}" "$ui/benches/preview.rs" -o "$d/$rev/preview"
+    rustc "${args[@]}" "$d/preview.rs" -o "$d/$rev/preview"
 done
 printf 'pair\trev\tmetric\tsamples\tp50_ms\tp95_ms\n'
 for pair in 1 2 3; do

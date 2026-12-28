@@ -1,5 +1,6 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench preview
 //! Add -- --first-frame for a short path, shutter timing and card entry check.
+//! Add --uncached to --first-frame for the original three independent solves.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
 //! The native endpoint is AppKit window geometry, not display scanout.
 
@@ -11,12 +12,13 @@ use lumora_core::filename::{render, unique_path, CaptureKind, DateTimeParts, DEF
 use lumora_core::geometry::appkit_rect_to_local_top_down;
 use lumora_core::layout::{card_size, first_card_frame, fly_transform, offscreen_left, stack_slots, FlyTransform};
 use lumora_core::lumora_doc::pair_taken;
+use lumora_core::spring::Spring;
 use lumora_core::{Rect, Size};
 use lumora_ui::tokens::{motion, size};
 
 const DATE: DateTimeParts = DateTimeParts { year: 2026, month: 12, day: 27, hour: 8, minute: 9, second: 7 };
 
-fn measure(name: &str, mut run: impl FnMut() -> Duration) {
+fn measure(name: &str, run: impl FnMut() -> Duration) {
     let (warmup, samples) = if std::env::args().any(|s| s == "--first-frame") {
         (1, 9)
     } else if std::env::args().any(|s| s == "--bench") {
@@ -24,6 +26,10 @@ fn measure(name: &str, mut run: impl FnMut() -> Duration) {
     } else {
         (0, 1)
     };
+    sample(name, warmup, samples, run);
+}
+
+fn sample(name: &str, warmup: usize, samples: usize, mut run: impl FnMut() -> Duration) {
     let mut times = Vec::with_capacity(samples);
     for i in 0..warmup + samples {
         let elapsed = run();
@@ -43,20 +49,10 @@ fn screenshot_path(dir: &Path) -> PathBuf {
 
 // shutter::play installs separate x, y and scale animations before the card
 // is ordered front. Each crosses spring_animation's runtime parameter boundary.
-fn flight_durations() -> [f64; 3] {
-    std::array::from_fn(|_| black_box(motion::FLY).settling_time(black_box(motion::SETTLE_EPSILON)))
-}
-
-fn shutter_prep(dir: &Path, expected_path: &Path) {
+fn shutter_prep(dir: &Path, expected_path: &Path, duration: impl Fn(Spring) -> f64) {
+    let flight_durations = || std::array::from_fn(|_| duration(black_box(motion::FLY)));
     // 6980fae's last outside sample was tick 541. Keep its exact time grid.
     let expected = [(0..542).fold(0.0, |t, _| t + 0.001); 3];
-    measure("preview_fly_3", || {
-        let start = Instant::now();
-        let durations = black_box(flight_durations());
-        let elapsed = start.elapsed();
-        assert_eq!(durations, expected);
-        elapsed
-    });
 
     // Portable subset of the synchronous work before presenting a screenshot.
     // The display and capture are inputs. No AppKit, image work or sound.
@@ -65,7 +61,7 @@ fn shutter_prep(dir: &Path, expected_path: &Path) {
     let capture = Rect::new(-1600.0, 180.0, 1280.0, 720.0);
     let expected_slot = Rect::new(-1902.0, 38.0, 232.0, 130.5);
     let expected_frame = motion::screenshot_frame(offscreen_left(expected_slot, visible), expected_slot);
-    measure("preview_prepare", || {
+    let prepare = || {
         let start = Instant::now();
         let path = black_box(screenshot_path(black_box(dir)));
         let (screen, visible, capture) = black_box((screen, visible, capture));
@@ -82,6 +78,19 @@ fn shutter_prep(dir: &Path, expected_path: &Path) {
         assert_eq!(transform, FlyTransform { scale: 0.18125, dx: -826.0, dy: 436.75 });
         assert_eq!(durations, expected);
         assert_eq!(frame, expected_frame);
+        elapsed
+    };
+    // This must precede every call to animation_duration in the process.
+    // Path lookup is already warm. Only the flight duration starts cold.
+    sample("preview_prepare_first", 0, 1, prepare);
+    measure("preview_prepare", prepare);
+
+    // Batch the three lookups so clock resolution doesn't dominate hits.
+    measure("preview_fly_3x64", || {
+        let start = Instant::now();
+        let durations = black_box(std::array::from_fn(|_| flight_durations()));
+        let elapsed = start.elapsed();
+        assert_eq!(durations, [expected; 64]);
         elapsed
     });
 }
@@ -231,7 +240,11 @@ fn main() {
         elapsed
     });
     if short {
-        shutter_prep(&dir, &expected);
+        if std::env::args().any(|s| s == "--uncached") {
+            shutter_prep(&dir, &expected, |s| s.settling_time(motion::SETTLE_EPSILON));
+        } else {
+            shutter_prep(&dir, &expected, motion::animation_duration);
+        }
         first_frame();
     } else {
         layout();

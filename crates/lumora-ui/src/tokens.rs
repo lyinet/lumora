@@ -161,6 +161,8 @@ pub mod typography {
 
 /// Motion: durations (seconds) and springs.
 pub mod motion {
+    use std::sync::OnceLock;
+
     use super::Spring;
 
     /// Overlay dim fade-in.
@@ -211,6 +213,18 @@ pub mod motion {
     pub const RIPPLE_FADE: f64 = 0.55;
     /// Settling threshold used to derive CA durations from springs.
     pub const SETTLE_EPSILON: f64 = 1e-3;
+
+    /// The shutter uses the same spring for x, y and scale on every flight.
+    /// Only this fixed preset shares a duration. Custom springs still use
+    /// their exact parameters, including initial velocity.
+    pub fn animation_duration(spring: Spring) -> f64 {
+        if spring == FLY {
+            static FLIGHT: OnceLock<f64> = OnceLock::new();
+            *FLIGHT.get_or_init(|| FLY.settling_time(SETTLE_EPSILON))
+        } else {
+            spring.settling_time(SETTLE_EPSILON)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -223,6 +237,26 @@ mod tests {
         assert_eq!((c.r, c.g, c.a), (1.0, 128.0 / 255.0, 0.5));
         assert_eq!(c.b, 0.0);
         assert_eq!(color::ACCENT.with_alpha(0.2).a, 0.2);
+    }
+
+    #[test]
+    fn flight_duration_is_exact_and_does_not_leak_to_other_springs() {
+        let fly = motion::FLY;
+        let expected = fly.settling_time(motion::SETTLE_EPSILON);
+        for spring in [
+            motion::POP,
+            motion::CARD,
+            Spring { mass: fly.mass * 2.0, ..fly },
+            Spring { stiffness: fly.stiffness * 2.0, ..fly },
+            Spring { damping: fly.damping * 2.0, ..fly },
+            fly.with_velocity(9.0),
+        ] {
+            let other = spring.settling_time(motion::SETTLE_EPSILON);
+            assert_ne!(other, expected);
+            assert_eq!(motion::animation_duration(fly), expected);
+            assert_eq!(motion::animation_duration(spring), other);
+        }
+        assert_eq!(motion::animation_duration(fly), expected);
     }
 
     #[test]
