@@ -1,6 +1,7 @@
 //! Warm MP4 scans. The default compares streaming through payloads in
 //! 64 KiB chunks with seeking. --recovery-2 compares header seeks with
-//! positional reads on Unix. No decoder or AVFoundation dependency.
+//! positional reads on Unix. --recovery-3 runs only the positional scan
+//! for three short rounds. No decoder or AVFoundation dependency.
 use lumora_core::recording::draft::complete_prefix;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -47,24 +48,29 @@ impl Seek for Reader {
     }
 }
 
-fn fixture(file: &mut File, count: usize, payload: usize, moof: usize) -> io::Result<u64> {
+fn fixture(file: &mut File, count: usize, payload: usize, moofs: [usize; 2]) -> io::Result<u64> {
     let body = vec![0x5a; payload];
-    let padding = vec![0; moof - 12];
+    let padding = vec![0; moofs[0].max(moofs[1]) - 12];
     for kind in [b"ftyp", b"moov"] {
         file.write_all(&12u32.to_be_bytes())?;
         file.write_all(kind)?;
         file.write_all(&[0; 4])?;
     }
+    let mut end = 24;
     for i in 0..=count {
+        let moof = moofs[i % 2];
+        if i < count {
+            end += moof + 8 + payload;
+        }
         file.write_all(&(moof as u32).to_be_bytes())?;
         file.write_all(b"moof")?;
         file.write_all(&(i as u32).to_be_bytes())?;
-        file.write_all(&padding)?;
+        file.write_all(&padding[..moof - 12])?;
         file.write_all(&(payload as u32 + 8).to_be_bytes())?;
         file.write_all(b"mdat")?;
         file.write_all(if i == count { &body[..31] } else { &body })?;
     }
-    Ok((24 + count * (moof + 8 + payload)) as u64)
+    Ok(end as u64)
 }
 
 #[cfg(unix)]
@@ -81,26 +87,48 @@ fn positional(r: &mut Reader, len: u64) -> io::Result<u64> {
 
 #[cfg(not(unix))]
 fn positional(_: &mut Reader, _: u64) -> io::Result<u64> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "--recovery-2 requires Unix"))
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Positional scans require Unix · 定位扫描需要 Unix · 定位掃描需要 Unix",
+    ))
 }
 
 fn main() -> io::Result<()> {
     let path = std::env::temp_dir().join(format!("lumora-recovery-{}.mp4", std::process::id()));
-    let second = std::env::args().any(|arg| arg == "--recovery-2");
+    let third = std::env::args().any(|arg| arg == "--recovery-3");
+    let positional_scan = third || std::env::args().any(|arg| arg == "--recovery-2");
+    // When building this same bench against the previous revision, only
+    // the expected counters change. The linked scanner selects the policy.
+    let expect_aw = third && std::env::args().any(|arg| arg == "--expect-aw");
     // Fixture shape and expected (read requests, bytes) for the positional scan.
     // Small boxes share a 64-byte read. The last payload has only 31 bytes.
     let mut cases = vec![
-        ("short", 4, 256 * 1024, 12, (5, 307)),
-        ("dense", 128, 64 * 1024, 12, (129, 8243)),
-        ("large", 16, 1024 * 1024, 12, (17, 1075)),
+        ("short", 4, 256 * 1024, [12; 2], (5, 307)),
+        ("dense", 128, 64 * 1024, [12; 2], (129, 8243)),
+        ("large", 16, 1024 * 1024, [12; 2], (17, 1075)),
     ];
-    if second {
-        // Medium promotes after the first miss. Wide skips across the
-        // entire 2 KiB window, so both headers get small reads.
-        cases.extend([("medium", 32, 256 * 1024, 1536, (34, 67175)), ("wide", 32, 256 * 1024, 3072, (66, 4199))]);
+    // Two reads for the initial headers, then 31 more complete fragments
+    // and one torn fragment whose last read stops at EOF.
+    let fixed = |name, moof, span| {
+        let span = if expect_aw { 2048 } else { span };
+        let bytes = 64 + 2048 + 31 * span + moof as u64 + 8 + 31;
+        (name, 32, 256 * 1024, [moof; 2], (34, bytes))
+    };
+    if third {
+        cases.extend([fixed("compact", 128, 192), fixed("regular", 512, 576)]);
+        // The first 512-byte moof outgrows the 192-byte prediction once.
+        // The remaining 30 full fragments fit in 576 bytes per read.
+        let varying = if expect_aw { (34, 65767) } else { (35, 64 + 2048 + 192 + 2048 + 30 * 576 + 167) };
+        cases.push(("varying", 32, 256 * 1024, [128, 512], varying));
     }
-    let extra = if second { "\treads" } else { "" };
-    println!("pair\tcase\tmethod\tbytes_read\tend\tp50_us\tp95_us{extra}");
+    if positional_scan {
+        // Wide skips across the entire 2 KiB window, so both headers get small reads.
+        cases.push(fixed("medium", 1536, 1600));
+        cases.push(("wide", 32, 256 * 1024, [3072; 2], (66, 4199)));
+    }
+    let extra = if positional_scan { "\treads" } else { "" };
+    let (label, rounds) = if third { ("round", 3) } else { ("pair", 5) };
+    println!("{label}\tcase\tmethod\tbytes_read\tend\tp50_us\tp95_us{extra}");
     for (case, count, payload, moof, expected_window) in cases {
         let mut f = File::create_new(&path)?;
         let expected = fixture(&mut f, count, payload, moof)?;
@@ -114,10 +142,13 @@ fn main() -> io::Result<()> {
             reads: 0,
             buf: vec![0; 65536].into_boxed_slice(),
         };
-        for pair in 1..=5 {
+        for pair in 1..=rounds {
             for baseline in [pair % 2 == 1, pair % 2 == 0] {
-                let windowed = second && !baseline;
-                r.streaming = !second && baseline;
+                if third && baseline {
+                    continue;
+                }
+                let windowed = positional_scan && !baseline;
+                r.streaming = !positional_scan && baseline;
                 let method = if windowed {
                     "window"
                 } else if r.streaming {
@@ -146,7 +177,7 @@ fn main() -> io::Result<()> {
                     }
                 }
                 us.sort_by(f64::total_cmp);
-                let extra = if second { format!("\t{}", r.reads) } else { String::new() };
+                let extra = if positional_scan { format!("\t{}", r.reads) } else { String::new() };
                 println!("{pair}\t{case}\t{method}\t{}\t{expected}\t{:.3}\t{:.3}{extra}", r.bytes, us[10], us[19]);
             }
         }

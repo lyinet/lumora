@@ -42,26 +42,33 @@ pub fn complete_prefix_at(
     len: u64,
     mut read_exact_at: impl FnMut(&mut [u8], u64) -> io::Result<()>,
 ) -> io::Result<u64> {
+    const SMALL: usize = 64;
     let mut window = [0; 2048];
-    let mut span = 64;
+    let mut span = SMALL;
     let (mut base, mut limit) = (0, 0);
     scan_prefix(len, |pos| {
         // The parser requests monotonically increasing, complete 8-byte
         // words. Refill at the word itself if it straddles the window.
-        if pos + 8 > limit {
-            // Start small. Only promote if a previous pair of headers
-            // could have shared the larger window. Long jumps over media
-            // alone never trigger more read-ahead.
-            if pos != base && pos - base <= (window.len() - 8) as u64 {
-                span = window.len();
-            }
-            let count = (len - pos).min(span as u64) as usize;
-            read_exact_at(&mut window[..count], pos)?;
-            base = pos;
-            limit = pos + count as u64;
+        if pos + 8 <= limit {
+            let start = (pos - base) as usize;
+            return Ok(window[start..start + 8].try_into().unwrap());
         }
-        let start = (pos - base) as usize;
-        Ok(window[start..start + 8].try_into().unwrap())
+        let gap = pos - base;
+        let ahead = if gap != 0 && gap <= (window.len() - 8) as u64 {
+            // Keep the full refill for adjacent metadata. After a payload
+            // jump, try just enough for a repeat of this header spacing.
+            // At least double on misses so rising sizes reach the cap quickly.
+            let needed = (gap as usize + 8).next_multiple_of(SMALL);
+            span = needed.max(2 * span).min(window.len());
+            window.len()
+        } else {
+            span
+        };
+        let count = (len - pos).min(ahead as u64) as usize;
+        read_exact_at(&mut window[..count], pos)?;
+        base = pos;
+        limit = pos + count as u64;
+        Ok(window[..8].try_into().unwrap())
     })
 }
 
@@ -417,6 +424,58 @@ mod tests {
             buf.copy_from_slice(&bytes[start..start + buf.len()]);
             Ok(())
         })
+    }
+
+    fn append_fragment(bytes: &mut Vec<u8>, moof: u32) -> usize {
+        let start = bytes.len();
+        bytes.extend(moof.to_be_bytes());
+        bytes.extend(b"moof");
+        bytes.resize(start + moof as usize, 0);
+        bytes.extend(4096u32.to_be_bytes());
+        bytes.extend(b"mdat");
+        bytes.resize(bytes.len() + 4096 - 8, 0);
+        start
+    }
+
+    fn complete_reads(bytes: &[u8]) -> Vec<(usize, usize)> {
+        let mut reads = vec![];
+        let end = complete_prefix_at(bytes.len() as u64, |buf, at| {
+            let start = at as usize;
+            reads.push((start, buf.len()));
+            buf.copy_from_slice(&bytes[start..start + buf.len()]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(end, bytes.len() as u64);
+        reads
+    }
+
+    #[test]
+    fn payload_jumps_reuse_just_enough_of_the_first_header_spacing() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        append_fragment(&mut bytes, 96);
+        // The first mdat starts at 120. The next one fits exactly in 128 B.
+        let second = append_fragment(&mut bytes, 120);
+        let third = append_fragment(&mut bytes, 120);
+        assert_eq!(complete_reads(&bytes), [(0, 64), (120, 2048), (second, 128), (third, 128)]);
+    }
+
+    #[test]
+    fn a_straddling_header_grows_the_prediction_up_to_the_cap() {
+        for (span, grown) in [(128usize, 256usize), (1536, 2048)] {
+            let mut bytes = boxes(&[b"ftyp", b"moov"]);
+            append_fragment(&mut bytes, (span - 24 - 8) as u32);
+            let second = append_fragment(&mut bytes, (span - 7) as u32);
+            let header = second + span - 7;
+            let third = append_fragment(&mut bytes, (grown - 8) as u32);
+            for cut in header..=header + 16 {
+                assert_eq!(positional(&bytes[..cut]).unwrap(), second as u64);
+            }
+            assert_eq!(
+                complete_reads(&bytes),
+                [(0, 64), (span - 8, 2048), (second, span), (header, 2048), (third, grown)]
+            );
+        }
     }
 
     #[test]
