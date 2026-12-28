@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -2210,6 +2210,38 @@ TSV 也包含 `--layers`、`--layer-order`、`--layer-splice` 和 `--layer-text`
 兩版隔離建置使用同一份基準。表格比較即時 `sync` 路徑，六對行程交替先後順序。每個行程交替執行 `full` 和 `sync`，每條路徑暖身一次、取樣九次。表中取六個行程各百分位數的中位數，單一行程 P95 為最大值。TSV 單位為毫秒。計時包含編輯器命令、快取同步和父圖層更新準備，排除拖曳準備、檢查、AppKit 和 Core Animation。
 
 TSV 也包含 `--layers`、`--layer-order`、`--layer-splice` 和 `--layer-text`。1,024 層確認未變文字耗時從 21.39 降至 14.02 µs。徽章插入從 15.14 增至 16.04 µs，文字替換從 27.03 增至 28.09 µs。短測無法判定長期趨勢。
+
+### Live strokes, sixth pass supplement · 第六轮补测实时笔迹 · 第六輪補測即時筆跡
+
+**X6** · [Raw data · 原始数据 · 原始資料](performance-editor-stroke.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · [Editor](../crates/lumora-core/src/annotate/editor.rs) · [Document](../crates/lumora-core/src/annotate/document.rs) · `7600d84` → `work` · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-stroke
+```
+
+| Metric · 指标 · 指標 | P50 base (µs) | P50 work (µs) | P95 base (µs) | P95 work (µs) | P50 base/work | P50 ↓ | P95 ↓ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pen_draw_32` | 24.071 | 15.013 | 32.670 | 19.955 | 1.60× | 4/4 | 3/4 |
+| `pen_jitter_32` | 3.911 | 0.801 | 4.506 | 0.982 | 4.88× | 4/4 | 4/4 |
+| `highlighter_draw_32` | 22.414 | 15.018 | 33.265 | 31.397 | 1.49× | 4/4 | 1/4 |
+| `highlighter_jitter_32` | 3.891 | 0.801 | 4.126 | 0.871 | 4.86× | 4/4 | 4/4 |
+| `pen_draw_1024` | 234.437 | 212.629 | 349.094 | 249.895 | 1.10× | 4/4 | 3/4 |
+| `pen_jitter_1024` | 59.645 | 0.801 | 82.944 | 0.902 | 74.46× | 4/4 | 4/4 |
+| `highlighter_draw_1024` | 244.767 | 188.142 | 309.740 | 226.250 | 1.30× | 4/4 | 4/4 |
+| `highlighter_jitter_1024` | 59.189 | 0.811 | 70.606 | 0.861 | 72.98× | 4/4 | 4/4 |
+
+**English** · Each sample measures 32 drag events and layer updates on a pen or highlighter stroke above 31 background layers. The suffix counts points already drawn. `jitter` repeats a 0.25-point offset inside the 1.2-point filter. `draw` adds 32 points. Editing the stroke in place avoids copying its entire point list on each event. Accepted points still rebuild the display list. Setup, release and native macOS rendering are outside the timer.
+
+Both isolated builds used the same new driver. Four process pairs alternated AB/BA with one warm-up and nine samples per metric. The table shows medians of process percentiles and counts of faster pairs. The TSV uses milliseconds. P50 improved in 32/32 comparisons and P95 in 27/32. P95 is the maximum of nine samples. For `highlighter_draw_32`, it improved in only one pair. The 74.46× result applies only to filtered events on a 1,024-point pen stroke.
+
+**简体中文** · 每个样本计时 32 次拖动及图层同步。画笔或荧光笔下方有 31 个背景图层，指标后缀表示已有点数。`jitter` 重复输入偏移 0.25 点的位置，低于 1.2 点的采样阈值。`draw` 新增 32 个点。原位编辑省去了每次事件复制整条笔迹的开销，有效采样仍需重建显示列表。计时不含准备、松手和 macOS 原生渲染。
+
+两版隔离构建使用同一份新驱动，四对进程交替按 AB/BA 顺序运行。每项预热一次、采样九次。表中列出各进程分位数的中位数和新版更快的对数，TSV 单位为毫秒。P50 在 32/32 组下降，P95 在 27/32 组下降。P95 是九次采样的最大值，`highlighter_draw_32` 仅一对改善。74.46 倍仅适用于已有 1,024 点的画笔过滤抖动。
+
+**繁體中文** · 每個樣本計時 32 次拖曳及圖層同步。畫筆或螢光筆下方有 31 個背景圖層，指標尾碼表示已有點數。`jitter` 重複輸入偏移 0.25 點的位置，低於 1.2 點的取樣門檻。`draw` 新增 32 個點。原地編輯省去每次事件複製整條筆跡的開銷，有效取樣仍須重建顯示清單。計時不含準備、放開滑鼠和 macOS 原生繪製。
+
+兩版隔離建置使用同一份新驅動，四對行程交替依 AB/BA 順序執行。每項暖機一次、取樣九次。表中列出各行程百分位數的中位數和新版較快的對數，TSV 單位為毫秒。P50 在 32/32 組下降，P95 在 27/32 組下降。P95 是九次取樣的最大值，`highlighter_draw_32` 僅一對改善。74.46 倍僅適用於已有 1,024 點的畫筆過濾抖動。
 
 ## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
 

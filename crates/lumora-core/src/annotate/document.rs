@@ -682,6 +682,18 @@ impl Document {
         }
     }
 
+    /// Keep the live stroke's allocation across pointer events. The callback
+    /// must report whether it changed the points so the layer hint stays valid.
+    pub(super) fn edit_stroke_untracked(&mut self, id: AnnotationId, edit: impl FnOnce(&mut Vec<Point>) -> bool) {
+        let Some(index) = self.index_of(id) else { return };
+        let (Shape::Pen { points } | Shape::Highlighter { points }) = &mut self.state.items[index].shape else {
+            return;
+        };
+        if edit(points) {
+            self.state.mark_edit(LayerEdit::Replace(index));
+        }
+    }
+
     /// Remove without history (a creation drag that was too small).
     pub fn remove_untracked(&mut self, id: AnnotationId) -> Option<Annotation> {
         let i = self.index_of(id)?;

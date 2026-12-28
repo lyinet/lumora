@@ -619,9 +619,26 @@ impl Editor {
         match self.gesture.clone() {
             Gesture::Idle => Effect::None,
             Gesture::Creating { id, anchor } => {
-                let Some(mut a) = self.doc.get(id).cloned() else { return Effect::None };
-                a.shape = self.extend_shape(&a.shape, anchor, at, shift);
-                self.doc.set_untracked(a);
+                let Some(item) = self.doc.get(id) else { return Effect::None };
+                if matches!(item.shape, Shape::Pen { .. } | Shape::Highlighter { .. }) {
+                    let straight = shift && matches!(item.shape, Shape::Highlighter { .. });
+                    self.doc.edit_stroke_untracked(id, |points| {
+                        if !straight {
+                            return push_sample(points, at, PEN_MIN_GAP);
+                        }
+                        // Shift replaces the whole marker stroke with a snapped line.
+                        let line = [anchor, snap_angle(anchor, at)];
+                        if points.as_slice() == line {
+                            return false;
+                        }
+                        points.clear();
+                        points.extend_from_slice(&line);
+                        true
+                    });
+                } else {
+                    let shape = self.extend_shape(&item.shape, anchor, at, shift);
+                    self.doc.set_untracked(Annotation { shape, ..*item });
+                }
                 Effect::Redraw
             }
             Gesture::Moving { before, grab, .. } => {
@@ -670,21 +687,6 @@ impl Editor {
             Shape::Ellipse { .. } => Shape::Ellipse { rect: boxed(shift) },
             Shape::Redact { mode, .. } => Shape::Redact { rect: boxed(shift), mode: *mode },
             Shape::Spotlight { ellipse, .. } => Shape::Spotlight { rect: boxed(shift), ellipse: *ellipse },
-            Shape::Pen { points } => {
-                let mut pts = points.clone();
-                push_sample(&mut pts, at, PEN_MIN_GAP);
-                Shape::Pen { points: pts }
-            }
-            Shape::Highlighter { points } => {
-                if shift {
-                    // Straight marker stroke, snapped to 45°.
-                    Shape::Highlighter { points: vec![anchor, snap_angle(anchor, at)] }
-                } else {
-                    let mut pts = points.clone();
-                    push_sample(&mut pts, at, PEN_MIN_GAP);
-                    Shape::Highlighter { points: pts }
-                }
-            }
             other => other.clone(),
         }
     }
@@ -694,13 +696,14 @@ impl Editor {
         // Freehand strokes always end exactly where the pointer was released,
         // even if that sample was inside the jitter gap.
         if let Gesture::Creating { id, .. } = self.gesture {
-            if let Some(mut a) = self.doc.get(id).cloned() {
-                if let Shape::Pen { points } | Shape::Highlighter { points } = &mut a.shape {
-                    if !shift && points.len() > 1 && points.last() != Some(&at) {
-                        points.push(at);
-                        self.doc.set_untracked(a);
+            if !shift {
+                self.doc.edit_stroke_untracked(id, |points| {
+                    if points.len() <= 1 || points.last() == Some(&at) {
+                        return false;
                     }
-                }
+                    points.push(at);
+                    true
+                });
             }
         }
         let gesture = std::mem::replace(&mut self.gesture, Gesture::Idle);
@@ -1119,6 +1122,60 @@ mod tests {
             }
             s => panic!("{s:?}"),
         }
+    }
+
+    #[test]
+    fn freehand_jitter_keeps_the_layer_but_release_keeps_the_endpoint() {
+        for tool in [Tool::Pen, Tool::Highlighter] {
+            let mut e = editor();
+            e.set_tool(tool);
+            e.handle(Input::Down { at: Point::ZERO, clicks: 1, shift: false });
+            let start = e.document().revision();
+            let at = p(16.0, 4.0);
+            e.handle(Input::Drag { at, shift: tool == Tool::Pen });
+            assert_eq!(e.document().replacement_since(start), Some(0));
+            let drawn = e.document().revision();
+            let end = p(16.0, 4.5);
+            assert_eq!(e.handle(Input::Drag { at: end, shift: false }), Effect::Redraw);
+            assert_eq!(e.document().revision(), drawn);
+            let shape = |points| match tool {
+                Tool::Pen => Shape::Pen { points },
+                _ => Shape::Highlighter { points },
+            };
+            assert_eq!(e.document().items()[0].shape, shape(vec![Point::ZERO, at]));
+            assert_eq!(e.document().history().undo_len(), 0);
+            let id = e.document().items()[0].id;
+            assert_eq!(e.handle(Input::Up { at: end, shift: false }), Effect::Inserted(id));
+            assert_eq!(e.document().items()[0].shape, shape(vec![Point::ZERO, at, end]));
+            assert_eq!(e.document().history().undo_len(), 1);
+            let saved = e.document().items().to_vec();
+            assert_eq!(e.undo(), Effect::Redraw);
+            assert!(e.document().items().is_empty());
+            assert_eq!(e.redo(), Effect::Redraw);
+            assert_eq!(e.document().items(), saved);
+        }
+    }
+
+    #[test]
+    fn highlighter_can_snap_and_resume_mid_stroke() {
+        let mut e = editor();
+        e.set_tool(Tool::Highlighter);
+        let anchor = p(1.0, 2.0);
+        e.handle(Input::Down { at: anchor, clicks: 1, shift: false });
+        for at in [p(5.0, 8.0), p(9.0, 7.0)] {
+            e.handle(Input::Drag { at, shift: false });
+        }
+        let at = p(22.0, 5.0);
+        let snapped = snap_angle(anchor, at);
+        e.handle(Input::Drag { at, shift: true });
+        assert_eq!(e.document().items()[0].shape, Shape::Highlighter { points: vec![anchor, snapped] });
+        let revision = e.document().revision();
+        e.handle(Input::Drag { at, shift: true });
+        assert_eq!(e.document().revision(), revision);
+        e.handle(Input::Drag { at, shift: false });
+        assert_eq!(e.document().items()[0].shape, Shape::Highlighter { points: vec![anchor, snapped, at] });
+        e.handle(Input::Up { at, shift: true });
+        assert_eq!(e.document().items()[0].shape, Shape::Highlighter { points: vec![anchor, snapped] });
     }
 
     #[test]

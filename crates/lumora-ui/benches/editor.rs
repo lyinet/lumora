@@ -7,6 +7,7 @@
 //! Pass `-- --layer-splice` for paired insertions, removals and badge renumbering.
 //! Pass `-- --layer-text` for inline text confirmation, replacement and deletion.
 //! Pass `-- --layer-finish` for gesture release and crop history with a warm cache.
+//! Pass `-- --layer-stroke` for live freehand samples and filtered pointer jitter.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 #[allow(unused_imports)]
@@ -466,6 +467,54 @@ fn live_layers(count: usize, pass: impl Fn(usize, bool, bool) -> f64, names: [&s
     report(&format!("{}_{count}", names[1]), single);
 }
 
+// Time 32 pointer events on a displayed stroke. The suffix is the number
+// of points already drawn, independent of the 31 background layers.
+fn stroke_layers(tool: Tool, name: &str, points: usize) {
+    const EVENTS: usize = 32;
+    let sample = |i: usize| Point::new(32.0 + 2.0 * (i % 768).abs_diff(384) as f64, 64.0 + (i % 5) as f64);
+    let samples = if std::env::args().any(|s| s == "--bench") { 9 } else { 1 };
+    let mut jitter = Vec::new();
+    let mut draw = Vec::new();
+    for run in 0..=samples {
+        let mut editor = Editor::with_document(fixture(31));
+        editor.set_tool(tool);
+        editor.handle(Input::Down { at: sample(0), clicks: 1, shift: false });
+        for i in 1..points {
+            editor.handle(Input::Drag { at: sample(i), shift: false });
+        }
+        let mut cache = Layers::new();
+        sync_layers(&mut cache, editor.document(), false);
+        let last = sample(points - 1);
+        for (accepted, times) in [(false, &mut jitter), (true, &mut draw)] {
+            let revision = editor.document().revision();
+            let start = Instant::now();
+            for i in 0..EVENTS {
+                let at = if accepted { sample(points + i) } else { Point::new(last.x + 0.25, last.y) };
+                let effect = editor.handle(black_box(Input::Drag { at, shift: false }));
+                let update = sync_layers(&mut cache, editor.document(), true);
+                black_box((&effect, &update));
+                if run == 0 {
+                    assert_eq!(effect, Effect::Redraw);
+                    if accepted {
+                        assert!(matches!(update, LayerUpdate::Replace { index: 31, .. }));
+                    } else {
+                        assert!(matches!(update, LayerUpdate::Unchanged));
+                    }
+                    check_frame(&cache, editor.document());
+                }
+            }
+            let elapsed = start.elapsed();
+            assert_eq!(editor.document().revision() - revision, if accepted { EVENTS as u64 } else { 0 });
+            check_frame(&cache, editor.document());
+            if run > 0 {
+                times.push(elapsed.as_secs_f64() * 1_000.0);
+            }
+        }
+    }
+    report(&format!("{name}_draw_{points}"), draw);
+    report(&format!("{name}_jitter_{points}"), jitter);
+}
+
 // Traverse the same history in both directions. Keep fixture construction,
 // state comparisons and view rendering out of the two timed intervals.
 fn history(name: &str, mut editor: Editor, before: &[Annotation], steps: usize) {
@@ -621,6 +670,13 @@ fn native() {
 
 fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
+    if std::env::args().any(|s| s == "--layer-stroke") {
+        for points in [32, 1024] {
+            stroke_layers(Tool::Pen, "pen", points);
+            stroke_layers(Tool::Highlighter, "highlighter", points);
+        }
+        return;
+    }
     if std::env::args().any(|s| s == "--layers") {
         for count in [32, 1024] {
             live_layers(count, layer_pass, ["layers_full", "layers_single"]);
