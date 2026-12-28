@@ -29,6 +29,8 @@ use objc2_core_graphics::CGImage;
 use crate::app::{on_main, App, CaptureRecord, Editable, Notice};
 use crate::system;
 
+mod trash;
+
 /// Images OCR'd per backfill batch before the window is updated.
 const OCR_BATCH: usize = 12;
 
@@ -226,7 +228,7 @@ impl App {
     /// Show a fresh snapshot in the window (if open) and keep OCR going.
     fn history_loaded(self: &Rc<Self>, items: Vec<HistoryItem>) {
         let retention = self.settings.borrow().history.retention;
-        let expired = history::expired(&items, system::unix_now(), retention).len();
+        let expired = history::expired_count_sorted(&items, system::unix_now(), retention);
         let days = retention.days().unwrap_or(0);
         let items = Rc::new(items);
         {
@@ -525,23 +527,9 @@ impl App {
         });
     }
 
-    /// Move an item's files to the Trash; `Err` names the first that
-    /// couldn't be moved. Never deletes.
-    fn trash_item_files(item: &HistoryItem) -> Result<(), (String, bool)> {
-        let mut moved = false;
-        for f in item.files() {
-            if f.exists() {
-                if !system::move_to_trash(&f) {
-                    return Err((f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), moved));
-                }
-                moved = true;
-            }
-        }
-        Ok(())
-    }
-
     fn history_delete(self: &Rc<Self>, path: &Path) {
-        let Some(item) = self.history_item(path) else { return };
+        let snapshot = self.history.borrow().snapshot.clone();
+        let Some(item) = snapshot.iter().find(|item| item.path == path) else { return };
         let confirmed = lumora_ui::util::confirm_alert(
             self.mtm,
             &trf(Msg::HistoryDeleteTitle, &[&item.file_name()]),
@@ -552,17 +540,17 @@ impl App {
         if !confirmed {
             return;
         }
-        self.history_trash(vec![item]);
+        self.history_trash([item]);
     }
 
     fn history_delete_many(self: &Rc<Self>, paths: Vec<PathBuf>) {
-        let mut items: Vec<HistoryItem> = {
-            let h = self.history.borrow();
-            paths.iter().filter_map(|path| h.snapshot.iter().find(|item| &item.path == path).cloned()).collect()
-        };
-        let had_missing = items.iter().any(|item| !item.path.exists());
+        // Keep the confirmed rows alive without holding a RefCell borrow
+        // across the modal alert, which can dispatch another snapshot.
+        let snapshot = self.history.borrow().snapshot.clone();
+        let mut items = history::selected_for_trash(&snapshot, &paths);
+        let before = items.len();
         items.retain(|item| item.path.exists());
-        if had_missing {
+        if items.len() != before {
             self.notify(Notice::Warning(Msg::HistoryMissingFile), None);
             self.refresh_history();
         }
@@ -585,10 +573,8 @@ impl App {
     fn history_trash_expired(self: &Rc<Self>) {
         let retention = self.settings.borrow().history.retention;
         let Some(days) = retention.days() else { return };
-        let items: Vec<HistoryItem> = {
-            let h = self.history.borrow();
-            history::expired(&h.snapshot, system::unix_now(), retention).into_iter().cloned().collect()
-        };
+        let snapshot = self.history.borrow().snapshot.clone();
+        let items = history::expired(&snapshot, system::unix_now(), retention);
         if items.is_empty() {
             return;
         }
@@ -607,36 +593,29 @@ impl App {
 
     /// Trash each item's files (on main: `NSFileManager` is quick for local
     /// files), forget them, and refresh.
-    fn history_trash(self: &Rc<Self>, items: Vec<HistoryItem>) {
-        let mut failed: Option<(String, bool)> = None;
-        let mut gone = Vec::new();
-        for item in items {
-            match Self::trash_item_files(&item) {
-                Ok(()) => gone.push(item.path.clone()),
-                Err((name, moved)) => {
-                    log::warn!("could not move {name} to the Trash");
-                    failed.get_or_insert((name, moved));
-                }
+    fn history_trash<'a>(self: &Rc<Self>, items: impl IntoIterator<Item = &'a HistoryItem>) {
+        use trash::FileMove;
+
+        let batch = trash::run(items, |file| match file.try_exists() {
+            Ok(false) => FileMove::Missing,
+            Ok(true) if system::move_to_trash(file) => FileMove::Moved,
+            _ => {
+                log::warn!("could not move a history file to the Trash");
+                FileMove::Failed
             }
-        }
-        if let Some((name, moved_in_failed)) = failed {
-            let detail = if gone.is_empty() && !moved_in_failed {
-                trf(Msg::HistoryTrashFailedDetail, &[&name])
-            } else {
+        });
+        if let Some(name) = batch.first_failure {
+            let detail = if batch.moved_any {
                 trf(Msg::HistoryTrashPartialDetail, &[&name])
+            } else {
+                trf(Msg::HistoryTrashFailedDetail, &[&name])
             };
             self.notify(Notice::Error(Msg::HistoryTrashFailed), Some(detail));
         }
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
         utility().exec_async(move || {
-            with_index(&shared, &index_path, |idx| {
-                let mut changed = false;
-                for p in &gone {
-                    changed |= idx.remove(p);
-                }
-                ((), changed)
-            });
+            with_index(&shared, &index_path, |idx| ((), idx.remove_many(&batch.gone)));
             on_main(|app| app.refresh_history());
         });
     }

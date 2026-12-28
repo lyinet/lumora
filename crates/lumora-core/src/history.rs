@@ -392,6 +392,11 @@ impl Retention {
         }
     }
 
+    // Only timestamps strictly before this instant expire.
+    fn cutoff(self, now: u64) -> Option<u64> {
+        self.days().map(|days| now.saturating_sub(days * DAY))
+    }
+
     pub fn msg(self) -> Msg {
         match self {
             Retention::KeepAll => Msg::HistoryKeepAll,
@@ -408,11 +413,43 @@ pub struct HistorySettings {
     pub retention: Retention,
 }
 
-/// Items older than `retention` allows at `now` (unix seconds).
+/// Banner count for a newest-first snapshot (see [`HistoryIndex::sort`]).
+/// Use [`expired`] to select actual files, even if a snapshot is out of order.
+pub fn expired_count_sorted(items: &[HistoryItem], now: u64, retention: Retention) -> usize {
+    let Some(cutoff) = retention.cutoff(now) else { return 0 };
+    items.len() - items.partition_point(|i| i.created_at >= cutoff)
+}
+
+/// Items older than `retention` allows at `now` (unix seconds), in any order.
 pub fn expired(items: &[HistoryItem], now: u64, retention: Retention) -> Vec<&HistoryItem> {
-    let Some(days) = retention.days() else { return Vec::new() };
-    let max_age = days * DAY;
-    items.iter().filter(|i| now.saturating_sub(i.created_at) > max_age).collect()
+    let Some(cutoff) = retention.cutoff(now) else { return Vec::new() };
+    items.iter().filter(|i| i.created_at < cutoff).collect()
+}
+
+/// Resolve selected primary paths once, in request order (also the order of
+/// Trash errors). Ignore stale or repeated paths. Borrow even large OCR rows.
+pub fn selected_for_trash<'a>(items: &'a [HistoryItem], paths: &[PathBuf]) -> Vec<&'a HistoryItem> {
+    if items.is_empty() || paths.is_empty() {
+        return Vec::new();
+    }
+    if let [path] = paths {
+        return items.iter().find(|item| item.path == *path).into_iter().collect();
+    }
+
+    let mut pending = HashMap::with_capacity(paths.len());
+    for (slot, path) in paths.iter().enumerate() {
+        pending.entry(path.as_path()).or_insert(slot);
+    }
+    let mut selected = vec![None; paths.len()];
+    for item in items {
+        if let Some(slot) = pending.remove(item.path.as_path()) {
+            selected[slot] = Some(item);
+            if pending.is_empty() {
+                break;
+            }
+        }
+    }
+    selected.into_iter().flatten().collect()
 }
 
 // -- the index file -------------------------------------------------------------------
@@ -548,6 +585,20 @@ impl HistoryIndex {
     pub fn remove(&mut self, path: &Path) -> bool {
         let before = self.items.len();
         self.items.retain(|i| i.path != path);
+        self.items.len() != before
+    }
+
+    /// Forget successful Trash moves in one pass, preserving the order and
+    /// cached data of all remaining rows. Only primary paths identify rows.
+    pub fn remove_many(&mut self, paths: &[PathBuf]) -> bool {
+        match paths {
+            [] => return false,
+            [path] => return self.remove(path),
+            _ => {}
+        }
+        let gone: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let before = self.items.len();
+        self.items.retain(|item| !gone.contains(item.path.as_path()));
         self.items.len() != before
     }
 
@@ -1293,6 +1344,70 @@ mod tests {
         assert_eq!(e30, vec![Path::new("/a"), Path::new("/c")]);
         let e90: Vec<&Path> = expired(&items, now, Retention::Days90).iter().map(|i| i.path.as_path()).collect();
         assert_eq!(e90, vec![Path::new("/c")]);
+    }
+
+    #[test]
+    fn sorted_banner_agrees_with_strict_age_check_at_all_boundaries() {
+        let mut index = HistoryIndex::default();
+        for t in [0, 1, 10 * DAY - 1, 10 * DAY, 10 * DAY, 10 * DAY + 1, 70 * DAY, u64::MAX] {
+            index.items.push(item(&t.to_string(), ItemKind::Screenshot, t));
+        }
+        index.sort();
+        for now in [0, 30 * DAY, 30 * DAY + 1, 40 * DAY, 100 * DAY, 100 * DAY + 1, u64::MAX] {
+            for retention in Retention::ALL {
+                for end in 0..=index.items.len() {
+                    let items = &index.items[..end];
+                    let expected = items
+                        .iter()
+                        .filter(|i| retention.days().is_some_and(|d| now.saturating_sub(i.created_at) > d * DAY))
+                        .count();
+                    assert_eq!(expired_count_sorted(items, now, retention), expected);
+                    assert_eq!(expired(items, now, retention).len(), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn trash_selection_borrows_first_match_in_request_order() {
+        let mut shot = item("/a.png", ItemKind::Screenshot, 2);
+        shot.document = Some("/a.lumora".into());
+        shot.ocr_text = Some("x".repeat(OCR_TEXT_MAX_CHARS));
+        let rows = [shot, item("/b.mov", ItemKind::Recording, 1), item("/a.png", ItemKind::Screenshot, 0)];
+        let paths = ["/b.mov", "/missing", "/a.lumora", "/a.png", "/b.mov"].map(PathBuf::from);
+        let selected = selected_for_trash(&rows, &paths);
+        assert_eq!(selected.len(), 2);
+        assert!(std::ptr::eq(selected[0], &rows[1]));
+        assert!(std::ptr::eq(selected[1], &rows[0]));
+        assert_eq!(selected_for_trash(&rows, &paths[..1]), [&rows[1]]);
+        assert!(selected_for_trash(&rows, &paths[1..2]).is_empty());
+        assert!(selected_for_trash(&rows, &[]).is_empty());
+        assert!(selected_for_trash(&[], &paths).is_empty());
+    }
+
+    #[test]
+    fn remove_many_matches_individual_removals_including_duplicates_and_misses() {
+        let mut index = HistoryIndex::default();
+        for i in 0..65 {
+            let mut row = item(&format!("shot-{}.png", i % 60), ItemKind::Screenshot, 65 - i);
+            row.document = Some(row.path.with_extension("lumora"));
+            row.ocr_text = Some(i.to_string());
+            index.items.push(row);
+        }
+        let mut paths = vec![PathBuf::from("shot-1.lumora"), "missing".into()];
+        paths.extend(index.items.iter().rev().step_by(3).map(|row| row.path.clone()));
+        paths.extend(index.items.iter().map(|row| row.path.clone()));
+        for end in 0..=paths.len() {
+            let mut expected = index.clone();
+            let mut changed = false;
+            for path in &paths[..end] {
+                changed |= expected.remove(path);
+            }
+            let mut actual = index.clone();
+            assert_eq!(actual.remove_many(&paths[..end]), changed);
+            assert_eq!(actual, expected);
+            assert!(!actual.remove_many(&paths[..end]));
+        }
     }
 
     #[test]

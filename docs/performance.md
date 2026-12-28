@@ -7,6 +7,41 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
+
+**AF** · [TSV](performance-history-cleanup.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d2be636 + AF · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- history:: i18n:: --test-threads=1
+# macOS
+cargo test --locked -j 1 -p lumora -- history_flow::trash:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-core --bench history_cleanup
+```
+
+| Operation · 操作 | Rows · 总数 · 總數 | Selected or expired · 所选或过期 · 所選或逾期 | A · P50 | B · P50 |
+| --- | ---: | ---: | ---: | ---: |
+| Select · 解析所选 · 解析所選 (µs) | 120 | 120 | 561.813 → 19.770 (28.42×) | 597.206 → 21.682 (27.54×) |
+| Remove · 移除索引行 · 移除索引列 (µs) | 120 | 120 | 625.649 → 21.722 (28.80×) | 646.731 → 21.753 (29.73×) |
+| Select · 解析所选 · 解析所選 (µs) | 1024 | 1 | 74.972 → 78.598 (0.95×) | 74.021 → 77.566 (0.95×) |
+| Remove · 移除索引行 · 移除索引列 (µs) | 1024 | 1 | 80.060 → 80.361 (1.00×) | 79.039 → 79.209 (1.00×) |
+| Select · 解析所选 · 解析所選 (µs) | 1024 | 4 | 328.963 → 68.062 (4.83×) | 311.167 → 68.643 (4.53×) |
+| Remove · 移除索引行 · 移除索引列 (µs) | 1024 | 4 | 333.921 → 71.527 (4.67×) | 332.328 → 72.168 (4.60×) |
+| Select · 解析所选 · 解析所選 (µs) | 1024 | 1024 | 39,952.011 → 170.465 (234.37×) | 40,519.964 → 181.252 (223.56×) |
+| Remove · 移除索引行 · 移除索引列 (µs) | 1024 | 1024 | 46,734.220 → 202.454 (230.84×) | 46,903.564 → 212.899 (220.31×) |
+| Banner · 过期数 · 逾期數 (ns) | 1024 | 512 | 2,037.234 → 26.602 (76.58×) | 3,492.469 → 34.309 (101.79×) |
+
+**EN** · Resolving selected paths now borrows rows in request order. Removing successful paths takes one pass. The banner uses binary search on the newest-first snapshot. Cleanup still checks each timestamp and requires confirmation. With 1,024 rows, looking up the last row alone took about 5% longer. Removing one row was effectively unchanged.
+
+A and B used the same optimized build isolated with cached dependencies. Each synthetic screenshot has 512 bytes of OCR. Select and remove use the last N paths. Half the rows are exactly 30 days old and half are 31 days old. Each cell shows the median of three group P50s, previous → current. Alternate order, one warm-up and five samples per method per group. Each sample times one batch or 256 banner counts normalized per count. Setup, file checks, Trash operations, index I/O and UI are excluded.
+
+**简** · 按请求顺序借用所选记录，一次遍历移除成功处理的主路径。横幅在从新到旧的快照上二分计数。实际清理仍逐项检查时间并要求确认。1024 项中仅查找末项耗时增加约 5%，移除单项耗时基本不变。
+
+A、B 使用同一份以缓存依赖隔离构建的优化程序。每条合成截图带 512 字节 OCR 文本。查找和移除取末尾 N 项。记录各半，分别恰满 30 天和 31 天。表中为三组 P50 的中位数，旧 → 新。两种方法交替先后，每组各预热一次并取五个样本。每个样本测一批，横幅测 256 次再折算到单次。排除数据准备、文件检查、移入废纸篓、索引读写和界面耗时。
+
+**繁** · 按請求順序借用所選記錄，走訪一次即可移除成功處理的主路徑。橫幅在由新到舊的快照上以二分搜尋計數。實際清理仍逐項檢查時間並要求確認。1024 筆中僅查找最後一筆耗時增加約 5%，移除單筆耗時大致不變。
+
+A、B 使用同一份以快取相依套件隔離建置的最佳化程式。每筆模擬截圖帶 512 位元組 OCR 文字。查找和移除取最後 N 筆。記錄各半，分別恰滿 30 天和 31 天。表中為三組 P50 的中位數，舊 → 新。兩種方法交替先後，每組各暖機一次並取五個樣本。每個樣本測一批，橫幅測 256 次再換算為單次。排除資料準備、檔案檢查、移至垃圾桶、索引讀寫和介面耗時。
+
 ## First launch and permissions · 首次引导与权限 · 首次引導與權限
 
 **AE** · [TSV](performance-onboarding.tsv) · [Guide / 引导 / 引導](onboarding.md) · [Rust](../crates/lumora-core/benches/onboarding.rs) · Linux x86_64 · CPU 1 · rustc 1.99.1
