@@ -1,6 +1,7 @@
 //! cargo bench --locked -j 1 -p lumora-capture --bench performance
 //! Append `-- --ocr-only` for a short, platform-independent OCR and redaction run.
 //! Append `-- --ocr-batch` for twelve-page OCR assembly and history backfill.
+//! Append `-- --ocr-batch-2` for short paired history refreshes (add `--reverse` to swap order).
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -116,7 +117,13 @@ fn ocr() {
 }
 
 /// One history batch. Whole-line and split observations must produce identical text.
-fn ocr_batch(preprocess_only: bool) {
+struct OcrPages {
+    whole: Vec<Vec<TextBox>>,
+    split: Vec<Vec<TextBox>>,
+    expected: Vec<String>,
+}
+
+fn ocr_pages() -> OcrPages {
     const PAGES: usize = 12;
     const ROWS: usize = 128;
     let mut whole = Vec::new();
@@ -144,6 +151,11 @@ fn ocr_batch(preprocess_only: bool) {
         split.push(runs);
         expected.push(text.join("\n"));
     }
+    OcrPages { whole, split, expected }
+}
+
+fn ocr_batch(preprocess_only: bool) {
+    let OcrPages { whole, mut split, expected } = ocr_pages();
     let measure_pages = |metric: &str, pages: &[Vec<TextBox>]| {
         measure(
             metric,
@@ -177,7 +189,7 @@ fn ocr_batch(preprocess_only: bool) {
     // Late batch in a large history. Include selection, assembly, updates
     // and the window snapshot. The on-disk index and Vision are excluded.
     let mut index = HistoryIndex::default();
-    let existing = 5_000 - PAGES;
+    let existing = 5_000 - whole.len();
     for i in 0..5_000 {
         let mut item = HistoryItem::new(
             format!("/captures/screenshot-{i:04}.png").into(),
@@ -202,7 +214,7 @@ fn ocr_batch(preprocess_only: bool) {
                 .iter()
                 .enumerate()
                 .filter(|(_, item)| item.wants_ocr())
-                .take(PAGES)
+                .take(whole.len())
                 .zip(&whole)
                 .map(|((position, item), page)| (position, item.clone(), assemble(page)))
                 .collect();
@@ -219,6 +231,94 @@ fn ocr_batch(preprocess_only: bool) {
             assert_eq!(snapshot, oracle.items);
         },
     );
+}
+
+/// Time the same late batch through publication to HistorySearch. Keep the
+/// pre-existing snapshot alive during recognition, as the window does.
+fn ocr_batch_refresh() {
+    use lumora_core::history::HistorySearch;
+    use std::rc::Rc;
+
+    let OcrPages { whole: pages, expected, .. } = ocr_pages();
+    let mut order = [false, true];
+    if std::env::args().any(|s| s == "--reverse") {
+        order.reverse();
+    }
+    for (case, count, dense, query) in [
+        ("small", 48, false, ""),
+        ("history", 5_000, false, ""),
+        ("pages", 5_000, true, ""),
+        ("query", 5_000, false, "row 127"),
+    ] {
+        let existing = count - pages.len();
+        let mut index = HistoryIndex::default();
+        for i in 0..count {
+            let mut item = HistoryItem::new(
+                format!("/captures/screenshot-{i:04}.png").into(),
+                ItemKind::Screenshot,
+                FileMeta { created: (count - i) as u64, ..FileMeta::default() },
+            );
+            if i < existing {
+                item.ocr_text = Some(if dense {
+                    expected[i % pages.len()].clone()
+                } else {
+                    "Screenshot 截图 擷取畫面 ".repeat(4)
+                });
+            }
+            index.items.push(item);
+        }
+        let mut oracle = index.clone();
+        for (item, text) in oracle.items[existing..].iter_mut().zip(&expected) {
+            item.ocr_text = Some(text.clone());
+        }
+        for current in order {
+            let (n, p50, p95) = timings(
+                true,
+                || {
+                    let snapshot = Rc::new(index.items.clone());
+                    let search = HistorySearch::new(snapshot.clone(), Filter::All, query);
+                    (index.clone(), snapshot, search)
+                },
+                |(mut idx, mut snapshot, mut search)| {
+                    let results: Vec<_> = snapshot
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, item)| item.wants_ocr())
+                        .take(pages.len())
+                        .zip(&pages)
+                        .map(|((pos, item), page)| (pos, item.clone(), assemble(page)))
+                        .collect();
+                    let (changed, patch) = if current {
+                        idx.backfill_ocr_batch(results, search.can_patch_ocr(&snapshot))
+                    } else {
+                        let mut changed = false;
+                        for (pos, item, text) in results {
+                            changed |= idx.backfill_ocr(pos, &item, text);
+                        }
+                        (changed, None)
+                    };
+                    let patched = if let Some(patch) = patch {
+                        search.try_patch_ocr(&mut snapshot, patch)
+                    } else {
+                        snapshot = Rc::new(idx.items.clone());
+                        false
+                    };
+                    search.replace_items(snapshot.clone(), 60);
+                    (idx, snapshot, search, changed, patched)
+                },
+                |(idx, snapshot, search, changed, patched)| {
+                    assert!(changed);
+                    assert_eq!(patched, current && query.is_empty());
+                    assert_eq!(idx, oracle);
+                    assert_eq!(*snapshot, oracle.items);
+                    let start = if query.is_empty() { 0 } else { existing };
+                    assert!(search.iter().eq(&oracle.items[start..]));
+                },
+            );
+            let version = if current { "after" } else { "base" };
+            println!("ocr_batch2_{case}_{version}\t{n}\t{p50:.6}\t{p95:.6}");
+        }
+    }
 }
 
 fn redact_batch() {
@@ -648,6 +748,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-2") {
+        ocr_batch_refresh();
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch") {

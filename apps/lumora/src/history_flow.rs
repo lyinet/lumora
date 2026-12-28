@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use lumora_capture::image::Thumbnailer;
-use lumora_core::history::{self, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, NameMatcher};
+use lumora_core::history::{self, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, NameMatcher, OcrPatch};
 use lumora_core::i18n::{tr, trf, Msg};
 use lumora_core::lumora_doc;
 use lumora_ui::events::{HistoryAction, ThumbRequest};
@@ -34,14 +34,27 @@ mod trash;
 /// Images OCR'd per backfill batch before the window is updated.
 const OCR_BATCH: usize = 12;
 
-/// The index, shared with background work. `None` until first loaded.
-type SharedIndex = Arc<Mutex<Option<HistoryIndex>>>;
+/// Revisions are local to this process and advance under the index lock,
+/// including for writes that don't immediately update the window.
+#[derive(Default)]
+struct VersionedIndex {
+    index: Option<HistoryIndex>,
+    revision: u64,
+}
+
+type SharedIndex = Arc<Mutex<VersionedIndex>>;
+
+enum OcrUpdate {
+    Patch(OcrPatch),
+    Full(Vec<HistoryItem>),
+}
 
 #[derive(Default)]
 pub struct HistoryState {
     window: Option<HistoryWindow>,
     /// What the window shows (newest first).
     snapshot: Rc<Vec<HistoryItem>>,
+    snapshot_revision: u64,
     index: SharedIndex,
     /// Bumped whenever the window closes, so late thumbnails / OCR batches
     /// for a closed window are dropped.
@@ -62,16 +75,18 @@ fn user_initiated() -> dispatch2::DispatchRetained<DispatchQueue> {
 
 /// Run `f` on the loaded index (loading it first), then save it when `f`
 /// says it changed. Call off the main thread.
-fn with_index<R>(shared: &SharedIndex, path: &Path, f: impl FnOnce(&mut HistoryIndex) -> (R, bool)) -> R {
+fn with_index<R>(shared: &SharedIndex, path: &Path, f: impl FnOnce(&mut HistoryIndex, u64) -> (R, bool)) -> (R, u64) {
     let mut guard = shared.lock().unwrap_or_else(|p| p.into_inner());
-    let index = guard.get_or_insert_with(|| HistoryIndex::load_or_default(path));
-    let (r, changed) = f(index);
+    let VersionedIndex { index, revision } = &mut *guard;
+    let index = index.get_or_insert_with(|| HistoryIndex::load_or_default(path));
+    let (r, changed) = f(index, *revision);
     if changed {
+        *revision += 1;
         if let Err(e) = index.save(path) {
             log::warn!("saving the history index failed: {e}");
         }
     }
-    r
+    (r, *revision)
 }
 
 /// The history item for a file Lumora just wrote, if it is one.
@@ -179,7 +194,7 @@ impl App {
         let thumbs_dir = history::thumbnail_dir(&self.home);
         utility().exec_async(move || {
             let scanned = history::scan_folder(&folder, &names);
-            let movies = with_index(&shared, &path, |idx| {
+            let (movies, _) = with_index(&shared, &path, |idx, _| {
                 idx.refresh(scanned, FileMeta::of);
                 for (p, kind) in idx.missing_dimensions() {
                     if let Some((w, h)) = history::read_dimensions(&p, kind) {
@@ -199,14 +214,14 @@ impl App {
                 .into_iter()
                 .filter_map(|p| lumora_capture::recorder::video_dimensions(&p).map(|d| (p, d)))
                 .collect();
-            let snapshot = with_index(&shared, &path, |idx| {
+            let snapshot = with_index(&shared, &path, |idx, _| {
                 let mut changed = false;
                 for (p, (w, h)) in &dims {
                     changed |= idx.set_dimensions(p, *w, *h);
                 }
                 (idx.items.clone(), changed)
             });
-            let live: HashSet<String> = snapshot.iter().map(HistoryItem::thumb_key).collect();
+            let live: HashSet<String> = snapshot.0.iter().map(HistoryItem::thumb_key).collect();
             let pruned = history::prune_thumbnails(&thumbs_dir, &live);
             if pruned > 0 {
                 log::info!("removed {pruned} stale history thumbnail(s)");
@@ -225,19 +240,29 @@ impl App {
         });
     }
 
-    /// Show a fresh snapshot in the window (if open) and keep OCR going.
-    fn history_loaded(self: &Rc<Self>, items: Vec<HistoryItem>) {
+    /// Workers can enqueue their callbacks in a different order from
+    /// their writes. Never replace a newer snapshot with an older one.
+    fn history_loaded(self: &Rc<Self>, (items, revision): (Vec<HistoryItem>, u64)) {
+        {
+            let mut h = self.history.borrow_mut();
+            if revision < h.snapshot_revision {
+                return;
+            }
+            h.snapshot = Rc::new(items);
+            h.snapshot_revision = revision;
+        }
+        self.show_history_snapshot();
+    }
+
+    fn show_history_snapshot(self: &Rc<Self>) {
         let retention = self.settings.borrow().history.retention;
-        let expired = history::expired_count_sorted(&items, system::unix_now(), retention);
-        let days = retention.days().unwrap_or(0);
-        let items = Rc::new(items);
         {
             let h = self.history.borrow();
             if let Some(w) = h.window.as_ref() {
-                w.set_snapshot(items.clone(), expired, days);
+                let expired = history::expired_count_sorted(&h.snapshot, system::unix_now(), retention);
+                w.set_snapshot(h.snapshot.clone(), expired, retention.days().unwrap_or(0));
             }
         }
-        self.history.borrow_mut().snapshot = items;
         self.continue_history_ocr();
     }
 
@@ -251,7 +276,7 @@ impl App {
         let index_path = self.history_index_path();
         utility().exec_async(move || {
             let Some(item) = item_for(&path) else { return };
-            let snapshot = with_index(&shared, &index_path, |idx| {
+            let snapshot = with_index(&shared, &index_path, |idx, _| {
                 // A document whose PNG reappeared is now listed with it.
                 if let Some(doc) = item.document.as_deref() {
                     idx.remove(doc);
@@ -272,7 +297,7 @@ impl App {
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
         utility().exec_async(move || {
-            with_index(&shared, &index_path, |idx| ((), idx.remove(&path)));
+            with_index(&shared, &index_path, |idx, _| ((), idx.remove(&path)));
         });
     }
 
@@ -285,14 +310,14 @@ impl App {
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
         utility().exec_async(move || {
-            with_index(&shared, &index_path, |idx| ((), idx.set_ocr_text(&path, &text)));
+            with_index(&shared, &index_path, |idx, _| ((), idx.set_ocr_text(&path, &text)));
         });
     }
 
     /// While the window is open, recognise text on screenshots that have
     /// none yet, a batch at a time (newest first), so search finds them.
     fn continue_history_ocr(self: &Rc<Self>) {
-        let (batch, generation, shared) = {
+        let (batch, generation, shared, patch_from) = {
             let h = self.history.borrow();
             if h.ocr_running || h.window.is_none() {
                 return;
@@ -305,7 +330,8 @@ impl App {
                 .take(OCR_BATCH)
                 .map(|(position, item)| (position, item.clone()))
                 .collect();
-            (batch, h.generation.clone(), h.index.clone())
+            let patch_from = h.window.as_ref().filter(|w| w.can_patch_ocr(&h.snapshot)).map(|_| h.snapshot_revision);
+            (batch, h.generation.clone(), h.index.clone(), patch_from)
         };
         if batch.is_empty() {
             return;
@@ -329,24 +355,64 @@ impl App {
                 });
                 results.push((position, item, text));
             }
-            let snapshot = with_index(&shared, &index_path, |idx| {
-                let mut changed = false;
-                for (position, item, text) in results {
-                    changed |= idx.backfill_ocr(position, &item, text);
-                }
-                let snapshot = (generation.load(Ordering::SeqCst) == gen).then(|| idx.items.clone());
-                (snapshot, changed)
+            let update = with_index(&shared, &index_path, |idx, revision| {
+                let current = || generation.load(Ordering::SeqCst) == gen;
+                let (changed, patch) = idx.backfill_ocr_batch(results, current() && patch_from == Some(revision));
+                let update = current().then(|| match patch {
+                    Some(patch) => OcrUpdate::Patch(patch),
+                    None => OcrUpdate::Full(idx.items.clone()),
+                });
+                (update, changed)
             });
-            on_main(move |app| {
-                app.history.borrow_mut().ocr_running = false;
-                if let Some(snapshot) = snapshot.filter(|_| generation.load(Ordering::SeqCst) == gen) {
-                    app.history_loaded(snapshot);
-                } else {
-                    // A reopened window may have been waiting for this batch.
-                    app.continue_history_ocr();
-                }
-            });
+            on_main(move |app| app.finish_history_ocr(gen, update));
         });
+    }
+
+    fn finish_history_ocr(self: &Rc<Self>, gen: u64, (update, revision): (Option<OcrUpdate>, u64)) {
+        let mut h = self.history.borrow_mut();
+        h.ocr_running = false;
+        if h.generation.load(Ordering::SeqCst) != gen || revision <= h.snapshot_revision {
+            // A reopened window or a newer snapshot may be waiting for OCR.
+            drop(h);
+            self.continue_history_ocr();
+            return;
+        }
+        match update {
+            Some(OcrUpdate::Full(items)) => {
+                drop(h);
+                self.history_loaded((items, revision));
+            }
+            Some(OcrUpdate::Patch(patch)) => {
+                let HistoryState { window, snapshot, snapshot_revision, .. } = &mut *h;
+                if revision == *snapshot_revision + 1
+                    && window.as_ref().is_some_and(|w| w.try_patch_ocr(snapshot, patch))
+                {
+                    *snapshot_revision = revision;
+                    drop(h);
+                    self.show_history_snapshot();
+                    return;
+                }
+                // A query or modal dialog started during recognition. Keep
+                // the batch active until the background snapshot arrives.
+                h.ocr_running = true;
+                let shared = h.index.clone();
+                let generation = h.generation.clone();
+                drop(h);
+                let path = self.history_index_path();
+                utility().exec_async(move || {
+                    let full = with_index(&shared, &path, |idx, _| {
+                        let update =
+                            (generation.load(Ordering::SeqCst) == gen).then(|| OcrUpdate::Full(idx.items.clone()));
+                        (update, false)
+                    });
+                    on_main(move |app| app.finish_history_ocr(gen, full));
+                });
+            }
+            None => {
+                drop(h);
+                self.continue_history_ocr();
+            }
+        }
     }
 
     pub fn on_history(self: &Rc<Self>, action: HistoryAction) {
@@ -615,7 +681,7 @@ impl App {
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
         utility().exec_async(move || {
-            with_index(&shared, &index_path, |idx| ((), idx.remove_many(&batch.gone)));
+            with_index(&shared, &index_path, |idx, _| ((), idx.remove_many(&batch.gone)));
             on_main(|app| app.refresh_history());
         });
     }

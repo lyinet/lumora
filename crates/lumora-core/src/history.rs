@@ -523,6 +523,10 @@ pub struct HistoryIndex {
     pub items: Vec<HistoryItem>,
 }
 
+/// Only the accepted OCR results for an unchanged snapshot. Keep the
+/// original rows so the receiver can validate the entire batch first.
+pub struct OcrPatch(Vec<(usize, HistoryItem, String)>);
+
 impl Default for HistoryIndex {
     fn default() -> Self {
         HistoryIndex { schema_version: SCHEMA_VERSION, items: Vec::new() }
@@ -683,6 +687,30 @@ impl HistoryIndex {
         let excerpt = ocr_excerpt(&text);
         item.ocr_text = Some(if excerpt.len() == text.len() { text } else { excerpt.to_owned() });
         true
+    }
+
+    /// Apply every result, even if one stale row rules out a patch. The
+    /// caller must also check the index revision to cover unrelated edits.
+    pub fn backfill_ocr_batch(
+        &mut self,
+        mut results: Vec<(usize, HistoryItem, String)>,
+        mut can_patch: bool,
+    ) -> (bool, Option<OcrPatch>) {
+        let mut changed = false;
+        for (position, source, text) in &mut results {
+            can_patch = can_patch && self.items.get(*position) == Some(source);
+            let accepted = self.backfill_ocr(*position, source, std::mem::take(text));
+            changed |= accepted;
+            can_patch &= accepted;
+        }
+        let patch = (can_patch && changed).then(|| {
+            // Copy only the final, trimmed excerpts. Reuse the batch storage.
+            for (position, _, text) in &mut results {
+                text.clone_from(self.items[*position].ocr_text.as_ref().unwrap());
+            }
+            OcrPatch(results)
+        });
+        (changed, patch)
     }
 
     pub fn set_dimensions(&mut self, path: &Path, width: u32, height: u32) -> bool {

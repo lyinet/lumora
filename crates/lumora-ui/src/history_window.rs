@@ -21,7 +21,7 @@ use std::rc::{Rc, Weak};
 
 use lumora_core::format;
 use lumora_core::geometry::Rect;
-use lumora_core::history::{Filter, Grid, HistoryItem, HistorySearch, ItemKind, ThumbnailCache};
+use lumora_core::history::{Filter, Grid, HistoryItem, HistorySearch, ItemKind, OcrPatch, ThumbnailCache};
 use lumora_core::i18n::{tr, trf, Msg};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -974,6 +974,16 @@ impl HistoryWindow {
     /// retention setting's `days` (0 hides the banner).
     pub fn set_items(&self, items: Vec<HistoryItem>, expired: usize, days: u64) {
         self.set_snapshot(Rc::new(items), expired, days);
+    }
+
+    pub fn can_patch_ocr(&self, snapshot: &Rc<Vec<HistoryItem>>) -> bool {
+        self.state.search.borrow().can_patch_ocr(snapshot)
+    }
+
+    /// Update shared text without calling AppKit while the app state is
+    /// borrowed. The subsequent set_snapshot still refreshes the banner.
+    pub fn try_patch_ocr(&self, snapshot: &mut Rc<Vec<HistoryItem>>, patch: OcrPatch) -> bool {
+        self.state.search.borrow_mut().try_patch_ocr(snapshot, patch)
     }
 
     /// Share the main thread's snapshot, including its OCR strings.

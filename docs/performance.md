@@ -7,6 +7,37 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Batch OCR, second pass · 批量 OCR 第二轮 · 批次 OCR 第二輪
+
+**AT** · [Raw data · 原始数据 · 原始資料](performance-ocr-batch-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · `ded7d4a` → 0.7.0
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib history::browse::tests::ocr_ -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-batch-2
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-batch-2 --reverse
+```
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 2 × 5 × (1 + 5)
+
+| Metric / 指标 / 指標 | P50 ms · ① | × | P50 ms · ② | × | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ocr_batch2_small` | 0.039049 → 0.035673 | 1.09× | 0.038648 → 0.035113 | 1.10× | 10/10 |
+| `ocr_batch2_history` | 0.516775 → 0.052679 | 9.81× | 0.522093 → 0.052689 | 9.91× | 10/10 |
+| `ocr_batch2_pages` | 2.782614 → 0.078088 | 35.63× | 2.985558 → 0.090276 | 33.07× | 10/10 |
+| `ocr_batch2_query` | 0.990586 → 1.004937 | 0.99× | 1.044827 → 1.008382 | 1.04× | 5/10 |
+
+**English** · Each run compares two paths in the same executable. The control applies the original per-item updates and clones the entire history. The new path copies only the 12 final excerpts when revisions match, no query is active and the app and window are the sole owners of the snapshot. A changed index, query or pinned snapshot falls back to a full background copy. The timing includes selection, assembly of 128 multilingual lines per page, backfill and publication to `HistorySearch`. It excludes fixture creation, verification, file I/O, decoding, Vision, queue latency and AppKit. Linux used an isolated build of the relevant Rust sources.
+
+**简体中文** · 同一可执行文件对照两条路径。旧路径逐条回填并复制整份历史。新路径在版本一致、无搜索词且仅应用与窗口持有快照时，只复制 12 条最终摘录。索引变化、搜索中或另有快照持有者时，回退到后台完整复制。计时包括筛选、每页 128 行多语文字组装、回填和更新 `HistorySearch`，不含样本构造、校验、读写、解码、Vision、队列等待或 AppKit。Linux 隔离编译了相关 Rust 源码。
+
+**繁體中文** · 同一執行檔比較兩條路徑。舊路徑逐筆回填並複製整份歷史。新路徑在版本一致、無搜尋詞且僅應用程式與視窗持有快照時，只複製 12 筆最終摘錄。索引變更、搜尋中或另有快照持有者時，改由背景完整複製。計時包括篩選、每頁 128 行多語文字組合、回填和更新 `HistorySearch`，不含樣本建立、驗證、讀寫、解碼、Vision、佇列等待或 AppKit。Linux 隔離編譯了相關 Rust 原始碼。
+
+**English** · `small` has 48 items. The other cases have 5,000. All process the last 12. Existing entries contain short text except in `pages`, where each holds a full page. The `query` search for `row 127` finds the 12 new entries. It improved in only 5 of 10 pairs. For each series, run five pairs, reversing the order on pairs 2 and 4. Each path warms up once and times five batches. Columns show median P50 before → after, their ratio and paired wins. P95 is the largest of five samples.
+
+**简体中文** · `small` 共 48 条，其余场景各 5,000 条，均处理最后 12 条。已有条目在 `pages` 中存整页文字，其余存短文本。`query` 搜索 `row 127` 命中新增的 12 条，10 对中仅 5 对更快。每轮 5 对，第 2、4 对反转顺序。每条路径预热 1 次、计时 5 批。表中为优化前后 P50 的中位数、两者比值和配对胜次。P95 为 5 次中的最大值。
+
+**繁體中文** · `small` 共 48 筆，其餘情境各 5,000 筆，均處理最後 12 筆。既有項目在 `pages` 中存整頁文字，其餘存短文字。`query` 搜尋 `row 127` 找到新增的 12 筆，10 對中僅 5 對較快。每輪 5 對，第 2、4 對反轉順序。每條路徑預熱 1 次、計時 5 批。表中為最佳化前後 P50 的中位數、兩者比值和配對勝次。P95 為 5 次中的最大值。
+
 ## Recording frame drops, second pass · 录屏丢帧第二轮 · 錄影掉格第二輪
 
 **AS** · [Periodic · 周期回放 · 週期重播](performance-recording-frames-2.tsv) · [Mixed · 混合回放 · 混合重播](performance-recording-frames-2-mixed.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · `1e7b988` → AS

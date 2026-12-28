@@ -1,11 +1,11 @@
-//! Main-thread history state. The window and the app share one immutable
-//! snapshot. Search results store positions, never copies of OCR text.
+//! Main-thread history state. The window and the app share one snapshot.
+//! Search results store positions, never copies of OCR text.
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use super::{query_terms, Filter, HistoryItem};
+use super::{query_terms, Filter, HistoryItem, OcrPatch};
 
 #[derive(Default)]
 pub struct HistorySearch {
@@ -116,6 +116,34 @@ impl HistorySearch {
         !self.terms.is_empty()
     }
 
+    /// With no query, adding OCR text cannot change membership, order,
+    /// selection or visible cells. A modal dialog can pin an older snapshot.
+    pub fn can_patch_ocr(&self, snapshot: &Rc<Vec<HistoryItem>>) -> bool {
+        !self.has_query()
+            && Rc::ptr_eq(&self.items, snapshot)
+            && Rc::strong_count(snapshot) == 2
+            && Rc::weak_count(snapshot) == 0
+    }
+
+    /// Called only for a matching index revision. On failure the caller
+    /// must fetch a full snapshot off the main thread.
+    pub fn try_patch_ocr(&mut self, snapshot: &mut Rc<Vec<HistoryItem>>, patch: OcrPatch) -> bool {
+        if !self.can_patch_ocr(snapshot)
+            || patch.0.iter().any(|(position, source, _)| snapshot.get(*position) != Some(source))
+        {
+            return false;
+        }
+        // Drop the app's reference for the duration of this synchronous
+        // update. Never clone the history on the main thread.
+        *snapshot = Rc::default();
+        let items = Rc::get_mut(&mut self.items).unwrap();
+        for (position, _, text) in patch.0 {
+            items[position].ocr_text = Some(text);
+        }
+        *snapshot = self.items.clone();
+        true
+    }
+
     pub fn set_filter(&mut self, filter: Filter) {
         if self.filter != filter {
             self.selected.clear();
@@ -154,6 +182,9 @@ impl HistorySearch {
     /// Replace the snapshot even when the displayed cells can be reused.
     /// Return true when their content, order, count or empty state may differ.
     pub fn replace_items(&mut self, items: Rc<Vec<HistoryItem>>, limit: usize) -> bool {
+        if Rc::ptr_eq(&self.items, &items) && !self.is_empty() {
+            return false;
+        }
         let mut next = Self { items, filter: self.filter, terms: std::mem::take(&mut self.terms), ..Self::default() };
         next.rescan();
         let changed = self.hits.is_empty()
@@ -273,7 +304,7 @@ impl<T> ThumbnailCache<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{matching_items, FileMeta, ItemKind};
+    use crate::history::{matching_items, FileMeta, HistoryIndex, ItemKind};
 
     fn sample() -> Vec<HistoryItem> {
         let meta = FileMeta { len: 32, created: 123, modified: 124 };
@@ -284,6 +315,118 @@ mod tests {
         orphan.ocr_text = Some("needle ΟΜΟΣ example".into());
         let movie = HistoryItem::new("Needle.MOV".into(), ItemKind::Recording, meta);
         vec![shot, orphan, movie]
+    }
+
+    fn pending() -> HistoryIndex {
+        let mut items = sample();
+        for item in &mut items {
+            item.ocr_text = None;
+        }
+        HistoryIndex { items, ..HistoryIndex::default() }
+    }
+
+    fn results(index: &HistoryIndex) -> Vec<(usize, HistoryItem, String)> {
+        vec![(0, index.items[0].clone(), "  已完成 ready  ".into()), (1, index.items[1].clone(), "   ".into())]
+    }
+
+    #[test]
+    fn ocr_patch_keeps_storage_selection_and_thumbnails_across_filters() {
+        for filter in Filter::ALL {
+            let mut idx = pending();
+            let mut snapshot = Rc::new(idx.items.clone());
+            let mut search = HistorySearch::new(snapshot.clone(), filter, " ");
+            search.set_all_selected(true);
+            let selected = search.selected().clone();
+            let keys = search.thumbnail_rows(3).map(|(_, key)| key).collect::<Vec<_>>();
+            let ptr = snapshot.as_ptr();
+            let (changed, patch) = idx.backfill_ocr_batch(results(&idx), search.can_patch_ocr(&snapshot));
+            assert!(changed);
+            assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+            assert!(!search.replace_items(snapshot.clone(), 3));
+            assert_eq!(ptr, snapshot.as_ptr());
+            assert!(Rc::ptr_eq(&search.items, &snapshot));
+            assert_eq!(*snapshot, idx.items);
+            assert_eq!(snapshot[0].ocr_text.as_deref(), Some("已完成 ready"));
+            assert_eq!(snapshot[1].ocr_text.as_deref(), Some(""));
+            assert_eq!(search.selected(), &selected);
+            assert!(search.thumbnail_rows(3).map(|(_, key)| key).eq(keys));
+            search.set_filter(Filter::All);
+            search.set_query("完成 READY");
+            assert!(search.iter().eq(&idx.items[..1]));
+        }
+    }
+
+    #[test]
+    fn ocr_patch_uses_the_persisted_unicode_excerpt() {
+        let mut idx = pending();
+        let mut snapshot = Rc::new(idx.items.clone());
+        let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "");
+        let mut batch = results(&idx);
+        let expected = "圖".repeat(crate::history::OCR_TEXT_MAX_CHARS);
+        batch[0].2 = format!("  {expected}extra");
+        let (_, patch) = idx.backfill_ocr_batch(batch, true);
+        assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+        assert_eq!(snapshot[0].ocr_text.as_ref(), Some(&expected));
+        assert_eq!(*snapshot, idx.items);
+        let (changed, patch) = idx.backfill_ocr_batch(results(&idx), true);
+        assert!(!changed && patch.is_none());
+    }
+
+    #[test]
+    fn ocr_patch_is_atomic_when_the_window_changes_during_recognition() {
+        for case in ["query", "dialog", "weak", "other", "stale", "missing"] {
+            let mut idx = pending();
+            let mut rows = idx.items.clone();
+            if case == "stale" {
+                rows[1].modified_at += 1;
+            } else if case == "missing" {
+                rows.truncate(1);
+            }
+            let mut snapshot = Rc::new(rows.clone());
+            let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "");
+            let (_, patch) = idx.backfill_ocr_batch(results(&idx), true);
+            let pinned = (case == "dialog").then(|| snapshot.clone());
+            let weak = (case == "weak").then(|| Rc::downgrade(&snapshot));
+            if case == "query" {
+                search.set_query("ready");
+            } else if case == "other" {
+                search.replace_items(Rc::new(rows.clone()), 1);
+            }
+            assert!(!search.try_patch_ocr(&mut snapshot, patch.unwrap()), "{case}");
+            assert_eq!(*snapshot, rows);
+            assert_eq!(*search.items, rows);
+            search.replace_items(Rc::new(idx.items.clone()), 1);
+            if case == "query" {
+                assert!(search.iter().eq(&idx.items[..1]));
+            }
+            drop((pinned, weak));
+        }
+    }
+
+    #[test]
+    fn ocr_batch_falls_back_without_discarding_valid_results() {
+        for case in ["revision", "reordered", "replaced", "newer", "deleted", "metadata"] {
+            let mut idx = pending();
+            let batch = results(&idx);
+            match case {
+                "reordered" => idx.items.swap(0, 1),
+                "replaced" => idx.items[1].size_bytes += 1,
+                "newer" => idx.items[1].ocr_text = Some("later".into()),
+                "deleted" => {
+                    idx.items.remove(1);
+                }
+                "metadata" => idx.items[0].width_px = Some(42),
+                _ => {}
+            }
+            let mut oracle = idx.clone();
+            for (position, item, text) in batch.clone() {
+                oracle.backfill_ocr(position, &item, text);
+            }
+            let (changed, patch) = idx.backfill_ocr_batch(batch, case != "revision");
+            assert!(changed && patch.is_none(), "{case}");
+            assert_eq!(idx, oracle);
+            assert!(!idx.backfill_ocr_batch(Vec::new(), true).0);
+        }
     }
 
     #[test]
