@@ -452,6 +452,47 @@ The driver alternated the second-pass source and the current source in one relea
 
 指令程式在同一個 release 二進位檔中交替執行第二輪原始碼和目前原始碼。每個情境有三組配對，每個版本每組暖身 3 次並計時 41 次。計時外核對位元組數、請求數、完成、中止和重試行為。隔離建置省略設定模組和 TOML 測試，使用快取相依套件。
 
+## Editor undo and redo, fifth pass · 编辑器撤销与重做第五轮 · 編輯器復原與重做第五輪
+
+[Raw data · 原始数据 · 原始資料](performance-editor-undo-5.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · [Document](../crates/lumora-core/src/annotate/document.rs) · `9c4b586` → `after` · 0.7.0
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-splice
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-redo
+```
+
+| Metric · 指标 · 指標 | P50 µs · base | P50 µs · after | P95 µs · base | P95 µs · after | P50 × | P50 ↓ |
+|---|---:|---:|---:|---:|---:|---:|
+| `undo_insert_pen_32` | 0.5610 | 0.2905 | 0.8910 | 0.4360 | 1.93× | 6/6 |
+| `redo_insert_pen_32` | 0.5310 | 0.3910 | 0.7665 | 0.5410 | 1.36× | 5/6 |
+| `undo_delete_pen_32` | 0.7865 | 0.3955 | 0.8710 | 0.4705 | 1.99× | 6/6 |
+| `redo_delete_pen_32` | 0.3205 | 0.2900 | 0.3710 | 0.3105 | 1.11× | 5/6 |
+| `undo_insert_pen_1024` | 9.0280 | 0.4810 | 11.2170 | 0.6355 | 18.77× | 6/6 |
+| `redo_insert_pen_1024` | 18.9585 | 9.1540 | 23.0850 | 10.8765 | 2.07× | 6/6 |
+| `undo_delete_pen_1024` | 24.9880 | 9.8000 | 36.2890 | 16.4545 | 2.55× | 6/6 |
+| `redo_delete_pen_1024` | 0.6610 | 0.5110 | 0.8465 | 0.6415 | 1.29× | 6/6 |
+| `undo_nudge_32` | 1.2665 | 1.2610 | 1.2870 | 1.3020 | 1.00× | 4/6 |
+| `redo_nudge_32` | 1.2820 | 1.2820 | 1.2970 | 1.3320 | 1.00× | 1/6 |
+| `undo_nudge_1024` | 1.3320 | 1.3620 | 1.4020 | 1.3920 | 0.98× | 2/6 |
+| `redo_nudge_1024` | 1.3170 | 1.3370 | 1.3820 | 1.3820 | 0.99× | 1/6 |
+| `undo_masks_512` | 2.2335 | 2.2335 | 2.2680 | 2.2630 | 1.00× | 3/6 |
+| `redo_masks_512` | 0.7610 | 0.7710 | 0.8165 | 0.8110 | 0.99× | 1/6 |
+| `undo_clear_1024` | 0.0600 | 0.0600 | 0.0605 | 0.0605 | 1.00× | 1/6 |
+| `redo_clear_1024` | 0.0600 | 0.0600 | 0.0700 | 0.0610 | 1.00× | 0/6 |
+
+**English** · On a 1,024-layer document, undoing a top-layer stroke insertion fell from 9.028 to 0.481 µs per eight independent operations (18.77×). Undoing its deletion fell from 24.988 to 9.800 µs (2.55×). Replay reads the recorded command in either direction. A batch rolls back its completed commands in reverse execution order. Restoring a removed ID skips the search only if the last edit removed that ID at the current revision. A separate allocation check on a 2,048-point stroke counted 1 → 0 allocations for undoing insertion and 2 → 1 for undoing deletion. The 64-nudge undo control at 1,024 layers rose from 1.332 to 1.362 µs.
+
+Use the same new benchmark for both versions, changing only `annotate/document.rs`. The first eight rows (`--undo-splice`) time one undo or redo in each of eight editors, with 32 or 1,024 underlying layers and a 32- or 2,048-point pen stroke respectively. The last eight (`--undo-redo`) time 64 nudges, one 512-mask group or one clear in a single editor. Setup, checks and drawing are excluded. Six pairs alternate execution order, with three warm-ups and 41 samples per process. The table shows medians of process percentiles, the base/after P50 ratio and pairs with lower P50. The TSV uses ms. Isolated Linux x86_64 build, CPU 1 (AMD EPYC 9D25), Rust 1.99.1, cached itoa 1.0.18 and syn 3.0.9. The workspace lacked toml 0.8.23. Native macOS latency remains unmeasured.
+
+**简体中文** · 在 1,024 层文档上，每组 8 次独立操作中，撤销新增顶层笔迹从 9.028 降至 0.481 微秒（18.77×），撤销删除从 24.988 降至 9.800 微秒（2.55×）。回放时按方向直接读取原命令。批次失败时，按执行顺序的逆序回滚已完成的命令。仅当最近一次编辑在当前修订号下删除了同一 ID，恢复时才跳过查重扫描。单独统计一条 2,048 点笔迹的分配次数，撤销新增从 1 次降至 0 次，撤销删除从 2 次降至 1 次。1,024 层的 64 次微移撤销对照从 1.332 升至 1.362 微秒。
+
+两版共用新版基准，仅替换 `annotate/document.rs`。前八行（`--undo-splice`）在 8 个编辑器中各撤销或重做一步，底下有 32 或 1,024 层，笔迹分别有 32 或 2,048 个点。后八行（`--undo-redo`）在单个编辑器内回放 64 次微移、一批 512 个遮罩或一次清空。计时排除准备、校验与绘制。6 组配对交替执行先后，每个进程预热 3 次、采样 41 次。表中列出各进程分位数的中位数、基线与新版的 P50 比值及新版 P50 严格降低的组数。TSV 使用毫秒。Linux x86_64 隔离构建，固定 CPU 1（AMD EPYC 9D25），使用 Rust 1.99.1 和缓存的 itoa 1.0.18、syn 3.0.9。工作区缺少 toml 0.8.23，macOS 原生耗时未测。
+
+**繁體中文** · 在 1,024 層文件上，每組 8 次獨立操作中，復原新增頂層筆跡從 9.028 降至 0.481 微秒（18.77×），復原刪除從 24.988 降至 9.800 微秒（2.55×）。重播時依方向直接讀取原命令。批次失敗時，依執行順序反向還原已完成的命令。僅當最近一次編輯在目前修訂版號下刪除了相同 ID，還原時才略過重複檢查。單獨統計一條 2,048 點筆跡的記憶體配置次數，復原新增從 1 次降至 0 次，復原刪除從 2 次降至 1 次。1,024 層的 64 次微移復原對照從 1.332 升至 1.362 微秒。
+
+兩版共用新版基準，僅替換 `annotate/document.rs`。前八列（`--undo-splice`）在 8 個編輯器中各復原或重做一步，底下有 32 或 1,024 層，筆跡分別有 32 或 2,048 個點。後八列（`--undo-redo`）在單一編輯器內重播 64 次微移、一批 512 個遮罩或一次清空。計時排除準備、驗證與繪製。6 組配對交替執行先後，每個行程暖機 3 次、取樣 41 次。表中列出各行程百分位數的中位數、基準版與新版的 P50 比值及新版 P50 嚴格降低的組數。TSV 使用毫秒。Linux x86_64 隔離建置，固定 CPU 1（AMD EPYC 9D25），使用 Rust 1.99.1 和快取的 itoa 1.0.18、syn 3.0.9。工作區缺少 toml 0.8.23，macOS 原生耗時未測。
+
 ## Editor undo and redo, fourth pass · 编辑器撤销与重做第四轮 · 編輯器復原與重做第四輪
 
 **AX** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-4.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · `10d8766` → AX · 0.7.0 · `run=AX`

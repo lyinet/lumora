@@ -1,5 +1,6 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench editor
 //! Append `-- --undo-redo` to time history traversal alone.
+//! Pass `-- --undo-splice` for single-stroke insertion and deletion replay.
 //! Times the shared Rust work separately from the macOS bitmap compositor.
 //! Pass `-- --layers` for a short paired live layer comparison.
 //! Pass `-- --layer-order` for a short paired reorder / undo / redo comparison.
@@ -392,6 +393,13 @@ fn live_layers(count: usize, pass: impl Fn(usize, bool, bool) -> f64, names: [&s
 // Traverse the same history in both directions. Keep fixture construction,
 // state comparisons and view rendering out of the two timed intervals.
 fn history(name: &str, mut editor: Editor, before: &[Annotation], steps: usize) {
+    // Each edit bumps the revision once, plus one per item in a batch.
+    let delta = (steps + before.len().abs_diff(editor.document().items().len())) as u64;
+    replay_history(name, std::slice::from_mut(&mut editor), before, steps, delta);
+}
+
+fn replay_history(name: &str, editors: &mut [Editor], before: &[Annotation], steps: usize, delta: u64) {
+    let editor = &editors[0];
     let after = editor.document().items().to_vec();
     let crop = editor.document().crop();
     let selected = editor.selected();
@@ -399,26 +407,27 @@ fn history(name: &str, mut editor: Editor, before: &[Annotation], steps: usize) 
     let mut undo = Vec::with_capacity(samples);
     let mut redo = Vec::with_capacity(samples);
     assert_eq!(editor.document().history().undo_len(), steps);
-    // Each edit bumps the revision once, plus one per item in a batch.
-    let delta = (steps + before.len().abs_diff(after.len())) as u64;
     assert_eq!(editor.document().revision(), delta);
     for i in 0..warmup + samples {
         for (action, expected, depth, times) in [
             (Editor::undo as fn(&mut Editor) -> Effect, before, 0, &mut undo),
             (Editor::redo, after.as_slice(), steps, &mut redo),
         ] {
-            let revision = editor.document().revision();
+            let revision = editors[0].document().revision();
             let start = Instant::now();
-            let redrawn = (0..steps).all(|_| action(black_box(&mut editor)) == Effect::Redraw);
+            let redrawn =
+                editors.iter_mut().all(|editor| (0..steps).all(|_| action(black_box(&mut *editor)) == Effect::Redraw));
             let elapsed = start.elapsed();
-            let doc = editor.document();
             assert!(redrawn);
-            assert_eq!(doc.revision(), revision + delta);
-            assert_eq!(doc.items(), expected);
-            assert_eq!(doc.crop(), crop);
-            assert_eq!(editor.selected(), selected);
-            assert_eq!(doc.history().undo_len(), depth);
-            assert_eq!(doc.history().can_redo(), depth == 0);
+            for editor in editors.iter() {
+                let doc = editor.document();
+                assert_eq!(doc.revision(), revision + delta);
+                assert_eq!(doc.items(), expected);
+                assert_eq!(doc.crop(), crop);
+                assert_eq!(editor.selected(), selected);
+                assert_eq!(doc.history().undo_len(), depth);
+                assert_eq!(doc.history().can_redo(), depth == 0);
+            }
             if i >= warmup {
                 times.push(elapsed.as_secs_f64() * 1_000.0);
             }
@@ -426,6 +435,28 @@ fn history(name: &str, mut editor: Editor, before: &[Annotation], steps: usize) 
     }
     report(&format!("undo_{name}"), undo);
     report(&format!("redo_{name}"), redo);
+}
+
+fn undo_splice() {
+    // Time eight independent single-step histories per sample to amortize the clock.
+    for (layers, points) in [(32, 32), (1024, 2048)] {
+        let mut doc = fixture(layers);
+        let before = doc.items().to_vec();
+        let stroke =
+            Shape::Pen { points: (0..points).map(|i| Point::new(f64::from(i) / 4.0, f64::from(i % 31))).collect() };
+        let id = doc.add(stroke, Style::default());
+        let with_stroke = doc.items().to_vec();
+        let mut inserted = vec![Editor::with_document(doc); 8];
+        replay_history(&format!("insert_pen_{layers}"), &mut inserted, &before, 1, 1);
+
+        // Start with empty history so undoing the deletion restores a loaded stroke.
+        let saved = inserted[0].document();
+        let mut doc = Document::from_parts(saved.size(), with_stroke.clone(), saved.crop()).unwrap();
+        assert!(doc.remove(id));
+        assert_eq!(doc.items(), before);
+        let mut deleted = vec![Editor::with_document(doc); 8];
+        replay_history(&format!("delete_pen_{layers}"), &mut deleted, &with_stroke, 1, 1);
+    }
 }
 
 fn undo_redo() {
@@ -550,6 +581,9 @@ fn main() {
             }
         }
         return;
+    }
+    if std::env::args().any(|s| s == "--undo-splice") {
+        return undo_splice();
     }
     if std::env::args().any(|s| s == "--undo-redo") {
         return undo_redo();

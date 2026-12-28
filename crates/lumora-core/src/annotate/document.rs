@@ -335,7 +335,7 @@ impl Document {
         if cmd.is_noop() {
             return false;
         }
-        if !self.state.apply(&cmd) {
+        if !self.state.apply(&cmd, false) {
             return false;
         }
         self.history.push(Step::Command(cmd));
@@ -397,8 +397,7 @@ impl DocumentState {
 
     fn replay(&mut self, step: &mut Step, undo: bool) -> bool {
         match step {
-            Step::Command(cmd) if undo => self.apply(&cmd.inverse()),
-            Step::Command(cmd) => self.apply(cmd),
+            Step::Command(cmd) => self.apply(cmd, undo),
             Step::Replace { index, other } => {
                 // Untracked edits can shift a layer without changing its id.
                 if self.items.get(*index).map(|a| a.id) != Some(other.id) {
@@ -449,32 +448,38 @@ impl DocumentState {
         }
     }
 
-    /// Apply without touching history.
-    fn apply(&mut self, cmd: &Command) -> bool {
-        let edit = match cmd {
-            Command::Insert { index, item } => {
-                if *index > self.items.len() || self.index_of(item.id).is_some() {
+    /// Apply either direction without materializing an inverse command.
+    /// Only snapshots entering the live document need to be cloned.
+    fn apply(&mut self, cmd: &Command, undo: bool) -> bool {
+        let edit = match (cmd, undo) {
+            (Command::Insert { index, item }, false) | (Command::Delete { index, item }, true) => {
+                // IDs are unique. Restoring the most recently removed ID
+                // cannot collide until another edit advances the revision.
+                let just_removed = matches!(self.last_edit,
+                    Some((at, LayerEdit::Remove { id, .. })) if at == self.revision && id == item.id);
+                if *index > self.items.len() || (!just_removed && self.index_of(item.id).is_some()) {
                     return false;
                 }
                 self.items.insert(*index, item.clone());
                 self.next_id = self.next_id.max(item.id + 1);
                 Some(LayerEdit::Insert(*index))
             }
-            Command::Delete { index, item } => {
+            (Command::Delete { index, item }, false) | (Command::Insert { index, item }, true) => {
                 if self.items.get(*index).map(|a| a.id) != Some(item.id) {
                     return false;
                 }
                 self.items.remove(*index);
                 Some(LayerEdit::Remove { index: *index, id: item.id })
             }
-            Command::Replace { before, after } => match self.index_of(before.id) {
+            (Command::Replace { before, after }, _) => match self.index_of(before.id) {
                 Some(i) if before.id == after.id => {
-                    self.items[i] = after.clone();
+                    self.items[i] = if undo { before } else { after }.clone();
                     Some(LayerEdit::Replace(i))
                 }
                 _ => return false,
             },
-            Command::Reorder { id, from, to } => {
+            (Command::Reorder { id, from, to }, _) => {
+                let (from, to) = if undo { (to, from) } else { (from, to) };
                 if self.items.get(*from).map(|a| a.id) != Some(*id) || *to >= self.items.len() {
                     return false;
                 }
@@ -485,19 +490,19 @@ impl DocumentState {
                 }
                 Some(LayerEdit::Reorder { from: *from, to: *to })
             }
-            Command::Crop { after, .. } => {
-                self.crop = after.and_then(|r| r.normalized().intersection(&self.canvas()));
+            (Command::Crop { before, after }, _) => {
+                let crop = if undo { before } else { after };
+                self.crop = crop.and_then(|r| r.normalized().intersection(&self.canvas()));
                 None
             }
-            Command::Batch(cmds) => {
-                // All-or-nothing: roll back what was applied if one fails.
-                let mut done = Vec::new();
-                for c in cmds {
-                    if self.apply(c) {
-                        done.push(c);
-                    } else {
-                        for d in done.into_iter().rev() {
-                            self.apply(&d.inverse());
+            (Command::Batch(cmds), _) => {
+                // The commands already encode the rollback log. Undo walks
+                // backwards, so its completed suffix rolls back forwards.
+                let at = |i: usize| &cmds[if undo { cmds.len() - 1 - i } else { i }];
+                for i in 0..cmds.len() {
+                    if !self.apply(at(i), undo) {
+                        for done in (0..i).rev() {
+                            self.apply(at(done), !undo);
                         }
                         return false;
                     }
@@ -927,6 +932,90 @@ mod tests {
         d.undo();
         assert_eq!(d.items().len(), 1);
         assert!(!doc().clear());
+    }
+
+    #[test]
+    fn single_replay_keeps_the_recorded_stroke_and_rechecks_duplicate_ids() {
+        let mut d = doc();
+        let id = d.add(Shape::Pen { points: vec![Point::ZERO, Point::new(4.0, 8.0)] }, Style::default());
+        let original = d.get(id).unwrap().clone();
+        let modified = Annotation { shape: rect_shape(5.0), ..original.clone() };
+        d.set_untracked(modified.clone());
+        assert!(d.undo());
+        assert_eq!(d.index_of(id), None);
+        d.insert_untracked(modified.clone());
+        let rev = d.revision();
+        assert!(!d.redo());
+        assert_eq!(d.revision(), rev);
+        assert_eq!(d.remove_untracked(id), Some(modified.clone()));
+        assert!(d.redo());
+        assert_eq!(d.items(), std::slice::from_ref(&original));
+
+        assert!(d.remove(id));
+        assert!(d.undo());
+        d.set_untracked(modified);
+        assert!(d.redo());
+        assert!(d.undo());
+        assert_eq!(d.items(), &[original]);
+    }
+
+    #[test]
+    fn removal_hint_requires_the_same_id_and_revision() {
+        let mut d = doc();
+        let id = d.add(rect_shape(0.0), Style::default());
+        let item = d.get(id).unwrap().clone();
+        let other = d.add(rect_shape(1.0), Style::default());
+        assert!(d.remove(other));
+        assert!(!d.execute(Command::Insert { index: 1, item: item.clone() }));
+
+        // Undoing a clear advances the revision without replacing the removal hint.
+        assert!(d.clear());
+        d.insert_untracked(item.clone());
+        d.remove_untracked(id).unwrap();
+        assert_eq!(d.index_of(id), None);
+        assert!(d.undo());
+        assert_eq!(d.index_of(id), Some(0));
+        assert!(!d.execute(Command::Insert { index: 1, item }));
+        assert_eq!(d.items().len(), 1);
+        assert!(d.redo());
+    }
+
+    #[test]
+    fn failed_nested_undo_reapplies_the_completed_suffix_in_forward_order() {
+        let mut d = doc();
+        let item = |id| Annotation { id, shape: rect_shape(id as f64), style: Style::default() };
+        let first = item(1);
+        let second = item(2);
+        let changed = Annotation { shape: rect_shape(40.0), ..second.clone() };
+        let crop = Rect::new(5.0, 5.0, 80.0, 50.0);
+        assert!(d.execute(Command::Batch(vec![
+            Command::Insert { index: 0, item: first.clone() },
+            Command::Batch(vec![
+                Command::Insert { index: 1, item: second.clone() },
+                Command::Replace { before: second, after: changed.clone() },
+            ]),
+            // Rollback can only move layer 2 after it has replayed the nested batch.
+            Command::Reorder { id: 2, from: 1, to: 0 },
+            Command::Crop { before: None, after: Some(crop) },
+        ])));
+        // Keep the same indices but invalidate the first insertion.
+        assert_eq!(d.remove_untracked(1), Some(first.clone()));
+        d.insert_untracked(item(3));
+        let rev = d.revision();
+        assert!(!d.undo());
+        assert_eq!(d.revision(), rev + 10);
+        assert_eq!(d.items(), &[changed.clone(), item(3)]);
+        assert_eq!(d.crop(), Some(crop));
+        assert_eq!(d.history().undo_len(), 1);
+        assert!(!d.history().can_redo());
+        d.remove_untracked(3).unwrap();
+        d.insert_untracked(first.clone());
+        assert!(d.undo());
+        assert!(d.items().is_empty());
+        assert_eq!(d.crop(), None);
+        assert!(d.redo());
+        assert_eq!(d.items(), &[changed, first]);
+        assert_eq!(d.crop(), Some(crop));
     }
 
     #[test]
