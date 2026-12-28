@@ -7,6 +7,79 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Screenshot preview, third pass · 捕获首帧第三轮 · 擷取首幀第三輪
+
+**AM** · [Raw data · 原始数据 · 原始資料](performance-first-frame-3.tsv) · [Spring](../crates/lumora-core/src/spring.rs) · [Shutter](../crates/lumora-ui/src/shutter.rs) · [Benchmark](../crates/lumora-ui/benches/preview.rs)
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench preview -- --first-frame
+```
+
+Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · `-O -Clto=thin -Ccodegen-units=1` · `6980fae` → AM · 3 × (1 + 9)
+
+| Metric · 指标 · 指標 | P50 ms | P95 ms | P50 × |
+|---|---:|---:|---:|
+| `preview_fly_3` | 6.431763 → 0.013210 | 6.774868 → 0.013540 | 486.89× |
+| `preview_prepare` | 6.530331 → 0.022364 | 6.832895 → 0.040861 | 292.00× |
+
+**English** · Before the screenshot card opens, the shutter computes spring durations for x, y and scale. The solver probes every 32 ms, then checks each millisecond from the last known out-of-tolerance sample. It stops early once the remaining energy rules out another excursion. All three durations stay at 542 ms. The second row includes the first, plus default naming, image and document collision checks in an empty directory, flight geometry and initial card placement. Both rows improved in all three pairs. These timings exclude capture, redaction, sound, AppKit, encoding and display latency.
+
+**简体中文** · 截图卡片显示前，快门要分别计算横移、纵移和缩放的弹簧时长。现在每隔 32 毫秒探测一次，再从最后一个已知超出容差的采样点逐毫秒复查。剩余能量不足以再次越界时就停止计算。三项动画时长仍为 542 毫秒。第二行包含第一行，另计默认命名、空目录中图片和文档的重名检查、飞入变换及首帧定位。两项在三组配对中均更快。计时不含采集、打码、声音、AppKit、编码和屏幕显示延迟。
+
+**繁體中文** · 截圖卡片顯示前，快門要分別計算水平移動、垂直移動和縮放的彈簧時長。現在每隔 32 毫秒取樣一次，再從最後一個已知超出容差的取樣點逐毫秒複查。剩餘能量不足以再次越界時就停止計算。三項動畫時長仍為 542 毫秒。第二列包含第一列，另計預設命名、空目錄中圖片和文件的同名檢查、飛入變換及首幀定位。兩項在三組配對中均較快。計時不含擷取、遮蔽、音效、AppKit、編碼和螢幕顯示延遲。
+
+- Both builds run the same driver with only `spring.rs` swapped. Each column shows the median of three alternating pairs, with one warm-up and nine samples per run. P95 is the maximum of nine. The TSV retains the three W controls. The optional Mac `preview_card_entry` check omits the shutter.
+- 两版使用同一驱动，仅替换 `spring.rs`。各列取三组交替配对的中位数，每次预热 1 次、采样 9 次，P95 为九次最大值。TSV 保留 W 组三项对照。Mac 可选的 `preview_card_entry` 检查不执行快门动画。
+- 兩版使用同一驅動程式，僅替換 `spring.rs`。各欄取三組交替配對的中位數，每次暖機 1 次、取樣 9 次，P95 為九次最大值。TSV 保留 W 組三項對照。Mac 可選的 `preview_card_entry` 檢查不執行快門動畫。
+
+<details>
+<summary>Reproduce on Linux · Linux 复现 · Linux 重現</summary>
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d "$PWD/target/preview.XXXXXX")
+export TMPDIR="$d"
+core="$PWD/crates/lumora-core/src"
+ui="$PWD/crates/lumora-ui"
+git show 6980fae:crates/lumora-core/src/spring.rs > "$d/before.rs"
+flags=(--edition 2021 -O -Clto=thin -Ccodegen-units=1 -D warnings)
+for rev in before after; do
+    mkdir "$d/$rev"
+    spring="$core/spring.rs"
+    if [[ $rev == before ]]; then spring="$d/before.rs"; fi
+    {
+        for m in geometry layout filename; do
+            echo "#[path=\"$core/$m.rs\"] pub mod $m;"
+        done
+        echo "#[path=\"$spring\"] pub mod spring;"
+        echo 'pub use geometry::{Point, Rect, Size};'
+        echo 'pub mod lumora_doc { use std::path::{Path, PathBuf};'
+        sed -n '/^pub const EXTENSION:/p; /^pub fn doc_path_for(/,/^}/p; /^pub fn pair_taken(/,/^}/p' "$core/lumora_doc.rs"
+        echo '}'
+    } > "$d/$rev/core.rs"
+    echo "#[path=\"$ui/src/tokens.rs\"] pub mod tokens;" > "$d/$rev/ui.rs"
+    args=("${flags[@]}")
+    for m in core ui; do
+        lib=lumora_$m
+        rustc "${args[@]}" --crate-name "$lib" --crate-type rlib "$d/$rev/$m.rs" -o "$d/$rev/lib$lib.rlib"
+        args+=(--extern "$lib=$d/$rev/lib$lib.rlib")
+    done
+    rustc "${args[@]}" "$ui/benches/preview.rs" -o "$d/$rev/preview"
+done
+printf 'pair\trev\tmetric\tsamples\tp50_ms\tp95_ms\n'
+for pair in 1 2 3; do
+    order=(before after)
+    if [[ $pair == 2 ]]; then order=(after before); fi
+    for rev in "${order[@]}"; do
+        taskset -c 1 "$d/$rev/preview" --bench --first-frame |
+            awk -v p="$pair" -v r="$rev" 'NR>1 {print p "\t" r "\t" $0}'
+    done
+done
+```
+
+</details>
+
 ## OCR preprocessing, second pass · OCR 预处理第二轮 · OCR 前處理第二輪
 
 **AL** · [Raw data · 原始数据 · 原始資料](performance-ocr-preprocess-2.tsv) · [OCR](../crates/lumora-core/src/ocr.rs) · [Bench · 基准 · 基準](../crates/lumora-capture/benches/performance.rs) · `c7c0ae7` → AL

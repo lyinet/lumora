@@ -160,20 +160,48 @@ impl Spring {
     /// position and, scaled, velocity). Use `0.001` for "invisible" on a
     /// typical 300pt move.
     ///
-    /// The solution is sampled at 1 kHz up to 30 s; the last sample outside the
-    /// tolerance determines the answer. Cheap enough to call per animation.
+    /// The last sample outside tolerance on a 1 kHz grid up to 30 s
+    /// determines the answer.
     pub fn settling_time(&self, epsilon: f64) -> f64 {
         const DT: f64 = 1.0 / 1000.0;
         const LIMIT: f64 = 30.0;
         let eps = epsilon.max(1e-9);
-        let w0 = self.omega0().max(1e-9);
+        let omega = self.omega0();
+        let w0 = omega.max(1e-9);
+        let sample = |t| {
+            let (x, v) = self.displacement(t);
+            (x.abs(), (v / w0).abs())
+        };
+
+        // An outside sample supersedes every earlier one. Probe in blocks,
+        // then replay from the last confirmed miss, including a partial
+        // block at the time limit. Repeated addition keeps the exact grid.
         let mut last_outside = 0.0;
         let mut t = 0.0;
         while t <= LIMIT {
-            let (x, v) = self.displacement(t);
-            // Velocity is compared in "displacement units" by dividing by ω0.
-            if x.abs() > eps || (v / w0).abs() > eps {
+            let (x, speed) = sample(t);
+            if !(x > eps || speed > eps) {
+                break;
+            }
+            last_outside = t;
+            for _ in 0..32 {
+                t += DT;
+            }
+        }
+
+        // E = x² + (v/ω₀)² has E' = -2(c/m)(v/ω₀)². Entering the
+        // tolerance box once isn't enough: a later peak can still escape.
+        // Once E < eps² neither component can escape. Leave a 1% margin
+        // for rounding, and don't use the bound with a clamped frequency.
+        let dissipative = self.mass > 0.0 && self.damping > 0.0 && omega.is_finite() && omega >= 1e-9;
+        let energy_limit = eps * eps * 0.99;
+        t = last_outside;
+        while t <= LIMIT {
+            let (x, speed) = sample(t);
+            if x > eps || speed > eps {
                 last_outside = t;
+            } else if dissipative && x * x + speed * speed < energy_limit {
+                break;
             }
             t += DT;
         }
@@ -324,6 +352,56 @@ mod tests {
         assert!(t > 0.3 && t < 0.8, "settling {t}");
         assert!(s.overshoot() < 0.05, "overshoot {}", s.overshoot());
         assert!(s.damping_ratio() > 0.7 && s.damping_ratio() < 0.8);
+    }
+
+    // Reference the original full scan, including its floating-point grid.
+    fn full_settling_time(s: Spring, epsilon: f64) -> f64 {
+        let eps = epsilon.max(1e-9);
+        let w0 = s.omega0().max(1e-9);
+        let mut last = 0.0;
+        let mut t = 0.0;
+        while t <= 30.0 {
+            let (x, v) = s.displacement(t);
+            if x.abs() > eps || (v / w0).abs() > eps {
+                last = t;
+            }
+            t += 0.001;
+        }
+        (last + 0.001).min(30.0)
+    }
+
+    #[test]
+    fn settling_matches_every_millisecond_across_regimes() {
+        for s in [
+            Spring::new(1.0, 260.0, 24.0), // shutter flight
+            Spring::CARD,
+            Spring::SMOOTH.with_velocity(-3.0),
+            Spring::new(1.0, 100.0, 20.0).with_velocity(10.0),
+            Spring::new(2.0, 50.0, 19.999_99),
+            Spring::new(1.0, 100.0, 0.0),
+            Spring::new(1.0, 1e-20, 1e-10).with_velocity(1e-9),
+            Spring::new(1.0, 1e8, 5000.0),
+        ] {
+            for eps in [0.0, 0.001, 0.8, 1.0] {
+                assert_eq!(s.settling_time(eps), full_settling_time(s, eps), "{s:?} {eps}");
+            }
+        }
+    }
+
+    #[test]
+    fn settling_handles_a_later_peak_and_the_last_partial_block() {
+        let spring = Spring::new(1.0, 100.0, 0.5);
+        let (x, v) = spring.displacement(7.936);
+        assert!(x.abs() < 0.1 && (v / spring.omega0()).abs() < 0.1);
+        let duration = spring.settling_time(0.1);
+        assert!(duration > 9.0);
+        assert_eq!(duration, full_settling_time(spring, 0.1));
+
+        let slow = Spring::new(1.0, 0.25, 1.0);
+        let eps = slow.displacement(29.9955).0.abs();
+        let duration = slow.settling_time(eps);
+        assert!(duration > 29.995 && duration < 29.997);
+        assert_eq!(duration, full_settling_time(slow, eps));
     }
 
     #[test]
