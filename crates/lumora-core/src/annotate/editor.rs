@@ -15,7 +15,7 @@
 
 use crate::geometry::{Handle, Point, Rect, Size};
 
-use super::document::{Annotation, AnnotationId, Command, Document};
+use super::document::{Annotation, AnnotationId, Document};
 use super::path::{push_sample, simplify, snap_angle};
 use super::shape::{resize_rect, EditHandle, RedactMode, Shape};
 use super::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style};
@@ -736,14 +736,7 @@ impl Editor {
             self.doc.remove_untracked(id);
             return Effect::Redraw;
         }
-        // The last drag already updated the layer. Only freehand cleanup
-        // can change its geometry before recording the insertion.
-        let mut item = item.clone();
-        if let Shape::Pen { points } | Shape::Highlighter { points } = &mut item.shape {
-            *points = simplify(points, PEN_SIMPLIFY);
-            self.doc.set_untracked(item.clone());
-        }
-        self.doc.record(Command::Insert { index, item });
+        self.doc.record_creation(index, |points| simplify(points, PEN_SIMPLIFY));
         self.selected = Some(id);
         Effect::Inserted(id)
     }
@@ -1110,19 +1103,35 @@ mod tests {
     }
 
     #[test]
-    fn pen_strokes_are_sampled_and_simplified() {
-        let mut e = editor();
-        e.set_tool(Tool::Pen);
-        e.handle(Input::Down { at: p(0.0, 0.0), clicks: 1, shift: false });
-        for i in 1..=100 {
-            e.handle(Input::Drag { at: p(i as f64 * 0.5, 0.0), shift: false });
-        }
-        e.handle(Input::Up { at: p(50.0, 0.0), shift: false });
-        match &e.document().items()[0].shape {
-            Shape::Pen { points } => {
-                assert_eq!(points, &vec![p(0.0, 0.0), p(50.0, 0.0)], "a straight stroke collapses")
+    fn freehand_strokes_replay_the_simplified_path() {
+        use super::super::document::{LayerChanges, LayerEdit};
+
+        for tool in [Tool::Pen, Tool::Highlighter] {
+            let mut e = editor();
+            e.set_tool(tool);
+            e.handle(Input::Down { at: Point::ZERO, clicks: 1, shift: false });
+            for i in 1..=100 {
+                e.handle(Input::Drag { at: p(i as f64 * 0.5, 0.0), shift: false });
             }
-            s => panic!("{s:?}"),
+            let end = p(52.0, 0.0);
+            e.handle(Input::Drag { at: end, shift: false });
+            let drawn = e.document().revision();
+            e.handle(Input::Up { at: end, shift: false });
+            // Simplifying the path changes the layer once. Recording it only advances history.
+            assert_eq!(e.document().revision(), drawn + 2);
+            assert_eq!(e.document().layer_changes_since(drawn), LayerChanges::Single(LayerEdit::Replace(0)));
+            let buffer = |e: &Editor| {
+                let shape = &e.document().items()[0].shape;
+                assert_eq!(Tool::for_shape(shape), tool);
+                let (Shape::Pen { points } | Shape::Highlighter { points }) = shape else { unreachable!() };
+                assert_eq!(*points, [Point::ZERO, end]);
+                points.as_ptr()
+            };
+            let live = buffer(&e);
+            assert_eq!(e.undo(), Effect::Redraw);
+            assert_eq!(e.selected(), None);
+            assert_eq!(e.redo(), Effect::Redraw);
+            assert_eq!(buffer(&e), live);
         }
     }
 

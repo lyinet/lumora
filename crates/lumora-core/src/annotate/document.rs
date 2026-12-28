@@ -25,6 +25,12 @@ pub struct Annotation {
     pub style: Style,
 }
 
+impl Annotation {
+    fn is_stroke(&self) -> bool {
+        matches!(self.shape, Shape::Pen { .. } | Shape::Highlighter { .. })
+    }
+}
+
 /// An undoable change.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -87,11 +93,22 @@ enum Step {
     },
 }
 
+/// Keep at most one extra point buffer, independent of the history limit.
+/// `detached: None` means the live stroke still matches the command at
+/// this revision. The command always retains its own immutable snapshot.
+#[derive(Debug, Clone)]
+struct StrokeReplay {
+    slot: usize,
+    revision: u64,
+    detached: Option<Shape>,
+}
+
 /// The cursor counts applied steps. The remaining suffix is the redo stack.
 #[derive(Debug, Clone, Default)]
 pub struct History {
     steps: VecDeque<Step>,
     cursor: usize,
+    stroke: Option<StrokeReplay>,
 }
 
 /// Oldest steps are dropped beyond this.
@@ -99,14 +116,25 @@ pub const HISTORY_LIMIT: usize = 200;
 
 impl History {
     fn push(&mut self, step: Step) {
-        // Branch before enforcing the limit so a new edit after undo
-        // never evicts an extra step from the front.
+        // Branching or evicting the oldest step can reuse a cached slot.
+        self.stroke = None;
+        // Truncate first so a branch never evicts an extra step.
         self.steps.truncate(self.cursor);
         if self.steps.len() == HISTORY_LIMIT {
             self.steps.pop_front();
         }
         self.steps.push_back(step);
         self.cursor = self.steps.len();
+    }
+
+    /// Applied insertions match the live geometry. Public record() can
+    /// supply a different snapshot, so it bypasses this optimization.
+    fn push_applied(&mut self, cmd: Command, revision: u64) {
+        let stroke = matches!(&cmd, Command::Insert { item, .. } if item.is_stroke());
+        self.push(Step::Command(cmd));
+        if stroke {
+            self.stroke = Some(StrokeReplay { slot: self.cursor - 1, revision, detached: None });
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -391,7 +419,7 @@ impl Document {
         if !self.state.apply(&cmd, false) {
             return false;
         }
-        self.history.push(Step::Command(cmd));
+        self.history.push_applied(cmd, self.state.revision);
         true
     }
 
@@ -404,9 +432,23 @@ impl Document {
         }
     }
 
+    /// Simplify the live stroke before taking the insertion snapshot.
+    pub(super) fn record_creation(&mut self, index: usize, simplify: impl FnOnce(&[Point]) -> Vec<Point>) {
+        if let Shape::Pen { points } | Shape::Highlighter { points } = &mut self.state.items[index].shape {
+            let cleaned = simplify(points);
+            if *points != cleaned {
+                *points = cleaned;
+                self.state.mark_edit(LayerEdit::Replace(index));
+            }
+        }
+        let item = self.state.items[index].clone();
+        self.state.revision += 1;
+        self.history.push_applied(Command::Insert { index, item }, self.state.revision);
+    }
+
     pub fn undo(&mut self) -> bool {
         let history = &mut self.history;
-        if !history.can_undo() || !self.state.replay(&mut history.steps[history.cursor - 1], true) {
+        if !history.can_undo() || !self.state.replay(history, history.cursor - 1, true) {
             return false;
         }
         history.cursor -= 1;
@@ -415,7 +457,7 @@ impl Document {
 
     pub fn redo(&mut self) -> bool {
         let history = &mut self.history;
-        if !history.can_redo() || !self.state.replay(&mut history.steps[history.cursor], false) {
+        if !history.can_redo() || !self.state.replay(history, history.cursor, false) {
             return false;
         }
         history.cursor += 1;
@@ -461,9 +503,32 @@ impl DocumentState {
         self.items.iter().position(|a| a.id == id)
     }
 
-    fn replay(&mut self, step: &mut Step, undo: bool) -> bool {
-        match step {
-            Step::Command(cmd) => self.apply(cmd, undo),
+    fn replay_command(&mut self, cmd: &Command, undo: bool, slot: usize, stroke: &mut Option<StrokeReplay>) -> bool {
+        let (index, item, insert) = match cmd {
+            Command::Insert { index, item } if item.is_stroke() => (*index, item, !undo),
+            Command::Delete { index, item } if item.is_stroke() => (*index, item, undo),
+            _ => return self.apply(cmd, undo),
+        };
+        // Adjacent steps may target the same id with different geometry.
+        // Untracked edits can also change a stroke without moving the cursor.
+        let cached = stroke.as_mut().filter(|s| s.slot == slot && s.revision == self.revision);
+        if insert {
+            if !self.can_insert(index, item.id) {
+                return false;
+            }
+            let shape = cached.and_then(|s| s.detached.take()).unwrap_or_else(|| item.shape.clone());
+            self.insert_at(index, Annotation { shape, ..*item });
+            *stroke = Some(StrokeReplay { slot, revision: self.revision, detached: None });
+        } else {
+            let Some(removed) = self.remove_at(index, item.id) else { return false };
+            *stroke = cached.map(|_| StrokeReplay { slot, revision: self.revision, detached: Some(removed.shape) });
+        }
+        true
+    }
+
+    fn replay(&mut self, history: &mut History, slot: usize, undo: bool) -> bool {
+        match &mut history.steps[slot] {
+            Step::Command(cmd) => self.replay_command(cmd, undo, slot, &mut history.stroke),
             Step::Replace { index, other } => {
                 // Untracked edits can shift a layer without changing its id.
                 if self.items.get(*index).map(|a| a.id) != Some(other.id) {
@@ -514,28 +579,43 @@ impl DocumentState {
         }
     }
 
+    fn can_insert(&self, index: usize, id: AnnotationId) -> bool {
+        // Restoring the most recently removed id cannot collide until
+        // another edit advances the revision.
+        let just_removed = matches!(self.layer_hint,
+            LayerHint::Single(at, LayerEdit::Remove { id: removed, .. }) if at == self.revision && removed == id);
+        index <= self.items.len() && (just_removed || self.index_of(id).is_none())
+    }
+
+    fn insert_at(&mut self, index: usize, item: Annotation) {
+        let id = item.id;
+        self.items.insert(index, item);
+        self.next_id = self.next_id.max(id + 1);
+        self.mark_edit(LayerEdit::Insert(index));
+    }
+
+    fn remove_at(&mut self, index: usize, id: AnnotationId) -> Option<Annotation> {
+        if self.items.get(index)?.id != id {
+            return None;
+        }
+        let removed = self.items.remove(index);
+        self.mark_edit(LayerEdit::Remove { index, id });
+        Some(removed)
+    }
+
     /// Apply either direction without materializing an inverse command.
     /// Only snapshots entering the live document need to be cloned.
     fn apply(&mut self, cmd: &Command, undo: bool) -> bool {
         let edit = match (cmd, undo) {
             (Command::Insert { index, item }, false) | (Command::Delete { index, item }, true) => {
-                // IDs are unique. Restoring the most recently removed ID
-                // cannot collide until another edit advances the revision.
-                let just_removed = matches!(self.layer_hint,
-                    LayerHint::Single(at, LayerEdit::Remove { id, .. }) if at == self.revision && id == item.id);
-                if *index > self.items.len() || (!just_removed && self.index_of(item.id).is_some()) {
+                if !self.can_insert(*index, item.id) {
                     return false;
                 }
-                self.items.insert(*index, item.clone());
-                self.next_id = self.next_id.max(item.id + 1);
-                LayerEdit::Insert(*index)
+                self.insert_at(*index, item.clone());
+                return true;
             }
             (Command::Delete { index, item }, false) | (Command::Insert { index, item }, true) => {
-                if self.items.get(*index).map(|a| a.id) != Some(item.id) {
-                    return false;
-                }
-                self.items.remove(*index);
-                LayerEdit::Remove { index: *index, id: item.id }
+                return self.remove_at(*index, item.id).is_some();
             }
             (Command::Replace { before, after }, _) => match self.index_of(before.id) {
                 Some(i) if before.id == after.id => {
@@ -622,7 +702,18 @@ impl Document {
 
     pub fn remove(&mut self, id: AnnotationId) -> bool {
         let Some(index) = self.index_of(id) else { return false };
-        self.execute(Command::Delete { index, item: self.state.items[index].clone() })
+        let Some(item) = self.state.remove_at(index, id) else { return false };
+        if item.is_stroke() {
+            self.history.push(Step::Command(Command::Delete { index, item: item.clone() }));
+            self.history.stroke = Some(StrokeReplay {
+                slot: self.history.cursor - 1,
+                revision: self.state.revision,
+                detached: Some(item.shape),
+            });
+        } else {
+            self.history.push(Step::Command(Command::Delete { index, item }));
+        }
+        true
     }
 
     /// Replace an annotation's contents as one undo step.
@@ -721,9 +812,7 @@ impl Document {
     /// Remove without history (a creation drag that was too small).
     pub fn remove_untracked(&mut self, id: AnnotationId) -> Option<Annotation> {
         let i = self.index_of(id)?;
-        let item = self.state.items.remove(i);
-        self.state.mark_edit(LayerEdit::Remove { index: i, id });
-        Some(item)
+        self.state.remove_at(i, id)
     }
 }
 
@@ -1125,6 +1214,120 @@ mod tests {
         assert!(d.redo());
         assert!(d.undo());
         assert_eq!(d.items(), &[original]);
+    }
+
+    #[test]
+    fn stroke_replay_moves_the_same_buffer_through_insert_and_delete() {
+        let points = vec![Point::ZERO, Point::new(4.0, 8.0)];
+        for shape in [Shape::Pen { points: points.clone() }, Shape::Highlighter { points }] {
+            let mut d = doc();
+            let id = d.add(shape, Style::default());
+            let original = d.items()[0].clone();
+            let buffer = |d: &Document| match &d.items()[0].shape {
+                Shape::Pen { points } | Shape::Highlighter { points } => points.as_ptr(),
+                _ => panic!("expected a stroke"),
+            };
+            let live = buffer(&d);
+            for _ in 0..3 {
+                let rev = d.revision();
+                assert!(d.undo());
+                assert_eq!(d.layer_edit_since(rev), Some(LayerEdit::Remove { index: 0, id }));
+                assert!(d.redo());
+                assert_eq!(d.layer_edit_since(rev + 1), Some(LayerEdit::Insert(0)));
+                assert_eq!(buffer(&d), live);
+                assert_eq!(d.items()[0], original);
+            }
+
+            let above = d.add(rect_shape(8.0), Style::default());
+            assert!(d.remove(id));
+            for _ in 0..3 {
+                assert!(d.undo());
+                assert_eq!(buffer(&d), live);
+                assert_eq!(d.items()[0], original);
+                assert_eq!(d.items()[1].id, above);
+                assert!(d.redo());
+                assert_eq!(d.items()[0].id, above);
+            }
+        }
+    }
+
+    #[test]
+    fn branching_at_the_history_limit_releases_the_detached_stroke() {
+        let mut d = doc();
+        for i in 0..HISTORY_LIMIT {
+            d.add(rect_shape(i as f64), Style::default());
+        }
+        // Evict the oldest step. The stroke now occupies the last retained slot.
+        let id = d.add(Shape::Pen { points: vec![Point::ZERO, Point::new(5.0, 6.0)] }, Style::default());
+        let saved = d.get(id).unwrap().clone();
+        assert_eq!(d.history().undo_len(), HISTORY_LIMIT);
+        assert!(d.undo());
+        assert!(d.redo());
+        assert_eq!(d.get(id), Some(&saved));
+        assert!(d.undo());
+        assert_eq!(d.history().stroke.as_ref().unwrap().detached.as_ref(), Some(&saved.shape));
+
+        // A non-stroke branch reuses that slot without retaining the discarded points.
+        let replacement = d.add(rect_shape(9.0), Style::default());
+        assert!(d.history().stroke.is_none());
+        assert!(!d.redo());
+        assert!(d.undo());
+        assert!(d.redo());
+        assert_eq!(d.items().last().unwrap().id, replacement);
+        assert!(d.get(id).is_none());
+    }
+
+    #[test]
+    fn adjacent_steps_with_the_same_stroke_id_keep_distinct_snapshots() {
+        let mut d = doc();
+        let id = d.add(Shape::Pen { points: vec![Point::ZERO] }, Style::default());
+        let inserted = d.items()[0].clone();
+        d.edit_stroke_untracked(id, |points| {
+            points.push(Point::new(2.0, 3.0));
+            true
+        });
+        let deleted = d.items()[0].clone();
+        assert!(d.remove(id));
+        for _ in 0..2 {
+            assert!(d.undo());
+            assert_eq!(d.items()[0], deleted);
+            assert!(d.undo());
+            assert!(d.redo());
+            assert_eq!(d.items()[0], inserted);
+            assert!(d.redo());
+            assert!(d.is_empty());
+        }
+    }
+
+    #[test]
+    fn caller_snapshots_and_untracked_changes_override_stroke_reuse() {
+        let mut d = doc();
+        let actual = Annotation { id: 3, shape: Shape::Pen { points: vec![Point::ZERO] }, style: Style::default() };
+        let saved = Annotation { shape: Shape::Highlighter { points: vec![Point::new(8.0, 4.0)] }, ..actual.clone() };
+        d.insert_untracked(actual.clone());
+        d.record(Command::Insert { index: 0, item: saved.clone() });
+        assert!(d.undo());
+        assert!(d.redo());
+        assert_eq!(d.items()[0], saved);
+
+        d.set_untracked(actual.clone());
+        assert!(d.undo());
+        assert!(d.redo());
+        assert_eq!(d.items()[0], saved);
+        assert!(d.execute(Command::Delete { index: 0, item: actual.clone() }));
+        assert!(d.undo());
+        assert_eq!(d.items()[0], actual);
+        assert!(d.redo());
+
+        // Reusing the id while detached must not consume the undo step.
+        d.insert_untracked(saved);
+        let rev = d.revision();
+        assert!(!d.undo());
+        assert_eq!(d.revision(), rev);
+        assert_eq!(d.history().undo_len(), 2);
+        d.remove_untracked(actual.id).unwrap();
+        assert!(d.undo());
+        assert_eq!(d.items()[0], actual);
     }
 
     #[test]
