@@ -1,9 +1,10 @@
 //! The GIF label only changes at frame boundaries or when its presentation changes.
 
 use std::cell::Cell;
+use std::fmt::Write;
 
 use lumora_core::clip::GifEstimate;
-use lumora_core::format::{dimensions, file_size};
+use lumora_core::format::append_file_size;
 use lumora_core::i18n::{Language, Msg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,34 +23,45 @@ impl EstimateLabel {
         if previous.get() == Some(self) {
             return None;
         }
-        // Both messages use the same count. Reserve space for the suffix too.
-        let frames = self.estimate.frames.to_string();
+        // Write all fields, including the optional warning, into one buffer.
+        let frames = Field::Frames(self.estimate.frames);
         let mut text = String::with_capacity(96);
         append_fields(
             &mut text,
             Msg::GifEstimate.text(self.language),
-            &[&file_size(self.estimate.bytes), &frames, &dimensions(self.size.0, self.size.1)],
+            &[Field::Bytes(self.estimate.bytes), frames, Field::Dimensions(self.size)],
         );
         if self.estimate.capped {
             text.push_str(" · ");
-            append_fields(&mut text, Msg::GifCapped.text(self.language), &[&frames]);
+            append_fields(&mut text, Msg::GifCapped.text(self.language), &[frames]);
         }
         previous.set(Some(self));
         Some(text)
     }
 }
 
+#[derive(Clone, Copy)]
+enum Field {
+    Bytes(u64),
+    Frames(usize),
+    Dimensions((u32, u32)),
+}
+
 // These two templates only have single-digit fields with numeric labels.
 // Append in translation order without rebuilding the string for each field.
-fn append_fields(out: &mut String, mut template: &str, fields: &[&str]) {
+fn append_fields(out: &mut String, mut template: &str, fields: &[Field]) {
     while let Some((literal, tail)) = template.split_once('{') {
         out.push_str(literal);
         let field = match tail.as_bytes() {
             [digit @ b'0'..=b'9', b'}', ..] => fields.get(usize::from(digit - b'0')),
             _ => None,
         };
-        if let Some(value) = field {
-            out.push_str(value);
+        if let Some(&value) = field {
+            match value {
+                Field::Bytes(n) => append_file_size(out, n),
+                Field::Frames(n) => write!(out, "{n}").unwrap(),
+                Field::Dimensions((w, h)) => write!(out, "{w} × {h}").unwrap(),
+            }
             template = &tail[2..];
         } else {
             out.push('{');
@@ -63,6 +75,7 @@ fn append_fields(out: &mut String, mut template: &str, fields: &[&str]) {
 mod tests {
     use super::*;
     use lumora_core::clip::TrimRange;
+    use lumora_core::format::{dimensions, file_size};
     use lumora_core::i18n::format_args_into;
 
     #[test]
@@ -89,8 +102,7 @@ mod tests {
     #[test]
     fn language_changes_match_the_standard_formatter_with_and_without_a_cap() {
         let last = Cell::new(None);
-        let size = (640, 360);
-        for seconds in [1.0, 100.0] {
+        for (seconds, size) in [(0.0, (1, 1)), (1.0, (640, 360)), (100.0, (640, 360)), (100.0, (u32::MAX, u32::MAX))] {
             let e = GifEstimate::new(TrimRange::full(seconds), 15, size);
             for language in Language::ALL {
                 let label = EstimateLabel::new(e, size, language);
@@ -111,7 +123,11 @@ mod tests {
     #[test]
     fn fields_can_repeat_or_move_and_unknown_braces_stay_literal() {
         let mut text = String::new();
-        append_fields(&mut text, "約 {1} · {0} {1} {2} {x}", &["1", "2"]);
-        assert_eq!(text, "約 2 · 1 2 {2} {x}");
+        append_fields(
+            &mut text,
+            "{2} · {1} · {0} {1} {3} {x} {",
+            &[Field::Bytes(1_250), Field::Frames(2), Field::Dimensions((640, 360))],
+        );
+        assert_eq!(text, "640 × 360 · 2 · 1.2 KB 2 {3} {x} {");
     }
 }
