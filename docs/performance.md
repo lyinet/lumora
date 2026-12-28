@@ -615,6 +615,38 @@ Run the Bash block in U with these substitutions. · 按以下替换运行 U 组
 
 `084ee98` → `12ffb2c` · `target/scroll-u-repro` → `target/scroll-aj-repro` · SHA-256 · `scroll_capture.rs 20f11975f5f1` · `scroll_memory.rs eb33184d1cc2`
 
+## History thumbnail keys and cache · 历史缩略图键与缓存 · 歷史縮圖鍵與快取
+
+**AZ** · [Raw data · 原始数据 · 原始資料](performance-thumbnail-az.tsv) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · `d2f659a` → AZ · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib history:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench thumbnails -- --cache
+```
+
+| 120 images · 120 张 · 120 張 | P50 µs | P50 × | Faster pairs · 更快组数 · 較快組數 | P95 µs |
+|---|---:|---:|---:|---:|
+| First display · 首次显示 · 首次顯示 | 34.662 → 26.4545 | 1.31× | 6/6 | 52.829 → 28.688 |
+| Repeat display · 重复显示 · 重複顯示 | 10.656 → 9.5895 | 1.11× | 6/6 | 11.422 → 10.731 |
+| Filtered display · 筛选显示 · 篩選顯示 | 36.044 → 25.508 | 1.41× | 6/6 | 46.7905 → 28.2925 |
+| Fill empty cache · 空缓存填充 · 空快取填入 | 15.228 → 9.5345 | 1.60× | 6/6 | 15.859 → 10.3005 |
+| Replace existing · 原位替换 · 原位替換 | 5.5785 → 5.558 | 1.00× | 3/6 | 5.984 → 5.744 |
+| Evict oldest · 满载淘汰 · 滿載淘汰 | 13.445 → 13.004 | 1.03× | 5/6 | 14.1615 → 13.821 |
+
+**English** · Three changes reuse a map lookup on insertion, keep 16-byte eviction keys inline and reuse the directory hash within one grid traversal. Initial fill and all three display cases improved in every pair. Replacement was flat and eviction changed little. Display includes key handling, decoded cache hits and the displayed-image map. The filtered case selects every fifth image by Chinese filename before timing. Disk, decoding and AppKit are excluded.
+
+**简体中文** · 三轮改动分别让插入复用查表结果、把 16 字节淘汰键存入槽位，并在单次网格遍历中复用目录哈希。空缓存填充和三种显示场景每组都更快，替换持平，淘汰变化较小。显示计时包含键处理、已解码图片缓存命中和当前显示图片的映射。筛选场景计时前按中文文件名每五张选一张。未计磁盘、解码和 AppKit。
+
+**繁體中文** · 三輪改動分別讓插入重用查表結果、把 16 位元組淘汰鍵存入槽位，並在單次網格走訪中重用目錄雜湊。空快取填入和三種顯示情境每組都更快，替換持平，淘汰變化較小。顯示計時包含鍵處理、已解碼圖片快取命中和目前顯示圖片的對應表。篩選情境計時前按中文檔名每五張選一張。未計磁碟、解碼和 AppKit。
+
+**Method · 测量方法 · 測量方法** · `--cache` · 3 × (AB, BA) · A = `d2f659a` · B = AZ · 1 warm-up + 9 timed samples per metric · 预热 1 次，每项采样 9 次 · 暖機 1 次，每項取樣 9 次
+
+**English** · Values are medians of six per-run percentiles. P95 is the maximum of nine samples and is sensitive to noise. The TSV uses milliseconds. Both builds used the same isolated Linux harness with cached `itoa 1.0.18` and `syn 3.0.9`. The commands above are for a full workspace with locked dependencies.
+
+**简体中文** · 表中取六次运行各分位数的中位数。九次采样的 P95 是最大值，易受波动影响。TSV 单位为毫秒。两版使用同一 Linux 隔离基准和缓存的 `itoa 1.0.18`、`syn 3.0.9`。上方命令供锁定依赖齐全的工作区复测。
+
+**繁體中文** · 表中取六次執行各百分位數的中位數。九次取樣的 P95 是最大值，易受波動影響。TSV 單位為毫秒。兩版使用同一 Linux 隔離基準和快取的 `itoa 1.0.18`、`syn 3.0.9`。上方指令供鎖定相依套件齊全的工作區複測。
+
 ## History thumbnails, third pass · 历史缩略图第三轮 · 歷史縮圖第三輪
 
 **AI** · [Raw data · 原始数据 · 原始資料](performance-thumbnail-cache.tsv) · `b370353` → `0.7.0` · Linux x86_64 · CPU 1 · rustc 1.99.1

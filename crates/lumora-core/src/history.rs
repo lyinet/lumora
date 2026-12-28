@@ -332,27 +332,28 @@ fn lowercase_ocr(text: &str) -> String {
     lower
 }
 
+const THUMB_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn thumb_hash(start: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(start, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
 /// Thumbnail cache file stem for a file at `path` with `len` bytes, last
 /// modified at `modified` (FNV-1a 64, hex).
 pub fn thumb_key(path: &Path, len: u64, modified: u64) -> String {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut feed = |bytes: &[u8]| {
-        for b in bytes {
-            h ^= u64::from(*b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-    };
-    // ASCII is already UTF-8. Keep the original lossy conversion for
-    // everything else, including paths with invalid native bytes.
     let bytes = path.as_os_str().as_encoded_bytes();
-    if bytes.is_ascii() {
-        feed(bytes);
+    let hash = if bytes.is_ascii() {
+        thumb_hash(THUMB_SEED, bytes)
     } else {
-        feed(path.to_string_lossy().as_bytes());
-    }
-    feed(&[0]);
-    feed(&len.to_le_bytes());
-    feed(&modified.to_le_bytes());
+        thumb_hash(THUMB_SEED, path.to_string_lossy().as_bytes())
+    };
+    finish_thumb_key(hash, len, modified)
+}
+
+fn finish_thumb_key(path_hash: u64, len: u64, modified: u64) -> String {
+    let h = thumb_hash(path_hash, &[0]);
+    let h = thumb_hash(h, &len.to_le_bytes());
+    let h = thumb_hash(h, &modified.to_le_bytes());
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut key = String::with_capacity(16);
     for byte in h.to_be_bytes() {
