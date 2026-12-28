@@ -7,6 +7,35 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Live editor layers, third pass · 编辑器图层合成第三轮 · 編輯器圖層合成第三輪
+
+**AG** · [TSV](performance-editor-order.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · Lumora 0.7.0 · f995ac4 + AG · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate::document -- --test-threads=1
+cargo test --locked -j 1 -p lumora-ui --lib layers::tests -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-order
+```
+
+| Run · 轮次 · 輪次 | Layers · 图层 · 圖層 | Full P50 (ms) | Move P50 (ms) | Full P95 (ms) | Move P95 (ms) | P50 speedup · 提速 · 加速 | Faster · 更快 · 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 32 | 0.106809 | 0.006970 | 0.129254 | 0.007612 | 15.32× | 3/3 |
+| A | 1024 | 3.290207 | 0.098175 | 6.473324 | 0.138999 | 33.51× | 3/3 |
+| B | 32 | 0.106016 | 0.006641 | 0.118988 | 0.007543 | 15.96× | 3/3 |
+| B | 1024 | 3.316827 | 0.097598 | 3.667703 | 0.210305 | 33.98× | 3/3 |
+
+**English** · Each sample totals 32 operations on a warm cache. For each of eight starting positions, move a layer to the front or back, undo, redo, then move it to the opposite end. Both paths include the same document commands and history. Full reconciles all layers and prepares a child array. Move rotates the affected range and prepares one existing child for reinsertion. Measurements use an isolated Linux build and exclude Core Animation, display and export.
+
+A and B each use three groups from the same binary. Each group alternates the paths with one warmup and nine samples per path. The table gives medians of group percentiles. P95 is the largest of nine samples. Checks outside timing compare the destination on every operation and the complete display list on every warmup frame and each sample’s final frame.
+
+**简体中文** · 每个样本累计计时 32 次操作。从八个不同位置分别选一层，置顶或置底、撤销、重做，再移到另一端。两条路径都使用预热后的缓存，计入相同的文档命令和历史操作。Full 核对所有图层并准备子层数组，Move 只调整受影响区间的顺序，准备重新插入原有的子图层。Linux 隔离构建不计 Core Animation、显示和导出。
+
+A、B 两轮使用同一程序，每轮三组。每组交替执行两条路径，各预热一次、采样九次。表中取各组分位数的中位数，P95 为九次中的最大值。计时外逐次核对目标位置，在预热的每一帧及每个样本的末帧核对全部绘制指令。
+
+**繁體中文** · 每個樣本累計計時 32 次操作。從八個不同位置分別選一層，移到最上層或最下層、復原、重做，再移到另一端。兩條路徑都使用預熱後的快取，計入相同的文件指令和歷程操作。Full 核對所有圖層並準備子圖層陣列，Move 只調整受影響區間的順序，準備重新插入原有的子圖層。Linux 隔離建置不計 Core Animation、顯示和匯出。
+
+A、B 兩輪使用同一程式，每輪三組。每組交替執行兩條路徑，各預熱一次、取樣九次。表中取各組百分位數的中位數，P95 為九次中的最大值。計時外逐次核對目標位置，在預熱的每一影格及每個樣本的最後一影格核對全部繪製指令。
+
 ## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
 
 **AF** · [TSV](performance-history-cleanup.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d2be636 + AF · Linux x86_64 · CPU 1 · rustc 1.99.1

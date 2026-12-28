@@ -2,6 +2,7 @@
 //! Append `-- --undo-redo` to time history traversal alone.
 //! Times the shared Rust work separately from the macOS bitmap compositor.
 //! Pass `-- --layers` for a short paired live layer comparison.
+//! Pass `-- --layer-order` for a short paired reorder / undo / redo comparison.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 #[allow(unused_imports)]
@@ -12,7 +13,9 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use layers::{LayerUpdate, Layers};
-use lumora_core::annotate::{Annotation, Document, Editor, Effect, Fill, Input, Key, RedactMode, Shape, Style};
+use lumora_core::annotate::{
+    Annotation, Document, Editor, Effect, Fill, Input, Key, RedactMode, RenderOp, Shape, Style,
+};
 use lumora_core::{Point, Rect, Size};
 
 fn iterations() -> (usize, usize) {
@@ -104,14 +107,29 @@ fn editor(count: usize) {
     );
 }
 
-// Use the same drawing ops as the live builder, without creating native
-// objects. Time reconciliation and preparing the parent update only.
-fn layer_pass(count: usize, incremental: bool, check_each: bool) -> f64 {
-    let mut doc = fixture(count);
+// Both live benchmarks build the real display list without native objects.
+fn sync_layers(cache: &mut Layers<Vec<RenderOp>>, doc: &Document, incremental: bool) -> LayerUpdate<Vec<RenderOp>> {
     let canvas = doc.canvas();
     let build = |item: &Annotation, step| lumora_core::annotate::render::render(item, canvas, step);
+    if incremental {
+        cache.sync(black_box(doc), 2.0, None, build, |_, _| unreachable!())
+    } else {
+        cache.sync_all(black_box(doc), 2.0, None, build, |_, _| unreachable!())
+    }
+}
+
+fn check_frame(cache: &Layers<Vec<RenderOp>>, doc: &Document) {
+    for (c, (id, ops)) in cache.entries().iter().zip(doc.render_all()) {
+        assert_eq!(c.item.id, id);
+        assert_eq!(c.layer, ops);
+    }
+}
+
+// During drags, time only reconciliation and preparing the parent update.
+fn layer_pass(count: usize, incremental: bool, check_each: bool) -> f64 {
+    let mut doc = fixture(count);
     let mut cache = Layers::new();
-    cache.sync_all(&doc, 2.0, None, build, |_, _| unreachable!());
+    sync_layers(&mut cache, &doc, false);
     let mut elapsed = std::time::Duration::ZERO;
     const EDITS: usize = 32;
     for tick in 0..EDITS {
@@ -120,11 +138,7 @@ fn layer_pass(count: usize, incremental: bool, check_each: bool) -> f64 {
         item.shape = item.shape.translated(1.0, 2.0);
         doc.set_untracked(item);
         let start = Instant::now();
-        let update = if incremental {
-            cache.sync(black_box(&doc), 2.0, None, build, |_, _| unreachable!())
-        } else {
-            cache.sync_all(black_box(&doc), 2.0, None, build, |_, _| unreachable!())
-        };
+        let update = sync_layers(&mut cache, &doc, incremental);
         let replaced = match update {
             LayerUpdate::Reload => {
                 black_box(cache.entries().iter().map(|c| &c.layer).collect::<Vec<_>>());
@@ -134,7 +148,7 @@ fn layer_pass(count: usize, incremental: bool, check_each: bool) -> f64 {
                 black_box((&old, &cache.entries()[index].layer));
                 Some(index)
             }
-            LayerUpdate::Unchanged => panic!("missed edit"),
+            LayerUpdate::Unchanged | LayerUpdate::Move { .. } => panic!("missed edit"),
         };
         elapsed += start.elapsed();
         assert_eq!(replaced, incremental.then_some(index));
@@ -143,30 +157,73 @@ fn layer_pass(count: usize, incremental: bool, check_each: bool) -> f64 {
         // Verify every intermediate frame in the warmup and correctness run.
         // Avoid allocating a complete display list between timed edits.
         if check_each || tick + 1 == EDITS {
-            for (c, (id, ops)) in cache.entries().iter().zip(doc.render_all()) {
-                assert_eq!(c.item.id, id);
-                assert_eq!(c.layer, ops);
+            check_frame(&cache, &doc);
+        }
+    }
+    elapsed.as_secs_f64() * 1_000.0
+}
+
+// Include the same document command and history work on both paths. The
+// only difference is full reconciliation vs. moving the existing child.
+fn order_pass(count: usize, incremental: bool, check_each: bool) -> f64 {
+    let mut doc = fixture(count);
+    let mut cache = Layers::new();
+    sync_layers(&mut cache, &doc, false);
+    let mut elapsed = std::time::Duration::ZERO;
+    const GROUPS: usize = 8;
+    for group in 0..GROUPS {
+        let middle = (group * 2 + 1) * count / (2 * GROUPS);
+        let id = doc.items()[middle].id;
+        let (first, last) = if group % 2 == 0 { (0, count - 1) } else { (count - 1, 0) };
+        for (action, target) in [first, middle, first, last].into_iter().enumerate() {
+            let start = Instant::now();
+            let changed = match action {
+                1 => doc.undo(),
+                2 => doc.redo(),
+                _ if target == 0 => doc.send_to_back(id),
+                _ => doc.bring_to_front(id),
+            };
+            let update = sync_layers(&mut cache, &doc, incremental);
+            let moved = match update {
+                LayerUpdate::Reload => {
+                    black_box(cache.entries().iter().map(|c| &c.layer).collect::<Vec<_>>());
+                    None
+                }
+                LayerUpdate::Move { index } => {
+                    black_box((index, &cache.entries()[index as usize].layer));
+                    Some(index as usize)
+                }
+                _ => panic!("missed reorder"),
+            };
+            elapsed += start.elapsed();
+            assert!(changed);
+            assert_eq!(moved, incremental.then_some(target));
+            assert_eq!(doc.items()[target].id, id);
+            assert_eq!(cache.entries().len(), count);
+            assert_eq!(cache.entries()[target].item, doc.items()[target]);
+            if check_each || (group + 1 == GROUPS && action == 3) {
+                check_frame(&cache, &doc);
             }
         }
     }
     elapsed.as_secs_f64() * 1_000.0
 }
 
-fn live_layers(count: usize) {
+fn live_layers(count: usize, pass: fn(usize, bool, bool) -> f64, names: [&str; 2]) {
     let (warmup, samples) = if std::env::args().any(|s| s == "--bench") { (1, 9) } else { (0, 1) };
     let mut full = Vec::new();
     let mut single = Vec::new();
     for i in 0..warmup + samples {
         let first = i % 2 == 0;
         for incremental in [first, !first] {
-            let ms = layer_pass(count, incremental, i == 0);
+            let ms = pass(count, incremental, i == 0);
             if i >= warmup {
                 if incremental { &mut single } else { &mut full }.push(ms);
             }
         }
     }
-    report(&format!("layers_full_{count}"), full);
-    report(&format!("layers_single_{count}"), single);
+    report(&format!("{}_{count}", names[0]), full);
+    report(&format!("{}_{count}", names[1]), single);
 }
 
 // Traverse the same history in both directions. Keep fixture construction,
@@ -295,8 +352,16 @@ fn native() {
 fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
     if std::env::args().any(|s| s == "--layers") {
-        live_layers(32);
-        return live_layers(1024);
+        for count in [32, 1024] {
+            live_layers(count, layer_pass, ["layers_full", "layers_single"]);
+        }
+        return;
+    }
+    if std::env::args().any(|s| s == "--layer-order") {
+        for count in [32, 1024] {
+            live_layers(count, order_pass, ["order_full", "order_move"]);
+        }
+        return;
     }
     if std::env::args().any(|s| s == "--undo-redo") {
         return undo_redo();

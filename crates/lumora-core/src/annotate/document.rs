@@ -117,6 +117,15 @@ impl History {
     }
 }
 
+/// A single edit a view can apply to its paint-ordered layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerEdit {
+    /// Contents changed in place. Check badge membership before reusing numbers.
+    Replace(usize),
+    /// Only paint order changed. Both indices refer to the moved annotation.
+    Reorder { from: usize, to: usize },
+}
+
 /// The document being edited.
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -129,9 +138,8 @@ pub struct Document {
     history: History,
     /// Bumped on every change, so views can cheaply tell they're stale.
     revision: u64,
-    /// (revision, paint index) for the most recent in-place edit. Other
-    /// mutations invalidate the hint simply by advancing the revision.
-    last_replacement: Option<(u64, usize)>,
+    /// Other mutations invalidate this hint by advancing the revision.
+    last_edit: Option<(u64, LayerEdit)>,
 }
 
 impl Document {
@@ -143,7 +151,7 @@ impl Document {
             next_id: 1,
             history: History::default(),
             revision: 0,
-            last_replacement: None,
+            last_edit: None,
         }
     }
 
@@ -197,13 +205,22 @@ impl Document {
     /// `revision` of this document. A change to or from a step badge can
     /// also affect other badges' numbers. Missed revisions require a rescan.
     pub fn replacement_since(&self, revision: u64) -> Option<usize> {
-        let (at, index) = self.last_replacement?;
-        (at == self.revision && revision.checked_add(1) == Some(at)).then_some(index)
+        match self.layer_edit_since(revision)? {
+            LayerEdit::Replace(index) => Some(index),
+            LayerEdit::Reorder { .. } => None,
+        }
     }
 
-    fn mark_replaced(&mut self, index: usize) {
+    /// Return a hint only for the immediately preceding revision of this
+    /// document. A batch or a missed revision requires full reconciliation.
+    pub fn layer_edit_since(&self, revision: u64) -> Option<LayerEdit> {
+        let (at, edit) = self.last_edit?;
+        (at == self.revision && revision.checked_add(1) == Some(at)).then_some(edit)
+    }
+
+    fn mark_edit(&mut self, edit: LayerEdit) {
         self.revision += 1;
-        self.last_replacement = Some((self.revision, index));
+        self.last_edit = Some((self.revision, edit));
     }
 
     pub fn history(&self) -> &History {
@@ -359,7 +376,7 @@ impl Document {
                     *index = current;
                 }
                 std::mem::swap(&mut self.items[*index], other);
-                self.mark_replaced(*index);
+                self.mark_edit(LayerEdit::Replace(*index));
                 return true;
             }
             Step::Tail { start, ids, detached } => {
@@ -422,19 +439,22 @@ impl Document {
             Command::Replace { before, after } => match self.index_of(before.id) {
                 Some(i) if before.id == after.id => {
                     self.items[i] = after.clone();
-                    self.mark_replaced(i);
+                    self.mark_edit(LayerEdit::Replace(i));
                     return true;
                 }
                 _ => false,
             },
             Command::Reorder { id, from, to } => {
-                if self.index_of(*id) == Some(*from) && *to < self.items.len() {
-                    let item = self.items.remove(*from);
-                    self.items.insert(*to, item);
-                    true
-                } else {
-                    false
+                if self.items.get(*from).map(|a| a.id) != Some(*id) || *to >= self.items.len() {
+                    return false;
                 }
+                if from < to {
+                    self.items[*from..=*to].rotate_left(1);
+                } else {
+                    self.items[*to..=*from].rotate_right(1);
+                }
+                self.mark_edit(LayerEdit::Reorder { from: *from, to: *to });
+                return true;
             }
             Command::Crop { after, .. } => {
                 self.crop = after.and_then(|r| r.normalized().intersection(&self.canvas()));
@@ -510,7 +530,7 @@ impl Document {
         }
         let other = std::mem::replace(&mut self.items[index], after);
         self.history.push(Step::Replace { index, other });
-        self.mark_replaced(index);
+        self.mark_edit(LayerEdit::Replace(index));
         true
     }
 
@@ -519,7 +539,7 @@ impl Document {
         let Some(index) = self.index_of(before.id) else { return };
         if self.items[index] != before {
             self.history.push(Step::Replace { index, other: before });
-            self.mark_replaced(index);
+            self.mark_edit(LayerEdit::Replace(index));
         }
     }
 
@@ -571,7 +591,7 @@ impl Document {
         if let Some(i) = self.index_of(item.id) {
             if self.items[i] != item {
                 self.items[i] = item;
-                self.mark_replaced(i);
+                self.mark_edit(LayerEdit::Replace(i));
             }
         }
     }
@@ -627,6 +647,32 @@ mod tests {
         assert!(d.update(ids[1], |a| a.style.opacity = 35));
         assert!(d.set_crop(Some(Rect::new(0.0, 0.0, 50.0, 50.0))));
         assert_eq!(d.replacement_since(d.revision() - 1), None);
+    }
+
+    #[test]
+    fn reorder_hint_tracks_only_one_valid_move() {
+        let mut d = doc();
+        let ids = d.add_many((0..5).map(|i| rect_shape(f64::from(i))).collect(), Style::default());
+        let start = d.revision();
+        let cmd = Command::Reorder { id: ids[1], from: 1, to: 3 };
+        assert!(d.execute(cmd.clone()));
+        assert_eq!(d.revision(), start + 1);
+        assert_eq!(d.layer_edit_since(start), Some(LayerEdit::Reorder { from: 1, to: 3 }));
+        assert_eq!(d.replacement_since(start), None);
+        assert_eq!(d.items().iter().map(|a| a.id).collect::<Vec<_>>(), [ids[0], ids[2], ids[3], ids[1], ids[4]]);
+        assert!(!d.execute(cmd.clone())); // stale source
+        assert!(!d.execute(Command::Reorder { id: ids[1], from: 3, to: 5 }));
+        assert!(!d.execute(Command::Reorder { id: ids[1], from: usize::MAX, to: 1 }));
+        assert_eq!(d.revision(), start + 1);
+        assert!(d.undo());
+        assert_eq!(d.layer_edit_since(start + 1), Some(LayerEdit::Reorder { from: 3, to: 1 }));
+        assert_eq!(d.layer_edit_since(start), None);
+        assert!(d.redo());
+        assert_eq!(d.layer_edit_since(start + 2), Some(LayerEdit::Reorder { from: 1, to: 3 }));
+        assert!(d.execute(Command::Batch(vec![cmd.inverse()])));
+        assert_eq!(d.layer_edit_since(d.revision() - 1), None);
+        assert_eq!(d.layer_edit_since(start + 3), None);
+        assert_eq!(d.items().iter().map(|a| a.id).collect::<Vec<_>>(), ids);
     }
 
     #[test]

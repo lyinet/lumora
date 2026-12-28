@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use lumora_core::annotate::{Annotation, AnnotationId, Document, Shape};
+use lumora_core::annotate::{document::LayerEdit, Annotation, AnnotationId, Document, Shape};
 
 pub(super) struct Cached<L> {
     pub item: Annotation,
@@ -17,6 +17,10 @@ pub(super) enum LayerUpdate<L> {
     Replace {
         index: usize,
         old: L,
+    },
+    /// Reinsert the existing child at its final Core Animation index.
+    Move {
+        index: u32,
     },
     Reload,
 }
@@ -37,20 +41,14 @@ impl<L> Layers<L> {
         &self.entries
     }
 
-    fn replacement_index(&self, doc: &Document, text_scale: f64, editing: Option<AnnotationId>) -> Option<usize> {
+    fn single_edit(&self, doc: &Document, text_scale: f64, editing: Option<AnnotationId>) -> Option<LayerEdit> {
         if text_scale != self.text_scale || editing != self.editing || self.entries.len() != doc.items().len() {
             return None;
         }
-        let index = doc.replacement_since(self.revision?)?;
-        let item = &doc.items()[index];
-        let cached = &self.entries[index];
-        // Changing badge membership can renumber other layers.
-        (cached.item.id == item.id && cached.step.is_some() == matches!(item.shape, Shape::Step { .. }))
-            .then_some(index)
+        doc.layer_edit_since(self.revision?)
     }
 
-    /// A single in-place edit preserves paint order and needs no new
-    /// sublayer array. All other changes use the full reconciliation path.
+    /// A single replacement or move needs no new sublayer array.
     pub fn sync(
         &mut self,
         doc: &Document,
@@ -59,11 +57,29 @@ impl<L> Layers<L> {
         mut build: impl FnMut(&Annotation, Option<u32>) -> L,
         mut hide: impl FnMut(&L, bool),
     ) -> LayerUpdate<L> {
-        let Some(index) = self.replacement_index(doc, text_scale, editing) else {
-            return self.sync_all(doc, text_scale, editing, build, hide);
+        let index = match self.single_edit(doc, text_scale, editing) {
+            Some(LayerEdit::Reorder { from, to })
+                if self.entries[from].item.id == doc.items()[to].id && u32::try_from(to).is_ok() =>
+            {
+                // Numbers follow creation order. The same native child also
+                // keeps its hidden state when moved during text editing.
+                if from < to {
+                    self.entries[from..=to].rotate_left(1);
+                } else {
+                    self.entries[to..=from].rotate_right(1);
+                }
+                self.revision = Some(doc.revision());
+                return LayerUpdate::Move { index: to as u32 };
+            }
+            Some(LayerEdit::Replace(index)) => index,
+            _ => return self.sync_all(doc, text_scale, editing, build, hide),
         };
         let item = &doc.items()[index];
         let cached = &mut self.entries[index];
+        // Changing badge membership can renumber other layers.
+        if cached.item.id != item.id || cached.step.is_some() != matches!(item.shape, Shape::Step { .. }) {
+            return self.sync_all(doc, text_scale, editing, build, hide);
+        }
         // Finishing a live drag may only record its undo step.
         if cached.item == *item {
             self.revision = Some(doc.revision());
@@ -188,6 +204,72 @@ mod tests {
         assert!(matches!(sync(&doc, 1.0), LayerUpdate::Reload));
         doc.update(ids[1], |a| a.style.opacity = 32);
         assert!(matches!(sync(&doc, 2.0), LayerUpdate::Reload));
+    }
+
+    #[test]
+    fn reorder_moves_the_same_child_through_undo_and_redo() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let ids = doc.add_many(vec![Shape::Step { center: Point::ZERO }; 4], Style::default());
+        let mut cache = Layers::new();
+        cache.sync(&doc, 2.0, None, |_, step| step.unwrap(), |_, _| unreachable!());
+        let mut check = |doc: &Document, index, order: [u32; 4]| {
+            let update = cache.sync(doc, 2.0, None, |_, _| panic!("rebuilt child"), |_, _| unreachable!());
+            assert!(matches!(update, LayerUpdate::Move { index: i } if i == index));
+            for ((entry, item), number) in cache.entries().iter().zip(doc.items()).zip(order) {
+                assert_eq!(&entry.item, item);
+                assert_eq!(entry.layer, number);
+                assert_eq!(entry.step, Some(number));
+            }
+        };
+        assert!(doc.bring_to_front(ids[1]));
+        check(&doc, 3, [1, 3, 4, 2]);
+        assert!(doc.undo());
+        check(&doc, 1, [1, 2, 3, 4]);
+        assert!(doc.redo());
+        check(&doc, 3, [1, 3, 4, 2]);
+        assert!(doc.send_to_back(ids[1]));
+        check(&doc, 0, [2, 1, 3, 4]);
+        let update = cache.sync(&doc, 2.0, None, |_, _| unreachable!(), |_, _| unreachable!());
+        assert!(matches!(update, LayerUpdate::Unchanged));
+        assert!(doc.update(ids[0], |a| a.style.opacity = 45));
+        let update = cache.sync(&doc, 2.0, None, |_, _| 5, |_, _| unreachable!());
+        assert!(matches!(update, LayerUpdate::Replace { index: 1, old: 1 }));
+    }
+
+    #[test]
+    fn reorder_reconciles_missed_edits_scale_and_visibility_changes() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let text =
+            Shape::Text { origin: Point::ZERO, text: "Lumora".into(), size: Size::new(90.0, 20.0), background: false };
+        let ids = doc.add_many(vec![text; 3], Style::default());
+        let mut cache = Layers::new();
+        let mut serial = 0;
+        let mut check = |doc: &Document, scale, editing, expected: [usize; 3]| {
+            let update = cache.sync(
+                doc,
+                scale,
+                editing,
+                |_, _| {
+                    serial += 1;
+                    (serial, Cell::new(false))
+                },
+                |layer, hidden| layer.1.set(hidden),
+            );
+            assert!(matches!(update, LayerUpdate::Reload));
+            for ((entry, item), number) in cache.entries().iter().zip(doc.items()).zip(expected) {
+                assert_eq!(&entry.item, item);
+                assert_eq!(entry.layer.0, number);
+                assert_eq!(entry.layer.1.get(), Some(item.id) == editing);
+            }
+        };
+        check(&doc, 1.0, Some(ids[0]), [1, 2, 3]);
+        assert!(doc.send_to_back(ids[1]));
+        check(&doc, 1.0, Some(ids[1]), [2, 1, 3]);
+        assert!(doc.bring_to_front(ids[1]));
+        check(&doc, 2.0, Some(ids[1]), [4, 5, 6]);
+        assert!(doc.update(ids[0], |a| a.style.opacity = 45));
+        assert!(doc.send_to_back(ids[1]));
+        check(&doc, 2.0, Some(ids[1]), [6, 7, 5]);
     }
 
     #[test]

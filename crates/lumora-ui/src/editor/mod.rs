@@ -1167,6 +1167,16 @@ impl State {
                 );
                 match update {
                     LayerUpdate::Unchanged => {}
+                    LayerUpdate::Move { index } => {
+                        let child = &*cache.entries()[index as usize].layer;
+                        child.removeFromSuperlayer();
+                        // SAFETY: -[CALayer insertSublayer:atIndex:] takes a
+                        // CALayer and an unsigned int. The cache retains the
+                        // child and its final index is valid after removal.
+                        unsafe {
+                            let _: () = objc2::msg_send![&*self.annotations, insertSublayer: child, atIndex: index];
+                        }
+                    }
                     LayerUpdate::Replace { index, old } => {
                         let new = &*cache.entries()[index].layer;
                         // SAFETY: -[CALayer replaceSublayer:with:] takes two CALayers
