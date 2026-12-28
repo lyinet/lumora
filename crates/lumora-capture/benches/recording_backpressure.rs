@@ -7,6 +7,7 @@
 //! Add `-- --encoding-2` or `-- --encoding-2-mixed` for prolonged stalls (AV).
 //! Use `-- --encoding-2-dense` for sustained backpressure with jitter (AV).
 //! Use `-- --encoding-3` for a short three-round hot replay (AW).
+//! Use `-- --frames-4` for a short four-round frame-drop replay.
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
@@ -26,6 +27,7 @@ fn main() {
             "--frames-2" => return drops(),
             "--frames-2-mixed" => return mixed([Policy::Recovery, Policy::Intermittent]),
             "--frames-3" => return timer_lag(),
+            "--frames-4" => return frame_drop_round4(),
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
@@ -96,6 +98,36 @@ fn timer_lag() {
             FRAMES - count,
             held.as_micros()
         );
+    }
+}
+
+// AS4 keeps the frame-drop check short while covering direct, burst, sustained
+// and dispatch-jitter paths in four internal rounds.
+fn frame_drop_round4() {
+    println!("round\tcase\tpolicy\tfps\tframes\telapsed_us\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us");
+    let cases = [
+        ("ready", 60, [0, 0, 0, 0], [0, 0, 0, 0]),
+        ("burst", 60, [2, 6, 12, 0], [0, 0, 0, 0]),
+        ("sustained", 60, [12, 12, 12, 0], [0, 0, 0, 0]),
+        ("jitter", 60, [12, 10, 10, 0], [0, 5, 0, 0]),
+    ];
+    for round in 1..=4 {
+        for (case, fps, stalls, lag) in cases {
+            for (mode, policy) in [(Policy::Fixed, "9d1c809"), (Policy::Adaptive, "adaptive")] {
+                let start = Instant::now();
+                let (written, probes, deferred, peak, held) =
+                    replay(mode, fps, stalls, lag.map(Duration::from_millis), FRAMES);
+                let elapsed_us = start.elapsed().as_micros();
+                let count = written.len();
+                assert!(written.windows(2).all(|pair| pair[0] < pair[1]));
+                std::hint::black_box((elapsed_us, count, probes, deferred, peak, held));
+                println!(
+                    "{round}\t{case}\t{policy}\t{fps}\t{FRAMES}\t{elapsed_us}\t{probes}\t{deferred}\t{count}\t{}\t{peak}\t{}",
+                    FRAMES - count,
+                    held.as_micros()
+                );
+            }
+        }
     }
 }
 

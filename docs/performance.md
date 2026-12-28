@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -387,6 +387,32 @@ The short case uses 8 ms busy time for three frames. The first timer arrives 12 
 **繁體中文** · 短重試計時器已經啟動時，如果有較新的忙碌畫格抵達，現在會讓計時器跟隨更新畫格的 8 毫秒截止時間。`Deferred` 狀態防止延遲回呼再次延長同一個替換計時器。佇列仍最多保留一個樣本和一個計時器。在三次相同的 4,096 格虛擬重播中，延遲情境的寫入畫格數由 2,048 增至 3,072，掉格減少 50%。額外延後使模擬持格總時間增加 16.67%。這是定向復原結果，不代表端到端吞吐量提升。
 
 短情境讓連續三格忙碌 8 毫秒，第一個計時器延遲 12 毫秒，之後的計時器準時。前後資料在三輪執行中保持確定性。重播未測量 macOS 上的 ScreenCaptureKit 佇列壓力、排程時序、編碼吞吐量、影音同步或實體記憶體。
+
+## Recording frame drops, fourth pass · 录屏丢帧第四轮 · 錄影掉格第四輪
+
+**AS4** · [Raw data · 原始数据 · 原始資料](performance-recording-frames-4.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · current adaptive state machine · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+rustc --edition=2021 --test -O crates/lumora-capture/tests/video_retry.rs -o target/frame-drop-r4/video_retry_tests
+taskset -c 1 target/frame-drop-r4/video_retry_tests --test-threads=1
+rustc --edition=2021 -O -C target-cpu=native crates/lumora-capture/benches/recording_backpressure.rs -o target/frame-drop-r4/recording_backpressure
+taskset -c 1 target/frame-drop-r4/recording_backpressure --frames-4
+```
+
+Linux x86_64 · CPU 1 · rustc 1.99.1 · 3 process runs · 4 internal rounds · 4,096 frames · 60 fps
+
+| Case · 场景 · 情境 | Policy · 策略 · 策略 | P50 µs | Written · 写入 · 寫入 | Dropped · 丢帧 · 掉格 | Probes · 检查 · 檢查 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ready | fixed → adaptive | 35.0 → 44.0 | 4,096 → 4,096 | 0 → 0 | 0 → 0 |
+| burst | fixed → adaptive | 112.5 → 116.0 | 3,072 → 3,072 | 1,024 → 1,024 | 3,072 → 3,072 |
+| sustained | fixed → adaptive | 110.0 → 123.0 | 1,024 → 3,072 | 3,072 → 1,024 | 3,072 → 3,072 |
+| jitter | fixed → adaptive | 111.0 → 105.0 | 2,048 → 2,048 | 2,048 → 2,048 | 3,072 → 2,048 |
+
+**English** · AS4 replays four four-frame patterns for four internal rounds in each of three pinned process runs. The fixed column is the historical direct-drop control and the adaptive column is the current `VideoRetry` path. The adaptive path recovers 2,048 frames in `sustained` and performs 1,024 fewer probes in `jitter`, while retaining one frame at most. The P50 differences are short replay costs, so they do not establish an end-to-end speedup. A split direct/busy entry-point candidate was tested in the same replay and dropped because its policy results were mixed. The current source is retained. Native capture pressure, RSS, encoder throughput, audio synchronisation and physical memory remain outside this Linux replay.
+
+**简体中文** · AS4 在三次固定 CPU 的进程运行中，每次对四种四帧模式各回放四轮。fixed 列是历史直接丢帧对照，adaptive 列是当前 `VideoRetry` 路径。自适应路径在 `sustained` 挽回 2,048 帧，在 `jitter` 少做 1,024 次检查，同时最多保留一帧。P50 差异只是短回放开销，不能据此认定端到端加速。拆分直接写入与忙帧入口的候选方案已在同一回放中测试，结果混合，因此撤回并保留当前源码。Linux 回放不含原生采集压力、RSS、编码吞吐、音画同步和物理内存。
+
+**繁體中文** · AS4 在三次固定 CPU 的行程執行中，每次對四種四格模式各重播四輪。fixed 欄是歷史直接掉格對照，adaptive 欄是目前 `VideoRetry` 路徑。自適應路徑在 `sustained` 挽回 2,048 格，在 `jitter` 少做 1,024 次檢查，同時最多保留一格。P50 差異只是短重播成本，不能據此認定端到端加速。直接寫入與忙碌畫格入口拆分的候選方案已在同一重播中測試，結果混合，因此撤回並保留目前原始碼。Linux 重播不含原生擷取壓力、RSS、編碼吞吐量、影音同步和實體記憶體。
 
 ## Multipart uploads, second pass · 分享分片第二轮 · 分享分段第二輪
 
