@@ -6,6 +6,8 @@
 //! space unless both sides are CJK (Chinese and Japanese don't use spaces),
 //! and leaves a blank line where the vertical gap suggests a new paragraph.
 
+use std::ops::Range;
+
 use crate::geometry::Rect;
 
 /// Languages requested from Vision, in priority order.
@@ -39,10 +41,10 @@ pub fn is_cjk(c: char) -> bool {
 }
 
 pub(crate) fn joiner(left: &str, right: &str) -> &'static str {
-    match (left.chars().last(), right.chars().next()) {
-        (Some(a), Some(b)) if is_cjk(a) && is_cjk(b) => "",
-        (Some(a), Some(b)) if is_cjk(a) && b.is_ascii_punctuation() => "",
-        _ => " ",
+    if left.ends_with(is_cjk) && right.starts_with(|c: char| c.is_ascii_punctuation() || is_cjk(c)) {
+        ""
+    } else {
+        " "
     }
 }
 
@@ -64,7 +66,7 @@ pub(crate) struct Line<'a> {
 
 fn sorted_runs(boxes: &[TextBox]) -> Vec<(&TextBox, f64)> {
     let mut sorted = Vec::with_capacity(boxes.len());
-    sorted.extend(boxes.iter().filter(|b| !b.text.trim().is_empty()).map(|b| (b, b.rect.mid().y)));
+    sorted.extend(boxes.iter().filter(|b| b.text.chars().any(|c| !c.is_whitespace())).map(|b| (b, b.rect.mid().y)));
     // Bottom-up observations often include several runs at the same height.
     // Reverse the rows, preserving the input order of equal midpoints.
     if matches!(sorted.as_slice(), [first, .., last] if first.1.total_cmp(&last.1).is_gt())
@@ -156,31 +158,86 @@ pub(crate) fn for_each_line(boxes: &[TextBox], mut visit: impl FnMut(&[&TextBox]
     }
 }
 
-/// Join observations into text in reading order.
-pub fn assemble(boxes: &[TextBox]) -> String {
-    let sorted = sorted_runs(boxes);
-    if sorted.is_empty() {
-        return String::new();
-    }
-    let capacity = sorted.iter().map(|(b, _)| b.text.len() + 2).sum();
-    if separate_lines(&sorted) {
-        return join_lines(sorted.iter().map(|(b, _)| (&b.rect, std::slice::from_ref(b))), capacity);
-    }
-    let lines = group_lines(sorted);
-    join_lines(lines.iter().map(|line| (&line.rect, line.boxes.as_slice())), capacity)
+struct Row {
+    rect: Rect,
+    runs: Range<usize>,
 }
 
-fn join_lines<'a>(lines: impl Iterator<Item = (&'a Rect, &'a [&'a TextBox])> + Clone, capacity: usize) -> String {
-    let mut heights: Vec<_> = lines.clone().map(|(rect, _)| rect.height()).collect();
-    let middle = heights.len() / 2;
-    let gap = *heights.select_nth_unstable_by(middle, f64::total_cmp).1 * 0.9;
+/// Disjoint rows can borrow consecutive slices of the sorted buffer. Check
+/// the whole page before sorting by x so a late, tall box can still trigger
+/// the general matcher with the original midpoint ties intact.
+fn contiguous_rows(sorted: &[(&TextBox, f64)]) -> Option<Vec<Row>> {
+    let mut rows = Vec::new();
+    let mut previous_bottom = f64::NEG_INFINITY;
+    let mut start = 0;
+    let mut rect = sorted.first()?.0.rect;
+    for (i, (b, _)) in sorted.iter().enumerate() {
+        let r = &b.rect;
+        // Only positive spans can guarantee strictly increasing row tops.
+        if !(r.min_y() >= previous_bottom && r.max_y() > r.min_y() && r.max_y().is_finite() && r.max_x() > r.min_x()) {
+            return None;
+        }
+        // For a full overlap we can skip union only if reconstructing the
+        // height from the edges would be exact. Assembly ignores the width.
+        if i == 0 || (r.min_y() == rect.min_y() && r.height() == rect.height() && r.max_y() - r.min_y() == r.height()) {
+            continue;
+        }
+        if r.min_y() >= rect.max_y() {
+            rows.push(Row { rect, runs: start..i });
+            previous_bottom = rect.max_y();
+            start = i;
+            rect = *r;
+        } else if vertical_overlap(&rect, r) >= 0.5 {
+            rect = rect.union(r);
+        } else {
+            return None;
+        }
+    }
+    rows.push(Row { rect, runs: start..sorted.len() });
+    Some(rows)
+}
+
+/// Join observations into text in reading order.
+pub fn assemble(boxes: &[TextBox]) -> String {
+    let mut sorted = sorted_runs(boxes);
+    let capacity = sorted.iter().map(|(b, _)| b.text.len() + 2).sum();
+    if separate_lines(&sorted) {
+        return join_lines(sorted.iter().map(|(b, _)| (&b.rect, std::iter::once(*b))), capacity);
+    }
+    if let Some(rows) = contiguous_rows(&sorted) {
+        for row in &rows {
+            sorted[row.runs.clone()].sort_by(|a, b| a.0.rect.min_x().total_cmp(&b.0.rect.min_x()));
+        }
+        return join_lines(
+            rows.iter().map(|row| (&row.rect, sorted[row.runs.clone()].iter().map(|(b, _)| *b))),
+            capacity,
+        );
+    }
+    let lines = group_lines(sorted);
+    join_lines(lines.iter().map(|line| (&line.rect, line.boxes.iter().copied())), capacity)
+}
+
+fn join_lines<'a, I: Iterator<Item = &'a TextBox>>(
+    lines: impl Iterator<Item = (&'a Rect, I)> + Clone,
+    capacity: usize,
+) -> String {
+    let mut heights = lines.clone().map(|(rect, _)| rect.height());
+    let Some(first) = heights.next() else { return String::new() };
+    let median = if heights.all(|h| h == first) {
+        first
+    } else {
+        let mut heights: Vec<_> = lines.clone().map(|(rect, _)| rect.height()).collect();
+        let middle = heights.len() / 2;
+        *heights.select_nth_unstable_by(middle, f64::total_cmp).1
+    };
+    let gap = median * 0.9;
     let mut out = String::with_capacity(capacity);
     let mut prev: Option<&Rect> = None;
     for (rect, runs) in lines {
         if let Some(p) = prev {
             out.push_str(if rect.min_y() - p.max_y() > gap { "\n\n" } else { "\n" });
         }
-        for (i, b) in runs.iter().enumerate() {
+        for (i, b) in runs.enumerate() {
             let t = b.text.trim();
             if i != 0 {
                 out.push_str(joiner(&out, t));
@@ -364,6 +421,54 @@ mod tests {
         ];
         // Median 10. A gap of exactly 9 still uses a single newline.
         assert_eq!(assemble(&boxes), "A\nB\nC\n\nD");
+    }
+
+    #[test]
+    fn touching_rows_preserve_ties_punctuation_and_paragraphs() {
+        let boxes = [
+            TextBox::new(" end ", Rect::new(0.0, 35.0, 8.0, 10.0)),
+            TextBox::new("B", Rect::new(0.0, 15.0, 8.0, 10.0)),
+            TextBox::new("A", Rect::new(0.0, 10.0, 8.0, 10.0)),
+            TextBox::new("　\t\n", Rect::new(0.0, 0.0, 8.0, 80.0)),
+            TextBox::new("!", Rect::new(20.0, 0.0, 8.0, 10.0)),
+            TextBox::new(" 前", Rect::new(0.0, 0.0, 8.0, 10.0)),
+            TextBox::new("後　", Rect::new(0.0, 0.0, 8.0, 10.0)),
+        ];
+        // A and B overlap by exactly half. Their union touches the first row.
+        assert_eq!(assemble(&boxes), "前後!\nA B\n\nend");
+    }
+
+    #[test]
+    fn aligned_runs_keep_the_rounded_union_height_for_paragraphs() {
+        // Adjacent representable coordinates are two apart at this scale.
+        let y = 2.0_f64.powi(53);
+        let boxes = [
+            TextBox::new("A", Rect::new(0.0, y, 8.0, 2.5)),
+            TextBox::new("B", Rect::new(9.0, y, 8.0, 2.5)),
+            TextBox::new("C", Rect::new(0.0, y + 4.0, 8.0, 2.0)),
+        ];
+        // Union rounds the height to 2. A gap of 2 exceeds 0.9 × 2 but not 0.9 × 2.5.
+        assert_eq!(assemble(&boxes), "A B\n\nC");
+    }
+
+    #[test]
+    fn assembly_matches_general_grouping_across_overlap_boundaries() {
+        for top in 0..=24 {
+            for height in 1..=32 {
+                let mut boxes = [
+                    TextBox::new("right", Rect::new(20.0, 0.0, 8.0, 10.0)),
+                    TextBox::new("left", Rect::new(0.0, 0.0, 8.0, 10.0)),
+                    TextBox::new("next", Rect::new(0.0, 12.0, 8.0, 10.0)),
+                    TextBox::new("run", Rect::new(0.0, top as f64, 8.0, height as f64)),
+                ];
+                for shift in 0..boxes.len() {
+                    let grouped = lines(&boxes);
+                    let expected = join_lines(grouped.iter().map(|line| (&line.rect, line.boxes.iter().copied())), 0);
+                    assert_eq!(assemble(&boxes), expected, "top={top} height={height} shift={shift}");
+                    boxes.rotate_left(1);
+                }
+            }
+        }
     }
 
     #[test]

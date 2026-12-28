@@ -1,6 +1,7 @@
 //! cargo bench --locked -j 1 -p lumora-capture --bench performance
 //! Append `-- --ocr-only` for a short, platform-independent OCR and redaction run.
 //! Append `-- --ocr-batch` for twelve-page OCR assembly and history backfill.
+//! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
 //! set LUMORA_BENCH_MOVIE to include frame decoding and a real GIF export.
@@ -115,7 +116,7 @@ fn ocr() {
 }
 
 /// One history batch. Whole-line and split observations must produce identical text.
-fn ocr_batch() {
+fn ocr_batch(preprocess_only: bool) {
     const PAGES: usize = 12;
     const ROWS: usize = 128;
     let mut whole = Vec::new();
@@ -143,13 +144,34 @@ fn ocr_batch() {
         split.push(runs);
         expected.push(text.join("\n"));
     }
-    for (metric, pages) in [("ocr_batch_lines", &whole), ("ocr_batch_runs", &split)] {
+    let measure_pages = |metric: &str, pages: &[Vec<TextBox>]| {
         measure(
             metric,
             || pages,
             |pages| pages.iter().map(|page| assemble(page)).collect::<Vec<_>>(),
             |texts| assert_eq!(texts, expected),
         );
+    };
+    measure_pages("ocr_batch_lines", &whole);
+    measure_pages("ocr_batch_runs", &split);
+    if preprocess_only {
+        // Vary the baseline and height within each row, keeping rows disjoint.
+        for page in &mut split {
+            for (i, b) in page.iter_mut().enumerate() {
+                b.rect.origin.y += (i * 7 % 5) as f64;
+                b.rect.size.height -= (i * 5 % 3) as f64;
+            }
+        }
+        measure_pages("ocr_batch_uneven", &split);
+        for page in &mut split {
+            // Same boxes, deterministic permutation. No RNG in the timed loop.
+            let len = page.len();
+            for i in 0..len {
+                page.swap(i, (i * 157 + 43) % len);
+            }
+        }
+        measure_pages("ocr_batch_shuffled", &split);
+        return;
     }
 
     // Late batch in a large history. Include selection, assembly, updates
@@ -623,8 +645,13 @@ fn main() {
         redact_batch();
         return;
     }
+    if std::env::args().any(|s| s == "--ocr-preprocess") {
+        ocr();
+        ocr_batch(true);
+        return;
+    }
     if std::env::args().any(|s| s == "--ocr-batch") {
-        ocr_batch();
+        ocr_batch(false);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-only") {

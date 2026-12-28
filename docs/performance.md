@@ -7,6 +7,76 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## OCR preprocessing, second pass · OCR 预处理第二轮 · OCR 前處理第二輪
+
+**AL** · [Raw data · 原始数据 · 原始資料](performance-ocr-preprocess-2.tsv) · [OCR](../crates/lumora-core/src/ocr.rs) · [Bench · 基准 · 基準](../crates/lumora-capture/benches/performance.rs) · `c7c0ae7` → AL
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-preprocess
+```
+
+Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · `-O -Ccodegen-units=1` · 2 × 5 × (3 + 41)
+
+| Metric · 指标 · 指標 | P50 ms | P95 ms | P50 × | Repeat P50 · 复测 · 複測 (ms) | × | Wins · 更快 · 較快 |
+|---|---:|---:|---:|---:|---:|---:|
+| `ocr_assemble` | 0.068893 → 0.044166 | 0.098808 → 0.072148 | 1.56× | 0.069144 → 0.044277 | 1.56× | 10/10 |
+| `ocr_batch_lines` | 0.057156 → 0.047872 | 0.083986 → 0.063826 | 1.19× | 0.056605 → 0.047181 | 1.20× | 10/10 |
+| `ocr_batch_runs` | 0.436555 → 0.278889 | 0.550687 → 0.309715 | 1.57× | 0.424657 → 0.270155 | 1.57× | 10/10 |
+| `ocr_batch_uneven` | 0.542765 → 0.449935 | 0.576735 → 0.524817 | 1.21× | 0.551738 → 0.455583 | 1.21× | 10/10 |
+| `ocr_batch_shuffled` | 0.555754 → 0.468162 | 0.579880 → 0.495093 | 1.19× | 0.560411 → 0.471438 | 1.19× | 10/10 |
+
+**English** · The short run measures reading order, grouping and text assembly from synthetic Vision-style boxes. The single page has 256 rows of four runs in reverse order. A batch has 12 pages of 128 rows, half reversed. Each row has one box or four. Uneven runs vary in height and vertical position. The shuffled case permutes those same boxes. Every iteration must match the expected multilingual text. Generation and checks are untimed.
+
+**简体中文** · 短测从模拟 Vision 的文字框开始，计入阅读顺序排序、分行和文本拼接。单页为倒序的 256 行，每行四框。批量为 12 页，每页 128 行，半数页面倒序，每行一框或四框。错位组改变框高和纵坐标，乱序组将同一批错位框打乱。每次结果都与预期多语文本比对，生成和校验不计时。
+
+**繁體中文** · 短測從模擬 Vision 的文字框開始，計入閱讀順序排序、分行與文字組合。單頁為倒序的 256 行，每行四框。批次為 12 頁，每頁 128 行，半數頁面倒序，每行一框或四框。錯位組改變框高與縱座標，亂序組將同一批錯位框打亂。每次結果都與預期多語文字比對，產生與驗證不計時。
+
+**English** · Each series reports the median of five alternating pairs for each percentile, with three warm-ups and 41 samples per run. Wins count lower P50s across both series. Disjoint rows share a buffer. Ambiguous overlaps use the general matcher. On one 128-row page of four aligned runs per row, allocation calls including growth fell from 140 to 9 in a separate check. The portable build excludes Vision, decoding, history writes and UI work.
+
+**简体中文** · 每轮交替运行五对，各分位数取五次中位数。每次预热 3 次、采样 41 次，胜场统计两轮中 P50 更低的配对。互不相交的行共用缓冲区，重叠归属不明时沿用通用分行。独立计数显示，128 行、每行四框对齐的单页分配调用含扩容从 140 次降到 9 次。便携构建不含 Vision 识别、解码、历史写入及界面耗时。
+
+**繁體中文** · 每輪交替執行五對，各百分位數取五次中位數。每次預熱 3 次、取樣 41 次，勝場統計兩輪中 P50 較低的配對。互不相交的行共用緩衝區，重疊歸屬不明時沿用通用分行。獨立計數顯示，128 行、每行四框對齊的單頁配置呼叫含擴充容量從 140 次降到 9 次。可攜式建置不含 Vision 辨識、解碼、歷史寫入及介面耗時。
+
+<details>
+<summary>Reproduce one paired series on Linux · Linux 复现一轮配对 · Linux 重現一輪配對</summary>
+
+```sh
+set -eu
+d=target/ocr-al
+mkdir -p "$d"
+core=crates/lumora-core/src
+git show "c7c0ae7:$core/ocr.rs" > "$d/baseline.rs"
+{
+    echo '#![allow(dead_code)]'
+    echo '#[path="../../crates/lumora-core/src/geometry.rs"] mod geometry;'
+    echo 'mod ocr; use ocr::{assemble, TextBox}; use geometry::Rect;'
+    echo 'use std::{hint::black_box, time::Instant};'
+    sed -n -e '/^fn measure</,/^fn scroll()/{ /^fn scroll()/!p; }' \
+        -e '/^fn ocr()/,/^    \/\/ Late batch/{ /^    \/\/ Late batch/q; p; }' \
+        crates/lumora-capture/benches/performance.rs
+    echo '} fn main() { println!("metric\tsamples\tp50_ms\tp95_ms"); ocr(); ocr_batch(true); }'
+} > "$d/bench.rs"
+for version in base after; do
+    file="$core/ocr.rs"
+    if [ "$version" = base ]; then file="$d/baseline.rs"; fi
+    sed '/^\/\/\/ One editor/,$d' "$file" > "$d/ocr.rs"
+    TMPDIR="$PWD/$d" rustc --edition=2021 -O -Ccodegen-units=1 -Dwarnings "$d/bench.rs" -o "$d/$version"
+done
+{
+    printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n'
+    for i in 1 2 3 4 5; do
+        order='base after'
+        if [ $((i % 2)) = 0 ]; then order='after base'; fi
+        for v in $order; do
+            taskset -c 1 "$d/$v" --bench > "$d/$v.tsv"
+            awk -v p="$i" -v v="$v" 'NR>1 {print p "\t" v "\t" $0} END {if (NR!=6) exit 1}' "$d/$v.tsv"
+        done
+    done
+} > "$d/paired.tsv"
+```
+
+</details>
+
 ## GIF export, second pass · GIF 导出第二轮 · GIF 匯出第二輪
 
 **AK** · [Raw data · 原始数据 · 原始資料](performance-gif-2.tsv) · [Rust](../crates/lumora-capture/src/gif_delta.rs) · [Python](../scripts/bench_gif.py) · `de47c08` → AK · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1 · Pillow 10.2.0
