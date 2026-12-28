@@ -1,5 +1,6 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench history_a11y
-//! BC4. Model the native thumbnail and open button strings with Box<str>.
+//! Model the native thumbnail and open button strings with Box<str>.
+//! The built-in A is the uncached third pass. See docs/performance.md for BC4 vs BC5.
 //! Include initial copies and the first selection in the two page cases.
 //! The warm cases measure preparing text for the accessibility setter.
 #[allow(unused_imports)]
@@ -30,17 +31,17 @@ fn open_tip(item: &HistoryItem) -> &'static str {
 fn page<const CACHED: bool>(rows: &[HistoryItem], first_select_all: bool, mut emit: impl FnMut(&str)) -> Vec<Tile> {
     let lang = language();
     let mut labels = HistoryLabels::new(lang);
-    let tips = CACHED.then(|| HistoryTips::new(lang));
+    let mut tips = CACHED.then(|| HistoryTips::new(lang));
     let mut previous = Vec::with_capacity(if CACHED { 0 } else { rows.len() });
     let mut tiles = Vec::with_capacity(if CACHED { rows.len() } else { 0 });
     for (i, item) in rows.iter().enumerate() {
         let name = item.file_name_lossy();
         let selected = !first_select_all && i % 2 == 0;
-        if let Some(tips) = &tips {
-            let open = if item.is_editable() { &tips.reopen } else { &tips.play };
-            emit(labels.plain(&tips.select, &name));
+        if let Some(tips) = &mut tips {
+            let open = if item.is_editable() { &mut tips.reopen } else { &mut tips.play };
+            emit(labels.plain(&mut tips.select, &name));
             let tile = Tile::new(lang, Box::<str>::from(labels.plain(open, &name)));
-            emit(&tile.for_state(language(), selected, || labels.action(open.text, &name, selected).into()));
+            emit(&tile.for_state(lang, selected, || labels.action(open.text, &name, selected).into()));
             emit(&tile.plain);
             tiles.push(tile);
         } else {
@@ -53,32 +54,32 @@ fn page<const CACHED: bool>(rows: &[HistoryItem], first_select_all: bool, mut em
             emit(&button);
             previous.push((thumb, button));
         }
-        let mut button = |msg, tip: fn(&HistoryTips) -> &HistoryTip| {
-            emit(match &tips {
+        let mut button = |msg, tip: fn(&mut HistoryTips) -> &mut HistoryTip| {
+            emit(match &mut tips {
                 Some(tips) => labels.plain(tip(tips), &name),
                 None => labels.action(tr(msg), &name, false),
             });
         };
-        button(Msg::Copy, |t| &t.copy);
+        button(Msg::Copy, |t| &mut t.copy);
         if item.kind != ItemKind::Document {
-            button(Msg::ShareLocal, |t| &t.share);
+            button(Msg::ShareLocal, |t| &mut t.share);
         }
-        button(Msg::HistoryShowInFinder, |t| &t.show);
+        button(Msg::HistoryShowInFinder, |t| &mut t.show);
         if item.kind == ItemKind::Recording {
-            button(Msg::HistoryTrim, |t| &t.trim);
+            button(Msg::HistoryTrim, |t| &mut t.trim);
         }
-        button(Msg::HistoryMoveToTrash, |t| &t.trash);
+        button(Msg::HistoryMoveToTrash, |t| &mut t.trash);
     }
     if first_select_all {
         // Start with an unselected grid and charge each side for the first
         // new owned label. The warm cases below reuse the resulting tiles.
-        let mut labels = HistoryLabels::new(language());
+        let lang = language();
+        let mut labels = HistoryLabels::new(lang);
         for (i, item) in rows.iter().enumerate() {
-            let mut make = || Box::<str>::from(labels.action(open_tip(item), &item.file_name_lossy(), true));
             if CACHED {
-                emit(&tiles[i].for_state(language(), true, make));
+                emit(&tiles[i].for_state(lang, true, || labels.thumbnail(item, true).into()));
             } else {
-                previous[i].0 = make();
+                previous[i].0 = labels.action(open_tip(item), &item.file_name_lossy(), true).into();
                 emit(&previous[i].0);
             }
         }
@@ -94,12 +95,11 @@ fn batch<const CACHED: bool>(case: Case, rows: &[HistoryItem], tiles: &[Tile], m
         }
         Case::SelectAll => {
             // All 120 rows change from unselected to selected.
-            let mut labels = HistoryLabels::new(language());
+            let lang = language();
+            let mut labels = HistoryLabels::new(lang);
             for (i, item) in rows.iter().enumerate() {
                 if CACHED {
-                    emit(&tiles[i].for_state(language(), true, || {
-                        labels.action(open_tip(item), &item.file_name_lossy(), true).into()
-                    }));
+                    emit(&tiles[i].for_state(lang, true, || labels.thumbnail(item, true).into()));
                 } else {
                     emit(labels.action(open_tip(item), &item.file_name_lossy(), true));
                 }
@@ -110,10 +110,13 @@ fn batch<const CACHED: bool>(case: Case, rows: &[HistoryItem], tiles: &[Tile], m
                 let selected = i % 2 == 0;
                 let item = rows.last().unwrap();
                 if CACHED {
-                    emit(&tiles.last().unwrap().for_state(language(), selected, || {
-                        let mut labels = HistoryLabels::new(language());
-                        labels.action(open_tip(item), &item.file_name_lossy(), selected).into()
-                    }));
+                    let lang = language();
+                    emit(
+                        &tiles
+                            .last()
+                            .unwrap()
+                            .for_state(lang, selected, || HistoryLabels::new(lang).thumbnail(item, selected).into()),
+                    );
                 } else {
                     let mut labels = HistoryLabels::new(language());
                     emit(labels.action(open_tip(item), &item.file_name_lossy(), selected));
@@ -137,7 +140,7 @@ fn measure<const CACHED: bool>(case: Case, rows: &[HistoryItem], tiles: &[Tile])
 
 fn main() {
     let bench = std::env::args().any(|arg| arg == "--bench");
-    let (rounds, samples) = if bench { (4, 21) } else { (1, 1) };
+    let (rounds, samples) = if bench { (5, 21) } else { (1, 1) };
     let rows: Vec<_> = (0..120)
         .map(|i| {
             let (kind, ext) = match i % 3 {

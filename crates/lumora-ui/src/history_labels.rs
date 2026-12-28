@@ -2,11 +2,14 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 
+use lumora_core::history::HistoryItem;
 use lumora_core::i18n::{format_args_into, Language, Msg};
 
 pub(crate) struct HistoryTip {
     pub(crate) text: &'static str,
-    prefix: Option<String>,
+    // A byte boundary immediately after the translated action and separator.
+    prefix_len: Option<usize>,
+    label: String,
 }
 
 /// Resolve the eight button tips once per grid, in the same language as its templates.
@@ -27,7 +30,15 @@ impl HistoryTips {
         let separator = Msg::HistoryItemAction.text(language).strip_prefix("{0}").and_then(|s| s.strip_suffix("{1}"));
         let tip = |msg: Msg| {
             let text = msg.text(language);
-            HistoryTip { text, prefix: separator.map(|sep| format!("{text}{sep}")) }
+            let mut label = String::new();
+            let prefix_len = separator.map(|sep| {
+                // Leave room for a typical capture name. Longer names grow it as needed.
+                label.reserve(text.len() + sep.len() + 32);
+                label.push_str(text);
+                label.push_str(sep);
+                label.len()
+            });
+            HistoryTip { text, prefix_len, label }
         };
         Self {
             select: tip(Msg::HistorySelectItem),
@@ -68,7 +79,10 @@ impl<T: Clone> ThumbnailLabels<T> {
         if language != self.language {
             return Cow::Owned(make());
         }
-        Cow::Borrowed(if selected { self.selected.get_or_init(make) } else { &self.plain })
+        if !selected {
+            return Cow::Borrowed(&self.plain);
+        }
+        Cow::Borrowed(self.selected.get_or_init(make))
     }
 }
 
@@ -77,15 +91,22 @@ impl HistoryLabels {
         Self { language, parts: [None; 2], text: String::new() }
     }
 
-    pub(crate) fn plain(&mut self, tip: &HistoryTip, name: &str) -> &str {
-        let Some(prefix) = &tip.prefix else {
+    pub(crate) fn plain<'a>(&'a mut self, tip: &'a mut HistoryTip, name: &str) -> &'a str {
+        let Some(len) = tip.prefix_len else {
             return self.action(tip.text, name, false);
         };
-        self.text.clear();
-        self.text.reserve(prefix.len() + name.len());
-        self.text.push_str(prefix);
-        self.text.push_str(name);
-        &self.text
+        // Each action keeps its prefix across rows. Only replace the file name.
+        tip.label.truncate(len);
+        tip.label.push_str(name);
+        &tip.label
+    }
+
+    /// Use the same language for the action, the template and the cache lookup.
+    // Keep path lookup and formatting out of the hot selection loop.
+    #[inline(never)]
+    pub(crate) fn thumbnail(&mut self, item: &HistoryItem, selected: bool) -> &str {
+        let action = if item.is_editable() { Msg::HistoryReopen } else { Msg::HistoryPlay };
+        self.action(action.text(self.language), &item.file_name_lossy(), selected)
     }
 
     pub(crate) fn action(&mut self, action: &str, name: &str, selected: bool) -> &str {
@@ -122,7 +143,7 @@ mod tests {
         for lang in Language::ALL {
             let mut labels = HistoryLabels::new(lang);
             let tips = HistoryTips::new(lang);
-            for (tip, msg) in [
+            for (mut tip, msg) in [
                 (tips.select, Msg::HistorySelectItem),
                 (tips.reopen, Msg::HistoryReopen),
                 (tips.play, Msg::HistoryPlay),
@@ -140,7 +161,7 @@ mod tests {
                         let expected = format_args_into(key.text(lang), &[&action, &name]);
                         assert_eq!(labels.action(action, name, selected), expected);
                         if !selected {
-                            assert_eq!(labels.plain(&tip, name), expected);
+                            assert_eq!(labels.plain(&mut tip, name), expected);
                         }
                     }
                 }
@@ -149,12 +170,29 @@ mod tests {
     }
 
     #[test]
+    fn replacing_a_name_keeps_each_prefix_and_owned_thumbnail_intact() {
+        let long = "畫面📸{1}".repeat(80);
+        for lang in Language::ALL {
+            let mut labels = HistoryLabels::new(lang);
+            let mut tips = HistoryTips::new(lang);
+            let original = labels.plain(&mut tips.reopen, &long).to_owned();
+            for name in ["", "a", "{0}，{1}", "圖�.mov", long.as_str(), "x"] {
+                for tip in [&mut tips.play, &mut tips.reopen, &mut tips.copy] {
+                    let expected = format_args_into(Msg::HistoryItemAction.text(lang), &[&tip.text, &name]);
+                    assert_eq!(labels.plain(tip, name), expected);
+                }
+            }
+            assert_eq!(original, labels.action(tips.reopen.text, &long, false));
+        }
+    }
+
+    #[test]
     fn a_tip_without_a_reusable_prefix_uses_the_full_template() {
         for lang in Language::ALL {
             let mut labels = HistoryLabels::new(lang);
-            let tip = HistoryTip { text: Msg::HistoryReopen.text(lang), prefix: None };
+            let mut tip = HistoryTip { text: Msg::HistoryReopen.text(lang), prefix_len: None, label: String::new() };
             let expected = format_args_into(Msg::HistoryItemAction.text(lang), &[&tip.text, &"畫面-{1}.png"]);
-            assert_eq!(labels.plain(&tip, "畫面-{1}.png"), expected);
+            assert_eq!(labels.plain(&mut tip, "畫面-{1}.png"), expected);
         }
     }
 
@@ -179,8 +217,8 @@ mod tests {
                 (Msg::HistoryPlay, long.as_str()),
             ] {
                 let tip = msg.text(lang);
-                let tips = HistoryTips::new(lang);
-                let action = if msg == Msg::HistoryPlay { &tips.play } else { &tips.reopen };
+                let mut tips = HistoryTips::new(lang);
+                let action = if msg == Msg::HistoryPlay { &mut tips.play } else { &mut tips.reopen };
                 let tile = ThumbnailLabels::new(lang, labels.plain(action, name).to_owned());
                 let plain = format_args_into(Msg::HistoryItemAction.text(lang), &[&tip, &name]);
                 let selected = format_args_into(Msg::HistoryItemSelected.text(lang), &[&tip, &name]);
@@ -197,6 +235,28 @@ mod tests {
                     assert_eq!(std::ptr::eq(label.as_ref(), &tile.plain), !state);
                 }
                 assert_eq!(builds, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn thumbnail_misses_use_the_batch_language_for_both_fields() {
+        use lumora_core::history::{FileMeta, ItemKind};
+
+        for lang in Language::ALL {
+            let mut labels = HistoryLabels::new(lang);
+            for (kind, msg) in [
+                (ItemKind::Screenshot, Msg::HistoryReopen),
+                (ItemKind::Document, Msg::HistoryReopen),
+                (ItemKind::Recording, Msg::HistoryPlay),
+            ] {
+                let name = "畫面 {1} 📸.mov";
+                let item = HistoryItem::new(name.into(), kind, FileMeta::default());
+                for selected in [true, false] {
+                    let key = if selected { Msg::HistoryItemSelected } else { Msg::HistoryItemAction };
+                    let expected = format_args_into(key.text(lang), &[&msg.text(lang), &name]);
+                    assert_eq!(labels.thumbnail(&item, selected), expected);
+                }
             }
         }
     }
