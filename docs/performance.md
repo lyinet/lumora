@@ -7,6 +7,38 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Recording recovery, second pass · 录屏恢复第二轮 · 錄影復原第二輪
+
+**AW** · [Raw data · 原始数据 · 原始資料](performance-recording-recovery-2.tsv) · [Rust](../crates/lumora-core/benches/recording_recovery.rs) · `03b86c2` → AW · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+mkdir -p target/perf-tmp
+cargo test --locked -j 1 -p lumora-core --lib recording:: -- --test-threads=1
+for run in 1 2; do
+  TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-core --bench recording_recovery -- --recovery-2
+done
+```
+
+| AW · N × KiB · moof B | Reads / 读取次数 / 讀取次數 | Bytes / 字节 / 位元組 | P50 µs | P95 µs | P50 × · 1 / 2 |
+|---|---:|---:|---:|---:|---:|
+| short · 4 × 256 · 12 | 12 → 5 | 96 → 307 | 23.445 → 6.495 | 31.648 → 6.615 | 3.62× / 3.59× |
+| dense · 128 × 64 · 12 | 260 → 129 | 2,080 → 8,243 | 505.273 → 165.322 | 583.976 → 201.272 | 3.09× / 3.05× |
+| large · 16 × 1,024 · 12 | 36 → 17 | 288 → 1,075 | 69.349 → 21.963 | 82.713 → 31.292 | 2.67× / 3.16× |
+| medium · 32 × 256 · 1,536 | 68 → 34 | 544 → 67,175 | 197.647 → 68.939 | 216.620 → 89.945 | 2.63× / 2.78× |
+| wide · 32 × 256 · 3,072 | 68 → 66 | 544 → 4,199 | 130.421 → 112.949 | 160.611 → 135.774 | 1.10× / 1.58× |
+
+**English** · Both paths use the same MP4 parser. The reference seeks to individual headers. Unix recovery reuses the observed file length and reads at explicit offsets, starting with 64 B. A miss within reach of a 2 KiB window expands subsequent reads to that limit. Each warm synthetic file has N complete fragments of the given payload size, then a torn payload. The last number in the first column is the moof box size. Reads count data requests, excluding seeks. Each sample checks the byte boundary, request count and bytes read.
+
+Two runs of five alternating pairs, three warmups and 21 samples per path. Times are medians of ten pair-level percentiles. The last column divides median reference P50 by median window P50 separately for each run. P50 and P95 fell in all 50 pairs. Read volume rose in every case, most sharply for medium. Wide headers still need separate reads. Only warm scanning was timed, excluding repair copies, decoding, joining, disk sync and UI. Cold storage and native macOS recovery remain unmeasured.
+
+**简体中文** · 两条路径共用 MP4 解析器。对照逐头定位，Unix 恢复复用已取得的文件长度，按偏移先读 64 字节。若未命中的头部原可装进 2 KiB 窗口，后续读取就扩大到这一上限。预热的合成文件含 N 个指定载荷大小的完整分片，末尾再加一个截断载荷。首列末值为 moof 盒的字节数。读取次数只计数据请求，不含定位。每次核对可恢复边界、请求数和读取字节数。
+
+两轮各 5 对交替顺序，每条路径预热 3 次、采样 21 次。耗时取 10 对中各分位数的中位数，末列按轮分别计算对照与新路径的 P50 中位数之比。50 对的 P50 和 P95 均下降。所有场景的读取量都增加，medium 增幅最大，wide 仍需分开读取两个头部。只计热缓存扫描，排除修复复制、解码、拼接、磁盘同步和界面。冷缓存与 macOS 原生恢复待测。
+
+**繁體中文** · 兩條路徑共用 MP4 剖析器。對照逐一定位標頭，Unix 復原沿用已取得的檔案長度，依偏移量先讀 64 位元組。若未命中的標頭原可放進 2 KiB 視窗，後續讀取便擴大至此上限。預熱的合成檔案含 N 個指定資料大小的完整片段，末尾再加一份截斷資料。首欄末值為 moof 區塊的位元組數。讀取次數只計資料請求，不含定位。每次核對可復原邊界、請求數及讀取位元組數。
+
+兩輪各 5 對交替順序，每條路徑預熱 3 次、取樣 21 次。耗時取 10 對中各百分位數的中位數，末欄依輪次分別計算對照與新路徑的 P50 中位數之比。50 對的 P50 和 P95 均下降。所有情境的讀取量都增加，medium 增幅最大，wide 仍需分別讀取兩個標頭。僅計熱快取掃描，排除修復複製、解碼、拼接、磁碟同步及介面。冷快取與 macOS 原生復原待測。
+
 ## Recording encoder backpressure, second pass under sustained load · 录屏编码背压第二轮（持续阻塞） · 錄影編碼背壓第二輪（持續阻塞）
 
 **AV** · [Periodic · 周期回放 · 週期重播](performance-recording-encoding-2.tsv) · [Mixed · 混合 · 混合](performance-recording-encoding-2-mixed.tsv) · [Dense · 密集 · 密集](performance-recording-encoding-2-dense.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · `4c52b1d` → AV · 0.7.0

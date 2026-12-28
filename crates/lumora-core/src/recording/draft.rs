@@ -22,20 +22,60 @@ fn invalid() -> io::Error {
 /// This is a structural bound; the media reader must still validate the clip.
 pub fn complete_prefix(input: &mut (impl Read + Seek)) -> io::Result<u64> {
     let len = input.seek(SeekFrom::End(0))?;
+    let mut next = len;
+    scan_prefix(len, |pos| {
+        if pos != next {
+            input.seek(SeekFrom::Start(pos))?;
+        }
+        let mut word = [0; 8];
+        input.read_exact(&mut word)?;
+        next = pos + 8;
+        Ok(word)
+    })
+}
+
+/// Positional version of [`complete_prefix`]. Supply the file's observed
+/// length and a reader that fills the entire slice at the given offset.
+/// Adjacent headers often fit in one read, even across a moof/mdat pair.
+/// Skip large payloads and cap read-ahead independently of box sizes.
+pub fn complete_prefix_at(
+    len: u64,
+    mut read_exact_at: impl FnMut(&mut [u8], u64) -> io::Result<()>,
+) -> io::Result<u64> {
+    let mut window = [0; 2048];
+    let mut span = 64;
+    let (mut base, mut limit) = (0, 0);
+    scan_prefix(len, |pos| {
+        // The parser requests monotonically increasing, complete 8-byte
+        // words. Refill at the word itself if it straddles the window.
+        if pos + 8 > limit {
+            // Start small. Only promote if a previous pair of headers
+            // could have shared the larger window. Long jumps over media
+            // alone never trigger more read-ahead.
+            if pos != base && pos - base <= (window.len() - 8) as u64 {
+                span = window.len();
+            }
+            let count = (len - pos).min(span as u64) as usize;
+            read_exact_at(&mut window[..count], pos)?;
+            base = pos;
+            limit = pos + count as u64;
+        }
+        let start = (pos - base) as usize;
+        Ok(window[start..start + 8].try_into().unwrap())
+    })
+}
+
+fn scan_prefix(len: u64, mut word_at: impl FnMut(u64) -> io::Result<[u8; 8]>) -> io::Result<u64> {
     let (mut pos, mut end) = (0, 0);
     let (mut moov, mut data, mut fragment, mut fragmented) = (false, false, false, false);
     while len - pos >= 8 {
-        input.seek(SeekFrom::Start(pos))?;
-        let mut head = [0; 8];
-        input.read_exact(&mut head)?;
+        let head = word_at(pos)?;
         let mut size = u32::from_be_bytes(head[..4].try_into().unwrap()) as u64;
         if size == 1 {
             if len - pos < 16 {
                 break;
             }
-            let mut extended = [0; 8];
-            input.read_exact(&mut extended)?;
-            size = u64::from_be_bytes(extended);
+            size = u64::from_be_bytes(word_at(pos + 8)?);
             if size < 16 {
                 break;
             }
@@ -214,9 +254,15 @@ impl Draft {
         if !regular(&pending)? {
             return Ok(false);
         }
-        let mut file = File::open(&pending)?;
+        let file = File::open(&pending)?;
         let len = file.metadata()?.len();
-        let end = complete_prefix(&mut file)?;
+        #[cfg(unix)]
+        let end = {
+            use std::os::unix::fs::FileExt;
+            complete_prefix_at(len, |buf, at| file.read_exact_at(buf, at))?
+        };
+        #[cfg(not(unix))]
+        let end = complete_prefix(&mut &file)?;
         let unchanged = || -> io::Result<()> {
             if pending.metadata()?.len() != len {
                 return Err(io::Error::new(io::ErrorKind::WouldBlock, "recording is still changing"));
@@ -232,7 +278,9 @@ impl Draft {
             self.seal()?;
         } else {
             let tmp = unique_path(&self.dir, "prefix", "mp4", |p| p.symlink_metadata().is_ok());
-            file.rewind()?;
+            // Positional reads leave the newly opened file at byte zero.
+            #[cfg(not(unix))]
+            (&file).rewind()?;
             let mut output = File::create_new(&tmp)?;
             let result = (|| {
                 if io::copy(&mut file.take(end), &mut output)? != end {
@@ -363,6 +411,14 @@ mod tests {
         bytes
     }
 
+    fn positional(bytes: &[u8]) -> io::Result<u64> {
+        complete_prefix_at(bytes.len() as u64, |buf, at| {
+            let start = at as usize;
+            buf.copy_from_slice(&bytes[start..start + buf.len()]);
+            Ok(())
+        })
+    }
+
     #[test]
     fn every_cut_point_ends_at_a_complete_fragment() {
         let bytes = boxes(&[b"ftyp", b"moov", b"moof", b"mdat", b"moof", b"mdat", b"moof", b"mdat"]);
@@ -375,6 +431,63 @@ mod tests {
                 _ => Some(96),
             };
             assert_eq!(end, expected, "cut at {n}");
+            assert_eq!(positional(&bytes[..n]).ok(), expected, "positional cut at {n}");
+        }
+    }
+
+    #[test]
+    fn headers_and_extended_sizes_can_straddle_a_refill() {
+        // With a 16-byte free box the next header starts at 64,
+        // triggering a 2 KiB refill. Otherwise test the initial window.
+        for (prefix, limit) in [(48usize, 64usize), (64, 64 + 2048)] {
+            for offset in (limit - 16).max(prefix + 8)..=limit + 1 {
+                let mut bytes = boxes(&[b"ftyp", b"moov", b"moof", b"mdat"]);
+                if prefix > bytes.len() {
+                    bytes.extend(16u32.to_be_bytes());
+                    bytes.extend(b"free");
+                    bytes.extend([0; 8]);
+                }
+                bytes.extend(((offset - prefix) as u32).to_be_bytes());
+                bytes.extend(b"moof");
+                bytes.resize(offset, 0);
+                bytes.extend(1u32.to_be_bytes());
+                bytes.extend(b"mdat");
+                bytes.extend(20u64.to_be_bytes());
+                bytes.extend([0; 4]);
+                for n in offset..=bytes.len() {
+                    let expected = if n == bytes.len() { n } else { prefix };
+                    assert_eq!(positional(&bytes[..n]).unwrap(), expected as u64, "header at {offset}, cut at {n}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn positional_reads_skip_huge_payloads_and_propagate_refill_errors() {
+        let mut init = boxes(&[b"ftyp", b"moov", b"moof"]);
+        init.extend(1u32.to_be_bytes());
+        init.extend(b"mdat");
+        let next = u64::MAX - 24;
+        init.extend((next - 36).to_be_bytes());
+        let tail = boxes(&[b"moof", b"mdat"]);
+        for fail in [false, true] {
+            let mut reads = vec![];
+            let result = complete_prefix_at(u64::MAX, |buf, at| {
+                reads.push((at, buf.len()));
+                match at {
+                    0 => buf[..init.len()].copy_from_slice(&init),
+                    _ if at != next => panic!("unexpected read at {at}"),
+                    _ if fail => return Err(io::ErrorKind::UnexpectedEof.into()),
+                    _ => buf.copy_from_slice(&tail),
+                }
+                Ok(())
+            });
+            assert_eq!(reads, [(0, 64), (next, 24)]);
+            if fail {
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+            } else {
+                assert_eq!(result.unwrap(), u64::MAX);
+            }
         }
     }
 
@@ -391,6 +504,7 @@ mod tests {
             let mut broken = bytes.clone();
             broken.extend(size.to_be_bytes());
             broken.extend([0; 4]);
+            assert!(positional(&broken).is_err());
             assert!(complete_prefix(&mut Cursor::new(broken)).is_err());
         }
         bytes.extend(20u64.to_be_bytes());
@@ -408,6 +522,7 @@ mod tests {
         for size in [0, 1, 2, 7, u32::MAX] {
             let mut bytes = boxes(&[b"ftyp", b"moov", b"moof", b"mdat", b"free"]);
             bytes[48..52].copy_from_slice(&size.to_be_bytes());
+            assert_eq!(positional(&bytes).unwrap(), 48);
             assert_eq!(complete_prefix(&mut Cursor::new(bytes)).unwrap(), 48);
         }
     }
