@@ -44,8 +44,31 @@ fn sample(name: &str, warmup: usize, samples: usize, mut run: impl FnMut() -> Du
 }
 
 fn screenshot_path(dir: &Path) -> PathBuf {
+    screenshot_path_with(dir, Path::exists)
+}
+
+fn screenshot_path_with(dir: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
     let stem = render(black_box(DEFAULT_TEMPLATE), black_box(&DATE), CaptureKind::Screenshot);
-    unique_path(dir, &stem, CaptureKind::Screenshot.extension(), |p| pair_taken(p, Path::exists))
+    unique_path(dir, &stem, CaptureKind::Screenshot.extension(), |p| pair_taken(p, &exists))
+}
+
+// Isolate naming from filesystem latency. Keep both the image and sidecar
+// paths observable, even though the simulated directory is always empty.
+fn naming(dir: &Path, expected: &Path) {
+    let build = || {
+        screenshot_path_with(black_box(dir), |p| {
+            black_box(p);
+            false
+        })
+    };
+    assert_eq!(build(), expected);
+    measure("preview_name_64", || {
+        let start = Instant::now();
+        for _ in 0..64 {
+            black_box(build());
+        }
+        start.elapsed()
+    });
 }
 
 // Baseline from 00d0efa. Start each cold measurement in a fresh process.
@@ -261,6 +284,7 @@ fn main() {
             shutter_prep(&dir, &expected, motion::animation_duration);
         }
         first_frame();
+        naming(&dir, &expected);
     } else {
         layout();
     }

@@ -52,17 +52,44 @@ impl CaptureKind {
     }
 }
 
-/// Expand `template` into a file stem (no extension). The result is
-/// sanitised for Finder: `/` and `:` become `-`, control characters are
-/// dropped, and leading dots are removed so files are never hidden.
-pub fn render(template: &str, t: &DateTimeParts, kind: CaptureKind) -> String {
-    // The default is on the screenshot-to-card path. Its fixed text and
-    // numeric fields are already Finder-safe, even for extreme field values.
-    if template == DEFAULT_TEMPLATE {
+/// The default name has fixed separators and seven pairs of decimal digits.
+/// Keep the usual formatting rules for wider fields and signed years.
+fn default_stem(t: &DateTimeParts) -> String {
+    fn push_pair(out: &mut String, n: u32) {
+        out.push(char::from(b'0' + (n / 10) as u8));
+        out.push(char::from(b'0' + (n % 10) as u8));
+    }
+
+    if !(0..=9999).contains(&t.year) || [t.month, t.day, t.hour, t.minute, t.second].iter().any(|&n| n > 99) {
         return format!(
             "Lumora {:04}-{:02}-{:02} at {:02}.{:02}.{:02}",
             t.year, t.month, t.day, t.hour, t.minute, t.second
         );
+    }
+    let year = t.year as u32;
+    let mut out = String::with_capacity("Lumora 0000-00-00 at 00.00.00".len());
+    out.push_str("Lumora ");
+    push_pair(&mut out, year / 100);
+    push_pair(&mut out, year % 100);
+    out.push('-');
+    push_pair(&mut out, t.month);
+    out.push('-');
+    push_pair(&mut out, t.day);
+    out.push_str(" at ");
+    push_pair(&mut out, t.hour);
+    out.push('.');
+    push_pair(&mut out, t.minute);
+    out.push('.');
+    push_pair(&mut out, t.second);
+    out
+}
+
+/// Expand `template` into a file stem (no extension). The result is
+/// sanitised for Finder: `/` and `:` become `-`, control characters are
+/// dropped, and leading dots are removed so files are never hidden.
+pub fn render(template: &str, t: &DateTimeParts, kind: CaptureKind) -> String {
+    if template == DEFAULT_TEMPLATE {
+        return default_stem(t);
     }
     let date = format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
     let time = format!("{:02}.{:02}.{:02}", t.hour, t.minute, t.second);
@@ -95,7 +122,13 @@ pub fn render(template: &str, t: &DateTimeParts, kind: CaptureKind) -> String {
 /// when needed. `exists` is injected for testability; pass
 /// `|p| p.exists()` in production.
 pub fn unique_path(dir: &Path, stem: &str, ext: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
-    let first = dir.join(format!("{stem}.{ext}"));
+    // Build the first candidate in one allocation. Append the suffix
+    // literally so a dotted stem keeps its seconds field.
+    let mut first = PathBuf::with_capacity(dir.as_os_str().len() + stem.len() + ext.len() + 2);
+    first.push(dir);
+    first.push(stem);
+    first.as_mut_os_string().push(".");
+    first.as_mut_os_string().push(ext);
     if !exists(&first) {
         return first;
     }
@@ -117,7 +150,16 @@ mod tests {
     fn default_matches_full_template_expansion() {
         // A leading space takes the general path and is trimmed afterwards.
         let expanded = format!(" {DEFAULT_TEMPLATE}");
-        for t in [T, DateTimeParts { year: 1, hour: 0, ..T }, DateTimeParts { year: i32::MIN, day: u32::MAX, ..T }] {
+        for t in [
+            T,
+            DateTimeParts { year: 1, hour: 0, ..T },
+            DateTimeParts { year: 900, month: 9, day: 10, hour: 0, minute: 1, second: 99 },
+            DateTimeParts { year: 9999, month: 99, day: 99, hour: 99, minute: 99, second: 99 },
+            DateTimeParts { year: -1, ..T },
+            DateTimeParts { year: 10_000, ..T },
+            DateTimeParts { second: 100, ..T },
+            DateTimeParts { year: i32::MIN, day: u32::MAX, ..T },
+        ] {
             for kind in [CaptureKind::Screenshot, CaptureKind::Recording] {
                 assert_eq!(render(DEFAULT_TEMPLATE, &t, kind), render(&expanded, &t, kind));
                 assert_eq!(render("...", &t, kind), render(DEFAULT_TEMPLATE, &t, kind));
@@ -148,5 +190,17 @@ mod tests {
         assert_eq!(p, PathBuf::from("/caps/a (3).png"));
         assert_eq!(unique_path(dir, "b", "mp4", |_| false), PathBuf::from("/caps/b.mp4"));
         assert_eq!(CaptureKind::Recording.extension(), "mp4");
+    }
+
+    #[test]
+    fn first_candidate_preserves_the_entire_stem() {
+        for dir in ["", "/caps", "/截图/"] {
+            for stem in ["", "capture", "Lumora 2026-11-15 at 04.30.12", "画面.一"] {
+                let dir = Path::new(dir);
+                let expected = dir.join(format!("{stem}.png"));
+                let actual = unique_path(dir, stem, "png", |_| false);
+                assert_eq!(actual.as_os_str(), expected.as_os_str());
+            }
+        }
     }
 }
