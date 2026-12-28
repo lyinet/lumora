@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1061,6 +1061,36 @@ cargo bench --locked -j 1 -p lumora-capture --bench thumbnails -- --cache
 **简体中文** · 表中取六次运行各分位数的中位数。九次采样的 P95 是最大值，易受波动影响。TSV 单位为毫秒。两版使用同一 Linux 隔离基准和缓存的 `itoa 1.0.18`、`syn 3.0.9`。上方命令供锁定依赖齐全的工作区复测。
 
 **繁體中文** · 表中取六次執行各百分位數的中位數。九次取樣的 P95 是最大值，易受波動影響。TSV 單位為毫秒。兩版使用同一 Linux 隔離基準和快取的 `itoa 1.0.18`、`syn 3.0.9`。上方指令供鎖定相依套件齊全的工作區複測。
+
+## History thumbnail key reuse, fourth pass · 历史缩略图键复用第四轮 · 歷史縮圖鍵重用第四輪
+
+**R4** · [Raw data · 原始数据 · 原始資料](performance-thumbnail-r4.tsv) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · current working tree → R4 · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib history:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench thumbnails -- --cache
+```
+
+| 120 images · 120 张 · 120 張 | P50 µs | P50 × | Faster pairs · 更快组数 · 較快組數 | P95 µs |
+|---|---:|---:|---:|---:|
+| First display · 首次显示 · 首次顯示 | 34.237 → 25.108 | 1.36× | 4/4 | 45.273 → 26.224 |
+| Repeat display · 重复显示 · 重複顯示 | 10.316 → 6.650 | 1.55× | 4/4 | 11.672 → 8.303 |
+| Filtered display · 筛选显示 · 篩選顯示 | 35.788 → 27.382 | 1.31× | 4/4 | 44.872 → 42.989 |
+| Fill empty cache · 空缓存填充 · 空快取填入 | 15.133 → 9.559 | 1.58× | 4/4 | 28.893 → 10.401 |
+| Replace existing · 原位替换 · 原位替換 | 5.644 → 5.714 | 0.99× | 1/4 | 5.879 → 6.069 |
+| Evict oldest · 满载淘汰 · 滿載淘汰 | 13.195 → 13.064 | 1.01× | 4/4 | 13.841 → 18.533 |
+
+**English** · R4 stores each materialised grid key as `Rc<str>`. Rebuilds and the window's displayed, requested and late-button maps share the key allocation. A new cross-thread `ThumbRequest` still receives an owned `String`. The key format, file naming, cache capacity and LRU order stay unchanged.
+
+The short isolated benchmark ran four alternating pairs. Each metric had one warm-up and nine timed samples. A was the current working tree before R4 and B was R4. Both display maps used `Rc<str>` so the comparison isolates key recomputation from cached key reuse. The first, repeat, filtered and fill P50 improved in all four pairs. Replacement was flat. Eviction P50 stayed flat and its P95 rose in this sample. Disk I/O, decoding, AppKit and network work are excluded.
+
+**简体中文** · R4 将每个已生成的网格键存为 `Rc<str>`。网格重建以及窗口的已显示、待请求和延迟按钮映射共享同一份键分配。新建跨线程 `ThumbRequest` 时仍传递独立的 `String`。键格式、文件命名、缓存容量和 LRU 顺序保持不变。
+
+短基准使用隔离环境交替运行四对。每个指标预热一次、计时九次。A 是 R4 之前的当前工作区，B 是 R4。两版显示映射都使用 `Rc<str>`，因此比较集中在键重新计算与缓存键复用。首次、重复、筛选和空缓存填充的 P50 均在四对中更快。原位替换基本持平。本次样本的淘汰 P50 基本持平，P95 上升。未计磁盘读写、解码、AppKit 和网络工作。
+
+**繁體中文** · R4 將每個已產生的網格鍵存為 `Rc<str>`。網格重建以及視窗的已顯示、待請求和延遲按鈕對照表共用同一份鍵配置。新建跨執行緒 `ThumbRequest` 時仍傳遞獨立的 `String`。鍵格式、檔案命名、快取容量和 LRU 順序保持不變。
+
+短基準在隔離環境交替執行四對。每個指標暖機一次、計時九次。A 是 R4 之前的目前工作區，B 是 R4。兩版顯示對照表都使用 `Rc<str>`，因此比較集中於鍵重新計算和快取鍵重用。首次、重複、篩選和空快取填入的 P50 均在四對中較快。原位替換大致持平。本次樣本的淘汰 P50 大致持平，P95 上升。不計磁碟讀寫、解碼、AppKit 和網路工作。
 
 ## History thumbnails, third pass · 历史缩略图第三轮 · 歷史縮圖第三輪
 

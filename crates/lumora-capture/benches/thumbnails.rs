@@ -66,22 +66,23 @@ fn memory(baseline: bool, grid: Grid) {
         }
         assert_eq!(search.len(), PAGE);
         let start = Instant::now();
-        let mut displayed = HashMap::with_capacity(PAGE);
+        let mut displayed: HashMap<Rc<str>, usize> = HashMap::with_capacity(PAGE);
         if baseline {
             for item in search.iter() {
-                let key = item.thumb_key();
-                displayed.insert(key.clone(), *cache.get(&key).unwrap());
+                let key: Rc<str> = item.thumb_key().into();
+                let image = *cache.get(key.as_ref()).unwrap();
+                displayed.insert(key, image);
             }
         } else {
             for (_, key) in search.thumbnail_rows(PAGE) {
-                let image = *cache.get(&key).unwrap();
+                let image = *cache.get(key.as_ref()).unwrap();
                 displayed.insert(key, image);
             }
         }
         let elapsed = start.elapsed();
         assert_eq!(displayed.len(), PAGE);
         for (i, item) in items.iter().enumerate().step_by(stride) {
-            assert_eq!(displayed[&item.thumb_key()], i);
+            assert_eq!(displayed[item.thumb_key().as_str()], i);
         }
         if n > 0 {
             samples.push(elapsed);

@@ -193,10 +193,10 @@ struct State {
     cache: HistoryThumbnails,
     // Retain only images in the current grid, including pages past the
     // cache bound. Filtering must not pin every image ever displayed.
-    displayed: RefCell<HashMap<String, Retained<NSImage>>>,
-    requested: RefCell<HashSet<String>>,
+    displayed: RefCell<HashMap<Rc<str>, Retained<NSImage>>>,
+    requested: RefCell<HashSet<Rc<str>>>,
     /// Thumbnail buttons by thumbnail key, for late images.
-    thumb_buttons: RefCell<HashMap<String, Vec<Retained<NSButton>>>>,
+    thumb_buttons: RefCell<HashMap<Rc<str>, Vec<Retained<NSButton>>>>,
     cell_targets: RefCell<Vec<Retained<ActionTarget>>>,
     _bar_targets: RefCell<Vec<Retained<ActionTarget>>>,
     _delegate: RefCell<Option<Retained<WindowDelegate>>>,
@@ -494,7 +494,8 @@ impl State {
                 }
             });
             let open_tip = open_tip(item);
-            let cached = self.cache.0.borrow_mut().get(&key).cloned().or_else(|| previous.get(&key).cloned());
+            let cached =
+                self.cache.0.borrow_mut().get(key.as_ref()).cloned().or_else(|| previous.get(key.as_ref()).cloned());
             let (image, missing) = if let Some(image) = cached {
                 displayed.insert(key, image.clone());
                 (Some(image), None)
@@ -527,7 +528,7 @@ impl State {
             targets.push(open);
             if let Some(key) = missing {
                 if self.requested.borrow_mut().insert(key.clone()) {
-                    wanted.push(ThumbRequest { key: key.clone(), path: item.path.clone(), kind: item.kind });
+                    wanted.push(ThumbRequest { key: key.to_string(), path: item.path.clone(), kind: item.kind });
                 }
                 self.thumb_buttons.borrow_mut().entry(key).or_default().push(thumb.clone());
             }
@@ -1029,7 +1030,7 @@ impl HistoryWindow {
         let ns = NSImage::initWithCGImage_size(NSImage::alloc(), image, CGSize::new(pw as f64, ph as f64));
         s.requested.borrow_mut().remove(key);
         if let Some(buttons) = s.thumb_buttons.borrow_mut().remove(key) {
-            s.displayed.borrow_mut().insert(key.to_string(), ns.clone());
+            s.displayed.borrow_mut().insert(Rc::<str>::from(key), ns.clone());
             for b in buttons {
                 b.setImage(Some(&ns));
             }

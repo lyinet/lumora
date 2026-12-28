@@ -19,9 +19,10 @@ pub struct HistorySearch {
     // A primary path identifies one capture in HistoryIndex. Only hits can
     // enter this set, including hits beyond the last materialised page.
     selected: HashSet<PathBuf>,
-    // One key per grid slot, tagged with the item index in this snapshot.
-    // Size is bounded by the largest displayed prefix, even across searches.
-    thumbnail_keys: RefCell<Vec<Option<(usize, String)>>>,
+    // One shared key per grid slot, tagged with the item index in this
+    // snapshot. Size is bounded by the largest displayed prefix, even across
+    // searches. Rc clones keep rebuilds from reallocating the 16-byte key.
+    thumbnail_keys: RefCell<Vec<Option<(usize, Rc<str>)>>>,
 }
 
 impl HistorySearch {
@@ -103,7 +104,7 @@ impl HistorySearch {
 
     /// Resolve keys lazily for the displayed prefix, avoiding repeated
     /// hashing of paths and hex formatting on every grid rebuild.
-    pub fn thumbnail_rows(&self, limit: usize) -> impl ExactSizeIterator<Item = (&HistoryItem, String)> {
+    pub fn thumbnail_rows(&self, limit: usize) -> impl ExactSizeIterator<Item = (&HistoryItem, Rc<str>)> {
         let shown = self.hits.len().min(limit);
         if self.thumbnail_keys.borrow().len() < shown {
             self.thumbnail_keys.borrow_mut().resize_with(shown, || None);
@@ -118,7 +119,7 @@ impl HistorySearch {
                 }
             }
             let prefix = directory.get_or_insert_with(|| ThumbDirectory::new(&item.path));
-            let key = prefix.key(item);
+            let key: Rc<str> = prefix.key(item).into();
             keys[slot] = Some((i, key.clone()));
             (item, key)
         })
@@ -509,7 +510,7 @@ mod tests {
         assert_eq!(search.selected(), &selected);
         assert!(!search.all_selected());
         for (item, key) in search.thumbnail_rows(6) {
-            assert_eq!(key, item.thumb_key());
+            assert_eq!(key.as_ref(), item.thumb_key().as_str());
         }
     }
 
@@ -636,7 +637,7 @@ mod tests {
         for (query, limit) in [("", 2), ("", usize::MAX), ("second", usize::MAX), ("", usize::MAX)] {
             search.set_query(query);
             let actual: Vec<_> = search.thumbnail_rows(limit).map(|(_, key)| key).collect();
-            let expected: Vec<_> = search.iter().take(limit).map(HistoryItem::thumb_key).collect();
+            let expected: Vec<_> = search.iter().take(limit).map(|item| Rc::<str>::from(item.thumb_key())).collect();
             assert_eq!(actual, expected);
         }
     }
@@ -648,7 +649,7 @@ mod tests {
         assert_eq!(search.thumbnail_keys.borrow().len(), 1);
         search.set_query("MOV");
         for (item, key) in search.thumbnail_rows(3) {
-            assert_eq!(key, item.thumb_key());
+            assert_eq!(key.as_ref(), item.thumb_key().as_str());
         }
         assert_eq!(search.thumbnail_keys.borrow().len(), 1);
         let mut next = sample();
@@ -658,7 +659,7 @@ mod tests {
         assert!(search.thumbnail_keys.borrow().is_empty());
         search.set_query("");
         for (item, key) in search.thumbnail_rows(3) {
-            assert_eq!(key, item.thumb_key());
+            assert_eq!(key.as_ref(), item.thumb_key().as_str());
         }
     }
 
