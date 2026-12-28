@@ -7,6 +7,31 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Editor undo and redo, third pass · 编辑器撤销与重做第三轮 · 編輯器復原與重做第三輪
+
+**AQ** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-3.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · `425796c` · `run=AQ`
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-redo
+```
+
+| Metric · 指标 · 指標 | P50 ms · 425796c | P50 ms · AQ | P95 ms · 425796c | P95 ms · AQ | P50 × | AQ P50 ↓ |
+|---|---:|---:|---:|---:|---:|---:|
+| `undo_nudge_32` | 0.003916 | 0.003125 | 0.004106 | 0.003776 | 1.25× | 3/3 |
+| `redo_nudge_32` | 0.003705 | 0.002835 | 0.003726 | 0.002885 | 1.31× | 3/3 |
+| `undo_nudge_1024` | 0.073851 | 0.003436 | 0.091107 | 0.003836 | 21.49× | 3/3 |
+| `redo_nudge_1024` | 0.073700 | 0.003105 | 0.091617 | 0.003425 | 23.74× | 3/3 |
+| `undo_masks_512` | 0.004046 | 0.003395 | 0.004126 | 0.003495 | 1.19× | 3/3 |
+| `redo_masks_512` | 0.002604 | 0.001513 | 0.002715 | 0.001632 | 1.72× | 3/3 |
+| `undo_clear_1024` | 0.000080 | 0.000080 | 0.000100 | 0.000110 | 1.00× | 0/3 |
+| `redo_clear_1024` | 0.001352 | 0.000090 | 0.001382 | 0.000110 | 15.02× | 3/3 |
+
+**English** · Run the paired script below with `run=AQ`. Both builds use the same driver. Only `annotate/document.rs` changes. Selection lookup checks the last edited layer’s revision and ID first. A mask batch or clear can reuse its last validation until another edit advances the revision. The table shows medians across three alternating pairs and counts strictly lower P50s. Each run warmed up three times and timed 41 samples on CPU 1 in an isolated Linux x86_64 build (AMD EPYC 9D64, Rust 1.99.1). Each sample traverses 64 nudges or one batch, excluding setup and drawing. Undoing a clear stayed at 80 ns P50. Its P95 rose from 100 to 110 ns, close to timer overhead.
+
+**简体中文** · 下方配对脚本设置 `run=AQ`。两版共用同一驱动，只替换 `annotate/document.rs`。查找选中项先核对最近编辑的修订号和图层 ID。批量遮罩和清空可沿用上次校验结果，其他编辑推进修订号后重新校验。表中取三组交替配对的中位数，末列统计 P50 严格降低的组数。Linux x86_64 隔离构建（AMD EPYC 9D64，Rust 1.99.1），固定 CPU 1，每次预热 3 次、计时 41 次。每个样本回放 64 次微移或 1 个批次，不含准备和绘制。清空后的撤销 P50 保持 80 纳秒，P95 从 100 增至 110 纳秒，接近计时开销。
+
+**繁體中文** · 下方配對腳本設定 `run=AQ`。兩版共用同一驅動程式，只替換 `annotate/document.rs`。查找選取項目時先核對最近編輯的修訂號與圖層 ID。批次遮罩和清空可沿用上次驗證結果，其他編輯推進修訂號後重新驗證。表中取三組交替配對的中位數，末欄統計 P50 嚴格降低的組數。Linux x86_64 隔離建置（AMD EPYC 9D64，Rust 1.99.1），固定 CPU 1，每次預熱 3 次、計時 41 次。每個樣本重播 64 次微移或 1 個批次，不含準備和繪製。清空後的復原 P50 維持 80 奈秒，P95 從 100 增至 110 奈秒，接近計時開銷。
+
 ## Batch redaction, second pass · 批量打码第二轮 · 批次遮罩第二輪
 
 **AP** · [Raw data · 原始数据 · 原始資料](performance-redact-batch-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · `37f7997` → AP · `run=AP`
@@ -1362,6 +1387,7 @@ mkdir "$work/base" "$work/after" "$work/tmp"
 pkg=crates/lumora-capture
 bench=performance
 ref=4ae0fee
+if [[ $run == AQ ]]; then ref=425796c; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == P ]]; then ref=ff72ebc; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == O ]]; then ref=0602d62; fi
 if [[ $run == Z ]]; then ref=5b7128e; fi
@@ -1374,6 +1400,11 @@ if [[ $run == H ]]; then ref=667a3ae; fi
 if [[ $run == G ]]; then ref=7445926; fi
 git archive "$ref" | tar -x -C "$work/after"
 case "$run" in
+    AQ)
+        git archive "$ref" | tar -x -C "$work/base"
+        file=crates/lumora-core/src/annotate/document.rs
+        cp "$file" "$work/after/$file"
+        ;;
     P)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
@@ -1536,7 +1567,7 @@ run_bench() {
     if [[ $run == I && $(uname -s) == Darwin && $# == 1 ]]; then
         local -x LUMORA_BENCH_EDITOR_PIXELS="$work/tmp/$pair-$1.bgra"
     fi
-    if [[ $run == P && $# == 1 ]]; then set -- "$1" -- --undo-redo; fi
+    if [[ ( $run == P || $run == AQ ) && $# == 1 ]]; then set -- "$1" -- --undo-redo; fi
     if [[ ( $run == O || $run == AP ) && $# == 1 ]]; then set -- "$1" -- --redact-batch; fi
     if [[ $run == N && $# == 1 ]]; then set -- "$1" -- --ocr-batch; fi
     if [[ $run == H && $# == 1 ]]; then set -- "$1" -- --recording-only; fi
@@ -1548,7 +1579,7 @@ run_bench() {
 run_bench base --no-run
 run_bench after --no-run
 metrics="scroll_bgra ocr_assemble history_query export_atomic"
-if [[ $run == P ]]; then
+if [[ $run == P || $run == AQ ]]; then
     metrics="undo_nudge_32 redo_nudge_32 undo_nudge_1024 redo_nudge_1024"
     metrics+=" undo_masks_512 redo_masks_512 undo_clear_1024 redo_clear_1024"
 elif [[ $run == O || $run == AP ]]; then
@@ -1578,6 +1609,7 @@ elif [[ $(uname -s) == Darwin ]]; then
 fi
 printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$work/results.tmp"
 pairs=9
+if [[ $run == AQ ]]; then pairs=3; fi
 if [[ $run == Z || $run == AP ]]; then pairs=5; fi
 for ((pair=1; pair<=pairs; pair++)); do
     order=(base after)

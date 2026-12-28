@@ -82,6 +82,8 @@ enum Step {
         start: usize,
         ids: Vec<AnnotationId>,
         detached: Vec<Annotation>,
+        /// Revision at which the group was last attached or detached.
+        verified_at: u64,
     },
 }
 
@@ -228,10 +230,20 @@ impl Document {
     }
 
     pub fn get(&self, id: AnnotationId) -> Option<&Annotation> {
-        self.items.iter().find(|a| a.id == id)
+        self.index_of(id).map(|i| &self.items[i])
     }
 
     pub fn index_of(&self, id: AnnotationId) -> Option<usize> {
+        // Selection checks after undo/redo often ask for the layer we just edited.
+        if let Some((at, edit)) = self.last_edit {
+            let index = match edit {
+                LayerEdit::Replace(index) => index,
+                LayerEdit::Reorder { to, .. } => to,
+            };
+            if at == self.revision && self.items[index].id == id {
+                return Some(index);
+            }
+        }
         self.items.iter().position(|a| a.id == id)
     }
 
@@ -368,7 +380,8 @@ impl Document {
 
     fn replay(&mut self, step: &mut Step, undo: bool) -> bool {
         match step {
-            Step::Command(cmd) => return if undo { self.apply(&cmd.inverse()) } else { self.apply(cmd) },
+            Step::Command(cmd) if undo => self.apply(&cmd.inverse()),
+            Step::Command(cmd) => self.apply(cmd),
             Step::Replace { index, other } => {
                 // Untracked edits can shift a layer without changing its id.
                 if self.items.get(*index).map(|a| a.id) != Some(other.id) {
@@ -377,27 +390,30 @@ impl Document {
                 }
                 std::mem::swap(&mut self.items[*index], other);
                 self.mark_edit(LayerEdit::Replace(*index));
-                return true;
+                true
             }
-            Step::Tail { start, ids, detached } => {
-                // Later commands have already been undone. The group is
-                // either the exact suffix or wholly owned by this step.
+            Step::Tail { start, ids, detached, verified_at } => {
+                // A successful transfer proves both the suffix identity and
+                // the absence of its ids in the prefix. Any intervening edit,
+                // including an untracked gesture, requires a fresh check.
                 let attached = detached.is_empty();
-                if attached {
-                    let Some(tail) = self.items.get(*start..) else { return false };
-                    if !tail.iter().map(|a| a.id).eq(ids.iter().copied()) {
-                        return false;
-                    }
-                } else {
-                    if self.items.len() != *start {
-                        return false;
-                    }
-                    // Only add_many can leave a prefix. Its ids are consecutive,
-                    // so check for collisions in a single pass before restoring.
-                    if *start != 0 {
-                        let range = ids[0]..=ids[ids.len() - 1];
-                        if self.items.iter().any(|a| range.contains(&a.id)) {
+                if *verified_at != self.revision {
+                    if attached {
+                        let Some(tail) = self.items.get(*start..) else { return false };
+                        if !tail.iter().map(|a| a.id).eq(ids.iter().copied()) {
                             return false;
+                        }
+                    } else {
+                        if self.items.len() != *start {
+                            return false;
+                        }
+                        // Only add_many can leave a prefix. Its ids are consecutive,
+                        // so check for collisions in a single pass before restoring.
+                        if *start != 0 {
+                            let range = ids[0]..=ids[ids.len() - 1];
+                            if self.items.iter().any(|a| range.contains(&a.id)) {
+                                return false;
+                            }
                         }
                     }
                 }
@@ -409,11 +425,11 @@ impl Document {
                     self.items.append(detached);
                 }
                 // Match the old per-item changes plus the enclosing batch.
-                self.revision += ids.len() as u64;
+                self.revision += ids.len() as u64 + 1;
+                *verified_at = self.revision;
+                true
             }
         }
-        self.revision += 1;
-        true
     }
 
     /// Apply without touching history.
@@ -507,8 +523,8 @@ impl Document {
             ids.push(id);
             self.items.push(Annotation { id, shape, style });
         }
-        self.history.push(Step::Tail { start, ids: ids.clone(), detached: Vec::new() });
         self.revision += count as u64 + 1;
+        self.history.push(Step::Tail { start, ids: ids.clone(), detached: Vec::new(), verified_at: self.revision });
         ids
     }
 
@@ -570,8 +586,8 @@ impl Document {
         }
         let ids = self.items.iter().map(|a| a.id).collect();
         let detached = std::mem::take(&mut self.items);
-        self.history.push(Step::Tail { start: 0, ids, detached });
         self.revision += count as u64 + 1;
+        self.history.push(Step::Tail { start: 0, ids, detached, verified_at: self.revision });
         true
     }
 
@@ -923,6 +939,64 @@ mod tests {
         assert!(!branch.redo());
         assert!(d.redo());
         assert!(d.items().is_empty());
+    }
+
+    #[test]
+    fn lookup_follows_replayed_layer_and_falls_back_after_removal() {
+        let mut d = doc();
+        let ids = d.add_many(vec![rect_shape(0.0), rect_shape(20.0), rect_shape(40.0)], Style::default());
+        let check = |d: &Document| {
+            for &id in &ids {
+                let position = d.items().iter().position(|a| a.id == id);
+                assert_eq!(d.index_of(id), position);
+                assert_eq!(d.get(id), position.map(|i| &d.items()[i]));
+            }
+        };
+        assert!(d.update(ids[2], |a| a.shape = rect_shape(60.0)));
+        check(&d);
+        assert!(d.undo());
+        check(&d);
+        assert!(d.redo());
+        check(&d);
+        assert!(d.send_to_back(ids[2]));
+        check(&d);
+        assert!(d.undo());
+        check(&d);
+        d.remove_untracked(ids[0]).unwrap();
+        check(&d);
+        assert!(!d.redo());
+        assert!(d.undo());
+        check(&d);
+        assert!(d.clear());
+        check(&d);
+    }
+
+    #[test]
+    fn clear_rechecks_both_sides_after_untracked_edits() {
+        let mut d = doc();
+        let style = Style::default();
+        let ids = d.add_many(vec![rect_shape(0.0), rect_shape(20.0)], style);
+        assert!(d.clear());
+        assert!(d.undo());
+        assert!(d.redo());
+        let extra = Annotation { id: d.new_id(), shape: rect_shape(40.0), style };
+        d.insert_untracked(extra.clone());
+        let revision = d.revision();
+        assert!(!d.undo());
+        assert_eq!(d.revision(), revision);
+        assert_eq!(d.remove_untracked(extra.id), Some(extra));
+        assert!(d.undo());
+        let first = d.remove_untracked(ids[0]).unwrap();
+        d.insert_untracked(first);
+        let revision = d.revision();
+        assert!(!d.redo());
+        assert_eq!(d.revision(), revision);
+        assert!(d.history().can_redo());
+        assert_eq!(d.items().iter().map(|a| a.id).collect::<Vec<_>>(), [ids[1], ids[0]]);
+        let second = d.remove_untracked(ids[1]).unwrap();
+        d.insert_untracked(second);
+        assert!(d.redo());
+        assert!(d.is_empty());
     }
 
     #[test]
