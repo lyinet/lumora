@@ -362,6 +362,48 @@ Both builds use the current driver with `--fast` and the same isolated Linux man
 
 兩版共用目前基準的 `--fast` 模式及鎖定 PNG 相依套件的 Linux 隔離清單，僅替換 `fast_png.rs`。三組配對交替順序，每組每版每項預熱一次、計時九次。表中分別取三組 P50、P95 的中位數，每組 P95 為九次最大值。計入 BGRA 複製、打包與 PNG 編碼，排除輸入產生、解碼、驗證與磁碟讀寫。本組未測 macOS ImageIO 與 JPEG。
 
+## History search, fourth pass · 历史查询第四轮 · 歷史查詢第四輪
+
+**AN4** · [Raw data · 原始数据 · 原始資料](performance-history-search-4.tsv) · [Search · 搜索 · 搜尋](../crates/lumora-core/src/history.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/history.rs)
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib history:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench history -- --search
+```
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 codegen unit · A = `f04aabb` · B = AN4 · AB / BA / AB / BA
+
+| Metric · 指标 · 指標 | P50 ms A → B | P95 ms A → B | P50 A/B | Faster pairs · 更快组数 · 較快組數 |
+|---|---:|---:|---:|---:|
+| `history_cold` | 0.726059 → 0.579810 | 0.784706 → 0.677621 | 1.25× | 4/4 |
+| `history_typing` | 1.622472 → 1.476604 | 2.014310 → 14.151012 | 1.10× | 4/4 |
+| `history_name` | 0.266309 → 0.264938 | 0.288832 → 0.432158 | 1.00× | 2/4 |
+| `history_cjk` | 0.307972 → 0.139178 | 0.364766 → 0.173570 | 2.21× | 4/4 |
+| `history_ocr_hit` | 0.688156 → 0.367231 | 0.867996 → 0.416184 | 1.87× | 4/4 |
+| `history_ocr_near` | 0.619934 → 0.490450 | 0.750174 → 0.547136 | 1.26× | 4/4 |
+| `history_miss` | 0.634552 → 0.507006 | 0.906824 → 0.562243 | 1.25× | 4/4 |
+| `history_unicode` | 3.204164 → 0.728602 | 16.665578 → 0.783725 | 4.41× | 4/4 |
+| `history_cjk_miss` | 0.985803 → 0.500465 | 2.230750 → 0.559830 | 2.01× | 4/4 |
+| `history_ocr_k` | 0.619904 → 0.619238 | 0.783555 → 1.152278 | 1.00× | 2/4 |
+
+**English** · A single non-ASCII term checks the original OCR text first. A literal hit skips both file names. For ASCII terms of 2–64 bytes, the endpoint check only needs exceptions for K → k and İ → i plus a combining dot. Tests check the lowercase mappings of all non-ASCII scalars. Chinese hits took 0.139 ms and mixed Unicode took 0.729 ms. File names and the `keyboard` miss were flat.
+
+Use this revision’s benchmark on both revisions. The measurements used an isolated Linux build of the history modules with cached dependencies. Each run starts from 5,000 existing items and counts matches and prepares up to 120 keys per step. Typing includes six steps. Each metric has one warmup and nine samples. Times and paired P50 ratios are separate medians over four pairs. These timings exclude snapshot creation, OCR recognition and window rendering.
+
+P95 is the maximum of nine samples. Two B typing runs peaked at 26.83 and 26.68 ms. A also had spikes. One extra BA check gave typing P95 of 2.319 → 1.522 ms (A → B), excluded from the table. The short runs leave tail latency unresolved.
+
+**简体中文** · 单个非 ASCII 词先查 OCR 原文，命中时跳过文件名与文档名。2–64 字节 ASCII 词的首尾预筛仅需为 K 转 k、İ 转 i 加组合点保留回退。测试遍历所有非 ASCII 标量的小写映射。中文命中耗时 0.139 ms，混合 Unicode 耗时 0.729 ms。纯文件名和 `keyboard` 未命中基本持平。
+
+两版使用本轮同一份基准。表中数据来自 Linux 上用缓存依赖隔离编译的历史模块。每次从已有的 5,000 条记录开始，每步统计命中数并生成最多 120 个键，连续输入含六步。每项预热一次，采样九次。耗时和配对 P50 倍数分别取四组的中位数。计时不含快照创建、OCR 识别和窗口渲染。
+
+P95 是九次采样的最大值。B 版连续输入有两组峰值达 26.83 和 26.68 ms，A 版也有尖峰。另按 BA 顺序复核一对，连续输入 P95 为 2.319 → 1.522 ms（A → B），未计入表格。短测尚不能确定尾延迟变化。
+
+**繁體中文** · 單個非 ASCII 詞先查 OCR 原文，命中時跳過檔名與文件名稱。2–64 位元組 ASCII 詞的首尾預篩僅需為 K 轉 k、İ 轉 i 加組合點保留回退。測試遍歷所有非 ASCII 純量的小寫對應。中文命中耗時 0.139 ms，混合 Unicode 耗時 0.729 ms。純檔名和 `keyboard` 未命中大致持平。
+
+兩版使用本輪同一份基準。表中資料來自 Linux 上以快取相依套件隔離編譯的歷史模組。每次從既有的 5,000 筆記錄開始，每步統計命中數並產生最多 120 個鍵，連續輸入含六步。每項預熱一次，取樣九次。耗時和配對 P50 倍數分別取四組的中位數。計時不含快照建立、OCR 辨識和視窗繪製。
+
+P95 是九次取樣的最大值。B 版連續輸入有兩組峰值達 26.83 和 26.68 ms，A 版也有尖峰。另按 BA 順序複核一對，連續輸入 P95 為 2.319 → 1.522 ms（A → B），未計入表格。短測尚無法確定尾端延遲變化。
+
 ## History search, third pass · 历史搜索第三轮 · 歷史搜尋第三輪
 
 **AN** · [Raw data · 原始数据 · 原始資料](performance-history-search-3.tsv) · [Search · 搜索 · 搜尋](../crates/lumora-core/src/history.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/history.rs)

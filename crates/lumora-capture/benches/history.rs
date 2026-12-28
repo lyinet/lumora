@@ -94,6 +94,9 @@ fn search_only() {
         ("history_ocr_near", &items, &["snapshot"], &[]),
         ("history_miss", &items, &["summary"], &[]),
         ("history_unicode", &unicode, &["i\u{307}st ος NEEDLE"], &unicode_hits),
+        // Exercise a literal miss and the extra check for a possible K → k.
+        ("history_cjk_miss", &items, &["未找到"], &[]),
+        ("history_ocr_k", &items, &["keyboard"], &[]),
     ] {
         let found = page(expected.iter().copied(), PAGE);
         let all = page(items.iter(), PAGE);

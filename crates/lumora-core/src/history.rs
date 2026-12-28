@@ -178,6 +178,16 @@ impl HistoryItem {
         if terms.is_empty() {
             return true;
         }
+        // A single non-ASCII term often occurs verbatim in OCR. On a hit
+        // neither file name needs decoding. Check both before folding OCR.
+        if let ([term], Some(text)) = (terms, self.ocr_text.as_deref()) {
+            if !term.is_ascii() {
+                return text.contains(term)
+                    || SearchName::new(&self.path).contains(term)
+                    || self.document.as_deref().is_some_and(|doc| SearchName::new(doc).contains(term))
+                    || non_ascii_ocr_fallback(text, term);
+            }
+        }
         let name = SearchName::new(&self.path);
         let document = self.document.as_deref().map(SearchName::new);
         let mut lowered = None;
@@ -249,17 +259,26 @@ impl<'a> SearchName<'a> {
     fn contains(&self, term: &str) -> bool {
         match self {
             Self::Lower(name) => name.contains(term),
-            Self::Ascii(name) => contains_ascii(name, term.as_bytes()),
+            Self::Ascii(name) => {
+                let needle = term.as_bytes();
+                starts_with_ascii(name, needle) || contains_ascii_after_start(name, needle)
+            }
         }
     }
 }
 
-// At least one side is ASCII. Check only the first byte up front;
-// the exact comparison rejects any non-ASCII byte in the remainder.
-fn contains_ascii(bytes: &[u8], needle: &[u8]) -> bool {
-    let Some((&first, rest)) = needle.split_first() else { return true };
+// At least one side is ASCII. Try the common prefix as a single comparison.
+fn starts_with_ascii(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.get(..needle.len()).is_some_and(|head| head.eq_ignore_ascii_case(needle))
+}
+
+fn contains_ascii_after_start(bytes: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else { return false };
     first.is_ascii()
-        && bytes.windows(needle.len()).any(|w| w[0].eq_ignore_ascii_case(&first) && w[1..].eq_ignore_ascii_case(rest))
+        && bytes
+            .windows(needle.len())
+            .skip(1)
+            .any(|w| w[0].eq_ignore_ascii_case(&first) && w[1..].eq_ignore_ascii_case(rest))
 }
 
 // E3..E9 lead U+3000..U+9FFF, which all lowercase to themselves.
@@ -269,17 +288,20 @@ fn needs_unicode_case(b: u8) -> bool {
 
 // For an ASCII match, the ends must occur at the right distance. The
 // bit mask also folds some punctuation, so a positive still needs a check.
-// A non-trivial Unicode mapping (e.g. K → k) can break that condition.
-// Check every lead byte, including the suffix omitted by zip.
-fn may_contain_ascii(bytes: &[u8], needle: &[u8]) -> bool {
+fn may_contain_ascii(text: &str, needle: &[u8]) -> bool {
+    let bytes = text.as_bytes();
     let distance = needle.len() - 1;
     let first = needle[0] | 0x20;
     let last = needle[distance] | 0x20;
     let possible = bytes
         .iter()
         .zip(bytes.iter().skip(distance))
-        .fold(false, |found, (&x, &y)| found | needs_unicode_case(x) | (((x | 0x20) == first) & ((y | 0x20) == last)));
-    possible || bytes[bytes.len().saturating_sub(distance)..].iter().any(|&b| needs_unicode_case(b))
+        .fold(false, |found, (&x, &y)| found | (((x | 0x20) == first) & ((y | 0x20) == last)));
+
+    // Only two non-ASCII scalars lowercase into ASCII (checked in tests).
+    // İ adds a combining dot after i, so only a final i can match it.
+    // Look across the entire text, including the suffix omitted by zip.
+    possible || (needle.ends_with(b"i") && text.contains('İ')) || (needle.contains(&b'k') && text.contains('K'))
 }
 
 fn ocr_contains(text: &str, term: &str, lowered: &mut Option<String>) -> bool {
@@ -289,13 +311,16 @@ fn ocr_contains(text: &str, term: &str, lowered: &mut Option<String>) -> bool {
     if term.is_ascii() {
         let bytes = text.as_bytes();
         let needle = term.as_bytes();
-        // Bound the unpaired suffix and the exact comparison. Keep the
-        // normal substring search for long, pasted queries.
+        // Try the start of the first line before scanning the whole text.
+        // Bound exact comparisons for long, pasted queries.
         if (2..=64).contains(&needle.len()) {
-            if !may_contain_ascii(bytes, needle) {
+            if starts_with_ascii(bytes, needle) {
+                return true;
+            }
+            if !may_contain_ascii(text, needle) {
                 return false;
             }
-            if contains_ascii(&bytes[..bytes.len().min(64)], needle) {
+            if contains_ascii_after_start(&bytes[..bytes.len().min(64)], needle) {
                 return true;
             }
         }
@@ -304,6 +329,17 @@ fn ocr_contains(text: &str, term: &str, lowered: &mut Option<String>) -> bool {
         return true;
     }
     lowered.get_or_insert_with(|| lowercase_ocr(text)).contains(term)
+}
+
+// After a literal miss, changing ASCII letters cannot create a match
+// for a term without any. Check for other case mappings before allocating.
+fn non_ascii_ocr_fallback(text: &str, term: &str) -> bool {
+    if !term.as_bytes().iter().any(u8::is_ascii_alphabetic)
+        && !text.as_bytes().iter().fold(false, |other, &b| other | needs_unicode_case(b))
+    {
+        return false;
+    }
+    lowercase_ocr(text).contains(term)
 }
 
 fn lowercase_ocr(text: &str) -> String {
@@ -1377,6 +1413,57 @@ mod tests {
     }
 
     #[test]
+    fn ocr_prefilters_cover_unicode_lowercase_mappings() {
+        // Guard the shortcuts against changes to Rust's Unicode tables.
+        for c in '\u{80}'..=char::MAX {
+            let mut lower = c.to_lowercase();
+            let first = lower.next().unwrap();
+            if !needs_unicode_case(c.encode_utf8(&mut [0; 4]).as_bytes()[0]) {
+                assert_eq!(first, c);
+                assert_eq!(lower.next(), None);
+            } else if first.is_ascii() || lower.any(|v| v.is_ascii()) {
+                match c {
+                    'İ' => assert_eq!(c.to_lowercase().to_string(), "i\u{307}"),
+                    'K' => assert_eq!(c.to_lowercase().to_string(), "k"),
+                    _ => panic!("unhandled ASCII output from {c:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn single_term_ocr_and_name_shortcuts_match_lowercased_fields() {
+        let mut shot = item("/ignored/樣本.PNG", ItemKind::Screenshot, 1);
+        shot.document = Some("/ignored/計畫.LUMORA".into());
+        for text in ["Photo截图ABC", "截圖 123", "ÉTÉ ΟΣ ΟΣΑ", "xİZ Key AKB"] {
+            shot.ocr_text = Some(text.to_owned());
+            let fields = ["樣本.png".to_owned(), "計畫.lumora".to_owned(), text.to_lowercase()];
+            for term in [
+                "樣本",
+                "計畫",
+                "截圖",
+                "截图",
+                "截图abc",
+                "o截图",
+                "未找到",
+                "截圖1",
+                "été",
+                "ος",
+                "οσα",
+                "xi",
+                "xiz",
+                "xi\u{307}z",
+                "key",
+                "akb",
+                "計畫截圖",
+            ] {
+                let expected = fields.iter().any(|field| field.contains(term));
+                assert_eq!(shot.matches(Filter::All, term), expected, "{text} / {term}");
+            }
+        }
+    }
+
+    #[test]
     fn ascii_ocr_filter_only_rejects_impossible_matches() {
         for offset in [0, 1, 60, 61, 62, 63, 64, 127, 128] {
             let pad = "截圖".repeat(2) + &".".repeat(offset);
@@ -1411,6 +1498,8 @@ mod tests {
         let mut lower = None;
         assert!(!ocr_contains(&text, "summary", &mut lower));
         assert!(ocr_contains(&text, "screen", &mut lower));
+        assert!(!ocr_contains("İstanbul ΟΣ Kelvin", "needle", &mut lower));
+        assert!(!ocr_contains("xİZ", "xiz", &mut lower));
         assert!(lower.is_none());
         assert!(ocr_contains("abcK", "abck", &mut lower));
         assert_eq!(lower.as_deref(), Some("abck"));
