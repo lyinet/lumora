@@ -13,6 +13,13 @@ pub(super) struct Cached<L> {
 
 pub(super) enum LayerUpdate<L> {
     Unchanged,
+    Insert {
+        index: u32,
+    },
+    /// Keep the child alive until it is detached from its parent.
+    Remove {
+        old: L,
+    },
     /// Keep the previous layer alive until its native parent replaces it.
     Replace {
         index: usize,
@@ -27,6 +34,10 @@ pub(super) enum LayerUpdate<L> {
 
 pub(super) struct Layers<L> {
     entries: Vec<Cached<L>>,
+    badge_count: u32,
+    // Remains an upper bound after a removal. Restoring that same id or
+    // adding a newer one cannot change any surviving badge's number.
+    badge_id_bound: AnnotationId,
     revision: Option<u64>,
     text_scale: f64,
     editing: Option<AnnotationId>,
@@ -34,7 +45,7 @@ pub(super) struct Layers<L> {
 
 impl<L> Layers<L> {
     pub fn new() -> Self {
-        Self { entries: Vec::new(), revision: None, text_scale: 0.0, editing: None }
+        Self { entries: Vec::new(), badge_count: 0, badge_id_bound: 0, revision: None, text_scale: 0.0, editing: None }
     }
 
     pub fn entries(&self) -> &[Cached<L>] {
@@ -42,13 +53,20 @@ impl<L> Layers<L> {
     }
 
     fn single_edit(&self, doc: &Document, text_scale: f64, editing: Option<AnnotationId>) -> Option<LayerEdit> {
-        if text_scale != self.text_scale || editing != self.editing || self.entries.len() != doc.items().len() {
+        if text_scale != self.text_scale || editing != self.editing {
             return None;
         }
-        doc.layer_edit_since(self.revision?)
+        let edit = doc.layer_edit_since(self.revision?)?;
+        let len = self.entries.len();
+        let expected = match edit {
+            LayerEdit::Insert(_) => len + 1,
+            LayerEdit::Remove { .. } => len.checked_sub(1)?,
+            _ => len,
+        };
+        (doc.items().len() == expected).then_some(edit)
     }
 
-    /// A single replacement or move needs no new sublayer array.
+    /// Apply an isolated edit without constructing a new sublayer array.
     pub fn sync(
         &mut self,
         doc: &Document,
@@ -58,6 +76,38 @@ impl<L> Layers<L> {
         mut hide: impl FnMut(&L, bool),
     ) -> LayerUpdate<L> {
         let index = match self.single_edit(doc, text_scale, editing) {
+            Some(LayerEdit::Insert(index)) if u32::try_from(index).is_ok() => {
+                let item = &doc.items()[index];
+                let step = if matches!(item.shape, Shape::Step { .. }) {
+                    if self.badge_count != 0 && item.id < self.badge_id_bound {
+                        return self.sync_all(doc, text_scale, editing, build, hide);
+                    }
+                    self.badge_id_bound = item.id;
+                    self.badge_count += 1;
+                    Some(self.badge_count)
+                } else {
+                    None
+                };
+                let layer = build(item, step);
+                if editing == Some(item.id) {
+                    hide(&layer, true);
+                }
+                self.entries.insert(index, Cached { item: item.clone(), step, layer });
+                self.revision = Some(doc.revision());
+                return LayerUpdate::Insert { index: index as u32 };
+            }
+            Some(LayerEdit::Remove { index, id }) => {
+                let entry = &self.entries[index];
+                if entry.item.id != id || entry.step.is_some_and(|n| n != self.badge_count) {
+                    return self.sync_all(doc, text_scale, editing, build, hide);
+                }
+                if entry.step.is_some() {
+                    self.badge_count -= 1;
+                }
+                let old = self.entries.remove(index).layer;
+                self.revision = Some(doc.revision());
+                return LayerUpdate::Remove { old };
+            }
             Some(LayerEdit::Reorder { from, to })
                 if self.entries[from].item.id == doc.items()[to].id && u32::try_from(to).is_ok() =>
             {
@@ -111,7 +161,16 @@ impl<L> Layers<L> {
             let len = doc.items().len();
             changed = self.entries.len() != len;
             self.entries.reserve(len.saturating_sub(self.entries.len()));
+            self.badge_count = 0;
+            self.badge_id_bound = 0;
             for (i, (item, step)) in doc.items_with_steps().enumerate() {
+                // Steps arrive in paint order, which may differ from creation order.
+                if let Some(number) = step {
+                    if number > self.badge_count {
+                        self.badge_count = number;
+                        self.badge_id_bound = item.id;
+                    }
+                }
                 if self.entries.get(i).is_some_and(|c| c.item.id != item.id) {
                     // An insertion, deletion or reorder: index only the displaced
                     // suffix. Appending and editing in place never need a map.
@@ -162,6 +221,90 @@ mod tests {
     use lumora_core::annotate::Style;
     use lumora_core::{Point, Rect, Size};
     use std::cell::Cell;
+
+    #[test]
+    fn middle_removal_and_undo_preserve_siblings_and_hide_restored_text() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let line = Shape::Line { start: Point::ZERO, end: Point::new(10.0, 10.0) };
+        let text = Shape::Text { origin: Point::ZERO, text: "A".into(), size: doc.size(), background: false };
+        let ids = doc.add_many(vec![line.clone(), text, line], Style::default());
+        let mut cache = Layers::new();
+        let mut serial = 0;
+        let mut sync = |doc: &Document, expected: &[usize]| {
+            let update = cache.sync(
+                doc,
+                1.0,
+                Some(ids[1]),
+                |_, _| {
+                    serial += 1;
+                    (serial, Cell::new(false))
+                },
+                |layer, hide| layer.1.set(hide),
+            );
+            assert_eq!(cache.entries().len(), doc.items().len());
+            assert_eq!(cache.entries().iter().map(|c| c.layer.0).collect::<Vec<_>>(), expected);
+            for (c, item) in cache.entries().iter().zip(doc.items()) {
+                assert_eq!(&c.item, item);
+                assert_eq!(c.layer.1.get(), item.id == ids[1]);
+            }
+            update
+        };
+        assert!(matches!(sync(&doc, &[1, 2, 3]), LayerUpdate::Reload));
+        assert!(doc.remove(ids[1]));
+        assert!(matches!(sync(&doc, &[1, 3]), LayerUpdate::Remove { old: (2, _) }));
+        assert!(doc.undo());
+        assert!(matches!(sync(&doc, &[1, 4, 3]), LayerUpdate::Insert { index: 1 }));
+        assert!(doc.redo());
+        assert!(matches!(sync(&doc, &[1, 3]), LayerUpdate::Remove { old: (4, _) }));
+        assert!(doc.undo());
+        assert!(doc.update(ids[0], |item| item.style.opacity = 25));
+        assert!(matches!(sync(&doc, &[5, 6, 3]), LayerUpdate::Reload));
+    }
+
+    #[test]
+    fn only_the_newest_badge_can_be_spliced_without_renumbering() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let badge = Shape::Step { center: Point::ZERO };
+        let ids = doc.add_many(vec![badge.clone(); 2], Style::default());
+        assert!(doc.send_to_back(ids[1]));
+        let mut cache = Layers::new();
+        let mut sync = |doc: &Document, scale| {
+            let update = cache.sync(doc, scale, None, |_, step| step.unwrap(), |_, _| unreachable!());
+            assert_eq!(cache.entries().len(), doc.items().len());
+            for (c, item) in cache.entries().iter().zip(doc.items()) {
+                assert_eq!(&c.item, item);
+                assert_eq!(Some(c.layer), doc.step_number(item.id));
+            }
+            update
+        };
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Reload));
+        let newest = doc.add(badge, Style::default());
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Insert { index: 2 }));
+        assert!(doc.send_to_back(newest));
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Move { index: 0 }));
+        assert!(doc.remove(newest));
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Remove { old: 3 }));
+        assert!(doc.undo());
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Insert { index: 0 }));
+        assert!(doc.remove(ids[0]));
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Reload));
+        assert!(doc.undo());
+        assert!(matches!(sync(&doc, 1.0), LayerUpdate::Reload));
+        assert!(doc.remove(newest));
+        assert!(matches!(sync(&doc, 2.0), LayerUpdate::Reload));
+        assert!(doc.undo());
+        assert!(matches!(sync(&doc, 2.0), LayerUpdate::Insert { index: 0 }));
+        // Two consecutive removals leave a conservative upper bound. Undo
+        // restores the smaller id first and must recover its correct rank.
+        assert!(doc.remove(newest));
+        assert!(matches!(sync(&doc, 2.0), LayerUpdate::Remove { old: 3 }));
+        assert!(doc.remove(ids[1]));
+        assert!(matches!(sync(&doc, 2.0), LayerUpdate::Remove { old: 2 }));
+        assert!(doc.undo());
+        assert!(matches!(sync(&doc, 2.0), LayerUpdate::Reload));
+        assert!(doc.undo());
+        assert!(matches!(sync(&doc, 2.0), LayerUpdate::Insert { index: 0 }));
+    }
 
     #[test]
     fn replacement_keeps_paint_position_and_creation_number() {

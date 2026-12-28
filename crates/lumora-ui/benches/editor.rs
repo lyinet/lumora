@@ -3,6 +3,7 @@
 //! Times the shared Rust work separately from the macOS bitmap compositor.
 //! Pass `-- --layers` for a short paired live layer comparison.
 //! Pass `-- --layer-order` for a short paired reorder / undo / redo comparison.
+//! Pass `-- --layer-splice` for paired single-layer insertions and removals.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 #[allow(unused_imports)]
@@ -119,6 +120,7 @@ fn sync_layers(cache: &mut Layers<Vec<RenderOp>>, doc: &Document, incremental: b
 }
 
 fn check_frame(cache: &Layers<Vec<RenderOp>>, doc: &Document) {
+    assert_eq!(cache.entries().len(), doc.items().len());
     for (c, (id, ops)) in cache.entries().iter().zip(doc.render_all()) {
         assert_eq!(c.item.id, id);
         assert_eq!(c.layer, ops);
@@ -148,7 +150,7 @@ fn layer_pass(count: usize, incremental: bool, check_each: bool) -> f64 {
                 black_box((&old, &cache.entries()[index].layer));
                 Some(index)
             }
-            LayerUpdate::Unchanged | LayerUpdate::Move { .. } => panic!("missed edit"),
+            _ => panic!("missed edit"),
         };
         elapsed += start.elapsed();
         assert_eq!(replaced, incremental.then_some(index));
@@ -209,7 +211,73 @@ fn order_pass(count: usize, incremental: bool, check_each: bool) -> f64 {
     elapsed.as_secs_f64() * 1_000.0
 }
 
-fn live_layers(count: usize, pass: fn(usize, bool, bool) -> f64, names: [&str; 2]) {
+#[derive(Clone, Copy)]
+enum Splice {
+    Append,
+    Badge,
+    Delete,
+}
+
+// Each group returns to the original document via undo, redo, undo.
+// Both paths pay for the same commands, rendering and history traversal.
+fn splice_pass(count: usize, edit: Splice, incremental: bool, check_each: bool) -> f64 {
+    let mut doc = fixture(count);
+    let original = doc.items().to_vec();
+    let mut cache = Layers::new();
+    sync_layers(&mut cache, &doc, false);
+    let mut elapsed = std::time::Duration::ZERO;
+    const GROUPS: usize = 8;
+    for group in 0..GROUPS {
+        // Odd positions in both rotated fixtures are never badges.
+        let deleting = matches!(edit, Splice::Delete);
+        let index = if deleting { ((group * 2 + 1) * count / (2 * GROUPS)) | 1 } else { count };
+        for action in 0..4 {
+            let start = Instant::now();
+            let changed = match action {
+                0 if deleting => doc.remove(original[index].id),
+                0 => {
+                    let shape = match edit {
+                        Splice::Append => Shape::Rect { rect: Rect::new(8.0, 9.0, 48.0, 24.0), rounded: true },
+                        Splice::Badge => Shape::Step { center: Point::new(32.0, 21.0) },
+                        Splice::Delete => unreachable!(),
+                    };
+                    doc.add(shape, Style::default());
+                    true
+                }
+                2 => doc.redo(),
+                _ => doc.undo(),
+            };
+            let (inserted, removed) = match sync_layers(&mut cache, &doc, incremental) {
+                LayerUpdate::Reload => {
+                    black_box(cache.entries().iter().map(|c| &c.layer).collect::<Vec<_>>());
+                    (None, false)
+                }
+                LayerUpdate::Insert { index } => {
+                    black_box((index, &cache.entries()[index as usize].layer));
+                    (Some(index as usize), false)
+                }
+                LayerUpdate::Remove { old } => {
+                    black_box(&old);
+                    (None, true)
+                }
+                _ => panic!("missed insertion or removal"),
+            };
+            elapsed += start.elapsed();
+            let adding = (action % 2 == 0) != deleting;
+            assert!(changed);
+            assert_eq!(inserted, (incremental && adding).then_some(index));
+            assert_eq!(removed, incremental && !adding);
+            assert_eq!(cache.entries().len(), doc.items().len());
+            if check_each || (group + 1 == GROUPS && action == 3) {
+                check_frame(&cache, &doc);
+            }
+        }
+        assert_eq!(doc.items(), original);
+    }
+    elapsed.as_secs_f64() * 1_000.0
+}
+
+fn live_layers(count: usize, pass: impl Fn(usize, bool, bool) -> f64, names: [&str; 2]) {
     let (warmup, samples) = if std::env::args().any(|s| s == "--bench") { (1, 9) } else { (0, 1) };
     let mut full = Vec::new();
     let mut single = Vec::new();
@@ -360,6 +428,18 @@ fn main() {
     if std::env::args().any(|s| s == "--layer-order") {
         for count in [32, 1024] {
             live_layers(count, order_pass, ["order_full", "order_move"]);
+        }
+        return;
+    }
+    if std::env::args().any(|s| s == "--layer-splice") {
+        for count in [32, 1024] {
+            for (edit, names) in [
+                (Splice::Append, ["append_full", "append_single"]),
+                (Splice::Badge, ["badge_full", "badge_single"]),
+                (Splice::Delete, ["delete_full", "delete_single"]),
+            ] {
+                live_layers(count, |n, single, check| splice_pass(n, edit, single, check), names);
+            }
         }
         return;
     }

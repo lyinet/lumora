@@ -122,6 +122,10 @@ impl History {
 /// A single edit a view can apply to its paint-ordered layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerEdit {
+    /// One new item at its final paint index.
+    Insert(usize),
+    /// One item removed from its previous paint index.
+    Remove { index: usize, id: AnnotationId },
     /// Contents changed in place. Check badge membership before reusing numbers.
     Replace(usize),
     /// Only paint order changed. Both indices refer to the moved annotation.
@@ -209,7 +213,7 @@ impl Document {
     pub fn replacement_since(&self, revision: u64) -> Option<usize> {
         match self.layer_edit_since(revision)? {
             LayerEdit::Replace(index) => Some(index),
-            LayerEdit::Reorder { .. } => None,
+            _ => None,
         }
     }
 
@@ -237,11 +241,12 @@ impl Document {
         // Selection checks after undo/redo often ask for the layer we just edited.
         if let Some((at, edit)) = self.last_edit {
             let index = match edit {
-                LayerEdit::Replace(index) => index,
-                LayerEdit::Reorder { to, .. } => to,
+                LayerEdit::Insert(index) | LayerEdit::Replace(index) => Some(index),
+                LayerEdit::Reorder { to, .. } => Some(to),
+                LayerEdit::Remove { .. } => None,
             };
-            if at == self.revision && self.items[index].id == id {
-                return Some(index);
+            if at == self.revision && index.is_some_and(|i| self.items[i].id == id) {
+                return index;
             }
         }
         self.items.iter().position(|a| a.id == id)
@@ -434,31 +439,28 @@ impl Document {
 
     /// Apply without touching history.
     fn apply(&mut self, cmd: &Command) -> bool {
-        let ok = match cmd {
+        let edit = match cmd {
             Command::Insert { index, item } => {
                 if *index > self.items.len() || self.get(item.id).is_some() {
-                    false
-                } else {
-                    self.items.insert(*index, item.clone());
-                    self.next_id = self.next_id.max(item.id + 1);
-                    true
+                    return false;
                 }
+                self.items.insert(*index, item.clone());
+                self.next_id = self.next_id.max(item.id + 1);
+                Some(LayerEdit::Insert(*index))
             }
             Command::Delete { index, item } => {
-                if self.items.get(*index).map(|a| a.id) == Some(item.id) {
-                    self.items.remove(*index);
-                    true
-                } else {
-                    false
+                if self.items.get(*index).map(|a| a.id) != Some(item.id) {
+                    return false;
                 }
+                self.items.remove(*index);
+                Some(LayerEdit::Remove { index: *index, id: item.id })
             }
             Command::Replace { before, after } => match self.index_of(before.id) {
                 Some(i) if before.id == after.id => {
                     self.items[i] = after.clone();
-                    self.mark_edit(LayerEdit::Replace(i));
-                    return true;
+                    Some(LayerEdit::Replace(i))
                 }
-                _ => false,
+                _ => return false,
             },
             Command::Reorder { id, from, to } => {
                 if self.items.get(*from).map(|a| a.id) != Some(*id) || *to >= self.items.len() {
@@ -469,12 +471,11 @@ impl Document {
                 } else {
                     self.items[*to..=*from].rotate_right(1);
                 }
-                self.mark_edit(LayerEdit::Reorder { from: *from, to: *to });
-                return true;
+                Some(LayerEdit::Reorder { from: *from, to: *to })
             }
             Command::Crop { after, .. } => {
                 self.crop = after.and_then(|r| r.normalized().intersection(&self.canvas()));
-                true
+                None
             }
             Command::Batch(cmds) => {
                 // All-or-nothing: roll back what was applied if one fails.
@@ -489,13 +490,15 @@ impl Document {
                         return false;
                     }
                 }
-                true
+                None
             }
         };
-        if ok {
+        if let Some(edit) = edit {
+            self.mark_edit(edit);
+        } else {
             self.revision += 1;
         }
-        ok
+        true
     }
 
     // -- conveniences (each one undo step) ---------------------------------------
@@ -529,10 +532,8 @@ impl Document {
     }
 
     pub fn remove(&mut self, id: AnnotationId) -> bool {
-        match (self.index_of(id), self.get(id).cloned()) {
-            (Some(index), Some(item)) => self.execute(Command::Delete { index, item }),
-            _ => false,
-        }
+        let Some(index) = self.index_of(id) else { return false };
+        self.execute(Command::Delete { index, item: self.items[index].clone() })
     }
 
     /// Replace an annotation's contents as one undo step.
@@ -597,8 +598,9 @@ impl Document {
     pub fn insert_untracked(&mut self, item: Annotation) {
         if self.get(item.id).is_none() {
             self.next_id = self.next_id.max(item.id + 1);
+            let index = self.items.len();
             self.items.push(item);
-            self.revision += 1;
+            self.mark_edit(LayerEdit::Insert(index));
         }
     }
 
@@ -615,8 +617,9 @@ impl Document {
     /// Remove without history (a creation drag that was too small).
     pub fn remove_untracked(&mut self, id: AnnotationId) -> Option<Annotation> {
         let i = self.index_of(id)?;
-        self.revision += 1;
-        Some(self.items.remove(i))
+        let item = self.items.remove(i);
+        self.mark_edit(LayerEdit::Remove { index: i, id });
+        Some(item)
     }
 }
 
@@ -663,6 +666,41 @@ mod tests {
         assert!(d.update(ids[1], |a| a.style.opacity = 35));
         assert!(d.set_crop(Some(Rect::new(0.0, 0.0, 50.0, 50.0))));
         assert_eq!(d.replacement_since(d.revision() - 1), None);
+    }
+
+    #[test]
+    fn insert_and_remove_hints_follow_history_and_live_creation() {
+        let mut d = doc();
+        let ids = d.add_many(vec![rect_shape(0.0), rect_shape(20.0)], Style::default());
+        let rev = d.revision();
+        let id = ids[0];
+        let removed = LayerEdit::Remove { index: 0, id };
+        assert!(d.remove(id));
+        assert_eq!(d.layer_edit_since(rev), Some(removed));
+        assert_eq!(d.replacement_since(rev), None);
+        assert_eq!(d.get(id), None);
+        assert!(d.undo());
+        assert_eq!(d.layer_edit_since(rev), None);
+        assert_eq!(d.layer_edit_since(rev + 1), Some(LayerEdit::Insert(0)));
+        assert_eq!(d.index_of(id), Some(0));
+        assert!(d.redo());
+        assert_eq!(d.layer_edit_since(rev + 2), Some(removed));
+
+        let id = d.new_id();
+        let item = Annotation { id, shape: rect_shape(40.0), style: Style::default() };
+        d.insert_untracked(item.clone());
+        assert_eq!(d.layer_edit_since(rev + 3), Some(LayerEdit::Insert(1)));
+        d.insert_untracked(item.clone());
+        assert_eq!(d.revision(), rev + 4);
+        assert_eq!(d.remove_untracked(id), Some(item.clone()));
+        assert_eq!(d.layer_edit_since(rev + 4), Some(LayerEdit::Remove { index: 1, id }));
+        assert_eq!(d.get(id), None);
+        let insert = Command::Insert { index: 1, item };
+        assert!(d.execute(Command::Batch(vec![insert.clone()])));
+        assert_eq!(d.layer_edit_since(rev + 5), None);
+        assert_eq!(d.layer_edit_since(rev + 6), None);
+        assert!(!d.execute(insert));
+        assert_eq!(d.revision(), rev + 7);
     }
 
     #[test]

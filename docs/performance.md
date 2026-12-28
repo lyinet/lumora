@@ -677,6 +677,43 @@ A、B 两轮使用同一程序，每轮三组。每组交替执行两条路径�
 
 A、B 兩輪使用同一程式，每輪三組。每組交替執行兩條路徑，各預熱一次、取樣九次。表中取各組百分位數的中位數，P95 為九次中的最大值。計時外逐次核對目標位置，在預熱的每一影格及每個樣本的最後一影格核對全部繪製指令。
 
+## Live editor layers, fourth pass · 编辑器图层合成第四轮 · 編輯器圖層合成第四輪
+
+[TSV](performance-editor-splice.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · Lumora 0.7.0 · beddc80 + Δ · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate::document -- --test-threads=1
+cargo test --locked -j 1 -p lumora-ui --lib layers::tests -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-splice
+```
+
+| Run · 轮次 · 輪次 | Layers · 图层 · 圖層 | Case · 场景 · 情境 | Full P50 (ms) | Single P50 (ms) | Full P95 (ms) | Single P95 (ms) | P50 speedup · 提速 · 加速 | Faster · 更快 · 較快 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 32 | append | 0.028844 | 0.005880 | 0.040048 | 0.006577 | 4.91× | 3/3 |
+| A | 32 | badge | 0.031896 | 0.008091 | 0.055393 | 0.009073 | 3.94× | 3/3 |
+| A | 32 | delete | 0.065899 | 0.009172 | 0.095092 | 0.010518 | 7.18× | 3/3 |
+| A | 1024 | append | 0.892280 | 0.022795 | 1.141342 | 0.037194 | 39.14× | 3/3 |
+| A | 1024 | badge | 0.914834 | 0.025809 | 0.946472 | 0.031061 | 35.45× | 3/3 |
+| A | 1024 | delete | 2.007430 | 0.075335 | 2.970657 | 0.088871 | 26.65× | 3/3 |
+| B | 32 | append | 0.029142 | 0.006041 | 0.049916 | 0.008100 | 4.82× | 3/3 |
+| B | 32 | badge | 0.032060 | 0.008133 | 0.045976 | 0.008975 | 3.94× | 3/3 |
+| B | 32 | delete | 0.066269 | 0.009014 | 0.106068 | 0.010456 | 7.35× | 3/3 |
+| B | 1024 | append | 0.914945 | 0.021834 | 0.958797 | 0.043586 | 41.90× | 3/3 |
+| B | 1024 | badge | 0.923704 | 0.025888 | 1.017938 | 0.027412 | 35.68× | 3/3 |
+| B | 1024 | delete | 2.062833 | 0.073573 | 2.352429 | 0.099969 | 28.04× | 3/3 |
+
+**English** · Each sample totals 32 operations on a warm cache. Eight edits each run with undo, redo and a final undo. `append` adds a rectangle on top, `badge` adds the newest numbered badge and `delete` removes a non-badge at eight different positions. Single updates one child. It tracks the badge count and an upper bound on badge IDs, falling back to full reconciliation when earlier numbers may change. Both paths include the same document commands, history, rendering and parent update preparation. Full reconciles the entire cache and prepares the child array.
+
+A and B each contain three groups from the same binary. Both paths alternate order, with one warmup and nine timed samples per path. The table reports medians of group P50s and P95s, the ratio of median P50s and paired P50 wins. With nine samples P95 is the maximum. At 1,024 layers, adding the newest badge took 0.026 ms per 32 operations in both runs, about 35× faster than Full. This isolated Linux build excludes Core Animation, display and export.
+
+**简体中文** · 每个样本在热缓存上累计计时 32 次操作。执行八次编辑，每次都接着撤销、重做、再撤销。`append` 在顶层追加矩形，`badge` 追加最新编号徽章，`delete` 从八个不同位置删除非徽章层。Single 只更新一个子层，缓存徽章数量和 ID 上界，已有编号可能变化时回退到全量核对。两条路径均计入相同的文档命令、历史操作、绘制指令生成和父层更新准备。Full 核对全部缓存并准备子层数组。
+
+A、B 两轮使用同一程序，每轮三组。两条路径交替先后顺序，各预热一次、采样九次。表中取三组 P50 和 P95 各自的中位数，倍率按 P50 中位数相除，胜场按配对 P50 统计。九个样本的 P95 即最大值。1,024 层时，追加最新徽章的两轮结果均约为每 32 次操作 0.026 ms，约快 35 倍。Linux 隔离构建未计入 Core Animation、显示或导出。
+
+**繁體中文** · 每個樣本在暖快取上累計計時 32 次操作。執行八次編輯，每次都接著復原、重做、再復原。`append` 在頂層新增矩形，`badge` 新增最新編號徽章，`delete` 從八個不同位置刪除非徽章圖層。Single 只更新一個子圖層，快取徽章數量和 ID 上限，既有編號可能改變時退回完整核對。兩條路徑均計入相同的文件命令、歷程操作、繪圖指令產生和父圖層更新準備。Full 核對全部快取並準備子圖層陣列。
+
+A、B 兩輪使用同一程式，每輪三組。兩條路徑交替先後順序，各預熱一次、取樣九次。表中取三組 P50 和 P95 各自的中位數，倍率按 P50 中位數相除，勝場按配對 P50 統計。九個樣本的 P95 即最大值。1,024 層時，新增最新徽章的兩輪結果均約為每 32 次操作 0.026 ms，約快 35 倍。Linux 隔離建置未計入 Core Animation、顯示或匯出。
+
 ## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
 
 **AF** · [TSV](performance-history-cleanup.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d2be636 + AF · Linux x86_64 · CPU 1 · rustc 1.99.1

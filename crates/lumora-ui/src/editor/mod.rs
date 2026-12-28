@@ -1167,12 +1167,15 @@ impl State {
                 );
                 match update {
                     LayerUpdate::Unchanged => {}
-                    LayerUpdate::Move { index } => {
+                    LayerUpdate::Remove { old } => old.removeFromSuperlayer(),
+                    LayerUpdate::Insert { index } | LayerUpdate::Move { index } => {
                         let child = &*cache.entries()[index as usize].layer;
-                        child.removeFromSuperlayer();
+                        if matches!(update, LayerUpdate::Move { .. }) {
+                            child.removeFromSuperlayer();
+                        }
                         // SAFETY: -[CALayer insertSublayer:atIndex:] takes a
                         // CALayer and an unsigned int. The cache retains the
-                        // child and its final index is valid after removal.
+                        // unattached child and its final index is valid.
                         unsafe {
                             let _: () = objc2::msg_send![&*self.annotations, insertSublayer: child, atIndex: index];
                         }
@@ -1194,7 +1197,8 @@ impl State {
                 }
             });
             if let Some(id) = inserted {
-                if let Some(c) = cache.entries().iter().find(|c| c.item.id == id) {
+                if let Some(index) = doc.index_of(id) {
+                    let c = &cache.entries()[index];
                     let ops = render_ops(&c.item, canvas, c.step);
                     if let Some(b) = ops_bounds(&ops) {
                         pop_in(&c.layer, b, canvas);
