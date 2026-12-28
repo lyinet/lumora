@@ -24,6 +24,7 @@ fn main() {
             "--encoding-mixed" => return mixed([Policy::Adaptive, Policy::Recovery]),
             "--frames-2" => return drops(),
             "--frames-2-mixed" => return mixed([Policy::Recovery, Policy::Intermittent]),
+            "--frames-3" => return timer_lag(),
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
@@ -75,6 +76,24 @@ fn main() {
             let peak = usize::from(probes > 0);
             println!("{name}\t{policy}\t{FRAMES}\t{probes}\t{recovered}\t{count}\t{lost}\t{peak}");
         }
+    }
+}
+
+// AS3: a timer callback arrives after the next frame. The current frame must
+// receive the short wait before it is probed, even when the old timer was
+// already armed.
+fn timer_lag() {
+    println!("case\tpolicy\tfps\tframes\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us");
+    for (mode, label) in [(Policy::Recovery, "recovery"), (Policy::Intermittent, "intermittent")] {
+        let (written, probes, deferred, peak, held) =
+            replay(mode, 60, [8, 8, 8, 0], [12, 0, 0, 0].map(Duration::from_millis), FRAMES);
+        let count = written.len();
+        assert!(written.windows(2).all(|pair| pair[0] < pair[1]));
+        println!(
+            "timer_lag\t{label}\t60\t{FRAMES}\t{probes}\t{deferred}\t{count}\t{}\t{peak}\t{}",
+            FRAMES - count,
+            held.as_micros()
+        );
     }
 }
 

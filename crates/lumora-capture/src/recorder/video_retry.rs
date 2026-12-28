@@ -18,6 +18,8 @@ pub(crate) fn capture_queue_depth(width: u32, height: u32) -> u8 {
 enum Timer {
     Idle,
     Armed,
+    /// A replacement timer was already deferred once. Do not defer it again.
+    Deferred,
     Extended,
     Replaced(Instant),
 }
@@ -103,7 +105,14 @@ impl<T> VideoRetry<T> {
                 self.timer = if self.delay > VIDEO_RETRY_DELAY { Timer::Extended } else { Timer::Armed };
                 Some(self.delay)
             }
-            Timer::Armed => None,
+            Timer::Armed => {
+                // A delayed callback may still be queued when a newer busy
+                // frame arrives. Let that frame get its full short wait
+                // instead of probing it at the older frame's deadline.
+                self.timer = Timer::Replaced(now() + self.delay);
+                None
+            }
+            Timer::Deferred => None,
             Timer::Extended | Timer::Replaced(_) => {
                 self.timer = Timer::Replaced(now() + self.delay);
                 None
@@ -155,7 +164,7 @@ impl<T> VideoRetry<T> {
     /// The replacement timer cannot defer again, even in a continuous burst.
     pub(crate) fn defer_replacement(&mut self, now: Instant) -> Option<Duration> {
         let Timer::Replaced(due) = self.timer else { return None };
-        self.timer = Timer::Armed;
+        self.timer = Timer::Deferred;
         (due > now).then(|| due - now)
     }
 

@@ -190,6 +190,31 @@ The first table samples nine 4,096-frame virtual replays. The mixed test repeats
 
 首表節選自九組各 4,096 格的虛擬時鐘重播。混合重播沿用 AH 的輸入，每個畫格率各 4,096 段，每段 128 格。共 220 段寫入減少。overrun 中計時任務延遲 5 毫秒，下一格可能先直接寫入，導致待重試畫格遭捨棄。持格總秒數是重試槽保留各畫格的時間總和。原生編碼吞吐量、擷取掉格和記憶體仍待 macOS 實測。
 
+## Recording frame drops, third pass · 录屏丢帧第三轮 · 錄影掉格第三輪
+
+**AS3** · [Raw data · 原始数据 · 原始資料](performance-recording-frames-3.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · `eb7c251` → AS3 · `--frames-3`
+
+```sh
+cargo test --locked -j 1 -p lumora-capture --test video_retry -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --frames-3
+```
+
+| Case · 场景 · 情境 | fps | Busy + late (ms) · 忙碌及迟到 · 忙碌及延遲 | Deferred · 延后次数 · 延後次數 | Dropped · 丢帧 · 掉格 | Probes · 重试检查 · 重試檢查 | Held total (s) · 持帧总秒数 · 持格總秒數 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| timer_lag | 60 | 8,8,8,0 + 12,0,0,0 | 0 → 1,024 | 2,048 → 1,024 | 2,048 → 2,048 | 28.672 → 33.451 |
+
+**English** · When a short retry timer is already armed and a newer busy frame arrives, the timer now follows the newer frame's 8 ms deadline. A `Deferred` state prevents the delayed callback from extending the same replacement again. The queue still retains at most one sample and one timer. In three identical 4,096-frame virtual replays, the timer-lag case wrote 3,072 frames instead of 2,048 and cut drops by 50%. The extra deferrals increased simulated held time by 16.67%. This is a targeted recovery result, not an end-to-end throughput result.
+
+The short case uses 8 ms busy time for three frames. The first timer arrives 12 ms late, then later timers are on time. The before and after rows are deterministic across all three runs. The replay does not measure ScreenCaptureKit queue pressure, dispatch scheduling, encoder throughput, audio synchronisation or physical memory on macOS.
+
+**简体中文** · 短重试定时器已经启动时，如果来了更新的忙碌帧，现在会让定时器跟随更新帧的 8 毫秒截止时间。`Deferred` 状态防止迟到的回调再次延长同一个替换定时器。队列仍最多保留一个样本和一个定时器。在三次相同的 4,096 帧虚拟回放中，迟到场景写入帧数从 2,048 增至 3,072，丢帧减少 50%。额外延后使模拟持帧总时长增加 16.67%。这是定向恢复结果，不代表端到端吞吐提升。
+
+短场景让连续三帧忙碌 8 毫秒，首个定时器迟到 12 毫秒，之后的定时器准时。前后数据在三轮运行中保持确定性。回放未测量 macOS 上的 ScreenCaptureKit 队列压力、调度时序、编码吞吐、音画同步或物理内存。
+
+**繁體中文** · 短重試計時器已經啟動時，如果有較新的忙碌畫格抵達，現在會讓計時器跟隨更新畫格的 8 毫秒截止時間。`Deferred` 狀態防止延遲回呼再次延長同一個替換計時器。佇列仍最多保留一個樣本和一個計時器。在三次相同的 4,096 格虛擬重播中，延遲情境的寫入畫格數由 2,048 增至 3,072，掉格減少 50%。額外延後使模擬持格總時間增加 16.67%。這是定向復原結果，不代表端到端吞吐量提升。
+
+短情境讓連續三格忙碌 8 毫秒，第一個計時器延遲 12 毫秒，之後的計時器準時。前後資料在三輪執行中保持確定性。重播未測量 macOS 上的 ScreenCaptureKit 佇列壓力、排程時序、編碼吞吐量、影音同步或實體記憶體。
+
 ## Multipart uploads, second pass · 分享分片第二轮 · 分享分段第二輪
 
 **AR** · [Raw data · 原始数据 · 原始資料](performance-share-upload-2.tsv) · [Rust](../crates/lumora-core/benches/share_upload.rs) · `64db113` → AR · `run=AR`

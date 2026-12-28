@@ -37,6 +37,18 @@ fn busy_burst_coalesces_and_releases_the_old_surface() {
 }
 
 #[test]
+fn a_new_busy_frame_moves_an_armed_retry_deadline() {
+    let mut queue = VideoRetry::new(60);
+    let start = Instant::now();
+    assert_eq!(queue.on_frame(true, || start, || 1), Some(VIDEO_RETRY_DELAY));
+
+    let newer = start + Duration::from_millis(5);
+    assert_eq!(queue.on_frame(true, || newer, || 2), None);
+    assert_eq!(queue.defer_replacement(start + VIDEO_RETRY_DELAY), Some(Duration::from_millis(5)));
+    assert_eq!(queue.take(), Some(2));
+}
+
+#[test]
 fn success_cancels_stale_retry_and_next_busy_frame_reuses_timer() {
     let mut queue = VideoRetry::new(60);
     assert_eq!(queue.on_frame(true, Instant::now, || 1), Some(VIDEO_RETRY_DELAY));
@@ -144,7 +156,7 @@ fn a_late_extended_timer_can_defer_only_once_for_its_replacement() {
     let newer = now + Duration::from_millis(1);
     assert_eq!(queue.on_frame(true, || newer, || 3), None);
     assert_eq!(queue.defer_replacement(newer + Duration::from_millis(2)), Some(Duration::from_micros(10_500)));
-    assert_eq!(queue.on_frame(true, || unreachable!(), || 4), None);
+    assert_eq!(queue.on_frame(true, || newer + Duration::from_millis(2), || 4), None);
     assert_eq!(queue.defer_replacement(newer), None);
     assert_eq!(queue.take(), Some(4));
 }

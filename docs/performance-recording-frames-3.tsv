@@ -1,0 +1,13 @@
+round	version	case	policy	fps	frames	probes	deferred	written	dropped	peak_retains	held_us
+1	before	timer_lag	recovery	60	4096	2048	0	2048	2048	1	28672000
+1	before	timer_lag	intermittent	60	4096	2048	0	2048	2048	1	28672000
+1	after	timer_lag	recovery	60	4096	2048	1024	3072	1024	1	33450665
+1	after	timer_lag	intermittent	60	4096	2048	1024	3072	1024	1	33450665
+2	before	timer_lag	recovery	60	4096	2048	0	2048	2048	1	28672000
+2	before	timer_lag	intermittent	60	4096	2048	0	2048	2048	1	28672000
+2	after	timer_lag	recovery	60	4096	2048	1024	3072	1024	1	33450665
+2	after	timer_lag	intermittent	60	4096	2048	1024	3072	1024	1	33450665
+3	before	timer_lag	recovery	60	4096	2048	0	2048	2048	1	28672000
+3	before	timer_lag	intermittent	60	4096	2048	0	2048	2048	1	28672000
+3	after	timer_lag	recovery	60	4096	2048	1024	3072	1024	1	33450665
+3	after	timer_lag	intermittent	60	4096	2048	1024	3072	1024	1	33450665
