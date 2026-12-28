@@ -3,6 +3,7 @@
 //! Add `-- --frames` to compare the fixed and adaptive policies (S).
 //! Add `-- --encoding` to compare adaptive retries with recovery feedback (AH).
 //! Use `-- --encoding-mixed` for short non-periodic clips (AH).
+//! Add `-- --frames-2` or `-- --frames-2-mixed` for intermittent stalls (AS).
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
@@ -18,7 +19,9 @@ fn main() {
         match arg.as_str() {
             "--frames" => return frames(false),
             "--encoding" => return frames(true),
-            "--encoding-mixed" => return mixed(),
+            "--encoding-mixed" => return mixed([Policy::Adaptive, Policy::Recovery]),
+            "--frames-2" => return drops(),
+            "--frames-2-mixed" => return mixed([Policy::Recovery, Policy::Intermittent]),
             _ => {}
         }
     }
@@ -70,7 +73,7 @@ fn main() {
     }
 }
 
-// S and AH: drive the actual slot with a virtual clock, including timers that
+// S, AH and AS drive the actual slot with a virtual clock, including timers that
 // arrive after a newer frame. A handle models one explicit retry retain.
 struct Frame {
     id: u32,
@@ -83,11 +86,13 @@ enum Policy {
     Fixed,
     Adaptive,
     Recovery,
+    Intermittent,
 }
 
 fn frames(encoding: bool) {
-    use Policy::*;
-    let policies = if encoding { [Adaptive, Recovery] } else { [Fixed, Adaptive] };
+    use Policy::{Adaptive, Fixed, Recovery};
+    let adaptive = (Adaptive, "adaptive", 1);
+    let policies = if encoding { [adaptive, (Recovery, "recovery", 2)] } else { [(Fixed, "9d1c809", 0), adaptive] };
     println!("case\tpolicy\tfps\twidth\theight\tdepth\tpacked_bytes\tframes\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us");
     // Busy ms and timer lateness in ms for each of four frames, then
     // expected writes (low bit first) for fixed, adaptive and recovery.
@@ -111,13 +116,9 @@ fn frames(encoding: bool) {
     ];
     let extra = extra.into_iter().filter(|_| encoding);
     for (name, fps, size, stalls, lag, masks) in original.into_iter().chain(extra) {
-        for mode in policies {
+        for (mode, policy, index) in policies {
             let (width, height) = size;
-            let (policy, mask) = match mode {
-                Fixed => ("9d1c809", masks[0]),
-                Adaptive => ("adaptive", masks[1]),
-                Recovery => ("recovery", masks[2]),
-            };
+            let mask = masks[index];
             let depth = if mode == Fixed { 6 } else { capture_queue_depth(width, height) };
             let bytes = u64::from(width) * u64::from(height) * 4 * u64::from(depth);
             let lag = lag.map(Duration::from_millis);
@@ -136,9 +137,51 @@ fn frames(encoding: bool) {
     }
 }
 
+// AS: compare against 1e7b988. Each bit is a written frame, earliest at
+// the low end. Include the last timer, even when it fires after capture.
+fn drops() {
+    println!("case\tpolicy\tfps\tframes\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us");
+    // Name, fps, busy ms, late ms, old mask, new first and subsequent masks.
+    let cases = [
+        ("ready", 60, [0; 8], [0; 8], 0xff, 0xff, 0xff),
+        ("alternating", 60, [0, 12, 0, 12, 0, 12, 0, 12], [0; 8], 0x55, 0xf5, 0xff),
+        ("alternating", 30, [0, 24, 0, 24, 0, 24, 0, 24], [0; 8], 0x55, 0xf5, 0xff),
+        ("adjusted", 60, [0, 10, 0, 11, 0, 10, 0, 11], [0, 0, 0, 2, 0, 0, 0, 2], 0x55, 0xf5, 0xff),
+        ("gap", 60, [0, 12, 0, 0, 0, 12, 0, 0], [0; 8], 0xdd, 0xdd, 0xdd),
+        ("fast", 60, [0, 2, 0, 12, 0, 2, 0, 12], [0, 5, 0, 0, 0, 5, 0, 0], 0x77, 0x77, 0x77),
+        ("overrun", 60, [0, 12, 0, 12, 0, 2, 0, 0], [0, 0, 0, 0, 0, 5, 0, 0], 0xf5, 0xd5, 0xf5),
+        ("unreachable", 30, [0, 40, 0, 40, 0, 40, 0, 40], [0; 8], 0x55, 0x55, 0x55),
+        ("blocked", 60, [40; 8], [0; 8], 0, 0, 0),
+    ];
+    for (name, fps, stalls, lag, old, first, next) in cases {
+        // The overrun trial recurs every eight cycles after a one-second
+        // cooldown and two fresh misses. Other cases only warm up once.
+        let cycle = if name == "overrun" { 64 } else { FRAMES as u32 };
+        for (mode, label) in [(Policy::Recovery, "1e7b988"), (Policy::Intermittent, "intermittent")] {
+            let (written, probes, deferred, peak, held) =
+                replay(mode, fps, stalls, lag.map(Duration::from_millis), FRAMES);
+            let expected = (0..FRAMES as u32).filter(|&id| {
+                let mask = if mode == Policy::Recovery {
+                    old
+                } else if id % cycle < 8 {
+                    first
+                } else {
+                    next
+                };
+                mask & (1 << (id % 8)) != 0
+            });
+            assert!(written.iter().copied().eq(expected), "{name} {fps} {label}");
+            let count = written.len();
+            let lost = FRAMES - count;
+            let micros = held.as_micros();
+            println!("{name}\t{label}\t{fps}\t{FRAMES}\t{probes}\t{deferred}\t{count}\t{lost}\t{peak}\t{micros}");
+        }
+    }
+}
+
 // Synthetic variable stalls and dispatch jitter. Replay each clip twice
 // from a cold start, and count regressions as well as total throughput.
-fn mixed() {
+fn mixed(policies: [Policy; 2]) {
     const LEN: usize = 128;
     const CLIPS: usize = 4096;
     let mut seed = 42u32;
@@ -154,7 +197,7 @@ fn mixed() {
             let stalls: [_; LEN] = std::array::from_fn(|_| levels[next(levels.len())]);
             let lag = std::array::from_fn(|_| Duration::from_millis([0, 0, 0, 0, 1, 2, 5, 12][next(8)]));
             let mut counts = [0; 2];
-            for (i, mode) in [Policy::Adaptive, Policy::Recovery].into_iter().enumerate() {
+            for (i, mode) in policies.into_iter().enumerate() {
                 let (ids, attempts, _, _, duration) = replay(mode, fps, stalls, lag, LEN);
                 counts[i] = ids.len();
                 writes[i] += ids.len();
@@ -209,11 +252,14 @@ fn replay<const N: usize>(
                 if at >= frame.ready {
                     written.push(frame.id);
                     // 980ed80 only fed back busy probes.
-                    if mode == Policy::Recovery {
+                    if matches!(mode, Policy::Recovery | Policy::Intermittent) {
                         slot.on_retry_written(start + at);
                     }
+                } else if mode == Policy::Intermittent {
+                    slot.on_retry_busy(start + at, start + (at - lateness));
                 } else if adaptive {
-                    slot.on_retry_busy(lateness);
+                    // S and AH applied backoff without tracking isolated misses.
+                    slot.backoff(lateness);
                 }
             }
         }

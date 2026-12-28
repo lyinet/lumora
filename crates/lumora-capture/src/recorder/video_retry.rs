@@ -27,7 +27,14 @@ enum Burst {
     // Startup, a successful short retry or a failed long one.
     Uncertain,
     Learning,
+    // The last short retry missed, then exactly one frame wrote directly.
+    Confirming,
     Resumed,
+}
+
+enum Hint {
+    ShortMiss,
+    Extend(Duration),
 }
 
 pub(crate) struct VideoRetry<T> {
@@ -36,8 +43,8 @@ pub(crate) struct VideoRetry<T> {
     delay: Duration,
     late_delay: Duration,
     burst: Burst,
-    // Only an extended probe that actually wrote a frame earns a warm start.
-    recovery: Option<(Instant, Duration)>,
+    hint: Option<(Instant, Hint)>,
+    trial_after: Option<Instant>,
 }
 
 impl<T> VideoRetry<T> {
@@ -50,7 +57,8 @@ impl<T> VideoRetry<T> {
             delay: VIDEO_RETRY_DELAY,
             late_delay,
             burst: Burst::Uncertain,
-            recovery: None,
+            hint: None,
+            trial_after: None,
         }
     }
 
@@ -68,7 +76,7 @@ impl<T> VideoRetry<T> {
             // The first direct write resets delay. A second one also
             // clears the hint, even when callbacks arrive in a burst.
             if self.delay == VIDEO_RETRY_DELAY {
-                self.recovery = None;
+                self.hint = None;
             }
             self.delay = VIDEO_RETRY_DELAY;
             self.burst = Burst::Learning;
@@ -80,13 +88,7 @@ impl<T> VideoRetry<T> {
         self.latest = Some(retain());
         match self.timer {
             Timer::Idle => {
-                if let Some((until, delay)) = self.recovery.take() {
-                    // Read the clock only on a return to backpressure.
-                    if self.delay == VIDEO_RETRY_DELAY && now() <= until {
-                        self.delay = delay;
-                        self.burst = Burst::Resumed;
-                    }
-                }
+                self.apply_hint(now);
                 self.timer = if self.delay > VIDEO_RETRY_DELAY { Timer::Extended } else { Timer::Armed };
                 Some(self.delay)
             }
@@ -98,6 +100,29 @@ impl<T> VideoRetry<T> {
         }
     }
 
+    fn apply_hint(&mut self, now: impl FnOnce() -> Instant) {
+        let Some((until, hint)) = self.hint.take() else { return };
+        // Without an intervening direct write, normal backoff takes priority.
+        if self.delay != VIDEO_RETRY_DELAY {
+            return;
+        }
+        let now = now();
+        if now > until {
+            return;
+        }
+        match hint {
+            Hint::ShortMiss => self.burst = Burst::Confirming,
+            Hint::Extend(delay) => {
+                self.delay = delay;
+                self.burst = Burst::Resumed;
+                // A borrowed timer may be overtaken before it even probes.
+                // Limit further trials for one second unless a write proves
+                // the delay works. Regular backoff remains available.
+                self.trial_after = Some(now + Duration::from_secs(1));
+            }
+        }
+    }
+
     /// Bridge one directly writable frame in a recurring stall. Expire
     /// after 1.5 frame intervals so a static screen cannot carry the hint
     /// into a later burst. Keep any dispatch compensation already applied.
@@ -105,7 +130,8 @@ impl<T> VideoRetry<T> {
         if self.delay == VIDEO_RETRY_DELAY {
             self.burst = Burst::Uncertain;
         } else if !matches!(self.burst, Burst::Uncertain) {
-            self.recovery = Some((now + self.late_delay * 2, self.delay));
+            self.trial_after = None;
+            self.hint = Some((now + self.late_delay * 2, Hint::Extend(self.delay)));
         }
     }
 
@@ -118,9 +144,35 @@ impl<T> VideoRetry<T> {
         (due > now).then(|| due - now)
     }
 
+    /// Alternating busy and direct frames never get to use the normal
+    /// backoff. Require two short misses across single direct writes before
+    /// borrowing the adjusted delay. A single miss is often just jitter.
+    pub(crate) fn on_retry_busy(&mut self, now: Instant, due: Instant) {
+        self.backoff(now.saturating_duration_since(due));
+        if self.delay == VIDEO_RETRY_DELAY {
+            // Dispatch already supplied the whole wait. Do not count a
+            // subsequent busy frame in this burst as another isolated miss.
+            if matches!(self.burst, Burst::Confirming) {
+                self.burst = Burst::Learning;
+            }
+            return;
+        }
+        if self.trial_after.is_some_and(|until| now < until) {
+            return;
+        }
+        let hint = match self.burst {
+            Burst::Learning => Hint::ShortMiss,
+            Burst::Confirming => Hint::Extend(self.delay),
+            Burst::Uncertain | Burst::Resumed => return,
+        };
+        // An 8 ms probe can fire much earlier than an extended one. Allow
+        // two frame intervals from this miss for the next busy callback.
+        self.hint = Some((now + self.late_delay * 8 / 3, hint));
+    }
+
     /// A busy probe drops its sample. If even the longer probe missed,
     /// release the next frame earlier during prolonged stalls.
-    pub(crate) fn on_retry_busy(&mut self, lateness: Duration) {
+    pub(crate) fn backoff(&mut self, lateness: Duration) {
         if self.delay > VIDEO_RETRY_DELAY {
             // A borrowed delay must not displace the normal extended
             // attempt on the following frame if this burst starts slower.

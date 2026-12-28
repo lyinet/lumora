@@ -7,6 +7,41 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Recording frame drops, second pass · 录屏丢帧第二轮 · 錄影掉格第二輪
+
+**AS** · [Periodic · 周期回放 · 週期重播](performance-recording-frames-2.tsv) · [Mixed · 混合回放 · 混合重播](performance-recording-frames-2-mixed.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · `1e7b988` → AS
+
+```sh
+cargo test --locked -j 1 -p lumora-capture --test video_retry -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --frames-2
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --frames-2-mixed
+```
+
+| Case · 场景 · 情境 | fps | Busy + late (ms) · 忙碌及迟到 · 忙碌及延遲 | Dropped · 丢帧 · 掉格 | Probes · 重试检查 · 重試檢查 | Held total (s) · 持帧总秒数 · 持格總秒數 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| alternating | 60 | 0,12 + 0 | 2,048 → 2 | 2,048 → 2,048 | 16.384 → 25.591 |
+| alternating | 30 | 0,24 + 0 | 2,048 → 2 | 2,048 → 2,048 | 16.384 → 51.166 |
+| adjusted | 60 | 0,10,0,11 + 0,0,0,2 | 2,048 → 2 | 2,048 → 2,048 | 18.432 → 23.547 |
+| overrun | 60 | 0,12,0,12,0,2,0,0 + 0,0,0,0,0,5,0,0 | 1,024 → 1,088 | 1,536 → 1,472 | 14.848 → 15.083 |
+| unreachable | 30 | 0,40 + 0 | 2,048 → 2,048 | 2,048 → 2,048 | 16.384 → 18.441 |
+
+| Mixed · 混合回放 · 混合重播 | More / same / fewer writes · 写入增 / 平 / 减 · 寫入增 / 平 / 減 | Written · 写入帧数 · 寫入格數 | Probes · 重试检查 · 重試檢查 | Held total (s) · 持帧总秒数 · 持格總秒數 |
+| --- | ---: | ---: | ---: | ---: |
+| 30 fps | 693 / 3,290 / 113 | 339,658 → 340,549 | 316,083 → 315,738 | 5,983.146 → 6,030.246 |
+| 60 fps | 443 / 3,546 / 107 | 321,101 → 321,578 | 281,670 → 281,484 | 3,727.272 → 3,735.720 |
+
+**English** · A direct write normally resets the retry delay to 8 ms. After two short misses with one direct write between them, the next busy frame following one more direct write can try the longer delay, adjusted for lateness. Each miss expires after two frame intervals. If a borrowed delay fails or a newer frame overtakes the timer, new trials pause for one second. Normal backoff and proven recovery remain available. The queue still holds at most one pending frame and one timer.
+
+The first table samples nine 4,096-frame virtual replays. The mixed test repeats AH’s 4,096 clips of 128 frames per rate. In total, 220 clips wrote fewer frames. In overrun, a timer arriving 5 ms late can lose a frame to the next direct write. Held time sums how long the retry slot retains frames. Native encoder throughput, capture losses and memory still need measurement on macOS.
+
+**简体中文** · 直接写入通常会把重试等待重置为 8 毫秒。若两次短重试均失败，中间恰好直接写入一帧，再直接写入一帧后遇到阻塞，就尝试延长等待，并扣除调度迟到时间。每次失败记录在两个帧间隔后过期。延长后仍失败或被新帧抢先时，暂停新尝试一秒。常规退避和已验证的恢复策略仍可用。队列最多保留一帧和一个定时任务。
+
+首表节选自九组各 4,096 帧的虚拟时钟回放。混合回放沿用 AH 的输入，每个帧率各 4,096 段，每段 128 帧。共 220 段写入减少。overrun 中定时任务迟到 5 毫秒，下一帧可能先直接写入，导致待重试帧被丢弃。持帧总秒数是重试槽保留各帧的时长之和。原生编码吞吐、采集丢帧和内存仍待 macOS 实测。
+
+**繁體中文** · 直接寫入通常會把重試等待重設為 8 毫秒。若兩次短重試均失敗，中間恰好直接寫入一格，再直接寫入一格後遇到阻塞，就嘗試延長等待，並扣除排程延遲時間。每次失敗紀錄在兩個畫格間隔後過期。延長後仍失敗或被新畫格搶先時，暫停新嘗試一秒。一般退避和已驗證的復原策略仍可用。佇列最多保留一格和一個計時任務。
+
+首表節選自九組各 4,096 格的虛擬時鐘重播。混合重播沿用 AH 的輸入，每個畫格率各 4,096 段，每段 128 格。共 220 段寫入減少。overrun 中計時任務延遲 5 毫秒，下一格可能先直接寫入，導致待重試畫格遭捨棄。持格總秒數是重試槽保留各畫格的時間總和。原生編碼吞吐量、擷取掉格和記憶體仍待 macOS 實測。
+
 ## Multipart uploads, second pass · 分享分片第二轮 · 分享分段第二輪
 
 **AR** · [Raw data · 原始数据 · 原始資料](performance-share-upload-2.tsv) · [Rust](../crates/lumora-core/benches/share_upload.rs) · `64db113` → AR · `run=AR`
