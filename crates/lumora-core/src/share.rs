@@ -406,12 +406,29 @@ impl<S: S3CompatibleStore> ShareAdapter for S3CompatibleShareAdapter<S> {
 /// require the local filesystem to be reachable.
 pub struct LocalFileShareAdapter {
     root: PathBuf,
+    // Only the root is immutable. Link checks must still reread the manifest.
+    #[cfg(unix)]
+    root_url: String,
     policy: SharePolicy,
 }
 
 impl LocalFileShareAdapter {
     pub fn new(root: PathBuf) -> Self {
-        Self { root, policy: SharePolicy::default() }
+        #[cfg(unix)]
+        let root_url = {
+            // On Unix the validated object key is already a URL-safe suffix.
+            let mut url = file_url(&root);
+            if !url.ends_with('/') {
+                url.push('/');
+            }
+            url
+        };
+        Self {
+            root,
+            #[cfg(unix)]
+            root_url,
+            policy: SharePolicy::default(),
+        }
     }
 
     /// Apply limits to new links. Existing links retain their original terms.
@@ -458,10 +475,14 @@ impl LocalFileShareAdapter {
         let payload = dir.join(PAYLOAD_FILE_NAME);
         fs::copy(source.path(), &payload)?;
         set_file_mode(&payload, options.privacy)?;
+        let object_key = self.object_key(id);
         let link = ShareLink {
             id: id.clone(),
+            #[cfg(unix)]
+            url: [self.root_url.as_str(), &object_key].concat(),
+            #[cfg(not(unix))]
             url: file_url(&payload),
-            object_key: self.object_key(id),
+            object_key,
             privacy: options.privacy,
             created_at: now,
             expires_at,
@@ -478,12 +499,18 @@ impl LocalFileShareAdapter {
     }
 
     fn share_dir(&self, id: &ShareId) -> PathBuf {
+        let mut dir = PathBuf::new();
+        self.set_share_dir(&mut dir, id);
+        dir
+    }
+
+    fn set_share_dir(&self, dir: &mut PathBuf, id: &ShareId) {
         // Leave room for the manifest or payload and both separators.
         let capacity = self.root.as_os_str().len() + id.as_str().len() + MANIFEST_FILE_NAME.len() + 2;
-        let mut dir = PathBuf::with_capacity(capacity);
+        dir.clear();
+        dir.reserve_exact(capacity);
         dir.push(&self.root);
         dir.push(id.as_str());
-        dir
     }
 
     fn object_key(&self, id: &ShareId) -> String {
@@ -544,7 +571,8 @@ fn content_type_for_path(path: &Path) -> &'static str {
 fn file_url(path: &Path) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let path = path.to_string_lossy();
-    let mut url = String::with_capacity(7 + path.len());
+    // Leave room for the separator when encoding a share root.
+    let mut url = String::with_capacity("file://".len() + path.len() + 1);
     url.push_str("file://");
     for byte in path.as_bytes() {
         if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'.' | b'_' | b'~' | b'/') {

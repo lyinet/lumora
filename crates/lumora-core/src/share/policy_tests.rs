@@ -214,6 +214,28 @@ fn sweep_skips_invalid_names_and_media_types_even_after_decoding() {
     assert_eq!(fs::read_dir(store.root()).unwrap().count(), 3);
 }
 
+#[cfg(unix)]
+#[test]
+fn published_urls_match_full_payload_paths_after_restart() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new();
+    let source = fixture.source();
+    for name in [b"plain".as_slice(), "分享 % #?//".as_bytes(), b"nested/./child", b"non-utf8-\xff"] {
+        let root = fixture.0.join(std::ffi::OsStr::from_bytes(name));
+        let store = LocalFileShareAdapter::new(root.clone());
+        let link = store.publish_at(&source, PRIVATE, 1).unwrap();
+        let payload = root.join(link.id.as_str()).join(PAYLOAD_FILE_NAME);
+        // The original writer encoded the entire path, including the suffix.
+        assert_eq!(link.url, file_url(&payload));
+        let reopened = LocalFileShareAdapter::new(root);
+        reopened.validate_at(&link, 60).unwrap();
+        assert_eq!(reopened.list().unwrap()[0].link, link);
+        assert_eq!(reopened.purge_and_next(61).unwrap(), (1, None));
+        assert!(!payload.exists());
+    }
+}
+
 #[test]
 fn persisted_url_must_match_both_root_and_object_key() {
     let fixture = Fixture::new();
@@ -329,11 +351,14 @@ fn sweep_returns_the_next_deadline_and_ignores_permanent_links() {
     for now in [60, 20, 10, 20] {
         adapter.publish_at(&source, PRIVATE, now).unwrap();
     }
-    adapter.publish_at(&source, ShareOptions { expires_in_secs: None, ..PRIVATE }, 5).unwrap();
+    let permanent = adapter.publish_at(&source, ShareOptions { expires_in_secs: None, ..PRIVATE }, 5).unwrap();
     for (now, expected) in [(1, (0, Some(70))), (70, (1, Some(80))), (80, (2, Some(120))), (121, (1, None))] {
         assert_eq!(adapter.purge_and_next(now).unwrap(), expected);
     }
-    assert_eq!(adapter.list().unwrap().len(), 1);
+    let remaining = adapter.list().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].link, permanent);
+    adapter.validate_at(&permanent, 121).unwrap();
 }
 
 #[cfg(unix)]

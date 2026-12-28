@@ -1,6 +1,6 @@
 //! Look up links from the existing manifests, including after an app restart.
 use super::{
-    file_url, LocalFileShareAdapter, ShareError, ShareId, ShareLink, ShareManifest, SharePrivacy, MANIFEST_FILE_NAME,
+    LocalFileShareAdapter, ShareError, ShareId, ShareLink, ShareManifest, SharePrivacy, MANIFEST_FILE_NAME,
     PAYLOAD_FILE_NAME,
 };
 use serde::Deserialize;
@@ -53,10 +53,15 @@ impl PartialEq<ShareLink> for ManifestLink<'_> {
     }
 }
 
-struct ManifestReader {
+struct ManifestBuffer {
     small: [u8; 1024],
     large: Vec<u8>,
-    root_url: String,
+}
+
+impl ManifestBuffer {
+    fn new() -> Self {
+        Self { small: [0; 1024], large: Vec::new() }
+    }
 }
 
 // Keep one byte beyond the reported size so a growing file is rejected.
@@ -92,22 +97,18 @@ fn read_bytes<'a>(
     Ok(bytes)
 }
 
-impl ManifestReader {
-    fn new(root: &Path) -> Self {
-        // Match Path::join on Unix without allocating a temporary root path.
-        let mut root_url = file_url(root);
-        if !root_url.ends_with('/') {
-            root_url.push('/');
-        }
-        Self { small: [0; 1024], large: Vec::new(), root_url }
-    }
-
-    fn read(&mut self, path: &Path, id: &ShareId) -> Result<ReadManifest<'_>, ShareError> {
+impl LocalFileShareAdapter {
+    fn read_manifest<'a>(
+        &self,
+        path: &Path,
+        id: &ShareId,
+        buffer: &'a mut ManifestBuffer,
+    ) -> Result<ReadManifest<'a>, ShareError> {
         let metadata = fs::symlink_metadata(path)?;
         if !metadata.is_file() {
             return Err(ShareError::InvalidLink("expected a regular manifest".into()));
         }
-        let bytes = read_bytes(fs::File::open(path)?, metadata.len(), &mut self.small, &mut self.large)?;
+        let bytes = read_bytes(fs::File::open(path)?, metadata.len(), &mut buffer.small, &mut buffer.large)?;
         let manifest: ReadManifest = serde_json::from_slice(bytes)?;
         let link = &manifest.link;
         // The expected id already passed ShareId validation. Preserve the
@@ -117,11 +118,10 @@ impl ManifestReader {
             return Err(ShareError::InvalidLink("inconsistent share metadata".into()));
         }
         check_key(&link.id, &link.object_key)?;
-        let url_matches = if cfg!(unix) {
-            link.url.strip_prefix(&self.root_url) == Some(link.object_key.as_ref())
-        } else {
-            link.url == file_url(&path.with_file_name(PAYLOAD_FILE_NAME))
-        };
+        #[cfg(unix)]
+        let url_matches = link.url.strip_prefix(&self.root_url) == Some(link.object_key.as_ref());
+        #[cfg(not(unix))]
+        let url_matches = link.url == super::file_url(&path.with_file_name(PAYLOAD_FILE_NAME));
         if !url_matches
             || link.expires_at.is_some_and(|end| end <= link.created_at)
             || manifest.file_name.trim().is_empty()
@@ -157,7 +157,7 @@ impl LocalFileShareAdapter {
             return Err(ShareError::InvalidLink("expected a share directory".into()));
         }
         dir.push(MANIFEST_FILE_NAME);
-        if ManifestReader::new(&self.root).read(&dir, &link.id)?.link != *link {
+        if self.read_manifest(&dir, &link.id, &mut ManifestBuffer::new())?.link != *link {
             return Err(ShareError::InvalidLink("share metadata does not match the link".into()));
         }
         dir.pop();
@@ -219,6 +219,7 @@ impl LocalFileShareAdapter {
         Ok(shares)
     }
 
+    // Pass the manifest path through unchanged. Only deletion needs its parent.
     fn visit(
         &self,
         mut visit: impl FnMut(&mut PathBuf, ShareId, ReadManifest<'_>) -> Result<(), ShareError>,
@@ -228,7 +229,7 @@ impl LocalFileShareAdapter {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         };
-        let mut reader = ManifestReader::new(&self.root);
+        let mut buffer = ManifestBuffer::new();
         let mut path = PathBuf::new();
         for entry in entries {
             let entry = entry?;
@@ -242,12 +243,9 @@ impl LocalFileShareAdapter {
                 continue;
             }
             // Start from the original root each time, even after a failed read.
-            path.clear();
-            path.push(&self.root);
-            path.push(id.as_str());
+            self.set_share_dir(&mut path, &id);
             path.push(MANIFEST_FILE_NAME);
-            if let Ok(manifest) = reader.read(&path, &id) {
-                path.pop();
+            if let Ok(manifest) = self.read_manifest(&path, &id, &mut buffer) {
                 visit(&mut path, id, manifest)?;
             }
         }
@@ -264,10 +262,11 @@ impl LocalFileShareAdapter {
     pub fn purge_and_next(&self, now: u64) -> Result<(usize, Option<u64>), ShareError> {
         let mut removed = 0;
         let mut next: Option<u64> = None;
-        self.visit(|dir, _, manifest| {
+        self.visit(|path, _, manifest| {
             if let Some(end) = manifest.link.expires_at {
                 if now >= end {
-                    remove_copy(dir)?;
+                    path.pop();
+                    remove_copy(path)?;
                     removed += 1;
                 } else {
                     next = Some(next.map_or(end, |old| old.min(end)));
