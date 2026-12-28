@@ -478,7 +478,12 @@ impl LocalFileShareAdapter {
     }
 
     fn share_dir(&self, id: &ShareId) -> PathBuf {
-        self.root.join(id.as_str())
+        // Leave room for the manifest or payload and both separators.
+        let capacity = self.root.as_os_str().len() + id.as_str().len() + MANIFEST_FILE_NAME.len() + 2;
+        let mut dir = PathBuf::with_capacity(capacity);
+        dir.push(&self.root);
+        dir.push(id.as_str());
+        dir
     }
 
     fn object_key(&self, id: &ShareId) -> String {
@@ -497,8 +502,8 @@ impl ShareAdapter for LocalFileShareAdapter {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct ShareManifest<'a> {
-    link: ShareLink,
+struct ShareManifest<'a, L = ShareLink> {
+    link: L,
     // Most names and media types borrow the JSON buffer until the next read.
     // Escaped strings still need owned storage for the decoded text.
     #[serde(borrow)]

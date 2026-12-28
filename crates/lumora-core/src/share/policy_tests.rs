@@ -151,6 +151,46 @@ fn manifest_strings_borrow_plain_text_and_decode_escapes() {
 }
 
 #[test]
+fn escaped_link_fields_survive_listing_and_revalidation() {
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    let source = fixture.source();
+    let link = store.publish_at(&source, PRIVATE, 1).unwrap();
+    let path = store.share_dir(&link.id).join(MANIFEST_FILE_NAME);
+    let json = fs::read_to_string(&path).unwrap();
+    // Escape the first hex digit wherever the id occurs, and every slash.
+    let id = link.id.as_str();
+    let escaped_id = format!(r"\u{:04x}{}", id.as_bytes()[0], &id[1..]);
+    fs::write(&path, json.replace(id, &escaped_id).replace('/', r"\/")).unwrap();
+    let later = store.publish_at(&source, PRIVATE, 2).unwrap();
+    let entries = store.list().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].link, later);
+    assert_eq!(entries[1].link, link);
+    store.validate_at(&entries[1].link, 60).unwrap();
+    assert_eq!(store.purge_and_next(60).unwrap(), (0, Some(61)));
+    store.revoke(&link).unwrap();
+    assert_eq!(store.list().unwrap(), entries[..1]);
+}
+
+#[test]
+fn malformed_manifest_id_never_authorizes_deletion() {
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    let link = store.publish_at(&fixture.source(), PRIVATE, 1).unwrap();
+    let dir = store.share_dir(&link.id);
+    let path = dir.join(MANIFEST_FILE_NAME);
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    json["link"]["id"] = "invalid".into();
+    fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    assert!(matches!(store.validate_at(&link, 60), Err(ShareError::Metadata(_))));
+    assert!(store.revoke(&link).is_err());
+    assert!(store.list().unwrap().is_empty());
+    assert_eq!(store.purge_and_next(61).unwrap(), (0, None));
+    assert!(dir.join(PAYLOAD_FILE_NAME).is_file());
+}
+
+#[test]
 fn sweep_skips_invalid_names_and_media_types_even_after_decoding() {
     let fixture = Fixture::new();
     let store = fixture.adapter();
@@ -212,11 +252,13 @@ fn reject_mismatched_links_and_keep_unrelated_files() {
     let f = Fixture::new();
     let store = f.adapter();
     let a = store.publish_at(&f.source(), PRIVATE, 1).unwrap();
-    for change in 0..3 {
+    for change in 0..5 {
         let mut bad = a.clone();
         match change {
             0 => bad.url.push('x'),
             1 => bad.privacy = SharePrivacy::Public,
+            2 => bad.created_at += 1,
+            3 => bad.object_key.push('x'),
             _ => bad.expires_at = None,
         }
         assert!(store.validate_at(&bad, 2).is_err());

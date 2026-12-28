@@ -1,8 +1,10 @@
 //! Look up links from the existing manifests, including after an app restart.
 use super::{
-    file_url, LocalFileShareAdapter, ShareError, ShareId, ShareLink, ShareManifest, MANIFEST_FILE_NAME,
+    file_url, LocalFileShareAdapter, ShareError, ShareId, ShareLink, ShareManifest, SharePrivacy, MANIFEST_FILE_NAME,
     PAYLOAD_FILE_NAME,
 };
+use serde::Deserialize;
+use std::borrow::Cow;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -14,17 +16,80 @@ pub struct LocalShare {
     pub file_name: String,
 }
 
-fn check_key(link: &ShareLink) -> Result<(), ShareError> {
+fn check_key(id: &str, object_key: &str) -> Result<(), ShareError> {
     // Keep the common expired-link rejection allocation-free.
-    if link.object_key.split_once('/') != Some((link.id.as_str(), PAYLOAD_FILE_NAME)) {
+    if object_key.split_once('/') != Some((id, PAYLOAD_FILE_NAME)) {
         return Err(ShareError::InvalidLink("unexpected local object key".into()));
     }
     Ok(())
 }
 
+// Only list() retains the link past the next read. Escaped JSON strings
+// still need storage for their decoded contents.
+#[derive(Deserialize)]
+struct ManifestLink<'a> {
+    #[serde(borrow)]
+    id: Cow<'a, str>,
+    #[serde(borrow)]
+    url: Cow<'a, str>,
+    #[serde(borrow)]
+    object_key: Cow<'a, str>,
+    privacy: SharePrivacy,
+    created_at: u64,
+    expires_at: Option<u64>,
+}
+
+type ReadManifest<'a> = ShareManifest<'a, ManifestLink<'a>>;
+
+impl PartialEq<ShareLink> for ManifestLink<'_> {
+    fn eq(&self, link: &ShareLink) -> bool {
+        let ShareLink { id, url, object_key, privacy, created_at, expires_at } = link;
+        self.id == id.as_str()
+            && self.url == *url
+            && self.object_key == *object_key
+            && self.privacy == *privacy
+            && self.created_at == *created_at
+            && self.expires_at == *expires_at
+    }
+}
+
 struct ManifestReader {
-    bytes: Vec<u8>,
+    small: [u8; 1024],
+    large: Vec<u8>,
     root_url: String,
+}
+
+// Keep one byte beyond the reported size so a growing file is rejected.
+// A short read alone is not EOF.
+fn read_bytes<'a>(
+    mut input: impl Read,
+    size: u64,
+    small: &'a mut [u8],
+    large: &'a mut Vec<u8>,
+) -> Result<&'a [u8], ShareError> {
+    let limit = size.saturating_add(1);
+    let bytes = if limit <= small.len() as u64 {
+        let buf = &mut small[..limit as usize];
+        let mut used = 0;
+        while used < buf.len() {
+            match input.read(&mut buf[used..]) {
+                Ok(0) => break,
+                Ok(n) => used += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        &buf[..used]
+    } else {
+        large.clear();
+        large.reserve(limit.min(4096) as usize);
+        input.take(limit).read_to_end(large)?;
+        large.as_slice()
+    };
+    if bytes.len() as u64 != size {
+        return Err(ShareError::InvalidLink("inconsistent share metadata".into()));
+    }
+    Ok(bytes)
 }
 
 impl ManifestReader {
@@ -34,31 +99,30 @@ impl ManifestReader {
         if !root_url.ends_with('/') {
             root_url.push('/');
         }
-        Self { bytes: Vec::new(), root_url }
+        Self { small: [0; 1024], large: Vec::new(), root_url }
     }
 
-    fn read(&mut self, path: &Path, id: &str) -> Result<ShareManifest<'_>, ShareError> {
+    fn read(&mut self, path: &Path, id: &ShareId) -> Result<ReadManifest<'_>, ShareError> {
         let metadata = fs::symlink_metadata(path)?;
         if !metadata.is_file() {
             return Err(ShareError::InvalidLink("expected a regular manifest".into()));
         }
-        let limit = metadata.len().saturating_add(1);
-        self.bytes.clear();
-        self.bytes.reserve(limit.min(4096) as usize);
-        fs::File::open(path)?.take(limit).read_to_end(&mut self.bytes)?;
-        if self.bytes.len() as u64 != metadata.len() {
+        let bytes = read_bytes(fs::File::open(path)?, metadata.len(), &mut self.small, &mut self.large)?;
+        let manifest: ReadManifest = serde_json::from_slice(bytes)?;
+        let link = &manifest.link;
+        // The expected id already passed ShareId validation. Preserve the
+        // deserialization error for malformed ids on the mismatch path.
+        if link.id != id.as_str() {
+            ShareId::from_string(link.id.as_ref()).map_err(<serde_json::Error as serde::de::Error>::custom)?;
             return Err(ShareError::InvalidLink("inconsistent share metadata".into()));
         }
-        let manifest: ShareManifest = serde_json::from_slice(&self.bytes)?;
-        let link = &manifest.link;
-        check_key(link)?;
+        check_key(&link.id, &link.object_key)?;
         let url_matches = if cfg!(unix) {
-            link.url.strip_prefix(&self.root_url) == Some(link.object_key.as_str())
+            link.url.strip_prefix(&self.root_url) == Some(link.object_key.as_ref())
         } else {
             link.url == file_url(&path.with_file_name(PAYLOAD_FILE_NAME))
         };
-        if link.id.as_str() != id
-            || !url_matches
+        if !url_matches
             || link.expires_at.is_some_and(|end| end <= link.created_at)
             || manifest.file_name.trim().is_empty()
             || manifest.content_type.trim().is_empty()
@@ -70,9 +134,12 @@ impl ManifestReader {
 }
 
 // A share owns two files. Never recursively delete an unexpected child.
-fn remove_copy(dir: &Path) -> Result<(), ShareError> {
+fn remove_copy(dir: &mut PathBuf) -> Result<(), ShareError> {
     for name in [PAYLOAD_FILE_NAME, MANIFEST_FILE_NAME] {
-        match fs::remove_file(dir.join(name)) {
+        dir.push(name);
+        let result = fs::remove_file(&*dir);
+        dir.pop();
+        match result {
             Ok(()) => (),
             Err(error) if error.kind() == ErrorKind::NotFound => (),
             Err(error) => return Err(error.into()),
@@ -90,7 +157,7 @@ impl LocalFileShareAdapter {
             return Err(ShareError::InvalidLink("expected a share directory".into()));
         }
         dir.push(MANIFEST_FILE_NAME);
-        if ManifestReader::new(&self.root).read(&dir, link.id.as_str())?.link != *link {
+        if ManifestReader::new(&self.root).read(&dir, &link.id)?.link != *link {
             return Err(ShareError::InvalidLink("share metadata does not match the link".into()));
         }
         dir.pop();
@@ -105,7 +172,7 @@ impl LocalFileShareAdapter {
     }
 
     fn checked_payload(&self, link: &ShareLink, now: u64) -> Result<PathBuf, ShareError> {
-        check_key(link)?;
+        check_key(link.id.as_str(), &link.object_key)?;
         if link.is_expired(now) {
             return Err(ShareError::Expired);
         }
@@ -116,7 +183,7 @@ impl LocalFileShareAdapter {
             return Err(ShareError::InvalidLink("expected a regular payload".into()));
         }
         #[cfg(unix)]
-        if link.privacy == super::SharePrivacy::Private {
+        if link.privacy == SharePrivacy::Private {
             use std::os::unix::fs::PermissionsExt;
             if meta.permissions().mode() & 0o077 != 0 {
                 return Err(ShareError::InvalidLink("private copy permissions changed".into()));
@@ -134,8 +201,16 @@ impl LocalFileShareAdapter {
     /// A damaged or unrelated entry must never authorize a deletion.
     pub fn list(&self) -> Result<Vec<LocalShare>, ShareError> {
         let mut shares = Vec::new();
-        self.visit(|_, manifest| {
-            shares.push(LocalShare { link: manifest.link, file_name: manifest.file_name.into_owned() });
+        self.visit(|_, id, manifest| {
+            let link = ShareLink {
+                id,
+                url: manifest.link.url.into_owned(),
+                object_key: manifest.link.object_key.into_owned(),
+                privacy: manifest.link.privacy,
+                created_at: manifest.link.created_at,
+                expires_at: manifest.link.expires_at,
+            };
+            shares.push(LocalShare { link, file_name: manifest.file_name.into_owned() });
             Ok(())
         })?;
         shares.sort_unstable_by(|a, b| {
@@ -146,7 +221,7 @@ impl LocalFileShareAdapter {
 
     fn visit(
         &self,
-        mut visit: impl FnMut(&Path, ShareManifest<'_>) -> Result<(), ShareError>,
+        mut visit: impl FnMut(&mut PathBuf, ShareId, ReadManifest<'_>) -> Result<(), ShareError>,
     ) -> Result<(), ShareError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
@@ -157,19 +232,23 @@ impl LocalFileShareAdapter {
         let mut path = PathBuf::new();
         for entry in entries {
             let entry = entry?;
-            let name = entry.file_name();
-            let Some(id) = name.to_str().filter(|name| ShareId::valid(name)) else { continue };
+            // Reuse the directory name as the owned id for the list.
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            if !ShareId::valid(&name) {
+                continue;
+            }
+            let id = ShareId(name);
             if !entry.file_type()?.is_dir() {
                 continue;
             }
             // Start from the original root each time, even after a failed read.
             path.clear();
             path.push(&self.root);
-            path.push(id);
+            path.push(id.as_str());
             path.push(MANIFEST_FILE_NAME);
-            if let Ok(manifest) = reader.read(&path, id) {
+            if let Ok(manifest) = reader.read(&path, &id) {
                 path.pop();
-                visit(&path, manifest)?;
+                visit(&mut path, id, manifest)?;
             }
         }
         Ok(())
@@ -185,12 +264,14 @@ impl LocalFileShareAdapter {
     pub fn purge_and_next(&self, now: u64) -> Result<(usize, Option<u64>), ShareError> {
         let mut removed = 0;
         let mut next: Option<u64> = None;
-        self.visit(|dir, manifest| {
-            if manifest.link.is_expired(now) {
-                remove_copy(dir)?;
-                removed += 1;
-            } else if let Some(end) = manifest.link.expires_at {
-                next = Some(next.map_or(end, |old| old.min(end)));
+        self.visit(|dir, _, manifest| {
+            if let Some(end) = manifest.link.expires_at {
+                if now >= end {
+                    remove_copy(dir)?;
+                    removed += 1;
+                } else {
+                    next = Some(next.map_or(end, |old| old.min(end)));
+                }
             }
             Ok(())
         })?;
@@ -198,9 +279,9 @@ impl LocalFileShareAdapter {
     }
 
     pub(super) fn remove_link(&self, link: &ShareLink) -> Result<(), ShareError> {
-        check_key(link)?;
+        check_key(link.id.as_str(), &link.object_key)?;
         match self.checked_dir(link) {
-            Ok(dir) => remove_copy(&dir),
+            Ok(mut dir) => remove_copy(&mut dir),
             Err(ShareError::Io(error)) if error.kind() == ErrorKind::NotFound => {
                 let dir = self.share_dir(&link.id);
                 if dir.join(MANIFEST_FILE_NAME).try_exists()? || dir.join(PAYLOAD_FILE_NAME).try_exists()? {
@@ -209,6 +290,43 @@ impl LocalFileShareAdapter {
                 Ok(())
             }
             Err(error) => Err(error),
+        }
+    }
+}
+
+#[test]
+fn plain_link_fields_borrow_the_manifest_buffer() {
+    let id = super::new_share_id().unwrap();
+    let link = ShareLink {
+        url: format!("file:///shares/{id}/{PAYLOAD_FILE_NAME}"),
+        object_key: format!("{id}/{PAYLOAD_FILE_NAME}"),
+        id,
+        privacy: SharePrivacy::Private,
+        created_at: 1,
+        expires_at: Some(61),
+    };
+    let bytes = serde_json::to_vec(&link).unwrap();
+    let parsed: ManifestLink = serde_json::from_slice(&bytes).unwrap();
+    assert!(parsed == link);
+    assert!(matches!(parsed.id, Cow::Borrowed(_)));
+    assert!(matches!(parsed.url, Cow::Borrowed(_)));
+    assert!(matches!(parsed.object_key, Cow::Borrowed(_)));
+}
+
+#[test]
+fn manifest_reads_check_length_across_the_buffer_boundary() {
+    let mut small = [0; 1024];
+    let mut large = Vec::new();
+    for size in [0, 1, 1023, 1024, 1025, 8192, 512] {
+        let data = vec![b'x'; size];
+        let (first, rest) = data.split_at(size / 2);
+        let read = read_bytes(first.chain(rest), size as u64, &mut small, &mut large).unwrap();
+        assert_eq!(read, data);
+        let extra = data.as_slice().chain(&b"!"[..]);
+        assert!(matches!(read_bytes(extra, size as u64, &mut small, &mut large), Err(ShareError::InvalidLink(_))));
+        if size > 0 {
+            let short = &data[..size - 1];
+            assert!(matches!(read_bytes(short, size as u64, &mut small, &mut large), Err(ShareError::InvalidLink(_))));
         }
     }
 }

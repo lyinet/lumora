@@ -2417,6 +2417,35 @@ Each variant used the same Rust benchmark and four rounds with three warm-ups an
 
 兩版使用同一個 Rust 基準，每種情境執行四輪，每輪暖身 3 次並取樣 21 次。九種情境在重複路徑、不同資料夾長度和唯一檔名歷史中選取 1、16、128 或 1,024 筆。選取準備和完整輸出核對均在計時外完成。`before` 是 `9951859` 原始碼，`after` 是工作區原始碼。由於離線 Cargo 快取缺少 `toml`，兩版均使用 `rustc -O` 隔離建置，只移除依賴 `toml` 的測試。TSV 包含全部 72 筆計時摘要，P50 和 P95 取四輪中位數。
 
+## Share links, fifth pass · 分享链接第五轮 · 分享連結第五輪
+
+**AY5** · [Timing data · 计时数据 · 計時資料](performance-share-links-5.tsv) · [Rust](../crates/lumora-core/benches/share_links.rs) · `a23ce42` → AY5 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+mkdir -p target/share-links-5/tmp
+TMPDIR="$PWD/target/share-links-5/tmp" taskset -c 1 cargo bench --locked -j 1 -p lumora-core --bench share_links -- --manage
+cargo test --locked -j 1 -p lumora-core --lib -- share:: i18n:: --test-threads=1
+```
+
+| Method · 方法 · 方法 | Allocations · 分配次数 · 配置次數 | P50 µs | P95 µs | P50 × | Faster P50 · 更快 · 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `validate` | 8 → 3 | 26.660 → 26.329 | 35.714 → 42.343 | 1.013× | 3/5 |
+| `list` | 155 → 130 | 367.032 → 361.703 | 411.107 → 377.647 | 1.015× | 5/5 |
+| `sweep` | 127 → 54 | 359.620 → 352.339 | 457.938 → 373.271 | 1.021× | 5/5 |
+| `revoke` | 12 → 3 | 76.164 → 75.944 | 97.246 → 99.229 | 1.003× | 4/5 |
+
+**English** · Each operation rereads the manifest. Unescaped link fields borrow the JSON bytes. A 1 KiB buffer fits manifests up to 1,023 bytes plus one byte to detect growth. Larger reads reuse a vector. Listing keeps the validated directory name as the ID, and revocation reuses the checked path. Listing and expiry scans reduced allocations by 16.1% and 57.5%, with P50 down 1.45% and 2.02%. Validation and revocation P95 rose 18.56% and 2.04%.
+
+The warm `--manage` run validates one private link, lists 24 links, finds the next expiry without deleting, or revokes one link. Five sequential pairs alternate build order. Each method has 3 warmups and 21 samples per process. The table reports medians of run percentiles. A separate System allocator wrapper counts allocations and reallocations per operation (median of 21). Publishing, UI and network time are excluded. Offline `toml` was unavailable, so both builds used the same isolated core with cached `itoa` 1.0.18 and `syn` 3.0.9.
+
+**简体中文** · 每次操作都重读清单，无需转义的链接字段直接借用 JSON 数据。1 KiB 缓冲区可容纳最多 1,023 字节的清单，另留一字节检测文件增长。更大的清单复用动态缓冲区。列表沿用已校验的目录名作为 ID，撤销复用已校验的路径。列表和到期扫描的分配次数分别减少 16.1% 和 57.5%，P50 分别下降 1.45% 和 2.02%。校验和撤销的 P95 分别上升 18.56% 和 2.04%。
+
+热缓存 `--manage` 每次校验一条私密链接、列出 24 条链接、查询最近到期时间（不删除），或撤销一条链接。串行跑五组配对，交替新旧版顺序。每个进程每项预热 3 次，采样 21 次，表中取各轮分位数的中位数。另用 System 分配器包装统计每次操作的分配与重分配次数，取 21 次中位数。不计发布、界面和网络时间。工作区离线缺少 `toml`，两版均隔离构建同一核心模块，使用缓存的 `itoa` 1.0.18 和 `syn` 3.0.9。
+
+**繁體中文** · 每次操作都重讀清單，無需跳脫的連結欄位直接借用 JSON 資料。1 KiB 緩衝區可容納最多 1,023 位元組的清單，另留一個位元組偵測檔案增長。更大的清單重用動態緩衝區。列出連結時沿用已驗證的目錄名稱作為 ID，撤銷時重用已驗證的路徑。列出連結和到期掃描的記憶體配置次數分別減少 16.1% 和 57.5%，P50 分別下降 1.45% 和 2.02%。驗證和撤銷的 P95 分別上升 18.56% 和 2.04%。
+
+熱快取 `--manage` 每次驗證一條私密連結、列出 24 條連結、查詢最近到期時間（不刪除），或撤銷一條連結。依序跑五組配對，交替新舊版順序。每個行程每項暖機 3 次，取樣 21 次，表中取各輪百分位數的中位數。另用 System 配置器包裝統計每次操作的配置與重新配置次數，取 21 次中位數。不計發佈、介面和網路時間。工作區離線缺少 `toml`，兩版均隔離建置相同核心模組，使用快取的 `itoa` 1.0.18 和 `syn` 3.0.9。
+
 ## Share links, fourth pass · 分享链接第四轮 · 分享連結第四輪
 
 **AY4** · [Timing data · 计时数据 · 計時資料](performance-share-links-4.tsv) · [Rust](../crates/lumora-core/benches/share_links.rs) · `959232c` → AY4 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
