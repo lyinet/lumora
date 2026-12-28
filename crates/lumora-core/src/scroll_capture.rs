@@ -1121,6 +1121,25 @@ fn reverse_rows(data: &mut [u8], row_bytes: usize) {
     }
 }
 
+/// Insert a strip stored nearest-row first into a display-order bitmap.
+fn insert_up_rows(down: &mut Vec<u8>, at: usize, rows: &[u8], row_bytes: usize) {
+    let n = rows.len();
+    let end = down.len();
+    down.reserve_exact(n);
+    if n <= end - at {
+        // Copy the tail straight to its final position instead of zeroing
+        // new space that would immediately be overwritten.
+        down.extend_from_within(end - n..);
+        down.copy_within(at..end - n, at + n);
+    } else {
+        down.resize(end + n, 0);
+        down.copy_within(at..end, at + n);
+    }
+    for (dest, src) in down[at..at + n].chunks_exact_mut(row_bytes).zip(rows.rchunks_exact(row_bytes)) {
+        dest.copy_from_slice(src);
+    }
+}
+
 impl ScrollStitcher {
     /// Stop growing at `max_height` rows ([`MAX_HEIGHT`] is a good default).
     pub fn new(max_height: usize) -> Self {
@@ -1226,36 +1245,51 @@ impl ScrollStitcher {
         let px = if self.up.is_empty() {
             self.down
         } else {
-            // Matching is finished. Release the last signature before growing
-            // either pixel buffer.
-            drop(self.last);
-            let ScrollStitcher { mut up, mut down, bands, .. } = self;
             let row_bytes = width * bpp;
+            let ScrollStitcher { mut up, mut down, bands, last, match_info, .. } = self;
             let header_bytes = bands.map_or(0, |(header, _)| header * row_bytes);
             let up_len = up.len();
             let required = up_len + down.len();
-            // Prefer existing space. Otherwise grow the larger allocation
-            // exactly once, keeping only the smaller side alongside the result.
+            // The last input coexisted with the stitch and added at most
+            // |dy| rows. Its overlap therefore already fit above the final
+            // pixel count. Release the signature before growing either side.
+            let shift = match_info.and_then(|info| info.dy).unwrap_or(0).unsigned_abs();
+            let overlap = last.map_or(0, |sig| sig.height.saturating_sub(shift)) * row_bytes;
+            let needs_growth = required > up.capacity().max(down.capacity());
+            let first_chunk = |len: usize| {
+                if !needs_growth || len <= overlap {
+                    return len;
+                }
+                // Transfer at least half, then release those rows before
+                // reserving the rest. A larger overlap saves a longer drain.
+                ((len / row_bytes).div_ceil(2) * row_bytes).max(overlap)
+            };
             if up.capacity() >= required || (down.capacity() < required && up.capacity() > down.capacity()) {
-                up.reserve_exact(down.len());
-                let (header, rest) = down.split_at(header_bytes);
-                for row in header.rchunks_exact(row_bytes) {
+                let first = first_chunk(down.len()).max(header_bytes);
+                up.reserve_exact(first);
+                for row in down[..header_bytes].rchunks_exact(row_bytes) {
                     up.extend_from_slice(row);
                 }
                 reverse_rows(&mut up, row_bytes);
-                up.extend_from_slice(rest);
+                up.extend_from_slice(&down[header_bytes..first]);
+                if first < down.len() {
+                    down.drain(..first);
+                    down.shrink_to_fit();
+                    up.reserve_exact(down.len());
+                    up.extend_from_slice(&down);
+                }
                 up
             } else {
-                down.reserve_exact(up_len);
-                let end = down.len();
-                down.resize(required, 0);
-                down.copy_within(header_bytes..end, header_bytes + up_len);
-                for (dest, src) in down[header_bytes..header_bytes + up_len]
-                    .chunks_exact_mut(row_bytes)
-                    .zip(up.rchunks_exact(row_bytes))
-                {
-                    dest.copy_from_slice(src);
+                let mut at = header_bytes;
+                let keep = up_len - first_chunk(up_len);
+                if keep != 0 {
+                    // The last rows in up are the first ones on screen.
+                    insert_up_rows(&mut down, at, &up[keep..], row_bytes);
+                    at += up_len - keep;
+                    up.truncate(keep);
+                    up.shrink_to_fit();
                 }
+                insert_up_rows(&mut down, at, &up, row_bytes);
                 down
             }
         };
@@ -1814,6 +1848,44 @@ mod tests {
         let (w, h, pixels) = s.into_image_checked().unwrap();
         assert_eq!(pixels.as_ptr(), pointer);
         assert_eq!((w, h, pixels), (31, 150, want));
+    }
+
+    #[test]
+    fn split_export_preserves_odd_strips_and_sticky_bands_in_both_directions() {
+        let p = page(480, 31);
+        // 123 rows above the first view. Stop there to grow up, or
+        // continue past the start to grow down (101 + 82 rows).
+        for last in [123, 205] {
+            let mut s = ScrollStitcher::new(MAX_HEIGHT);
+            assert_eq!(s.push(view(&p, 123, 101, 7, 6)), Push::Started);
+            for pos in [82, 41, 0] {
+                assert_eq!(s.push(view(&p, pos, 101, 7, 6)), Push::Prepended(41));
+            }
+            if last > 123 {
+                for pos in [41, 82, 123] {
+                    assert_eq!(s.push(view(&p, pos, 101, 7, 6)), Push::Moved);
+                }
+                for pos in [164, 205] {
+                    assert_eq!(s.push(view(&p, pos, 101, 7, 6)), Push::Appended(41));
+                }
+            }
+            s.up = s.up.into_boxed_slice().into_vec();
+            s.down = s.down.into_boxed_slice().into_vec();
+            let want = expected(&p, 0, last, 101, 7, 6);
+            assert_eq!(s.image(), want);
+            assert_eq!(s.into_image_checked().unwrap(), (31, 101 + last, want));
+        }
+    }
+
+    #[test]
+    fn inserting_up_rows_handles_tails_shorter_than_equal_to_or_longer_than_the_strip() {
+        for tail in 0..=5 {
+            let mut down: Vec<u8> = (0..3 + tail * 3).collect();
+            let mut want = vec![0, 1, 2, 30, 31, 32, 20, 21, 22, 10, 11, 12];
+            want.extend_from_slice(&down[3..]);
+            insert_up_rows(&mut down, 3, &[10, 11, 12, 20, 21, 22, 30, 31, 32], 3);
+            assert_eq!(down, want);
+        }
     }
 
     #[test]

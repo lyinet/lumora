@@ -9,6 +9,7 @@
 //! `-- --memory-2` also covers short captures, small steps and reversals.
 //! `-- --memory-3` repeats the short peak-memory set after the first-growth
 //! reservation change.
+//! `-- --memory-4` keeps those cases for the two-part export comparison.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -182,16 +183,15 @@ impl Case {
 }
 
 fn main() {
-    let memory = std::env::args().any(|arg| arg == "--memory-2");
-    let memory_3 = std::env::args().any(|arg| arg == "--memory-3");
-    let timed = memory || memory_3 || std::env::args().any(|arg| arg == "--stitch");
+    let memory = std::env::args().any(|arg| matches!(arg.as_str(), "--memory-2" | "--memory-3" | "--memory-4"));
+    let timed = memory || std::env::args().any(|arg| arg == "--stitch");
     let (width, height, header, footer, step) = if timed { (1280, 800, 32, 16, 240) } else { (256, 120, 0, 0, 37) };
     let down = Case { width, height, header, footer, step, positions: &[0, 1, 2, 3, 4, 5, 6, 7] };
     let up = Case { positions: &[7, 6, 5, 4, 3, 2, 1, 0], ..down };
     let mixed = Case { positions: &[2, 1, 0, 1, 2, 3, 4, 5], ..down };
     // Unequal signature cell widths exercise the general path.
     let uneven = Case { width: 1366, ..down };
-    if memory || memory_3 {
+    if memory {
         let mut cases = [
             ("two_down", Case { positions: &[0, 1], ..down }),
             ("two_up", Case { positions: &[1, 0], ..down }),

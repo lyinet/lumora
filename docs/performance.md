@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -185,6 +185,79 @@ Linux x86_64 · CPU 1 · rustc 1.99.1 · 3 process runs · 3 rounds per run · 1
 **简体中文** · 两个版本使用同一个可执行程序依次运行三个场景，每次含三轮，外层连续运行三次。原始文件记录 108 行计时结果。`steady` 使用两个 12 毫秒阻塞，`alternating` 使用 12/40 毫秒交替阻塞，`jitter` 使用 12/10 毫秒阻塞并让每隔一帧迟到 5 毫秒。每次回放都检查帧编号递增，持有帧最多一张。工作区锁定构建仍缺少 `toml`，因此本短测使用基准和独立 `video_retry` 测试的直接 `rustc -O` 构建。
 
 **繁體中文** · 兩個版本使用同一個可執行程式依序執行三種情境，每次含三輪，外層連續執行三次。原始檔案記錄 108 行計時結果。`steady` 使用兩個 12 毫秒阻塞，`alternating` 使用 12/40 毫秒交替阻塞，`jitter` 使用 12/10 毫秒阻塞並讓每隔一格延遲 5 毫秒。每次重播都檢查畫格編號遞增，保留畫格最多一張。工作區鎖定建置仍缺少 `toml`，因此本短測使用基準和獨立 `video_retry` 測試的直接 `rustc -O` 建置。
+
+## Scrolling capture memory, fourth pass · 滚动截图内存第四轮 · 捲動截圖記憶體第四輪
+
+**AU4** · [Raw data · 原始数据 · 原始資料](performance-scroll-memory-4.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · [Export · 导出 · 匯出](../crates/lumora-core/src/scroll_capture.rs) · `70c7c69` → AU4 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+| Case · 场景 · 情境 | Peak B · 峰值字节 · 峰值位元組 | Reduction · 降幅 · 降幅 | P50 ms · Forward · 正序 · 正序 | P50 ms · Reverse · 反序 · 反序 | Faster pairs · 更快组数 · 較快組數 |
+|---|---:|---:|---:|---:|---:|
+| `two_down` | 8,296,512 → 8,296,512 | 0.00% | 1.018 → 1.045 | 0.917 → 0.919 | 2/8 |
+| `two_up` | 8,296,512 → 8,296,512 | 0.00% | 0.965 → 1.026 | 1.099 → 1.130 | 2/8 |
+| `three_down` | 9,525,312 → 9,525,312 | 0.00% | 3.453 → 3.428 | 1.262 → 1.420 | 4/8 |
+| `six_down` | 13,211,712 → 13,211,712 | 0.00% | 2.706 → 2.587 | 2.363 → 2.536 | 4/8 |
+| `small_steps` | 10,590,272 → 10,590,272 | 0.00% | 2.431 → 2.441 | 2.276 → 2.351 | 3/8 |
+| `ten_small` | 11,614,272 → 11,614,272 | 0.00% | 3.052 → 3.031 | 2.947 → 2.874 | 6/8 |
+| `both_ends` | 18,841,600 → 16,898,112 | 10.31% | 17.548 → 16.961 | 13.887 → 13.324 | 6/8 |
+| `down` | 15,669,312 → 15,669,312 | 0.00% | 3.413 → 3.278 | 3.168 → 3.164 | 6/8 |
+| `up` | 16,793,600 → 15,669,312 | 6.69% | 4.032 → 4.052 | 4.090 → 3.946 | 6/8 |
+| `mixed` | 13,211,712 → 13,211,712 | 0.00% | 3.796 → 3.553 | 3.726 → 3.514 | 7/8 |
+| `uneven` | 16,715,072 → 16,715,072 | 0.00% | 4.552 → 4.733 | 10.290 → 10.065 | 3/8 |
+| `scroll_peak_down_bytes` | 489,200 → 489,200 | 0.00% | — | — | — |
+| `scroll_peak_up_bytes` | 510,976 → 489,200 | 4.26% | — | — | — |
+
+**English** · Peak live allocation fell 10.31% when scrolling in both directions (`both_ends`) and 6.69% when scrolling up (`up`). The other nine timed cases held steady. Export prefers a buffer that already fits the image. When growth is necessary, the last frame’s overlap gives a lower bound on the extra bytes already live during capture. If the source strip exceeds that bound, export moves at least half its rows and shrinks the source before the final reservation. This can add a resize and a copy. Forward `up` P50 rose from 4.032 to 4.052 ms. In reverse pair 4 it rose from 3.905 to 6.234 ms, despite the lower reverse median.
+
+The same 11 cases as AU3 use 1280 × 800 frames (1366 wide for `uneven`), 32/16 px fixed bars and hints from frame three. Run four pairs in each case order, AB / BA / AB / BA forward and BA / AB / BA / AB reverse. Each process warms each case once and takes nine samples. The table reports medians of process P50s for pushes and checked export. Peak P50 and P95 agree throughout. The two 256 × 120 default cases measure memory only, with four alternating AB / BA pairs and nine samples per run. Every sample checks push results, dimensions, all pixels and live bytes after release. Peaks count live Rust allocation requests above the prepared page, including one input frame. RSS, native capture, encoding and rendering are excluded.
+
+**简体中文** · 双向滚动（`both_ends`）的活跃分配峰值下降 10.31%，向上滚动（`up`）下降 6.69%，其余九个计时场景持平。导出优先复用能容纳成图的缓冲区。需要扩容时，用最后一帧的重叠行数估计采集峰值超过成图大小的最低字节数。待合并的像素条带超过这个下限时，先搬移至少一半的行，缩小源缓冲区后再为成图扩容。这样可能多一次扩容和复制。正序 `up` 的 P50 从 4.032 升到 4.052 毫秒。反序中位数虽有下降，第四对仍从 3.905 升到 6.234 毫秒。
+
+沿用 AU3 输入，帧尺寸 1280 × 800（`uneven` 宽 1366），顶栏和底栏固定为 32 和 16 像素，第三帧起提供滚动提示。场景正反序各跑四对，正序 AB / BA / AB / BA，反序 BA / AB / BA / AB。每个进程每项预热一次，采样九次。表中耗时为推帧和带检查导出合计的各进程 P50 中位数，所有记录的峰值 P50 和 P95 一致。两个 256 × 120 默认场景按 AB / BA 交替跑四对，每次九个样本，只测内存。每个样本核对推帧结果、尺寸、全部像素和释放后的活跃字节数。峰值统计预生成页面之外的 Rust 活跃分配请求，含一帧输入，不含 RSS、原生采集、编码或渲染。
+
+**繁體中文** · 雙向捲動（`both_ends`）的作用中配置峰值下降 10.31%，向上捲動（`up`）下降 6.69%，其餘九個計時情境持平。匯出優先重用能容納成圖的緩衝區。需要擴充時，用最後一幀的重疊列數估計擷取峰值超過成圖大小的最低位元組數。待合併的像素條帶超過這個下限時，先搬移至少一半的列，縮小來源緩衝區後再為成圖擴充。這樣可能多一次擴充和複製。正序 `up` 的 P50 從 4.032 升到 4.052 毫秒。反序中位數雖有下降，第四對仍從 3.905 升到 6.234 毫秒。
+
+沿用 AU3 輸入，影格尺寸 1280 × 800（`uneven` 寬 1366），頂欄和底欄固定為 32 和 16 像素，第三幀起提供捲動提示。情境正反序各跑四對，正序 AB / BA / AB / BA，反序 BA / AB / BA / AB。每個行程每項暖機一次，取樣九次。表中耗時為推入影格和帶檢查匯出合計的各行程 P50 中位數，所有記錄的峰值 P50 和 P95 一致。兩個 256 × 120 預設情境按 AB / BA 交替跑四對，每次九個樣本，只測記憶體。每個樣本核對推入結果、尺寸、全部像素和釋放後的作用中位元組數。峰值統計預先產生的頁面之外的 Rust 作用中配置請求，含一幀輸入，不含 RSS、原生擷取、編碼或算繪。
+
+**Workspace commands with dependencies installed · 依赖齐备后的工作区命令 · 相依套件齊備後的工作區指令**
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- scroll_capture:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --memory-4
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --memory-4 --reverse
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory
+```
+
+**Linux reproduction · Linux 复测 · Linux 複測** · A = `base`, B = `after` · Bash
+
+```bash
+set -eu
+mkdir -p target
+d=$(mktemp -d target/scroll-au4.XXXXXX)
+core=crates/lumora-core/src
+git show "70c7c69:$core/scroll_capture.rs" > "$d/base.rs"
+cp "$core/scroll_capture.rs" "$d/after.rs"
+flags=(--edition 2021 -D warnings -C codegen-units=1 -C opt-level=3)
+for v in base after; do
+  printf '#[path = "%s"] pub mod %s;\n' "../../$core/geometry.rs" geometry "../../$core/scroll_trigger.rs" scroll_trigger "$v.rs" scroll_capture > "$d/lib-$v.rs"
+  taskset -c 1 rustc "${flags[@]}" --crate-name lumora_core --crate-type rlib "$d/lib-$v.rs" -o "$d/lib$v.rlib"
+  taskset -c 1 rustc "${flags[@]}" --extern lumora_core="$d/lib$v.rlib" crates/lumora-capture/benches/scroll_memory.rs -o "$d/$v"
+done
+for order in forward reverse default; do
+  args=(--memory-4)
+  case $order in
+    reverse) args+=(--reverse) ;;
+    default) args=() ;;
+  esac
+  for g in 1 2 3 4; do
+    versions=(base after)
+    if (( g % 2 == 0 )); then versions=(after base); fi
+    if [[ $order == reverse ]]; then versions=("${versions[1]}" "${versions[0]}"); fi
+    for v in "${versions[@]}"; do
+      taskset -c 1 "$d/$v" "${args[@]}" > "$d/$order-$g-$v.tsv"
+    done
+  done
+done
+```
 
 ## Scrolling capture memory, third pass · 滚动截图内存第三轮 · 捲動截圖記憶體第三輪
 
