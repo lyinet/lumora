@@ -1,5 +1,7 @@
 //! Screen Recording onboarding. The host owns the system calls and the
 //! window lifetime. Opening the guide never requests permission.
+use std::fmt::Write;
+
 use crate::hotkey::Hotkey;
 use crate::i18n::{format_args_into, Language, Msg};
 
@@ -86,13 +88,42 @@ pub struct Presentation {
     shortcut: Option<Hotkey>,
 }
 
+/// Groups of guide controls that need new values on this refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Changes {
+    pub fixed_text: bool,
+    pub status_text: bool,
+    pub action_hint: bool,
+    pub dismiss_title: bool,
+    pub controls: bool,
+}
+
 impl Presentation {
     pub fn new(step: Step, language: Language, shortcut: Option<Hotkey>) -> Self {
         Self { step, language, shortcut: shortcut.filter(|_| step.allowed()) }
     }
 
+    pub fn language(self) -> Language {
+        self.language
+    }
+
+    /// A shortcut edit affects only the capture hint. Moving between two
+    /// denied steps keeps the Finder hint, even though the buttons change.
+    pub fn changes_from(self, previous: Option<Self>) -> Changes {
+        let language = previous.map(|p| p.language) != Some(self.language);
+        let step = previous.map(|p| p.step) != Some(self.step);
+        let access = previous.map(|p| p.step.allowed()) != Some(self.step.allowed());
+        Changes {
+            fixed_text: language,
+            status_text: language || step,
+            action_hint: language || access || previous.and_then(|p| p.shortcut) != self.shortcut,
+            dismiss_title: language || access,
+            controls: step,
+        }
+    }
+
     pub fn menu_hint(self) -> String {
-        format_args_into(Msg::OnboardingMenu.text(self.language), &[&Msg::PermissionMenu.text(self.language)])
+        hint(Msg::OnboardingMenu.text(self.language), Msg::PermissionMenu.text(self.language), None)
     }
 
     pub fn action_hint(self) -> String {
@@ -107,10 +138,33 @@ impl Presentation {
 /// Use the configured, successfully registered binding. The menu works even
 /// when the user cleared the shortcut or another app owns it.
 fn capture_hint(lang: Language, shortcut: Option<Hotkey>) -> String {
-    let action = Msg::CaptureArea.text(lang);
+    let msg = if shortcut.is_some() { Msg::OnboardingShortcut } else { Msg::OnboardingNoShortcut };
+    hint(msg.text(lang), Msg::CaptureArea.text(lang), shortcut)
+}
+
+// Each guide template inserts one menu label and, optionally, one shortcut.
+// Allocate the result once and let Hotkey render its own symbols.
+fn hint(template: &str, label: &str, shortcut: Option<Hotkey>) -> String {
+    if let Some((prefix, rest)) = template.split_once("{0}") {
+        let Some(key) = shortcut else {
+            return [prefix, label, rest].concat();
+        };
+        if let Some((middle, suffix)) = rest.split_once("{1}") {
+            // Up to four modifier symbols plus the key label.
+            let capacity = template.len() + label.len() + "⌃⌥⇧⌘".len() + key.key.label.len();
+            let mut text = String::with_capacity(capacity);
+            text.push_str(prefix);
+            text.push_str(label);
+            text.push_str(middle);
+            write!(text, "{key}").expect("writing to a String cannot fail");
+            text.push_str(suffix);
+            return text;
+        }
+    }
+    // A translation can put the shortcut before the menu label.
     match shortcut {
-        Some(key) => format_args_into(Msg::OnboardingShortcut.text(lang), &[&action, &key]),
-        None => format_args_into(Msg::OnboardingNoShortcut.text(lang), &[&action]),
+        Some(key) => format_args_into(template, &[&label, &key]),
+        None => format_args_into(template, &[&label]),
     }
 }
 
@@ -174,6 +228,55 @@ mod tests {
             assert!(ready.menu_hint().contains(Msg::PermissionMenu.text(lang)));
             assert_eq!(ready.action_hint(), capture_hint(lang, key));
             assert_eq!(Presentation::new(Step::Intro, lang, key).action_hint(), Msg::OnboardingFinder.text(lang));
+        }
+    }
+
+    #[test]
+    fn every_refresh_updates_exactly_the_affected_groups() {
+        let keys = [None, Some("cmd+shift+8".parse().unwrap()), Some("option+shift+4".parse().unwrap())];
+        let mut states = Vec::new();
+        for language in Language::ALL {
+            for step in [Step::Intro, Step::Requesting, Step::Settings, Step::Granted, Step::Ready] {
+                for key in keys {
+                    states.push(Presentation::new(step, language, key));
+                }
+            }
+        }
+        for previous in std::iter::once(None).chain(states.iter().copied().map(Some)) {
+            for &next in &states {
+                let changes = next.changes_from(previous);
+                let differs = |value: fn(Presentation) -> String| previous.map(value).as_ref() != Some(&value(next));
+                let fixed_text = differs(Presentation::menu_hint);
+                // Refresh the entire language even when two translations
+                // share a string (e.g. Done in simplified and traditional Chinese).
+                let status_text = fixed_text || differs(|p| p.step.labels().1.text(p.language()).into());
+                let action_hint = fixed_text || differs(Presentation::action_hint);
+                let dismiss_title = fixed_text
+                    || differs(|p| {
+                        let msg = if p.step.allowed() { Msg::OnboardingFinish } else { Msg::NotNow };
+                        msg.text(p.language()).into()
+                    });
+                let controls = previous.map(|p| p.step) != Some(next.step);
+                let expected = Changes { fixed_text, status_text, action_hint, dismiss_title, controls };
+                assert_eq!(changes, expected, "{previous:?} → {next:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hint_substitutions_match_the_general_formatter() {
+        for lang in Language::ALL {
+            let action = Msg::CaptureArea.text(lang);
+            let menu = format_args_into(Msg::OnboardingMenu.text(lang), &[&Msg::PermissionMenu.text(lang)]);
+            let fallback = format_args_into(Msg::OnboardingNoShortcut.text(lang), &[&action]);
+            assert_eq!(Presentation::new(Step::Intro, lang, None).menu_hint(), menu);
+            assert_eq!(capture_hint(lang, None), fallback);
+            for binding in ["⌥⇧4", "cmd+shift+8", "ctrl+option+shift+cmd+a"] {
+                let key = binding.parse().unwrap();
+                let expected = format_args_into(Msg::OnboardingShortcut.text(lang), &[&action, &key]);
+                assert_eq!(capture_hint(lang, Some(key)), expected);
+                assert_eq!(hint("{1} → {0}", action, Some(key)), format!("{key} → {action}"));
+            }
         }
     }
 

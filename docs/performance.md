@@ -947,6 +947,46 @@ cargo bench --locked -j 1 -p lumora-core --bench onboarding
 
 **繁** · 使用快取相依套件隔離建置，同一最佳化版本跑兩次。比較每次格式化兩則提示與僅在顯示內容變更時格式化。每輪三組交替順序，各策略每組預熱一次、計時七次。每個樣本從空狀態重播 256 次合成更新，表中為三組單次更新 P50 的中位數，TSV 中 P95 為七個樣本中的最大值。每次都換語言時無穩定收益。只測 Rust 文案格式化，排除 AppKit、系統授權與啟動耗時。
 
+## First launch guide, third pass · 首次引导第三轮 · 首次引導第三輪
+
+**BD** · [TSV](performance-onboarding-3.tsv) · [Rust](../crates/lumora-core/benches/onboarding_refresh.rs) · [Guide · 引导 · 引導](onboarding.md) · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- onboarding:: i18n:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-core --bench onboarding_refresh
+```
+
+| BD | Language · 语言 · 語言 | P50 ns · A → B | P95 ns · A → B | P50 A/B | Paired A/B · 配对中位数 · 配對中位數 |
+|---|---|---:|---:|---:|---:|
+| Open without access · 未授权打开 · 未授權開啟 | en | 251.182 → 74.070 | 317.768 → 75.190 | 3.39× | 3.39× |
+| Open without access · 未授权打开 · 未授權開啟 | zh-Hans | 274.628 → 75.505 | 328.669 → 105.550 | 3.64× | 3.64× |
+| Open without access · 未授权打开 · 未授權開啟 | zh-Hant | 348.310 → 105.234 | 493.006 → 141.724 | 3.31× | 3.38× |
+| Open with access · 已授权打开 · 已授權開啟 | en | 703.792 → 197.614 | 822.010 → 253.427 | 3.56× | 3.57× |
+| Open with access · 已授权打开 · 已授權開啟 | zh-Hans | 725.148 → 191.330 | 802.974 → 260.286 | 3.79× | 3.79× |
+| Open with access · 已授权打开 · 已授權開啟 | zh-Hant | 757.594 → 199.414 | 1015.976 → 238.354 | 3.80× | 3.82× |
+| Permission flow · 权限变化 · 權限變化 | en | 322.226 → 48.719 | 379.396 → 60.846 | 6.61× | 6.60× |
+| Permission flow · 权限变化 · 權限變化 | zh-Hans | 521.984 → 76.182 | 636.682 → 87.370 | 6.85× | 6.82× |
+| Permission flow · 权限变化 · 權限變化 | zh-Hant | 347.422 → 45.745 | 411.558 → 62.408 | 7.59× | 7.59× |
+| Shortcut edit · 修改快捷键 · 修改快速鍵 | en | 643.490 → 112.438 | 737.878 → 120.726 | 5.72× | 5.73× |
+| Shortcut edit · 修改快捷键 · 修改快速鍵 | zh-Hans | 788.554 → 113.998 | 1113.938 → 217.252 | 6.92× | 6.02× |
+| Shortcut edit · 修改快捷键 · 修改快速鍵 | zh-Hant | 666.651 → 113.138 | 834.688 → 142.922 | 5.89× | 5.89× |
+| Unchanged · 无变化 · 無變化 | en | 9.359 → 9.466 | 9.625 → 9.573 | 0.99× | 0.98× |
+| Unchanged · 无变化 · 無變化 | zh-Hans | 18.807 → 17.344 | 19.562 → 18.750 | 1.08× | 1.08× |
+| Unchanged · 无变化 · 無變化 | zh-Hant | 10.667 → 9.440 | 11.008 → 9.544 | 1.13× | 1.13× |
+| Switch language · 切换语言 · 切換語言 | all | 761.844 → 198.630 | 989.584 → 265.737 | 3.84× | 3.84× |
+
+**EN** · A reproduces the hint logic in `071f6c2`, including skipping identical presentations. B builds the menu and action hints directly and refreshes only affected groups. Both hints must match after every event before timing. Open resets the guide on each event. Permission flow repeats open, request, denial, recheck, grant and revocation. Shortcut edits cycle through default, custom and unbound. Unchanged opens once and repeats 191 times. Switch rotates all three languages.
+
+The isolated release build used cached dependencies. Each of three rounds ran AB and BA, with 3 warm-up pairs and 21 measured pairs per order. Each sample averages 192 events. P50 and P95 are the medians of six batch percentiles in ns per event. P50 A/B divides the two medians. The last column takes the median of the six paired P50 ratios to limit the effect of timing variation. B won all 78 pairs outside the unchanged control, which showed no consistent gain. Only Rust hint preparation is timed. AppKit, permission checks and application launch are excluded.
+
+**简体中文** · A 复现 `071f6c2` 的提示生成逻辑，已跳过相同状态。B 直接拼接菜单与操作提示，只刷新受影响的控件组。计时前逐事件核对两条提示。打开场景每次重置引导。权限变化依次模拟打开、请求、拒绝、复查、授权和撤销。快捷键在默认、自定义和未绑定之间轮换。无变化场景打开一次后重复 191 次。切换语言循环使用三种语言。
+
+隔离优化构建使用本机缓存依赖。共三轮，每轮按 AB、BA 两种顺序分别预热 3 对、采样 21 对。每样本取 192 个事件的平均耗时。P50 和 P95 分别取六组分位数的中位数，单位为纳秒每事件。P50 A/B 为两个中位数之比，末列取六组配对 P50 比值的中位数，减小计时波动的影响。无变化对照组没有稳定提升，其余 78 对均为 B 更快。仅测 Rust 提示准备，不含 AppKit、权限检查或应用启动耗时。
+
+**繁體中文** · A 重現 `071f6c2` 的提示產生邏輯，已略過相同狀態。B 直接組合選單與操作提示，只更新受影響的控制項群組。計時前逐一核對每個事件的兩條提示。開啟情境每次重設引導。權限變化依序模擬開啟、要求、拒絕、重新檢查、授權和撤銷。快速鍵在預設、自訂和未綁定之間輪換。無變化情境開啟一次後重複 191 次。切換語言循環使用三種語言。
+
+隔離最佳化建置使用本機快取的相依套件。共三輪，每輪按 AB、BA 兩種順序分別暖身 3 對、取樣 21 對。每個樣本取 192 個事件的平均耗時。P50 和 P95 分別取六組百分位數的中位數，單位為奈秒每事件。P50 A/B 為兩個中位數之比，末欄取六組配對 P50 比值的中位數，減少計時波動的影響。無變化對照組沒有穩定提升，其餘 78 對均為 B 較快。僅測 Rust 提示準備，不含 AppKit、權限檢查或應用程式啟動耗時。
+
 ## History accessibility labels, third pass · 历史无障碍标签第三轮 · 歷史無障礙標籤第三輪
 
 **BC** · [Raw data · 原始数据 · 原始資料](performance-history-a11y-3.tsv) · [Rust](../crates/lumora-ui/benches/history_a11y.rs) · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1

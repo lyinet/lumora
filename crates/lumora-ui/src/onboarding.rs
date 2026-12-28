@@ -15,7 +15,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
 
 use lumora_core::hotkey::Hotkey;
-use lumora_core::i18n::{language, tr, Msg};
+use lumora_core::i18n::{language, Msg};
 use lumora_core::onboarding::{Presentation, Step};
 
 use crate::events::{EventSink, OnboardingAction, UiEvent};
@@ -213,25 +213,39 @@ impl Onboarding {
 
     pub fn update(&self, step: Step, shortcut: Option<Hotkey>) {
         let next = Presentation::new(step, language(), shortcut);
-        if self.rendered.replace(Some(next)) == Some(next) {
+        let previous = self.rendered.replace(Some(next));
+        if previous == Some(next) {
             return;
         }
-        self.menu.setStringValue(&NSString::from_str(&next.menu_hint()));
-        self.window.setTitle(&NSString::from_str(tr(Msg::WelcomeTitle)));
-        for (key, field) in &self.labels {
-            field.setStringValue(&NSString::from_str(tr(*key)));
+        let changes = next.changes_from(previous);
+        let localized = |key: Msg| NSString::from_str(key.text(next.language()));
+        if changes.fixed_text {
+            self.menu.setStringValue(&NSString::from_str(&next.menu_hint()));
+            self.window.setTitle(&localized(Msg::WelcomeTitle));
+            for (key, field) in &self.labels {
+                field.setStringValue(&localized(*key));
+            }
+            self.request.setTitle(&localized(Msg::GrantAccess));
+            self.settings.setTitle(&localized(Msg::OpenSystemSettings));
+            self.relaunch.setTitle(&localized(Msg::Relaunch));
+            self.check.setTitle(&localized(Msg::OnboardingCheck));
         }
-        let (heading, body) = step.labels();
-        self.heading.setStringValue(&NSString::from_str(tr(heading)));
-        self.body.setStringValue(&NSString::from_str(tr(body)));
-        self.hint.setStringValue(&NSString::from_str(&next.action_hint()));
-        let intro = step == Step::Intro;
+        if changes.status_text {
+            let (heading, body) = step.labels();
+            self.heading.setStringValue(&localized(heading));
+            self.body.setStringValue(&localized(body));
+        }
+        if changes.action_hint {
+            self.hint.setStringValue(&NSString::from_str(&next.action_hint()));
+        }
         let allowed = step.allowed();
-        self.request.setTitle(&NSString::from_str(tr(Msg::GrantAccess)));
-        self.settings.setTitle(&NSString::from_str(tr(Msg::OpenSystemSettings)));
-        self.relaunch.setTitle(&NSString::from_str(tr(Msg::Relaunch)));
-        self.dismiss.setTitle(&NSString::from_str(tr(if allowed { Msg::OnboardingFinish } else { Msg::NotNow })));
-        self.check.setTitle(&NSString::from_str(tr(Msg::OnboardingCheck)));
+        if changes.dismiss_title {
+            self.dismiss.setTitle(&localized(if allowed { Msg::OnboardingFinish } else { Msg::NotNow }));
+        }
+        if !changes.controls {
+            return;
+        }
+        let intro = step == Step::Intro;
         self.request.setHidden(!intro);
         self.check.setHidden(intro || allowed);
         self.relaunch.setHidden(!matches!(step, Step::Settings | Step::Granted));

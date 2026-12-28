@@ -45,5 +45,9 @@ name = "onboarding"
 harness = false
 
 [[bench]]
+name = "onboarding_refresh"
+harness = false
+
+[[bench]]
 name = "history_cleanup"
 harness = false
