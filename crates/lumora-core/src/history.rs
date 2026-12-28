@@ -178,14 +178,17 @@ impl HistoryItem {
         if terms.is_empty() {
             return true;
         }
-        // A single non-ASCII term often occurs verbatim in OCR. On a hit
-        // neither file name needs decoding. Check both before folding OCR.
+        // A single term can match OCR before we need either file name.
+        // For ASCII, limit speculative work to a short prefix.
         if let ([term], Some(text)) = (terms, self.ocr_text.as_deref()) {
             if !term.is_ascii() {
                 return text.contains(term)
                     || SearchName::new(&self.path).contains(term)
                     || self.document.as_deref().is_some_and(|doc| SearchName::new(doc).contains(term))
                     || non_ascii_ocr_fallback(text, term);
+            }
+            if term.len() <= ASCII_SCAN_LIMIT && starts_with_ascii(text.as_bytes(), term.as_bytes()) {
+                return true;
             }
         }
         let name = SearchName::new(&self.path);
@@ -237,6 +240,24 @@ pub fn matching_items<'a>(
     items.iter().filter(move |item| filter.accepts(item) && item.contains_terms(&terms))
 }
 
+fn search_file_name(path: &Path) -> &std::ffi::OsStr {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        // Only '/' separates Unix components, even in a non-UTF-8 path.
+        // Let Path resolve trailing separators, '.' and '..' as usual.
+        let bytes = path.as_os_str().as_bytes();
+        let last = bytes.rsplit(|&b| b == b'/').next().unwrap_or_default();
+        if !matches!(last, b"" | b"." | b"..") {
+            return std::ffi::OsStr::from_bytes(last);
+        }
+    }
+    path.file_name().unwrap_or_default()
+}
+
+// Bound byte comparisons on imported names, OCR prefixes and pasted queries.
+const ASCII_SCAN_LIMIT: usize = 64;
+
 // File names are short and commonly ASCII. Borrow their bytes without
 // allocating a lowercase String or decoding a valid ASCII name twice.
 enum SearchName<'a> {
@@ -246,10 +267,9 @@ enum SearchName<'a> {
 
 impl<'a> SearchName<'a> {
     fn new(path: &'a Path) -> Self {
-        let name = path.file_name().unwrap_or_default();
+        let name = search_file_name(path);
         let bytes = name.as_encoded_bytes();
-        // Bound the sliding comparison for unusually long imported names.
-        if bytes.len() <= 64 && bytes.is_ascii() {
+        if bytes.len() <= ASCII_SCAN_LIMIT && bytes.is_ascii() {
             Self::Ascii(bytes)
         } else {
             Self::Lower(name.to_string_lossy().to_lowercase())
@@ -273,12 +293,13 @@ fn starts_with_ascii(bytes: &[u8], needle: &[u8]) -> bool {
 }
 
 fn contains_ascii_after_start(bytes: &[u8], needle: &[u8]) -> bool {
-    let Some((&first, rest)) = needle.split_first() else { return false };
+    let Some(&first) = needle.first() else { return false };
+    // The bit test also pairs punctuation. Verify the entire candidate.
     first.is_ascii()
         && bytes
             .windows(needle.len())
             .skip(1)
-            .any(|w| w[0].eq_ignore_ascii_case(&first) && w[1..].eq_ignore_ascii_case(rest))
+            .any(|w| (w[0] | 0x20) == (first | 0x20) && w.eq_ignore_ascii_case(needle))
 }
 
 // E3..E9 lead U+3000..U+9FFF, which all lowercase to themselves.
@@ -313,14 +334,14 @@ fn ocr_contains(text: &str, term: &str, lowered: &mut Option<String>) -> bool {
         let needle = term.as_bytes();
         // Try the start of the first line before scanning the whole text.
         // Bound exact comparisons for long, pasted queries.
-        if (2..=64).contains(&needle.len()) {
+        if (2..=ASCII_SCAN_LIMIT).contains(&needle.len()) {
             if starts_with_ascii(bytes, needle) {
                 return true;
             }
             if !may_contain_ascii(text, needle) {
                 return false;
             }
-            if contains_ascii_after_start(&bytes[..bytes.len().min(64)], needle) {
+            if contains_ascii_after_start(&bytes[..bytes.len().min(ASCII_SCAN_LIMIT)], needle) {
                 return true;
             }
         }
@@ -1552,6 +1573,48 @@ mod tests {
         assert!(lower.is_none());
         assert!(ocr_contains("abcK", "abck", &mut lower));
         assert_eq!(lower.as_deref(), Some("abck"));
+    }
+
+    #[test]
+    fn search_file_name_matches_path_components() {
+        for parent in ["", "/", "./", "../", "ignored//", "截图/./", "歷史/../"] {
+            for name in ["", ".", "..", "...", ".hidden", "Photo.PNG", "計畫.lumora", "a\\b"] {
+                for suffix in ["", "/", "/.", "//./", "/.."] {
+                    let path = PathBuf::from(format!("{parent}{name}{suffix}"));
+                    assert_eq!(search_file_name(&path), path.file_name().unwrap_or_default(), "{path:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ascii_candidates_verify_case_and_punctuation_at_start_and_inside() {
+        for byte in 0..=127u8 {
+            let bytes = [b'.', byte, b'B'];
+            for first in [byte, byte ^ 0x20] {
+                let needle = [first, b'b'];
+                let expected = byte.eq_ignore_ascii_case(&first);
+                assert_eq!(starts_with_ascii(&bytes[1..], &needle), expected);
+                assert_eq!(contains_ascii_after_start(&bytes, &needle), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn single_ascii_queries_keep_name_and_unicode_fallbacks() {
+        let mut shot = item("ignored/Photo.PNG", ItemKind::Screenshot, 1);
+        shot.document = Some("ignored/Plan.LUMORA".into());
+        for len in [1, 2, 63, 64, 65] {
+            let prefix = "A".repeat(len);
+            let text = format!("{prefix}@b[ Key xİz");
+            let lower = text.to_lowercase();
+            shot.ocr_text = Some(text);
+            for query in [&prefix[..], "a@B", "KEY", "xI", "xiz", "photo", "PLAN", "ignored", "a[b"] {
+                let term = query.to_lowercase();
+                let expected = [lower.as_str(), "photo.png", "plan.lumora"].iter().any(|field| field.contains(&term));
+                assert_eq!(shot.matches(Filter::All, query), expected, "{len} / {query}");
+            }
+        }
     }
 
     #[test]

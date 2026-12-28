@@ -7,6 +7,8 @@ use std::rc::Rc;
 
 use super::{query_terms, Filter, HistoryItem, OcrPatch};
 
+type ThumbnailSlot = Option<(usize, Rc<str>)>;
+
 #[derive(Default)]
 pub struct HistorySearch {
     items: Rc<Vec<HistoryItem>>,
@@ -22,7 +24,7 @@ pub struct HistorySearch {
     // One shared key per grid slot, tagged with the item index in this
     // snapshot. Size is bounded by the largest displayed prefix, even across
     // searches. Rc clones keep rebuilds from reallocating the 16-byte key.
-    thumbnail_keys: RefCell<Vec<Option<(usize, Rc<str>)>>>,
+    thumbnail_keys: RefCell<Vec<ThumbnailSlot>>,
 }
 
 impl HistorySearch {
