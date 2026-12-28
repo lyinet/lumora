@@ -9,7 +9,6 @@ use lumora_core::export::{selected_sources, ExportQueue, ExportSource};
 use lumora_core::history::{FileMeta, HistoryItem, ItemKind};
 
 const ROWS: usize = 1024;
-const FILES: usize = 8;
 const SAMPLES: usize = 5;
 
 fn measure(metric: &str, mut run: impl FnMut(bool) -> u128) {
@@ -63,24 +62,23 @@ fn selection(count: usize) {
     });
 }
 
-fn copies(root: &Path, collide: bool) {
+fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
     let mut sources = Vec::new();
     let mut outputs = Vec::new();
     let out = root.join("out");
-    for i in 0..FILES {
+    for i in 0..files {
         let parent = root.join(i.to_string());
         fs::create_dir_all(&parent).unwrap();
         let name = if collide { "Screenshot.png".to_owned() } else { format!("Screenshot-{i}.png") };
         let path = parent.join(&name);
-        let data = vec![i as u8; 8192];
+        let data = vec![i as u8; size];
         fs::write(&path, &data).unwrap();
         let meta = FileMeta::of(&path).unwrap();
         sources.push(ExportSource::from_item(&HistoryItem::new(path, ItemKind::Screenshot, meta)).unwrap());
         let output = if collide && i > 0 { format!("Screenshot ({}).png", i + 1) } else { name };
         outputs.push((out.join(output), data));
     }
-    let names = if collide { "same_name" } else { "unique" };
-    measure(&format!("copy_{FILES}_{names}"), |batch| {
+    measure(metric, |batch| {
         fs::create_dir(&out).unwrap();
         let mut queue = ExportQueue::default();
         let inputs = sources.clone();
@@ -96,8 +94,8 @@ fn copies(root: &Path, collide: bool) {
             queue.finish(work.run(|| {}));
         }
         let ns = start.elapsed().as_nanos();
-        assert_eq!(queue.saved(), FILES);
-        assert_eq!(fs::read_dir(&out).unwrap().count(), FILES);
+        assert_eq!(queue.saved(), files);
+        assert_eq!(fs::read_dir(&out).unwrap().count(), files);
         for (path, data) in &outputs {
             assert_eq!(&fs::read(path).unwrap(), data);
         }
@@ -113,7 +111,8 @@ fn main() {
     for count in [1, 128, ROWS] {
         selection(count);
     }
-    copies(&root, false);
-    copies(&root, true);
+    copies(&root, false, 8, 8192, "copy_8_unique");
+    copies(&root, true, 8, 8192, "copy_8_same_name");
+    copies(&root, false, 32, 256, "copy_32_tiny");
     fs::remove_dir_all(root).unwrap();
 }

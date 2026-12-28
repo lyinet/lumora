@@ -97,6 +97,22 @@ fn fifo_one_worker_at_a_time_across_folders_and_window_lifetimes() {
 }
 
 #[test]
+fn reuses_copy_workspace_but_resets_name_cache_for_a_new_folder() {
+    let d = Scratch::new();
+    let first = d.source("first/Screenshot.png", b"one");
+    let second = d.source("second/Screenshot.png", b"two");
+    let third = d.source("third/Screenshot.png", b"three");
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![first]);
+    q.enqueue(d.out(), vec![second]);
+    q.enqueue(d.0.clone(), vec![third]);
+    drain(&mut q);
+    assert_eq!(fs::read(d.out().join("Screenshot.png")).unwrap(), b"one");
+    assert_eq!(fs::read(d.out().join("Screenshot (2).png")).unwrap(), b"two");
+    assert_eq!(fs::read(d.0.join("Screenshot.png")).unwrap(), b"three");
+}
+
+#[test]
 fn no_clobber_even_for_repeated_unicode_names_and_gaps() {
     let d = Scratch::new();
     fs::write(d.out().join("图.png"), b"old").unwrap();

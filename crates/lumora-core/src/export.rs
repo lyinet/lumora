@@ -70,6 +70,7 @@ struct Progress {
 pub struct ExportQueue {
     waiting: VecDeque<(PathBuf, Vec<ExportSource>)>,
     active: Option<Arc<Progress>>,
+    copier: Option<copy::Copier>,
     total: usize,
     saved: usize,
     cancelled: usize,
@@ -78,13 +79,14 @@ pub struct ExportQueue {
 }
 
 pub struct ExportBatch {
-    folder: PathBuf,
     sources: Vec<ExportSource>,
     progress: Arc<Progress>,
+    copier: copy::Copier,
 }
 
 pub struct BatchResult {
     progress: Arc<Progress>,
+    copier: copy::Copier,
     saved: usize,
     cancelled: usize,
     failed: Vec<(ExportSource, ExportFailure)>,
@@ -98,7 +100,9 @@ impl ExportQueue {
             return;
         }
         if self.is_idle() {
+            let copier = self.copier.take();
             *self = Self::default();
+            self.copier = copier;
         }
         self.total += sources.len();
         self.waiting.push_back((folder, sources));
@@ -146,8 +150,10 @@ impl ExportQueue {
         }
         let (folder, sources) = self.waiting.pop_front()?;
         let progress = Arc::new(Progress::default());
+        let mut copier = self.copier.take().unwrap_or_else(|| copy::Copier::new(folder.clone()));
+        copier.use_folder(folder);
         self.active = Some(progress.clone());
-        Some(ExportBatch { folder, sources, progress })
+        Some(ExportBatch { sources, progress, copier })
     }
 
     /// A result from another queue must never release this worker's slot.
@@ -156,6 +162,7 @@ impl ExportQueue {
             return;
         }
         self.active = None;
+        self.copier = Some(result.copier);
         self.saved += result.saved;
         self.cancelled += result.cancelled;
         self.failed.extend(result.failed);
@@ -168,13 +175,13 @@ impl ExportQueue {
 impl ExportBatch {
     /// Run off the UI thread. A failed source never blocks later items.
     pub fn run(self, mut on_item: impl FnMut()) -> BatchResult {
-        let Self { folder, sources, progress } = self;
-        let mut copier = copy::Copier::new(folder);
-        let mut result = BatchResult { progress, saved: 0, failed: Vec::new(), cancelled: 0, last_output: None };
+        let Self { sources, progress, copier, .. } = self;
+        let mut result =
+            BatchResult { progress, copier, saved: 0, failed: Vec::new(), cancelled: 0, last_output: None };
         let mut remaining = sources.into_iter();
         while let Some(source) = remaining.next() {
             let cancel = &result.progress.cancel;
-            match copier.publish(&source, || cancel.load(Ordering::Relaxed)) {
+            match result.copier.publish(&source, || cancel.load(Ordering::Relaxed)) {
                 Ok(Some(path)) => {
                     result.saved += 1;
                     result.last_output = Some(path);

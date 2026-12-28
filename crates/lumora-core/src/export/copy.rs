@@ -69,7 +69,14 @@ pub(super) struct Copier {
 
 impl Copier {
     pub(super) fn new(folder: PathBuf) -> Self {
-        Self { folder, buffer: vec![0; CHUNK], next_suffix: HashMap::new() }
+        Self { folder, buffer: Vec::new(), next_suffix: HashMap::new() }
+    }
+
+    pub(super) fn use_folder(&mut self, folder: PathBuf) {
+        if self.folder != folder {
+            self.folder = folder;
+            self.next_suffix.clear();
+        }
     }
 
     pub(super) fn publish(
@@ -88,7 +95,11 @@ impl Copier {
             if cancelled() {
                 return Ok(None);
             }
-            let bytes = &mut self.buffer[..left.min(CHUNK as u64) as usize];
+            let size = left.min(CHUNK as u64) as usize;
+            if self.buffer.len() < size {
+                self.buffer.resize(size, 0);
+            }
+            let bytes = &mut self.buffer[..size];
             input.read_exact(bytes).map_err(|_| Source)?;
             output.write_all(bytes).map_err(|_| Destination)?;
             left -= bytes.len() as u64;

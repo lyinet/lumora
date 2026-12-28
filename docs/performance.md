@@ -781,6 +781,30 @@ cargo test --locked -j 1 -p lumora-core --lib -- export:: history:: i18n:: --tes
 
 **繁體中文** · 同一最佳化建置短測兩次。每次取三組配對 P50 的中位數，每組每種方法暖身一次、取樣五次，逐次交替順序。在 1,024 筆合成歷史中等距選取，單選取最後一筆。比較逐路徑線性查找與使用既有選取集合掃描一次，不計輸入準備與介面。複製使用不同來源資料夾的八個 8 KiB 檔案，分別測試不同檔名與相同檔名。比較八次單筆排入與一次批次排入，計入排入、複製、同步與防覆寫發布，計時外核對檔名與位元組。磁碟波動大，B 同名組變慢。只有選取比對超過 100 倍。資料來自 Linux 快取相依套件的隔離建置，僅比較同版策略，不代表相對舊版或 macOS 端對端加速。
 
+## Export queue, second pass · 导出队列第二轮 · 匯出佇列第二輪
+
+**AW** · [TSV](performance-export-queue-2.tsv) · Linux x86_64 · CPU 1 · rustc 1.99.1 · `c99536c` plus export queue workspace reuse
+
+```sh
+TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-core --bench export_queue
+cargo test --locked -j 1 -p lumora-core --lib -- export:: history:: i18n:: --test-threads=1
+```
+
+| P50 (µs) | single | batch | × | single > batch |
+| --- | ---: | ---: | ---: | ---: |
+| `select_1_of_1024` | 116.886 | 56.565 | 2.07 | 6/6 |
+| `select_128_of_1024` | 7767.826 | 81.933 | 94.81 | 6/6 |
+| `select_1024_of_1024` | 75356.535 | 188.568 | 399.63 | 6/6 |
+| `copy_8_unique` | 286136.677 | 283447.909 | 1.01 | 3/6 |
+| `copy_8_same_name` | 186369.688 | 157765.121 | 1.18 | 2/6 |
+| `copy_32_tiny` | 803030.845 | 757046.208 | 1.06 | 3/6 |
+
+**English** · This pass carries one `Copier` workspace through consecutive batches. Its copy buffer grows only when a source needs it, and the collision suffix cache is cleared when the destination folder changes. Two runs used the same isolated optimized harness. Each run alternated three pairs, with one warm-up and five timed samples per method per pair. The table reports the median across all six P50 values. Selection rows are regression context from the unchanged selection benchmark. Copy rows include enqueue, file copying, sync and no-clobber publication, with names and bytes checked outside the timer. Eight 8 KiB files had no stable gain. Thirty-two 256-byte files measured 1.06× overall, with the batch faster in three of six paired measurements. These figures are within-build Linux results and do not predict macOS or end-to-end export time.
+
+**简体中文** · 本轮让连续批次复用一个 `Copier` 工作区。复制缓冲区只在源文件需要时增长，目标文件夹变化时清除重名后缀缓存。两次短测使用同一个隔离优化构建。每次交替运行三组配对，每种方法每组预热一次并采样五次。表格取六个 P50 的中位数。选择行用于核对未改动的选择基准。复制行计入入队、文件复制、同步和防覆盖发布，文件名与字节在计时外核对。八个 8 KiB 文件没有稳定收益。三十二个 256 字节文件总体为 1.06 倍，六组配对中批次方式有三组更快。数据是同一构建的 Linux 结果，不能推断 macOS 或端到端导出耗时。
+
+**繁體中文** · 本輪讓連續批次重用一個 `Copier` 工作區。複製緩衝區只在來源檔案需要時增長，目標資料夾變更時清除同名後綴快取。兩次短測使用同一個隔離最佳化建置。每次交替執行三組配對，每種方法每組暖身一次並取樣五次。表格取六個 P50 的中位數。選取列用來核對未變更的選取基準。複製列計入排入、檔案複製、同步和防覆寫發布，檔名與位元組在計時外核對。八個 8 KiB 檔案沒有穩定收益。三十二個 256 位元組檔案整體為 1.06 倍，六組配對中批次方式有三組較快。資料是同一建置的 Linux 結果，不能推斷 macOS 或端對端匯出耗時。
+
 ## Share links · 分享链接 · 分享連結
 
 **AB** · [TSV](performance-share-links.tsv) · Linux x86_64 · CPU 1 · rustc 1.99.1 · 916773b + local link checks
