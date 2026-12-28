@@ -2,7 +2,8 @@
 //! 64 KiB chunks with seeking. --recovery-2 compares header seeks with
 //! positional reads on Unix. --recovery-3 runs only the positional scan
 //! for three short rounds. --recovery-4 runs four short rounds with the
-//! reduced initial window. No decoder or AVFoundation dependency.
+//! reduced initial window. --recovery-5 adds a long init segment, packed
+//! fragments and alternating small headers. No decoder or AVFoundation dependency.
 use lumora_core::recording::draft::complete_prefix;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -49,15 +50,15 @@ impl Seek for Reader {
     }
 }
 
-fn fixture(file: &mut File, count: usize, payload: usize, moofs: [usize; 2]) -> io::Result<u64> {
+fn fixture(file: &mut File, count: usize, payload: usize, moofs: [usize; 2], moov: usize) -> io::Result<u64> {
     let body = vec![0x5a; payload];
     let padding = vec![0; moofs[0].max(moofs[1]) - 12];
-    for kind in [b"ftyp", b"moov"] {
-        file.write_all(&12u32.to_be_bytes())?;
+    for (kind, size) in [(b"ftyp", 12), (b"moov", moov)] {
+        file.write_all(&(size as u32).to_be_bytes())?;
         file.write_all(kind)?;
-        file.write_all(&[0; 4])?;
+        file.write_all(&vec![0; size - 8])?;
     }
-    let mut end = 24;
+    let mut end = 12 + moov;
     for i in 0..=count {
         let moof = moofs[i % 2];
         if i < count {
@@ -98,45 +99,65 @@ fn main() -> io::Result<()> {
     let path = std::env::temp_dir().join(format!("lumora-recovery-{}.mp4", std::process::id()));
     let third = std::env::args().any(|arg| arg == "--recovery-3");
     let fourth = std::env::args().any(|arg| arg == "--recovery-4");
+    let fifth = std::env::args().any(|arg| arg == "--recovery-5");
     let reverse = std::env::args().any(|arg| arg == "--reverse");
-    let focused = third || fourth;
+    let focused = third || fourth || fifth;
     let positional_scan = focused || std::env::args().any(|arg| arg == "--recovery-2");
     // When building this same bench against the previous revision, only
     // the expected counters change. The linked scanner selects the policy.
     let expect_aw = focused && std::env::args().any(|arg| arg == "--expect-aw");
     let expect_ax3 = focused && std::env::args().any(|arg| arg == "--expect-ax3");
-    // Fixture shape and expected (read requests, bytes) for the positional scan.
-    // The final read contains a 12-byte moof, an 8-byte mdat header and 31 bytes of payload.
+    let expect_ax4 = positional_scan && std::env::args().any(|arg| arg == "--expect-ax4");
+    let legacy = expect_aw || expect_ax3 || expect_ax4;
     let small = if expect_aw || expect_ax3 { 64 } else { 56 };
-    let mut cases = vec![
-        ("short", 4, 256 * 1024, [12; 2], (5, 4 * small + 51)),
-        ("dense", 128, 64 * 1024, [12; 2], (129, 128 * small + 51)),
-        ("large", 16, 1024 * 1024, [12; 2], (17, 16 * small + 51)),
-    ];
-    // Two reads for the initial headers, then 31 more complete fragments
-    // and one torn fragment whose last read stops at EOF.
+    // Shape and independent (request, byte) totals. AX5 starts at 56,
+    // then reads 64 and 32 for repeating 12-byte moofs, even at EOF.
+    let tiny = |name, count, payload| {
+        let bytes = if legacy { count as u64 * small + 51 } else { 56 + 64 + (count as u64 - 1) * 32 };
+        (name, count, payload, [12; 2], 12, (count as u64 + 1, bytes))
+    };
+    let mut cases = vec![tiny("short", 4, 256 * 1024), tiny("dense", 128, 64 * 1024), tiny("large", 16, 1024 * 1024)];
+    // Two initial reads, 31 more full fragments and a torn fragment.
+    // The last AX5 read stops seven bytes before EOF for these moofs.
     let fixed = |name, moof, span| {
         let span = if expect_aw { 2048 } else { span };
-        let bytes = small + 2048 + 31 * span + moof as u64 + 8 + 31;
-        (name, 32, 256 * 1024, [moof; 2], (34, bytes))
+        let bytes =
+            if legacy { small + 2048 + 31 * span + moof as u64 + 8 + 31 } else { 56 + 2048 + span + 31 * (span - 32) };
+        (name, 32, 256 * 1024, [moof; 2], 12, (34, bytes))
     };
     if focused {
         cases.extend([fixed("compact", 128, 192), fixed("regular", 512, 576)]);
-        // The first 512-byte moof outgrows the 192-byte prediction once.
-        // The remaining 30 full fragments fit in 576 bytes per read.
-        let varying = if expect_aw { (34, 65767) } else { (35, small + 2048 + 192 + 2048 + 30 * 576 + 167) };
-        cases.push(("varying", 32, 256 * 1024, [128, 512], varying));
+        // The first 512-byte moof outgrows the initial prediction once.
+        let varying = if expect_aw {
+            (34, 65767)
+        } else if legacy {
+            (35, small + 2048 + 192 + 2048 + 30 * 576 + 167)
+        } else {
+            (35, 56 + 2048 + 192 + 2048 + 30 * 544 + 167)
+        };
+        cases.push(("varying", 32, 256 * 1024, [128, 512], 12, varying));
     }
     if positional_scan {
-        // Wide skips across the entire 2 KiB window, so both headers get small reads.
         cases.push(fixed("medium", 1536, 1600));
-        cases.push(("wide", 32, 256 * 1024, [3072; 2], (66, 65 * small + 8 + 31)));
+        let wide = if legacy { 65 * small + 8 + 31 } else { 56 + 64 + 64 * 32 };
+        cases.push(("wide", 32, 256 * 1024, [3072; 2], 12, (66, wide)));
+    }
+    if fifth {
+        // Controls for init padding, adjacent reads and first-jump slack.
+        let counters = |old, new| if expect_ax4 { old } else { new };
+        cases.extend([
+            ("long_init", 32, 256 * 1024, [128; 2], 1024, counters((34, 35999), (34, 7256))),
+            ("packed", 32, 512, [128; 2], 12, counters((12, 18159), (11, 18655))),
+            ("drift", 32, 256 * 1024, [32, 64], 12, counters((34, 5647), (34, 5183))),
+        ]);
     }
     if reverse {
         cases.reverse();
     }
     let extra = if positional_scan { "\treads" } else { "" };
-    let (label, rounds) = if fourth {
+    let (label, rounds) = if fifth {
+        ("round", 5)
+    } else if fourth {
         ("round", 4)
     } else if third {
         ("round", 3)
@@ -144,9 +165,9 @@ fn main() -> io::Result<()> {
         ("pair", 5)
     };
     println!("{label}\tcase\tmethod\tbytes_read\tend\tp50_us\tp95_us{extra}");
-    for (case, count, payload, moof, expected_window) in cases {
+    for (case, count, payload, moof, moov, expected_window) in cases {
         let mut f = File::create_new(&path)?;
-        let expected = fixture(&mut f, count, payload, moof)?;
+        let expected = fixture(&mut f, count, payload, moof, moov)?;
         let len = f.metadata()?.len();
         drop(f);
         let mut r = Reader {

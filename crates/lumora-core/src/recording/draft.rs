@@ -42,29 +42,52 @@ pub fn complete_prefix_at(
     len: u64,
     mut read_exact_at: impl FnMut(&mut [u8], u64) -> io::Result<()>,
 ) -> io::Result<u64> {
-    // Round header spacing in 64-byte steps independently of the initial read size.
-    const SMALL: usize = 56;
-    const GRANULARITY: usize = 64;
+    const INITIAL: usize = 56;
+    const GRANULARITY: usize = 32;
     let mut window = [0; 2048];
-    let mut span = SMALL;
+    let max_gap = (window.len() - 8) as u64;
     let (mut base, mut limit) = (0, 0);
+    let (mut previous, mut anchor, mut span) = (0, 0, 0);
     scan_prefix(len, |pos| {
-        // The parser requests monotonically increasing, complete 8-byte
-        // words. Refill at the word itself if it straddles the window.
-        if pos + 8 <= limit {
-            let start = (pos - base) as usize;
-            return Ok(window[start..start + 8].try_into().unwrap());
-        }
-        let gap = pos - base;
-        let ahead = if gap != 0 && gap <= (window.len() - 8) as u64 {
-            // Keep the full refill for adjacent metadata. After a payload
-            // jump, try just enough for a repeat of this header spacing.
-            // At least double on misses so rising sizes reach the cap quickly.
-            let needed = (gap as usize + 8).next_multiple_of(GRANULARITY);
-            span = needed.max(2 * span).min(window.len());
-            window.len()
+        let last = std::mem::replace(&mut previous, pos);
+        // Compare consecutive words so adjacent boxes can still share
+        // a full refill after crossing a window boundary.
+        let ahead = if pos - last <= max_gap {
+            // Before the first jump, keep only the last spacing (usually
+            // moof to mdat) so the init segment cannot inflate later reads.
+            if span == 0 {
+                anchor = last;
+            }
+            if pos + 8 <= limit {
+                let start = (pos - base) as usize;
+                return Ok(window[start..start + 8].try_into().unwrap());
+            }
+            if pos == 0 {
+                INITIAL
+            } else {
+                window.len()
+            }
         } else {
-            span
+            // Include every word since the last jump, even extended sizes.
+            let start = std::mem::replace(&mut anchor, pos);
+            let needed = last - start + 8;
+            if needed <= span as u64 {
+                span
+            } else {
+                let rounded = (needed.min(window.len() as u64) as usize).next_multiple_of(GRANULARITY);
+                if span == 0 {
+                    // Pad only the first prediction. If initialization
+                    // needed a refill, start at least twice as wide.
+                    span = rounded;
+                    let floor = if base == 0 { INITIAL } else { 2 * INITIAL };
+                    span.max(floor).next_multiple_of(64)
+                } else {
+                    // Double on a refill, respecting the buffer cap.
+                    let floor = if base > start { 2 * span } else { span };
+                    span = rounded.max(floor).min(window.len());
+                    span
+                }
+            }
         };
         let count = (len - pos).min(ahead as u64) as usize;
         read_exact_at(&mut window[..count], pos)?;
@@ -429,13 +452,17 @@ mod tests {
     }
 
     fn append_fragment(bytes: &mut Vec<u8>, moof: u32) -> usize {
+        append_sized_fragment(bytes, moof, 4096)
+    }
+
+    fn append_sized_fragment(bytes: &mut Vec<u8>, moof: u32, mdat: u32) -> usize {
         let start = bytes.len();
         bytes.extend(moof.to_be_bytes());
         bytes.extend(b"moof");
         bytes.resize(start + moof as usize, 0);
-        bytes.extend(4096u32.to_be_bytes());
+        bytes.extend(mdat.to_be_bytes());
         bytes.extend(b"mdat");
-        bytes.resize(bytes.len() + 4096 - 8, 0);
+        bytes.resize(bytes.len() + mdat as usize - 8, 0);
         start
     }
 
@@ -460,6 +487,72 @@ mod tests {
         let second = append_fragment(&mut bytes, 120);
         let third = append_fragment(&mut bytes, 120);
         assert_eq!(complete_reads(&bytes), [(0, 56), (120, 2048), (second, 128), (third, 128)]);
+    }
+
+    #[test]
+    fn init_metadata_does_not_set_the_span_of_every_fragment() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        bytes[12..16].copy_from_slice(&1024u32.to_be_bytes());
+        bytes.resize(1036, 0);
+        let first = append_fragment(&mut bytes, 128);
+        let second = append_fragment(&mut bytes, 128);
+        let third = append_fragment(&mut bytes, 128);
+        assert_eq!(complete_reads(&bytes), [(0, 56), (first, 2048), (second, 192), (third, 160)]);
+    }
+
+    #[test]
+    fn adjacent_headers_use_the_previous_word_even_across_a_full_window() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        for _ in 0..8 {
+            append_sized_fragment(&mut bytes, 128, 520);
+        }
+        // At 2616 the previous word is only 520 bytes away, despite
+        // being more than a full window past the refill at 152.
+        assert_eq!(complete_reads(&bytes), [(0, 56), (152, 2048), (2616, 2048), (4688, 520)]);
+    }
+
+    #[test]
+    fn first_jump_padding_handles_drift_without_widening_later_reads() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        append_fragment(&mut bytes, 32);
+        let second = append_fragment(&mut bytes, 64);
+        let third = append_fragment(&mut bytes, 32);
+        let fourth = append_fragment(&mut bytes, 64);
+        assert_eq!(complete_reads(&bytes), [(0, 56), (56, 2048), (second, 128), (third, 96), (fourth, 96)]);
+    }
+
+    #[test]
+    fn last_word_that_fits_and_first_jump_are_one_byte_apart() {
+        for size in [2040, 2041] {
+            let mut bytes = boxes(&[b"ftyp", b"moov"]);
+            let first = append_fragment(&mut bytes, size);
+            let second = append_fragment(&mut bytes, size);
+            let reads = complete_reads(&bytes);
+            if size == 2040 {
+                assert_eq!(reads, [(0, 56), (first + 2040, 2048), (second, 2048)]);
+            } else {
+                assert_eq!(reads, [(0, 56), (first + 2041, 64), (second, 32), (second + 2041, 32)]);
+            }
+        }
+    }
+
+    #[test]
+    fn extended_size_across_the_prediction_is_part_of_the_next_span() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        append_fragment(&mut bytes, 12);
+        let second = bytes.len();
+        bytes.extend(56u32.to_be_bytes());
+        bytes.extend(b"moof");
+        bytes.resize(second + 56, 0);
+        bytes.extend(1u32.to_be_bytes());
+        bytes.extend(b"mdat");
+        bytes.extend(4096u64.to_be_bytes());
+        bytes.resize(second + 56 + 4096, 0);
+        let third = append_fragment(&mut bytes, 88);
+        assert_eq!(complete_reads(&bytes), [(0, 56), (second, 64), (second + 64, 2048), (third, 96)]);
+        for cut in second + 56..=second + 72 {
+            assert_eq!(positional(&bytes[..cut]).unwrap(), second as u64);
+        }
     }
 
     #[test]

@@ -1,10 +1,116 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
+```
+
+## Recording recovery, fifth pass · 录屏恢复第五轮 · 錄影復原第五輪
+
+**AX5** · [Raw data · 原始数据 · 原始資料](performance-recording-recovery-5.tsv) · [Rust](../crates/lumora-core/benches/recording_recovery.rs) · [Scanner · 扫描器 · 掃描器](../crates/lumora-core/src/recording/draft.rs) · `074980a` → AX5 · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+| Case · 场景 · 情境 | Reads · 请求 · 請求 | Bytes · 字节 · 位元組 | P50 µs · AX4 → AX5 | P95 µs · AX4 → AX5 |
+|---|---:|---:|---:|---:|
+| short | 5 | 275 → 216 | 6.3850 → 6.3795 · +0.09% | 6.4845 → 6.5500 · -1.01% |
+| dense | 129 | 7,219 → 4,184 | 160.8020 → 161.0615 · -0.16% | 197.7565 → 183.5005 · +7.21% |
+| large | 17 | 947 → 600 | 21.4520 → 21.3365 · +0.54% | 21.7220 → 22.2885 · -2.61% |
+| compact | 34 | 8,223 → 7,256 | 43.3700 → 43.2800 · +0.21% | 54.5065 → 53.7255 · +1.43% |
+| regular | 34 | 20,511 → 19,544 | 43.9565 → 43.6760 · +0.64% | 53.3900 → 54.4115 · -1.91% |
+| varying | 35 | 21,791 → 20,831 | 45.1930 → 45.1675 · +0.06% | 55.1675 → 57.0455 · -3.40% |
+| medium | 34 | 53,279 → 52,312 | 45.6485 → 45.3025 · +0.76% | 55.8740 → 55.3685 · +0.90% |
+| wide | 66 | 3,679 → 2,168 | 83.0145 → 82.1180 · +1.08% | 97.2510 → 102.9450 · -5.85% |
+| long_init | 34 | 35,999 → 7,256 | 44.7525 → 42.9550 · +4.02% | 55.8885 → 54.8020 · +1.94% |
+| packed | 12 → 11 | 18,159 → 18,655 | 16.6800 → 15.3530 · +7.96% | 16.8855 → 15.7235 · +6.88% |
+| drift | 34 | 5,647 → 5,183 | 42.7950 → 42.8245 · -0.07% | 53.0345 → 52.9195 · +0.22% |
+
+**English** · AX5 keeps the initial 56-byte read. If consecutive 8-byte header words start at most 2,040 bytes apart, a miss triggers a 2 KiB refill. For longer jumps the first prediction uses the last header spacing with extra padding, excluding earlier initialization metadata. Later predictions cover the preceding group of headers in 32-byte steps, capped at 2 KiB.
+
+The eight AX4 cases keep 354 requests and read 115,924 → 107,111 bytes (−7.60%). Adding `long_init` (1,024-byte `moov`), `packed` (512-byte payloads) and `drift` (alternating 32/64-byte `moof`) gives 434 → 433 requests and 175,729 → 138,205 bytes (−21.35%) for one scan per case. All recovery boundaries match. P50 fell 4.02% for `long_init` and 7.96% for `packed`. The latter reads 496 extra bytes. P50 in the original eight ranges from 0.16% slower to 1.08% faster. P95 rose 5.85% for `wide`. Other header sequences can require an extra refill. These warm scans exclude repair copies, decoding, disk synchronization and native macOS recovery.
+
+**简体中文** · AX5 保留首次 56 字节读取。相邻两个 8 字节头部字段的起点相距不超过 2,040 字节时，缓存未命中会触发 2 KiB 补读。跨越更长距离时，首次预测仅按最后一段头部间距预留余量，排除前面的初始化元数据。后续按前一组头部覆盖范围以 32 字节为单位调整，上限 2 KiB。
+
+AX4 原八项保持 354 次请求，读取量从 115,924 降到 107,111 字节（−7.60%）。加入 `long_init`（1,024 字节 `moov`）、`packed`（512 字节载荷）和 `drift`（32/64 字节 `moof` 交替）后，每项各扫一次合计请求从 434 降到 433 次，读取量从 175,729 降到 138,205 字节（−21.35%）。所有恢复边界一致。`long_init` 和 `packed` 的 P50 分别降低 4.02% 和 7.96%，后者多读 496 字节。原八项 P50 变化介于慢 0.16% 和快 1.08% 之间，`wide` 的 P95 升高 5.85%。其他头部排列可能增加补读。本次预热扫描未测修复复制、解码、同步落盘或 macOS 原生恢复。
+
+**繁體中文** · AX5 保留首次 56 位元組讀取。相鄰兩個 8 位元組標頭欄位的起點相距不超過 2,040 位元組時，快取未命中會觸發 2 KiB 補讀。跨越更長距離時，首次預測僅按最後一段標頭間距預留餘量，排除前面的初始化中繼資料。後續按前一組標頭涵蓋範圍以 32 位元組為單位調整，上限 2 KiB。
+
+AX4 原八項維持 354 次請求，讀取量從 115,924 降至 107,111 位元組（−7.60%）。加入 `long_init`（1,024 位元組 `moov`）、`packed`（512 位元組酬載）和 `drift`（32/64 位元組 `moof` 交替）後，每項各掃一次合計請求從 434 降至 433 次，讀取量從 175,729 降至 138,205 位元組（−21.35%）。所有復原邊界一致。`long_init` 和 `packed` 的 P50 分別降低 4.02% 和 7.96%，後者多讀 496 位元組。原八項 P50 變化介於慢 0.16% 和快 1.08% 之間，`wide` 的 P95 升高 5.85%。其他標頭排列可能增加補讀。本次預熱掃描未測修復複製、解碼、同步寫入或 macOS 原生復原。
+
+**[Rebuilds · 重建复测 · 重建複測](performance-recording-recovery-5-rebuild.tsv)**
+
+| Case · 场景 · 情境 | P50 Δ R1 | P50 Δ R2 | Paired median · 配对中位数 · 配對中位數 | Faster · 更快 · 較快 |
+|---|---:|---:|---:|---:|
+| short | -16.59% | -0.08% | -1.74% | 1/12 |
+| dense | -2.41% | -23.41% | -1.06% | 4/12 |
+| large | -21.17% | -0.59% | -0.87% | 5/12 |
+| compact | -18.40% | -1.55% | -0.74% | 3/12 |
+| regular | -20.70% | +0.14% | -0.22% | 5/12 |
+| varying | -24.65% | -22.70% | -1.81% | 3/12 |
+| medium | -21.22% | -0.37% | -0.35% | 6/12 |
+| wide | -22.71% | -0.92% | -0.84% | 4/12 |
+| long_init | +1.97% | +1.94% | +3.22% | 11/12 |
+| packed | -7.72% | +8.55% | +7.80% | 10/12 |
+| drift | -2.01% | -0.92% | -1.11% | 4/12 |
+
+**English** · R1 and R2 repeat the measured build below. All 1,320 rows agree on boundaries and per-version counters. Timing varies across builds. For each process pair, take the median P50 of the five rounds per version and compute the percentage reduction. Across 12 pairs, the original eight cases were 0.22% to 1.81% slower by this measure. The clearest latency gains were in `long_init` and `packed`. The consistent benefit across the original cases was lower read volume.
+
+**简体中文** · R1 和 R2 分别重跑下方实测构建。全部 1,320 行的恢复边界与各版本计数均可复现，耗时随构建批次波动。每对进程先分别取五轮 P50 的中位数，再算耗时降幅。按 12 对降幅的中位数，原八项慢了 0.22% 至 1.81%，耗时改善主要出现在 `long_init` 和 `packed`。原八项的一致收益是读取量下降。
+
+**繁體中文** · R1 和 R2 分別重跑下方實測建置。全部 1,320 行的復原邊界與各版本計數均可重現，耗時隨建置批次波動。每對行程先分別取五輪 P50 的中位數，再算耗時降幅。按 12 對降幅的中位數，原八項慢了 0.22% 至 1.81%，耗時改善主要出現在 `long_init` 和 `packed`。原八項的一致收益是讀取量下降。
+
+**Workspace · 工作区 · 工作區**
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib recording:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-core --bench recording_recovery -- --recovery-5
+```
+
+**Measured build · 实测构建 · 實測建置**
+
+The local cache lacked `toml`. Both scanners used the same standalone benchmark. `--expect-ax4` only selects counter assertions. Forward and reverse orders each use AB and BA, with 5 rounds per process, 3 warmups and 21 samples per round. Each percentile is the median of 20 round values per case and version (440 rows total). Positive percentages indicate lower latency.
+
+本地缓存缺少 `toml`，两个扫描器共用同一份独立基准。`--expect-ax4` 只切换计数断言。正序和逆序各跑 AB、BA 两对进程，每进程 5 轮，每轮预热 3 次、采样 21 次。每个场景、每个版本的各分位数分别取 20 轮对应值的中位数（共 440 行）。表中正百分比表示耗时下降。
+
+本機快取缺少 `toml`，兩個掃描器共用同一份獨立基準。`--expect-ax4` 只切換計數斷言。正序與逆序各跑 AB、BA 兩對行程，每行程 5 輪，每輪預熱 3 次、取樣 21 次。每個情境、每個版本的各百分位數分別取 20 輪對應值的中位數（共 440 行）。表中正百分比表示耗時下降。
+
+```sh
+set -eu
+mkdir -p target/perf-tmp
+d=$(mktemp -d "$PWD/target/perf-tmp/recovery-5.XXXXXX")
+export TMPDIR="$d"
+echo "$d"
+src=crates/lumora-core/src/recording/draft.rs
+bench=crates/lumora-core/benches/recording_recovery.rs
+for v in base after; do
+  input="$src"
+  if [ "$v" = base ]; then
+    git show "074980a:$src" > "$d/base.rs"
+    input="$d/base.rs"
+  fi
+  {
+    echo 'pub mod recording {pub mod draft {use std::io::{self,Read,Seek,SeekFrom};'
+    sed -n '/^fn invalid()/,/^fn regular(/{ /^fn regular(/!p; }' "$input"
+    echo '}}'
+  } > "$d/$v-lib.rs"
+  rustc --edition=2021 -O -C codegen-units=1 --crate-type lib --crate-name lumora_core "$d/$v-lib.rs" -o "$d/lib$v.rlib"
+  rustc --edition=2021 -O -C codegen-units=1 "$bench" --extern lumora_core="$d/lib$v.rlib" -o "$d/$v"
+done
+for direction in forward reverse; do
+  for pair in 1 2; do
+    order='base after'
+    if [ "$pair" = 2 ]; then order='after base'; fi
+    for v in $order; do
+      args='--recovery-5'
+      if [ "$direction" = reverse ]; then args="$args --reverse"; fi
+      if [ "$v" = base ]; then args="$args --expect-ax4"; fi
+      taskset -c 1 "$d/$v" $args > "$d/$direction-$pair-$v.tsv"
+      awk -v run="$direction-$pair" -v v="$v" 'BEGIN {OFS="\t"}
+        NR==1 {if(run=="forward-1" && v=="base") print "run","version",$0; next}
+        {print run,v,$0}' "$d/$direction-$pair-$v.tsv" >> "$d/report.tsv"
+    done
+  done
+done
 ```
 
 ## Recording recovery, fourth pass · 录屏恢复第四轮 · 錄影復原第四輪
