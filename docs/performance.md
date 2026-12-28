@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -2391,6 +2391,48 @@ The same U workload uses eight 1280 × 800 frames, 32/16 px fixed bars, 240 px s
 Run the Bash block in U with these substitutions. · 按以下替换运行 U 组的 Bash 代码。 · 依以下替換執行 U 組的 Bash 程式碼。
 
 `084ee98` → `12ffb2c` · `target/scroll-u-repro` → `target/scroll-aj-repro` · SHA-256 · `scroll_capture.rs 20f11975f5f1` · `scroll_memory.rs eb33184d1cc2`
+
+## History thumbnails, sixth pass · 历史缩略图第六轮 · 歷史縮圖第六輪
+
+**R6** · [Raw timings · 原始计时 · 原始計時](performance-thumbnail-r6.tsv) · [Cache · 缓存 · 快取](../crates/lumora-core/src/history/browse.rs) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · `756ae2d` → R6 · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- history:: i18n:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench thumbnails -- --cache
+```
+
+| 120 images · 120 张 · 120 張 | P50 µs | P50 × | Faster pairs · 更快组数 · 較快組數 | P95 µs | Allocations · 分配次数 · 配置次數 |
+|---|---:|---:|---:|---:|---:|
+| First display · 首次显示 · 首次顯示 | 17.025 → 16.685 | 1.02× | 4/5 | 19.189 → 20.951 | 122 → 122 |
+| Repeat display · 重复显示 · 重複顯示 | 4.427 → 4.136 | 1.07× | 5/5 | 4.647 → 4.436 | 1 → 1 |
+| Filtered display · 筛选显示 · 篩選顯示 | 23.104 → 20.351 | 1.14× | 5/5 | 60.932 → 25.338 | 122 → 122 |
+| Fill empty cache · 空缓存填充 · 空快取填入 | 5.017 → 2.033 | 2.47× | 5/5 | 5.298 → 2.334 | 2 → 2 |
+| Replace in order · 顺序替换 · 依序替換 | 4.076 → 0.691 | 5.90× | 5/5 | 4.137 → 0.801 | 0 → 0 |
+| Evict oldest · 满载淘汰 · 滿載淘汰 | 9.064 → 2.194 | 4.13× | 5/5 | 9.564 → 3.165 | 0 → 0 |
+
+**English** · R6 stores each key once. A 512-bucket index points into the 600-slot LRU cache. Lookups compare full keys even on collisions. Replacing the oldest image first skips the index lookup, so the 5.90× result depends on arrival order. Disk keys are unchanged.
+
+Five alternating pairs used one warm-up and nine samples per metric per process. The table takes the median of each process percentile. P95 is the maximum of nine and rose 9.18% on first display. Tail timings are noisy. Display uses resident images, with every fifth item of 600 selected before timing the filtered case. Writes use sequential 16-byte stems. Disk, decoding and AppKit are excluded.
+
+A separate System allocator run measured live heap bytes for the index and slots with `usize` values. At 120 entries, usage fell from 14,224 to 10,816 bytes. At 600, it fell from 62,608 to 37,696 bytes (39.79%). Both versions matched a queue over 16,000 mixed operations. R6 also tested 600 keys in one bucket.
+
+The commands above assume a complete workspace. Offline Cargo lacked `toml`. Isolated builds used cached `itoa` 1.0.18 and `syn` 3.0.9 and skipped TOML checks. In both debug and release builds, the baseline passed 370 tests and R6 passed 371. The macOS window was not tested.
+
+**简体中文** · R6 每个键只存一份，用 512 个桶索引 600 个 LRU 缓存槽位。发生冲突时仍逐字节核对完整键。按从旧到新的顺序替换时可跳过索引查询，因此 5.90× 的结果取决于到达顺序。磁盘键保持不变。
+
+五组配对交替运行，每个进程每项预热一次、采样九次，表中取各进程对应分位数的中位数。P95 为九次中的最大值，首次显示上升 9.18%，尾延迟波动较大。显示使用已驻留的图像，筛选场景在计时前从 600 张中每五张选一张。写入使用顺序生成的 16 字节键。计时不含磁盘、解码和 AppKit。
+
+单独用 System 分配器测量索引和槽位仍占用的堆内存，值类型为 `usize`。120 项时从 14,224 降至 10,816 字节，600 项时从 62,608 降至 37,696 字节，减少 39.79%。两版各执行 16,000 次混合操作，结果均与队列一致。R6 还验证了 600 个键落在同一桶的情况。
+
+上方命令适用于依赖齐备的工作区。离线 Cargo 缺少 `toml`。隔离构建使用缓存的 `itoa` 1.0.18 和 `syn` 3.0.9，略过 TOML 检查。调试版和优化版均为基线通过 370 项、R6 通过 371 项。未测试 macOS 窗口。
+
+**繁體中文** · R6 每個鍵只存一份，用 512 個桶索引 600 個 LRU 快取槽位。發生衝突時仍逐位元組核對完整鍵。依從舊到新的順序替換時可略過索引查詢，因此 5.90× 的結果取決於抵達順序。磁碟鍵維持不變。
+
+五組配對交替執行，每個行程每項暖機一次、取樣九次，表中取各行程對應百分位數的中位數。P95 為九次中的最大值，首次顯示上升 9.18%，尾端延遲波動較大。顯示使用已載入記憶體的影像，篩選情境在計時前從 600 張中每五張選一張。寫入使用依序產生的 16 位元組鍵。計時不含磁碟、解碼和 AppKit。
+
+另用 System 配置器測量索引和槽位仍占用的堆積記憶體，值型別為 `usize`。120 項時從 14,224 降至 10,816 位元組，600 項時從 62,608 降至 37,696 位元組，減少 39.79%。兩版各執行 16,000 次混合操作，結果均與佇列一致。R6 另驗證了 600 個鍵落在同一桶的情況。
+
+上方指令適用於相依套件齊備的工作區。離線 Cargo 缺少 `toml`。隔離建置使用快取的 `itoa` 1.0.18 和 `syn` 3.0.9，略過 TOML 檢查。偵錯版和最佳化版均為基準版通過 370 項、R6 通過 371 項。未測試 macOS 視窗。
 
 ## History thumbnails, fifth pass · 历史缩略图第五轮 · 歷史縮圖第五輪
 

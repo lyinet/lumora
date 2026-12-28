@@ -1,7 +1,7 @@
 //! Main-thread history state. The window and the app share one snapshot.
 //! Search results store positions, never copies of OCR text.
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -286,7 +286,8 @@ impl<'a> ThumbPrefix<'a> {
 /// Decoded thumbnails shared across window opens. A miss at capacity
 /// evicts one least-recently-used image, preserving the rest of the page.
 pub struct ThumbnailCache<T> {
-    by_key: HashMap<SlotKey, usize>,
+    // Bucket heads and collision links refer to slots, so each key is stored once.
+    buckets: Vec<usize>,
     // A circular list in LRU order. Indices stay valid when the Vec grows.
     slots: Vec<Slot<T>>,
     oldest: usize,
@@ -294,14 +295,13 @@ pub struct ThumbnailCache<T> {
 
 struct Slot<T> {
     key: SlotKey,
+    next_in_bucket: usize,
     image: T,
     prev: usize,
     next: usize,
 }
 
-// Store generated stems inline in both the index and the eviction list.
-// Other lengths still work for callers that supply arbitrary strings.
-#[derive(Clone, PartialEq, Eq)]
+// Generated stems fit inline. Other callers can still supply arbitrary strings.
 enum SlotKey {
     Inline([u8; 16]),
     Other(Box<str>),
@@ -323,34 +323,59 @@ impl SlotKey {
     }
 }
 
-impl std::borrow::Borrow<[u8]> for SlotKey {
-    fn borrow(&self) -> &[u8] {
-        self.as_bytes()
-    }
-}
-
-// Match borrowed lookups exactly, without hashing the enum discriminant.
-impl std::hash::Hash for SlotKey {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.as_bytes().hash(state);
-    }
-}
-
 impl<T> Default for ThumbnailCache<T> {
     fn default() -> Self {
-        Self { by_key: HashMap::new(), slots: Vec::new(), oldest: 0 }
+        Self { buckets: Vec::new(), slots: Vec::new(), oldest: 0 }
     }
 }
 
 impl<T> ThumbnailCache<T> {
     pub const CAPACITY: usize = 600;
 
+    // With at most 600 images a fixed bucket table is enough. Allocate
+    // it only on the first insertion, then never rehash as pages grow.
+    const BUCKET_BITS: u32 = 9;
+    const BUCKETS: usize = 1 << Self::BUCKET_BITS;
+    const END: usize = usize::MAX;
+
+    fn bucket(key: &[u8]) -> usize {
+        // Each 16-byte stem already encodes a path hash. Fold its halves
+        // and take the high bits of a multiplicative hash (golden ratio).
+        // A bucket only narrows the search; find compares every byte.
+        if key.len() == 16 {
+            let hi = u64::from_be_bytes(key[..8].try_into().unwrap());
+            let lo = u64::from_be_bytes(key[8..].try_into().unwrap());
+            let folded = hi.rotate_left(32) ^ lo;
+            (folded.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (u64::BITS - Self::BUCKET_BITS)) as usize
+        } else {
+            super::thumb_hash(super::THUMB_SEED, key) as usize % Self::BUCKETS
+        }
+    }
+
+    // Return the slot on a hit, or the bucket for a new entry on a miss.
+    #[inline]
+    fn find(&self, key: &[u8]) -> Result<usize, usize> {
+        // An ordered replay or replacement keeps hitting the head.
+        if self.slots.get(self.oldest).is_some_and(|s| s.key.as_bytes() == key) {
+            return Ok(self.oldest);
+        }
+        let bucket = Self::bucket(key);
+        let mut i = self.buckets.get(bucket).copied().unwrap_or(Self::END);
+        while i != Self::END {
+            let slot = &self.slots[i];
+            if slot.key.as_bytes() == key {
+                return Ok(i);
+            }
+            i = slot.next_in_bucket;
+        }
+        Err(bucket)
+    }
+
     pub fn get(&mut self, key: &str) -> Option<&T> {
-        // Replaying a resident page in order keeps hitting the head.
-        let i = match self.slots.get(self.oldest) {
-            Some(slot) if slot.key.as_bytes() == key.as_bytes() => self.oldest,
-            _ => *self.by_key.get(key.as_bytes())?,
-        };
+        if self.slots.is_empty() {
+            return None;
+        }
+        let i = self.find(key.as_bytes()).ok()?;
         self.touch(i);
         Some(&self.slots[i].image)
     }
@@ -376,48 +401,58 @@ impl<T> ThumbnailCache<T> {
         self.slots[self.oldest].prev = i;
     }
 
+    // Splice out one slot without disturbing the separate recency list.
+    fn unlink_from_bucket(&mut self, i: usize) {
+        let next = self.slots[i].next_in_bucket;
+        let mut link = &mut self.buckets[Self::bucket(self.slots[i].key.as_bytes())];
+        while *link != i {
+            let prev = *link;
+            link = &mut self.slots[prev].next_in_bucket;
+        }
+        *link = next;
+    }
+
     pub fn insert(&mut self, key: String, image: T) {
-        self.insert_key(SlotKey::new(key), image);
+        self.insert_key(key, image);
     }
 
     /// Accept a completed request's key without allocating a String for a 16-byte stem.
     pub fn insert_borrowed(&mut self, key: &str, image: T) {
-        self.insert_key(SlotKey::new(key), image);
+        self.insert_key(key, image);
     }
 
-    fn insert_key(&mut self, key: SlotKey, image: T) {
-        use std::collections::hash_map::Entry;
-
-        let len = self.slots.len();
-        // Reserve before borrowing the map entry. A replacement at a page
-        // boundary must not allocate the next page.
-        if len < Self::CAPACITY && len == self.slots.capacity() && !self.by_key.contains_key(&key) {
-            let page = 120.min(Self::CAPACITY - len);
-            self.slots.reserve_exact(page);
-            self.by_key.reserve(page);
-        }
-        match self.by_key.entry(key) {
-            Entry::Occupied(entry) => {
-                let i = *entry.get();
+    fn insert_key(&mut self, key: impl AsRef<str> + Into<Box<str>>, image: T) {
+        let bucket = match self.find(key.as_ref().as_bytes()) {
+            Ok(i) => {
                 self.slots[i].image = image;
                 self.touch(i);
+                return;
             }
-            Entry::Vacant(entry) if len == Self::CAPACITY => {
-                // Install the new mapping before removing the old one so
-                // the incoming key only needs one hash-table probe.
-                let slot = &mut self.slots[self.oldest];
-                let old = std::mem::replace(&mut slot.key, entry.key().clone());
-                entry.insert(self.oldest);
-                self.by_key.remove(&old);
-                self.oldest = slot.next;
-                slot.image = image;
+            Err(bucket) => bucket,
+        };
+
+        let key = SlotKey::new(key);
+        let len = self.slots.len();
+        if len == Self::CAPACITY {
+            // Unlink before inserting: both keys can share the same bucket.
+            let i = self.oldest;
+            self.unlink_from_bucket(i);
+            let slot = &mut self.slots[i];
+            slot.key = key;
+            slot.next_in_bucket = std::mem::replace(&mut self.buckets[bucket], i);
+            self.oldest = slot.next;
+            slot.image = image;
+        } else {
+            if len == 0 {
+                self.buckets.resize(Self::BUCKETS, Self::END);
             }
-            Entry::Vacant(entry) => {
-                self.slots.push(Slot { key: entry.key().clone(), image, prev: len, next: len });
-                entry.insert(len);
-                if len != 0 {
-                    self.append(len);
-                }
+            if len == self.slots.capacity() {
+                self.slots.reserve_exact(120.min(Self::CAPACITY - len));
+            }
+            let next_in_bucket = std::mem::replace(&mut self.buckets[bucket], len);
+            self.slots.push(Slot { key, next_in_bucket, image, prev: len, next: len });
+            if len != 0 {
+                self.append(len);
             }
         }
     }
@@ -824,6 +859,54 @@ mod tests {
         }
     }
 
+    // Every resident slot must be reachable exactly once in its own chain.
+    fn assert_index<T>(cache: &ThumbnailCache<T>) {
+        let mut seen = vec![false; cache.slots.len()];
+        for (bucket, &head) in cache.buckets.iter().enumerate() {
+            let mut i = head;
+            while i != ThumbnailCache::<T>::END {
+                assert!(!seen[i], "duplicate or cyclic link at {i}");
+                seen[i] = true;
+                let slot = &cache.slots[i];
+                assert_eq!(ThumbnailCache::<T>::bucket(slot.key.as_bytes()), bucket);
+                i = slot.next_in_bucket;
+            }
+        }
+        assert!(seen.into_iter().all(|present| present));
+    }
+
+    #[test]
+    fn colliding_stems_keep_full_key_identity_during_replacement_and_eviction() {
+        let mut cache = ThumbnailCache::default();
+        let cap = ThumbnailCache::<usize>::CAPACITY;
+        // Repeating a four-byte word makes the two folded halves cancel.
+        let keys: Vec<_> = (0..cap + 2).map(|i| format!("{i:04x}").repeat(4)).collect();
+        assert!(keys.iter().all(|key| ThumbnailCache::<usize>::bucket(key.as_bytes()) == 0));
+        assert_eq!(cache.get(&keys[0]), None);
+        assert!(cache.buckets.is_empty());
+        for (i, key) in keys[..cap].iter().enumerate() {
+            cache.insert_borrowed(key, i);
+        }
+        assert_index(&cache);
+
+        // Move the chain tail to most recent, then evict an interior link.
+        cache.insert(keys[0].clone(), cap + 2);
+        cache.insert_borrowed(&keys[cap], cap);
+        assert_index(&cache);
+        assert_eq!(cache.get(&keys[1]), None);
+        for (i, key) in keys.iter().enumerate().take(cap).skip(2) {
+            assert_eq!(cache.get(key), Some(&i));
+        }
+        assert_eq!(cache.get(&keys[0]), Some(&(cap + 2)));
+
+        // The most recently inserted key is now oldest in LRU order.
+        cache.insert(keys[cap + 1].clone(), cap + 1);
+        assert_index(&cache);
+        assert_eq!(cache.get(&keys[cap]), None);
+        assert_eq!(cache.get(&keys[cap + 1]), Some(&(cap + 1)));
+        assert_eq!(cache.slots.len(), cap);
+    }
+
     #[test]
     fn recency_matches_a_queue_across_hits_misses_and_replacements() {
         use std::collections::VecDeque;
@@ -853,14 +936,14 @@ mod tests {
                     expected.pop_front();
                 }
             }
-            assert_eq!(cache.by_key.len(), expected.len());
             assert_eq!(cache.slots.len(), expected.len());
             if step % 97 == 0 || step + 1 == cap * 12 {
+                assert_index(&cache);
                 let mut slot = cache.oldest;
                 for &(id, image) in &expected {
                     let entry = &cache.slots[slot];
                     assert_eq!(entry.key.as_bytes(), keys[id].as_bytes());
-                    assert_eq!(cache.by_key[entry.key.as_bytes()], slot);
+                    assert_eq!(cache.find(entry.key.as_bytes()), Ok(slot));
                     assert_eq!(entry.image, image);
                     assert_eq!(cache.slots[entry.next].prev, slot);
                     slot = entry.next;
@@ -889,7 +972,7 @@ mod tests {
             assert_eq!(cache.get(key), Some(&(i + 20)));
         }
         assert_eq!(cache.slots.len(), keys.len());
-        assert_eq!(cache.by_key.len(), keys.len());
+        assert_index(&cache);
     }
 
     #[test]
@@ -907,7 +990,8 @@ mod tests {
             for i in 1..cap {
                 cache.insert(format!("{round}/{i}"), i);
             }
-            assert_eq!(cache.by_key.len(), cap);
+            assert_eq!(cache.slots.len(), cap);
+            assert_index(&cache);
             assert_eq!(cache.slots[cache.oldest].key.as_bytes(), key.as_bytes());
         }
     }
@@ -918,9 +1002,9 @@ mod tests {
         for i in 0..120 {
             cache.insert(format!("{i:016x}"), i);
         }
-        let reserved = (cache.slots.capacity(), cache.by_key.capacity());
+        let reserved = (cache.slots.capacity(), cache.buckets.capacity());
         cache.insert(format!("{:016x}", 0), 120);
-        assert_eq!((cache.slots.capacity(), cache.by_key.capacity()), reserved);
+        assert_eq!((cache.slots.capacity(), cache.buckets.capacity()), reserved);
         assert_eq!(cache.get("0000000000000000"), Some(&120));
     }
 
@@ -955,12 +1039,12 @@ mod tests {
         for i in cap..cap + 120 {
             cache.insert(i.to_string(), i);
         }
-        assert_eq!(cache.by_key.len(), cap);
+        assert_eq!(cache.slots.len(), cap);
         for i in 0..cap + 120 {
             assert_eq!(cache.get(&i.to_string()), (!(120..240).contains(&i)).then_some(&i));
         }
         cache.insert("0".to_owned(), cap);
         assert_eq!(cache.get("0"), Some(&cap));
-        assert_eq!(cache.by_key.len(), cap);
+        assert_eq!(cache.slots.len(), cap);
     }
 }
