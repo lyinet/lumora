@@ -388,7 +388,9 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> Effect {
-        self.finish_gesture();
+        if !matches!(self.gesture, Gesture::Idle) {
+            self.finish_gesture();
+        }
         if self.doc.undo() {
             self.drop_stale_selection();
             Effect::Redraw
@@ -398,7 +400,9 @@ impl Editor {
     }
 
     pub fn redo(&mut self) -> Effect {
-        self.finish_gesture();
+        if !matches!(self.gesture, Gesture::Idle) {
+            self.finish_gesture();
+        }
         if self.doc.redo() {
             self.drop_stale_selection();
             Effect::Redraw

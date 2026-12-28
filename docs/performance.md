@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -821,6 +821,47 @@ The driver alternated the second-pass source and the current source in one relea
 **繁體中文** · 第三輪以一次受長度限制的精確讀取，直接寫入 `Vec` 已預留的容量。後續分段和重試仍重用該緩衝區，結尾的來源檔案長度檢查保持不變。與第二輪相比，同一行程三組配對的中位數在無故障、中段故障、尾段故障和耗盡重試的大檔案情境提升 0.4–1.3%，尾段重試兩次回退 0.6%。8 MiB 加 1 位元組的邊界情境提升 1.4%，64 KiB 對照項大致不變。P95 出現排程離群值，因此本短測只支持小幅 P50 結果，不能代表尾端延遲改善。計時不含 HTTP、簽章、退避等待和雲端原生傳輸。
 
 指令程式在同一個 release 二進位檔中交替執行第二輪原始碼和目前原始碼。每個情境有三組配對，每個版本每組暖身 3 次並計時 41 次。計時外核對位元組數、請求數、完成、中止和重試行為。隔離建置省略設定模組和 TOML 測試，使用快取相依套件。
+
+## Editor undo and redo, sixth pass · 编辑器撤销与重做第六轮 · 編輯器復原與重做第六輪
+
+**AU6** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-6.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · [Editor](../crates/lumora-core/src/annotate/editor.rs) · `63362b0` → `after` · 0.7.0
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-splice
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-redo
+```
+
+| Metric · 指标 · 指標 | P50 ms · base | P50 ms · after | P95 ms · base | P95 ms · after | P50 × | P50 ↓ |
+|---|---:|---:|---:|---:|---:|---:|
+| `undo_insert_pen_32` | 0.000290 | 0.000290 | 0.000301 | 0.000300 | 1.00× | 2/3 |
+| `redo_insert_pen_32` | 0.000421 | 0.000401 | 0.000481 | 0.000471 | 1.05× | 3/3 |
+| `undo_delete_pen_32` | 0.000401 | 0.000400 | 0.000461 | 0.000450 | 1.00× | 3/3 |
+| `redo_delete_pen_32` | 0.000300 | 0.000290 | 0.000310 | 0.000330 | 1.03× | 3/3 |
+| `undo_insert_pen_1024` | 0.000551 | 0.000460 | 0.000591 | 0.000551 | 1.20× | 3/3 |
+| `redo_insert_pen_1024` | 0.009073 | 0.009084 | 0.009854 | 0.009675 | 1.00× | 1/3 |
+| `undo_delete_pen_1024` | 0.009835 | 0.009925 | 0.011397 | 0.012729 | 0.99× | 1/3 |
+| `redo_delete_pen_1024` | 0.000511 | 0.000521 | 0.000611 | 0.000751 | 0.98× | 1/3 |
+| `undo_nudge_32` | 0.001282 | 0.001232 | 0.001312 | 0.001252 | 1.04× | 3/3 |
+| `redo_nudge_32` | 0.001282 | 0.001252 | 0.001312 | 0.001262 | 1.02× | 3/3 |
+| `undo_nudge_1024` | 0.001372 | 0.001332 | 0.001392 | 0.001382 | 1.03× | 2/3 |
+| `redo_nudge_1024` | 0.001332 | 0.001312 | 0.001392 | 0.001382 | 1.02× | 2/3 |
+| `undo_masks_512` | 0.002223 | 0.002244 | 0.002363 | 0.002413 | 0.99× | 1/3 |
+| `redo_masks_512` | 0.000761 | 0.000781 | 0.000862 | 0.000901 | 0.97× | 0/3 |
+| `undo_clear_1024` | 0.000060 | 0.000060 | 0.000061 | 0.000061 | 1.00× | 0/3 |
+| `redo_clear_1024` | 0.000060 | 0.000060 | 0.000061 | 0.000061 | 1.00× | 0/3 |
+
+**English** · Undo and redo now finalize a gesture only when one is active. Idle calls avoid replacing the idle state while active gestures keep the existing commit behavior. The clearest result was undoing a 1,024-layer top insertion, which improved 1.20×. Nudge replay improved 1.02–1.04×. Mask replay and deletion replay were within timer noise and had mixed pairs. The short test does not support a broad speed claim.
+
+The two release builds differed only in `annotate/editor.rs`. The first eight rows (`--undo-splice`) time one undo or redo in eight independent editors with 32 or 1,024 underlying layers. The last eight (`--undo-redo`) time 64 nudges, one 512-mask group or one clear. Setup, checks and drawing are excluded. Three pairs alternate execution order, with three warm-ups and 41 samples per process. The table shows medians of process percentiles. The TSV uses ms. Measurements use an isolated Linux x86_64 build on CPU 1 with Rust 1.99.1. Native macOS latency remains unmeasured.
+
+**简体中文** · 撤销和重做只在确有手势进行时才完成手势。处于空闲状态时不再重复替换空闲状态，活动手势仍保持原有的提交行为。最明确的结果是 1,024 层文档撤销顶层笔迹插入，提升 1.20 倍。微移回放提升 1.02–1.04 倍。遮罩和删除回放处于计时器噪声范围，配对结果有升有降。短测不支持广泛的性能结论。
+
+两份 release 构建只差 `annotate/editor.rs`。前八行（`--undo-splice`）在 8 个独立编辑器中各撤销或重做一步，底下有 32 或 1,024 层。后八行（`--undo-redo`）在单个编辑器内回放 64 次微移、1 批 512 个遮罩或 1 次清空。计时排除准备、校验和绘制。3 组配对交替执行先后，每个进程预热 3 次、采样 41 次。表中列出各进程分位数的中位数。TSV 使用毫秒。Linux x86_64 隔离构建固定 CPU 1，使用 Rust 1.99.1。macOS 原生耗时未测。
+
+**繁體中文** · 復原和重做只在確有手勢進行時才完成手勢。處於閒置狀態時不再重複替換閒置狀態，活動手勢仍保持原有的提交行為。最明確的結果是 1,024 層文件復原頂層筆跡插入，提升 1.20 倍。微移重播提升 1.02–1.04 倍。遮罩和刪除重播處於計時器雜訊範圍，配對結果有升有降。短測不支持廣泛的效能結論。
+
+兩份 release 建置只差 `annotate/editor.rs`。前八列（`--undo-splice`）在 8 個獨立編輯器中各復原或重做一步，底下有 32 或 1,024 層。後八列（`--undo-redo`）在單一編輯器內重播 64 次微移、1 批 512 個遮罩或 1 次清空。計時排除準備、驗證和繪製。3 組配對交替執行先後，每個行程暖機 3 次、取樣 41 次。表中列出各行程百分位數的中位數。TSV 使用毫秒。Linux x86_64 隔離建置固定 CPU 1，使用 Rust 1.99.1。macOS 原生耗時未測。
 
 ## Editor undo and redo, fifth pass · 编辑器撤销与重做第五轮 · 編輯器復原與重做第五輪
 
