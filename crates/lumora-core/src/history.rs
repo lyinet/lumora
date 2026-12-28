@@ -583,41 +583,126 @@ pub fn find_primary<'a>(items: &'a [HistoryItem], path: &Path) -> Option<&'a His
     items.iter().find(|item| matches(item))
 }
 
-// Sparse batches spend most of the scan hashing paths that cannot match.
-// Give each requested filename suffix one bit. Collisions still go through
-// the original Path map/set, as do spellings ending in '/' or '/.'.
-fn batch_candidates(paths: &[PathBuf], rows: usize) -> Option<impl Fn(&HistoryItem) -> bool> {
-    // Skip setup for dense batches. Only Unix has the separator rules below.
-    if !cfg!(unix) || paths.len() > 64 || paths.len() > rows / 4 {
-        return None;
-    }
-    fn bit(tail: &[u8; 8]) -> (usize, u64) {
-        // Mix the digits before common extensions into the top ten bits.
-        let key = u64::from_le_bytes(*tail).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 54;
-        ((key >> 6) as usize, 1 << (key & 63))
+// On Unix, index requests by a suffix of the filename or parent directory.
+// A key only narrows the search. Full path equality decides every match.
+// Use standard Path collections elsewhere or when both indexes collide.
+#[cfg(unix)]
+struct SuffixIndex<'a> {
+    paths: &'a [PathBuf],
+    parent: bool,
+    mask: u64,
+    shift: u32,
+    heads: Vec<u32>,
+    entries: Vec<SuffixEntry>,
+}
+
+#[cfg(unix)]
+struct SuffixEntry {
+    key: u64,
+    slot: u32,
+    next: u32,
+}
+
+#[cfg(unix)]
+impl<'a> SuffixIndex<'a> {
+    fn new(paths: &'a [PathBuf]) -> Option<Self> {
+        // Repeated exports can have identical names in different folders.
+        Self::build(paths, false).or_else(|| Self::build(paths, true))
     }
 
-    let mut mask = [0u64; 16];
-    let mut distinct = 0;
-    for path in paths {
-        // Short or absent names disable the filter: the preceding bytes
-        // may include redundant separators.
-        let (word, flag) = bit(path.file_name()?.as_encoded_bytes().last_chunk()?);
-        if mask[word] & flag == 0 {
-            mask[word] |= flag;
-            distinct += 1;
+    fn component(path: &Path, parent: bool) -> &Path {
+        if parent {
+            path.parent().unwrap_or_else(|| Path::new(""))
+        } else {
+            path
         }
     }
-    // Repeated exports of one name in different folders often share
-    // this suffix across the whole index.
-    if distinct == 1 {
-        return None;
+
+    fn build(paths: &'a [PathBuf], parent: bool) -> Option<Self> {
+        // Use at most eight bytes of the shortest name. For matching
+        // paths this excludes separators, which may have extra copies.
+        let width = paths.iter().map(|p| search_file_name(Self::component(p, parent)).len()).min()?.min(8);
+        // Reserve u32::MAX for the end of each chain.
+        if width < 4 || paths.len() >= u32::MAX as usize {
+            return None;
+        }
+        let size = (2 * paths.len()).next_power_of_two().max(256);
+        let mut index = Self {
+            paths,
+            parent,
+            mask: u64::MAX << (8 * (8 - width)),
+            shift: 64 - size.trailing_zeros(),
+            heads: vec![u32::MAX; size],
+            entries: Vec::with_capacity(paths.len()),
+        };
+        let mut occupied = 0;
+        'insert: for (slot, path) in paths.iter().enumerate() {
+            let (key, bucket) = index.key(path);
+            let head = index.heads[bucket];
+            let mut link = head;
+            let mut depth = 0;
+            while let Some(entry) = index.entries.get(link as usize) {
+                if entry.key == key && paths[entry.slot as usize] == *path {
+                    continue 'insert;
+                }
+                // Bound the number of full comparisons per lookup.
+                depth += 1;
+                if depth == 8 {
+                    return None;
+                }
+                link = entry.next;
+            }
+            occupied += usize::from(depth == 0);
+            index.heads[bucket] = index.entries.len() as u32;
+            index.entries.push(SuffixEntry { key, slot: slot as u32, next: head });
+        }
+        (occupied > 1).then_some(index)
     }
-    Some(move |item: &HistoryItem| {
-        let Some(tail) = item.path.as_os_str().as_encoded_bytes().last_chunk() else { return false };
-        let (word, flag) = bit(tail);
-        matches!(tail[7], b'/' | b'.') || mask[word] & flag != 0
-    })
+
+    #[inline]
+    fn key(&self, path: &Path) -> (u64, usize) {
+        // A trailing separator or '/.' can hide the real filename.
+        #[cold]
+        fn component_tail(path: &Path) -> [u8; 8] {
+            let name = search_file_name(path).as_encoded_bytes();
+            let suffix = &name[name.len().saturating_sub(8)..];
+            let mut tail = [0; 8];
+            tail[8 - suffix.len()..].copy_from_slice(suffix);
+            tail
+        }
+        let path = Self::component(path, self.parent);
+        let tail = match path.as_os_str().as_encoded_bytes().last_chunk::<8>() {
+            Some(tail) if !matches!(tail[7], b'.' | b'/') => *tail,
+            _ => component_tail(path),
+        };
+        let key = u64::from_le_bytes(tail) & self.mask;
+        (key, (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> self.shift) as usize)
+    }
+
+    #[inline]
+    fn slot(&self, path: &Path) -> Option<usize> {
+        let (key, bucket) = self.key(path);
+        let head = self.heads[bucket];
+        if head == u32::MAX {
+            return None;
+        }
+        self.find(path, key, head)
+    }
+
+    // Keep the full comparison out of the scan loop for empty buckets.
+    #[inline(never)]
+    fn find(&self, path: &Path, key: u64, mut link: u32) -> Option<usize> {
+        while let Some(entry) = self.entries.get(link as usize) {
+            if entry.key == key {
+                let request = &self.paths[entry.slot as usize];
+                if request.as_os_str() == path.as_os_str() || request == path {
+                    return Some(entry.slot as usize);
+                }
+            }
+            link = entry.next;
+        }
+        None
+    }
 }
 
 /// Resolve selected primary paths once, in request order (also the order of
@@ -630,25 +715,33 @@ pub fn selected_for_trash<'a>(items: &'a [HistoryItem], paths: &[PathBuf]) -> Ve
         return find_primary(items, path).into_iter().collect();
     }
 
+    #[cfg(unix)]
+    if let Some(index) = SuffixIndex::new(paths) {
+        return select_slots(items, paths.len(), index.entries.len(), |path| index.slot(path));
+    }
     let mut pending = HashMap::with_capacity(paths.len());
     for (slot, path) in paths.iter().enumerate() {
         pending.entry(path.as_path()).or_insert(slot);
     }
-    let mut selected = vec![None; paths.len()];
-    let mut select = |item: &'a HistoryItem| {
-        if let Some(slot) = pending.remove(item.path.as_path()) {
-            selected[slot] = Some(item);
-            return pending.is_empty();
+    select_slots(items, paths.len(), pending.len(), |path| pending.remove(path))
+}
+
+fn select_slots(
+    items: &[HistoryItem],
+    slots: usize,
+    mut remaining: usize,
+    mut lookup: impl FnMut(&Path) -> Option<usize>,
+) -> Vec<&HistoryItem> {
+    let mut selected = vec![None; slots];
+    for item in items {
+        let Some(slot) = lookup(&item.path) else { continue };
+        if selected[slot].is_some() {
+            continue;
         }
-        false
-    };
-    // A selection of the newest captures can finish before filter setup.
-    let mut rows = items.iter();
-    if !rows.by_ref().take(paths.len()).any(&mut select) {
-        if let Some(candidate) = batch_candidates(paths, rows.len()) {
-            rows.filter(|item| candidate(item)).any(select);
-        } else {
-            rows.any(select);
+        selected[slot] = Some(item);
+        remaining -= 1;
+        if remaining == 0 {
+            break;
         }
     }
     selected.into_iter().flatten().collect()
@@ -803,13 +896,14 @@ impl HistoryIndex {
             [path] => return self.remove(path),
             _ => {}
         }
-        let gone: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
         let before = self.items.len();
-        if let Some(candidate) = batch_candidates(paths, before) {
-            self.items.retain(|item| !candidate(item) || !gone.contains(item.path.as_path()));
-        } else {
-            self.items.retain(|item| !gone.contains(item.path.as_path()));
+        #[cfg(unix)]
+        if let Some(index) = SuffixIndex::new(paths) {
+            self.items.retain(|item| index.slot(&item.path).is_none());
+            return self.items.len() != before;
         }
+        let gone: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        self.items.retain(|item| !gone.contains(item.path.as_path()));
         self.items.len() != before
     }
 
@@ -1811,14 +1905,95 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn batch_filter_skips_dense_short_or_indistinguishable_requests() {
+    fn batch_bounds_collisions_and_preserves_the_first_request() {
         let paths: Vec<_> = (0..65).map(|i| PathBuf::from(format!("shot-{i:04}.png"))).collect();
-        assert!(batch_candidates(&paths[..64], 256).is_some());
-        assert!(batch_candidates(&paths[..64], 255).is_none());
-        assert!(batch_candidates(&paths, 1024).is_none());
-        for other in ["dir/shot-0000.png", "dir/x.png", "dir/.."] {
-            assert!(batch_candidates(&[paths[0].clone(), other.into()], 1024).is_none());
+        assert!(SuffixIndex::new(&paths).is_some());
+        for other in ["dir/a", "dir/..", ""] {
+            assert!(SuffixIndex::new(&[paths[0].clone(), other.into()]).is_none());
         }
+
+        let mut same: Vec<_> = (0..8).map(|i| PathBuf::from(format!("{i}/same.png"))).collect();
+        assert!(SuffixIndex::new(&same).is_none());
+        same.push("shot-0000.png".into());
+        let index = SuffixIndex::new(&same).unwrap();
+        for (i, path) in same.iter().enumerate() {
+            assert_eq!(index.slot(path), Some(i));
+        }
+        assert_eq!(index.slot(Path::new("8/same.png")), None);
+        same.push("8/same.png".into());
+        same.push("1//./same.png/".into());
+        assert!(SuffixIndex::new(&same).is_none());
+        let rows = [item("2/same.png", ItemKind::Screenshot, 1), item("1/same.png", ItemKind::Screenshot, 2)];
+        assert_eq!(selected_for_trash(&rows, &same), [&rows[1], &rows[0]]);
+        let mut remaining = HistoryIndex::default();
+        remaining.items.extend(rows);
+        assert!(remaining.remove_many(&same));
+        assert!(remaining.items.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_suffix_uses_only_filename_bytes_and_checks_aliases_against_path_equality() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let raw = PathBuf::from(std::ffi::OsStr::from_bytes(b"a/\xff-01234567"));
+        for width in 4..=9 {
+            let name = &"123456789"[..width];
+            let paths = [
+                PathBuf::from(format!("a//./{name}/.")),
+                "b/ending.".into(),
+                format!("a/{name}").into(),
+                raw.clone(),
+                "missing.png".into(),
+                "else/01234567".into(),
+            ];
+            let lookup = SuffixIndex::new(&paths).unwrap();
+            for path in [
+                raw.join("."),
+                format!("a/{name}").into(),
+                format!("a/{name}//").into(),
+                format!("other/{name}").into(),
+                format!("./a/{name}").into(),
+                format!("a/../a/{name}").into(),
+                "b/ending.//.".into(),
+                "else/./01234567".into(),
+                "01234567".into(),
+                "a".into(),
+                "..".into(),
+                "".into(),
+            ] {
+                assert_eq!(lookup.slot(&path), paths.iter().position(|p| p == &path));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_same_name_uses_parent_but_checks_the_whole_path() {
+        let paths = ["root/0002/shot.png", "root//0001/./shot.png/.", "root/0002//shot.png"].map(PathBuf::from);
+        let lookup = SuffixIndex::new(&paths).unwrap();
+        assert!(lookup.parent);
+        assert_eq!(lookup.entries.len(), 2);
+        let mut index = HistoryIndex::default();
+        for (i, path) in [
+            "root/0001/shot.png",
+            "other/0002/shot.png",
+            "root/0002/document.png",
+            "root/0001//shot.png/",
+            "root//./0002/shot.png/.",
+            "shot.png",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            index.items.push(item(path, ItemKind::Screenshot, i as u64));
+        }
+        let rows = &index.items;
+        assert_eq!(selected_for_trash(rows, &paths), [&rows[4], &rows[0]]);
+        let survivors = [rows[1].clone(), rows[2].clone(), rows[5].clone()];
+        assert!(index.remove_many(&paths));
+        assert_eq!(index.items, survivors);
+        assert!(!index.remove_many(&paths));
     }
 
     #[test]

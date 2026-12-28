@@ -1,6 +1,7 @@
 //! Synthetic history cleanup. No file probes, Trash calls, index I/O or UI.
 //! Pass `--single` to compare one-path requests with the second pass.
 //! Pass `--batch` on both revisions to time the public multi-path operations.
+//! `--batch-5` also covers larger batches, aliases and repeated requests.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -148,10 +149,16 @@ fn single_cases() {
 fn batch(index: &HistoryIndex, case: &str, paths: &[PathBuf]) {
     let rows = &index.items;
     let count = paths.len();
-    // The fixtures have unique rows and requests. Check order and survivors
-    // independently of both the hash tables and the suffix filter.
-    let expected: Vec<_> = paths.iter().filter_map(|path| previous_lookup(rows, path)).collect();
-    assert_eq!(selected_for_trash(rows, paths), expected);
+    // Resolve each distinct request independently, including Path aliases.
+    let mut seen = std::collections::HashSet::new();
+    let expected: Vec<_> = paths
+        .iter()
+        .filter(|path| seen.insert(path.as_path()))
+        .filter_map(|path| previous_lookup(rows, path))
+        .collect();
+    let actual = selected_for_trash(rows, paths);
+    assert!(actual.iter().zip(&expected).all(|(a, b)| std::ptr::eq(*a, *b)));
+    assert_eq!(actual.len(), expected.len());
     let remaining: Vec<_> = rows.iter().filter(|row| !paths.contains(&row.path)).collect();
     let measure = |op: &str, repeats: usize, run: &mut dyn FnMut() -> u128| {
         run();
@@ -180,7 +187,7 @@ fn batch(index: &HistoryIndex, case: &str, paths: &[PathBuf]) {
     });
 }
 
-fn batch_cases() {
+fn batch_cases(extended: bool) {
     println!("metric\trows\tcount\trepeats\tsamples\tp50_ns");
     let run = |index: &HistoryIndex, case: &str, rows: &[HistoryItem]| {
         let paths: Vec<_> = rows.iter().rev().map(|row| row.path.clone()).collect();
@@ -193,6 +200,22 @@ fn batch_cases() {
     run(&index, "first", &rows[..4]);
     for count in [2, 4, 16, 32, 64, 65] {
         run(&index, "last", &rows[rows.len() - count..]);
+    }
+    if extended {
+        for count in [128, 256, 257, 512] {
+            run(&index, "last", &rows[rows.len() - count..]);
+        }
+        let mut mixed: Vec<_> = rows.iter().rev().take(65).map(|row| row.path.clone()).collect();
+        mixed.push(mixed[0].clone());
+        mixed.push("Captures/Missing.png".into());
+        for path in mixed.iter_mut().step_by(3) {
+            *path = Path::new("Captures//./").join(path.file_name().unwrap()).join(".");
+        }
+        let mut aliases = index.clone();
+        for row in aliases.items.iter_mut().rev().step_by(5) {
+            row.path.push("");
+        }
+        batch(&aliases, "aliases", &mixed);
     }
     let missing: Vec<_> = (9000..9004).map(|i| format!("Captures/Screen-{i}.png").into()).collect();
     batch(&index, "missing", &missing);
@@ -241,8 +264,9 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
-    if std::env::args().any(|arg| arg == "--batch") {
-        return batch_cases();
+    let extended = std::env::args().any(|arg| arg == "--batch-5");
+    if extended || std::env::args().any(|arg| arg == "--batch") {
+        return batch_cases(extended);
     }
     println!("metric\trows\tcount\tpair\tstrategy\trepeats\tsamples\tp50_ns");
     if std::env::args().any(|arg| arg == "--single") {
