@@ -175,7 +175,9 @@ impl HistoryItem {
         let name = SearchName::new(&self.path);
         let document = self.document.as_deref().map(SearchName::new);
         let mut lowered = None;
-        terms.iter().all(|t| {
+        // The last term is the one being extended during typing. Check it
+        // before doing work for earlier, often broader, terms.
+        terms.iter().rev().all(|t| {
             name.contains(t)
                 || document.as_ref().is_some_and(|doc| doc.contains(t))
                 || self.ocr_text.as_deref().is_some_and(|text| ocr_contains(text, t, &mut lowered))
@@ -241,33 +243,64 @@ impl<'a> SearchName<'a> {
     fn contains(&self, term: &str) -> bool {
         match self {
             Self::Lower(name) => name.contains(term),
-            Self::Ascii(name) => {
-                let needle = term.as_bytes();
-                let Some((&first, rest)) = needle.split_first() else { return true };
-                needle.len() <= name.len()
-                    && needle.is_ascii()
-                    && name
-                        .windows(needle.len())
-                        .any(|w| w[0].eq_ignore_ascii_case(&first) && w[1..].eq_ignore_ascii_case(rest))
-            }
+            Self::Ascii(name) => contains_ascii(name, term.as_bytes()),
         }
     }
+}
+
+// At least one side is ASCII. Check only the first byte up front;
+// the exact comparison rejects any non-ASCII byte in the remainder.
+fn contains_ascii(bytes: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else { return true };
+    first.is_ascii()
+        && bytes.windows(needle.len()).any(|w| w[0].eq_ignore_ascii_case(&first) && w[1..].eq_ignore_ascii_case(rest))
+}
+
+// E3..E9 lead U+3000..U+9FFF, which all lowercase to themselves.
+fn needs_unicode_case(b: u8) -> bool {
+    b >= 0xc0 && !(0xe3..=0xe9).contains(&b)
+}
+
+// For an ASCII match, the ends must occur at the right distance. The
+// bit mask also folds some punctuation, so a positive still needs a check.
+// A non-trivial Unicode mapping (e.g. K → k) can break that condition.
+// Check every lead byte, including the suffix omitted by zip.
+fn may_contain_ascii(bytes: &[u8], needle: &[u8]) -> bool {
+    let distance = needle.len() - 1;
+    let first = needle[0] | 0x20;
+    let last = needle[distance] | 0x20;
+    let possible = bytes
+        .iter()
+        .zip(bytes.iter().skip(distance))
+        .fold(false, |found, (&x, &y)| found | needs_unicode_case(x) | (((x | 0x20) == first) & ((y | 0x20) == last)));
+    possible || bytes[bytes.len().saturating_sub(distance)..].iter().any(|&b| needs_unicode_case(b))
 }
 
 fn ocr_contains(text: &str, term: &str, lowered: &mut Option<String>) -> bool {
     if let Some(lower) = lowered {
         return lower.contains(term);
     }
-    // A literal occurrence of a lowercased term survives lowercasing.
-    // Common CJK matches can stop at the first occurrence.
-    if !term.is_ascii() && text.contains(term) {
+    if term.is_ascii() {
+        let bytes = text.as_bytes();
+        let needle = term.as_bytes();
+        // Bound the unpaired suffix and the exact comparison. Keep the
+        // normal substring search for long, pasted queries.
+        if (2..=64).contains(&needle.len()) {
+            if !may_contain_ascii(bytes, needle) {
+                return false;
+            }
+            if contains_ascii(&bytes[..bytes.len().min(64)], needle) {
+                return true;
+            }
+        }
+    } else if text.contains(term) {
+        // A literal occurrence of a lowercased term survives lowercasing.
         return true;
     }
     lowered.get_or_insert_with(|| lowercase_ocr(text)).contains(term)
 }
 
 fn lowercase_ocr(text: &str) -> String {
-    // E3..E9 lead U+3000..U+9FFF, which all lowercase to themselves.
     // Find the span of blocks needing full Unicode casing. The bitwise
     // reduction lets the compiler check multiple bytes at a time.
     const BLOCK: usize = 64;
@@ -275,17 +308,18 @@ fn lowercase_ocr(text: &str) -> String {
     let mut blocks = bytes
         .chunks(BLOCK)
         .enumerate()
-        .filter(|(_, block)| block.iter().fold(false, |other, &b| other | (b >= 0xc0 && !(0xe3..=0xe9).contains(&b))));
-    let Some((first, _)) = blocks.next() else {
+        .filter(|(_, block)| block.iter().fold(false, |other, &b| other | needs_unicode_case(b)));
+    let Some((first, head)) = blocks.next() else {
         return text.to_ascii_lowercase();
     };
-    let last = blocks.next_back().map_or(first, |(i, _)| i);
+    let (last, tail) = blocks.next_back().unwrap_or((first, head));
 
-    // Expand to spaces so block boundaries never split UTF-8 or the
-    // case context of a Greek final sigma.
-    let start = bytes[..first * BLOCK].iter().rposition(|&b| b == b' ').map_or(0, |i| i + 1);
-    let tail = ((last + 1) * BLOCK).min(bytes.len());
-    let end = bytes[tail..].iter().position(|&b| b == b' ').map_or(bytes.len(), |i| tail + i);
+    // Each retained block has at least one such lead. Expand from those
+    // leads to spaces to keep UTF-8 and Greek final-sigma context intact.
+    let left = first * BLOCK + head.iter().position(|&b| needs_unicode_case(b)).unwrap();
+    let right = last * BLOCK + tail.iter().rposition(|&b| needs_unicode_case(b)).unwrap();
+    let start = bytes[..left].iter().rposition(|&b| b == b' ').map_or(0, |i| i + 1);
+    let end = bytes[right..].iter().position(|&b| b == b' ').map_or(bytes.len(), |i| right + i);
     if start == 0 && end == bytes.len() {
         return text.to_lowercase();
     }
@@ -1274,6 +1308,46 @@ mod tests {
             let unbroken = format!("{pad}AΣ{}B", "'".repeat(130));
             assert_eq!(lowercase_ocr(&unbroken), unbroken.to_lowercase());
         }
+    }
+
+    #[test]
+    fn ascii_ocr_filter_only_rejects_impossible_matches() {
+        for offset in [0, 1, 60, 61, 62, 63, 64, 127, 128] {
+            let pad = "截圖".repeat(2) + &".".repeat(offset);
+            // Same endpoints, punctuation sharing bit 5, and mappings
+            // inside the unpaired suffix all need the exact result.
+            for (text, term, expected) in [
+                ("NeEdLe", "needle", true),
+                ("nature", "needle", false),
+                ("@b[", "`b{", false),
+                ("xK", "xk", true),
+                ("abcK", "abck", true),
+                ("İ", "i", true),
+                ("KELVIN", "kelvin", true),
+                ("ΣΟΣ", "σος", true),
+                ("ΣΟΣ", "σοσ", false),
+            ] {
+                let text = format!("{pad}{text}");
+                assert_eq!(ocr_contains(&text, term, &mut None), expected, "{term} at {offset}");
+            }
+        }
+        for len in [2, 63, 64, 65, 129] {
+            let term = "a".repeat(len);
+            let text = format!("畫{}", "A".repeat(len));
+            assert!(ocr_contains(&text, &term, &mut None));
+            assert!(!ocr_contains(&term[..len - 1], &term, &mut None));
+        }
+    }
+
+    #[test]
+    fn ocr_fast_paths_leave_the_lowercase_buffer_lazy() {
+        let text = "Screenshot 截图 擷取畫面 ".repeat(16);
+        let mut lower = None;
+        assert!(!ocr_contains(&text, "summary", &mut lower));
+        assert!(ocr_contains(&text, "screen", &mut lower));
+        assert!(lower.is_none());
+        assert!(ocr_contains("abcK", "abck", &mut lower));
+        assert_eq!(lower.as_deref(), Some("abck"));
     }
 
     #[test]

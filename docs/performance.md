@@ -7,6 +7,41 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## History search, third pass · 历史搜索第三轮 · 歷史搜尋第三輪
+
+**AN** · [Raw data · 原始数据 · 原始資料](performance-history-search-3.tsv) · [Search · 搜索 · 搜尋](../crates/lumora-core/src/history.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/history.rs)
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench history -- --search
+```
+
+Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · thin LTO · 1 codegen unit · `2f6d10e` → AN · 3 × (1 + 9)
+
+| Metric · 指标 · 指標 | P50 ms | P95 ms | P50 × | Faster pairs · 更快组数 · 較快組數 |
+|---|---:|---:|---:|---:|
+| `history_cold` | 1.318469 → 0.857267 | 1.449805 → 0.972900 | 1.54× | 2/3 |
+| `history_typing` | 2.017878 → 1.960092 | 2.267493 → 2.119711 | 1.03× | 2/3 |
+| `history_name` | 0.336175 → 0.332378 | 0.379279 → 0.367752 | 1.01× | 2/3 |
+| `history_cjk` | 0.376215 → 0.389945 | 0.402774 → 0.472039 | 0.96× | 1/3 |
+| `history_ocr_hit` | 0.983065 → 0.803846 | 1.126601 → 0.828624 | 1.22× | 2/3 |
+| `history_ocr_near` | 1.079230 → 0.723235 | 1.201083 → 0.822635 | 1.49× | 3/3 |
+| `history_miss` | 1.122294 → 0.746280 | 1.216866 → 0.963416 | 1.50× | 3/3 |
+| `history_unicode` | 5.761487 → 3.659232 | 6.408087 → 3.947104 | 1.57× | 3/3 |
+
+**English** · A full query took 0.857 ms and mixed Unicode took 3.659 ms. The six typing steps improved by only 3%. The Chinese query lost 0.014 ms and won one pair out of three. The search tries the last term first. For ASCII terms of 2–64 bytes, it checks whether the first and last bytes occur at the required distance. A possible match still needs verification. Unicode casing can bypass rejection, and conversion expands from the relevant UTF-8 leads to spaces to preserve final sigma.
+
+**简体中文** · 完整查询耗时 0.857 ms，混合 Unicode 查询耗时 3.659 ms。连续输入六次仅改善约 3%。中文查询慢了 0.014 ms，三组中仅一组更快。搜索先检查末词。对 2–64 字节的 ASCII 词，先看首尾字节能否按词长对齐，再精确核实可能的命中。遇到可能改变大小写的 Unicode 字符时保留候选，从相关 UTF-8 首字节向两侧扩到空格，保留希腊字母的词尾语境。
+
+**繁體中文** · 完整查詢耗時 0.857 ms，混合 Unicode 查詢耗時 3.659 ms。連續輸入六次僅改善約 3%。中文查詢慢了 0.014 ms，三組中僅一組較快。搜尋先檢查末詞。對 2–64 位元組的 ASCII 詞，先看首尾位元組能否按詞長對齊，再精確核實可能的命中。遇到可能改變大小寫的 Unicode 字元時保留候選，從相關 UTF-8 起始位元組向兩側擴到空格，保留希臘字母的詞尾語境。
+
+- **English** · Copy this revision's `crates/lumora-capture/benches/history.rs` into a separate checkout of `2f6d10e`. Run the command above on both revisions in alternating order. The table uses an isolated Linux build of the same driver and history modules. Each column is the median of three runs per version, each with one warm-up and nine samples. P95 is the largest of nine. Wins compare paired P50s.
+- **简体中文** · 将本版 `crates/lumora-capture/benches/history.rs` 复制到独立的 `2f6d10e` 工作副本，两版交替先后执行上方命令。表中数据来自同一驱动与历史模块的 Linux 隔离构建。各列取每版三轮的中位数，每轮预热一次、采样九次。P95 为九次最大值，胜负按配对 P50 判断。
+- **繁體中文** · 將本版 `crates/lumora-capture/benches/history.rs` 複製到獨立的 `2f6d10e` 工作副本，兩版輪流先後執行上方指令。表中資料來自同一驅動程式與歷史模組的 Linux 隔離建置。各欄取每版三輪的中位數，每輪暖機一次、取樣九次。P95 為九次最大值，勝負依配對 P50 判斷。
+
+- **English** · The six Y cases use 5,000 synthetic items. Two added queries cover an OCR hit in every row (`sCreenShot`) and a miss sharing the ending `ot` (`snapshot`). Time includes query updates on an existing snapshot and up to 120 keys per step. Counts, displayed keys and final order are checked outside timing. Loading, recognition, decoding and AppKit are excluded.
+- **简体中文** · 沿用 Y 组六个场景和 5,000 条合成记录，增加 OCR 全部命中（`sCreenShot`）与同为 `ot` 结尾的无命中（`snapshot`）。计时包含已有快照上的查询更新和每步最多 120 个缩略图键。计时外核对数量、显示键和最终顺序。排除加载、识别、解码与 AppKit。
+- **繁體中文** · 沿用 Y 組六個情境與 5,000 筆合成記錄，增加 OCR 全部命中（`sCreenShot`）與同為 `ot` 結尾的無命中（`snapshot`）。計時包含既有快照的查詢更新與每步最多 120 個縮圖鍵。計時外核對數量、顯示鍵與最終順序。排除載入、辨識、解碼與 AppKit。
+
 ## Screenshot preview, third pass · 捕获首帧第三轮 · 擷取首幀第三輪
 
 **AM** · [Raw data · 原始数据 · 原始資料](performance-first-frame-3.tsv) · [Spring](../crates/lumora-core/src/spring.rs) · [Shutter](../crates/lumora-ui/src/shutter.rs) · [Benchmark](../crates/lumora-ui/benches/preview.rs)
