@@ -1102,9 +1102,8 @@ pub struct ScrollStitcher {
     /// Header, first view, appended rows and footer, in display order.
     /// This is already the final bitmap when nothing was prepended.
     down: Vec<u8>,
-    /// Byte targets for the second half of each buffer's growth step.
-    up_target: usize,
-    down_target: usize,
+    up_growth: StripGrowth,
+    down_growth: StripGrowth,
     /// Start of the last kept band, relative to the first view's band.
     view: isize,
     /// Matching needs only the signature, never a second copy of the pixels.
@@ -1121,26 +1120,47 @@ pub struct ScrollStitcher {
     rejected_last: bool,
 }
 
-/// Split a geometric growth step into at most two allocations. Remember
-/// the full target so smaller requests cannot overshoot it on a later
-/// frame. Only reserve whole strips, subject to the remaining budget.
-fn reserve_strip(data: &mut Vec<u8>, extra: usize, limit: usize, both_ends: bool, first: bool, target: &mut usize) {
-    let required = data.len() + extra;
-    debug_assert!(required <= limit);
-    let capacity = if required > *target {
+/// Byte limits for one geometric growth step. Keep the original boundaries
+/// even when subsequent frames add strips of a different size.
+#[derive(Debug, Clone, Default)]
+struct StripGrowth {
+    /// End of the full growth step.
+    target: usize,
+    /// End of the current half, possibly deferred until the next request.
+    pending: usize,
+}
+
+impl StripGrowth {
+    fn reserve(&mut self, data: &mut Vec<u8>, extra: usize, limit: usize, both_ends: bool, first: bool) {
+        let capacity = self.capacity(data.len() + extra, extra, limit, both_ends, first);
+        data.reserve_exact(capacity - data.len());
+    }
+
+    fn capacity(&mut self, required: usize, extra: usize, limit: usize, both_ends: bool, first: bool) -> usize {
+        debug_assert!(extra > 0 && required <= limit);
+        // The other end may have grown since either boundary was set.
+        if required <= self.pending {
+            return self.pending.min(limit);
+        }
         let spare = if both_ends { required / 8 } else { required / 4 };
         let steps = spare / extra;
-        *target = (required + steps * extra).min(limit);
-        // The first append is common for short captures. Keep that peak tight
-        // while retaining the target for the next strip. Longer runs use half
-        // the allowance so both ends can grow without reserving twice.
-        let now = if first { 0 } else { steps / 2 };
-        required + now * extra
-    } else {
-        // The other end may have grown since this target was set.
-        *target
-    };
-    data.reserve_exact(capacity.min(limit) - data.len());
+        let boundary = if required > self.target {
+            self.target = (required + steps * extra).min(limit);
+            // Keep the first append exact. Otherwise take half the allowance.
+            let now = if first { 0 } else { steps / 2 };
+            required + now * extra
+        } else {
+            self.target
+        };
+        self.pending = boundary.min(limit);
+        // With room for four strips, split each half once. This keeps
+        // fewer unused rows live alongside the next input frame.
+        if steps < 4 {
+            return self.pending;
+        }
+        let remaining = (self.pending - required) / extra;
+        required + remaining / 2 * extra
+    }
 }
 
 fn reverse_rows(data: &mut [u8], row_bytes: usize) {
@@ -1183,8 +1203,8 @@ impl ScrollStitcher {
             bands: None,
             up: Vec::new(),
             down: Vec::new(),
-            up_target: 0,
-            down_target: 0,
+            up_growth: StripGrowth::default(),
+            down_growth: StripGrowth::default(),
             view: 0,
             last: None,
             frames: 0,
@@ -1480,13 +1500,12 @@ impl ScrollStitcher {
             if self.down.len() + take * rb > self.down.capacity() {
                 frame.retain_strip(from, take, ft);
                 from = 0;
-                reserve_strip(
+                self.down_growth.reserve(
                     &mut self.down,
                     take * rb,
                     limit - self.up.len(),
                     !self.up.is_empty(),
                     self.frames == 1,
-                    &mut self.down_target,
                 );
             }
             self.down.truncate(self.down.len() - ft * rb);
@@ -1511,7 +1530,7 @@ impl ScrollStitcher {
                 // The header and new rows are already a contiguous prefix.
                 frame.retain_strip(0, end, 0);
                 let both_ends = self.down.len() > h * rb;
-                reserve_strip(&mut self.up, take * rb, limit - self.down.len(), both_ends, false, &mut self.up_target);
+                self.up_growth.reserve(&mut self.up, take * rb, limit - self.down.len(), both_ends, false);
             }
             for row in frame.rows(end - take, end).rchunks_exact(rb) {
                 self.up.extend_from_slice(row);
@@ -1938,6 +1957,71 @@ mod tests {
     }
 
     #[test]
+    fn small_strips_reach_each_boundary_without_reserving_the_next_half() {
+        let mut growth = StripGrowth::default();
+        // 64-row steps from an 800-row viewport. Only requests that
+        // exceed the preceding capacity reach the growth policy.
+        for (need, want) in [(864, 864), (928, 1056), (1120, 1184), (1248, 1248), (1312, 1312), (1376, 1376)] {
+            assert_eq!(growth.capacity(need, 64, MAX_OUTPUT_BYTES, false, need == 864), want);
+        }
+        assert_eq!(growth.target, 1376);
+    }
+
+    #[test]
+    fn pending_strips_respect_a_tighter_budget_and_changed_step() {
+        let mut growth = StripGrowth::default();
+        assert_eq!(growth.capacity(2560, 80, 3000, true, false), 2640);
+        assert_eq!((growth.pending, growth.target), (2720, 2880));
+        // The opposite end consumed space before this half was needed.
+        assert_eq!(growth.clone().capacity(2680, 40, 2700, true, false), 2700);
+        // With the original budget a larger strip can skip the boundary.
+        assert_eq!(growth.capacity(2800, 160, 3000, true, false), 2880);
+    }
+
+    #[test]
+    fn reversed_scroll_spends_part_of_the_pending_strip_budget() {
+        let p = page(240, 32);
+        let mut s = ScrollStitcher::new(MAX_HEIGHT);
+        s.max_bytes = 124 * 32;
+        let mut first = view(&p, 100, 100, 8, 9);
+        first.data = first.data.into_boxed_slice().into_vec();
+        assert_eq!(s.push(first), Push::Started);
+        for pos in [104, 108] {
+            assert_eq!(s.push(view(&p, pos, 100, 8, 9)), Push::Appended(4));
+        }
+        // Half of the remaining 16 rows are reserved, the rest deferred.
+        assert_eq!(s.down.capacity(), 116 * 32);
+        assert_eq!(s.down_growth.pending, 124 * 32);
+        assert_eq!(s.push(view(&p, 94, 100, 8, 9)), Push::Prepended(6));
+        assert_eq!(s.push(view(&p, 118, 100, 8, 9)), Push::Appended(10));
+        assert_eq!(s.down.capacity(), 118 * 32);
+        assert_eq!(s.image(), expected(&p, 94, 118, 100, 8, 9));
+        assert_eq!(s.push(view(&p, 119, 100, 8, 9)), Push::TooLarge);
+        assert_eq!(s.height(), 124);
+        assert!(s.into_image_checked().is_none());
+    }
+
+    #[test]
+    fn small_variable_strips_preserve_both_bands_across_a_reversal() {
+        let p = page(240, 37);
+        let mut s = ScrollStitcher::new(151);
+        let mut low = 16;
+        let mut high = 16;
+        for pos in [16, 18, 22, 28, 32, 28, 24, 20, 16, 12, 8, 4, 0] {
+            let mut f = view(&p, pos, 120, 7, 5);
+            f.data.shrink_to_fit();
+            let push = s.push(f);
+            low = low.min(pos.max(1));
+            high = high.max(pos);
+            if pos == 0 {
+                assert_eq!(push, Push::Capped(3));
+            }
+            assert_eq!(s.image(), expected(&p, low, high, 120, 7, 5));
+        }
+        assert_eq!(s.into_image_checked().unwrap(), (37, 151, expected(&p, 1, 32, 120, 7, 5)));
+    }
+
+    #[test]
     fn deferred_strip_rechecks_room_after_the_other_end_grows() {
         let p = page(400, 32);
         let mut s = ScrollStitcher::new(MAX_HEIGHT);
@@ -1948,7 +2032,7 @@ mod tests {
         for pos in [130, 160, 190] {
             assert_eq!(s.push(view(&p, pos, 100, 8, 9)), Push::Appended(30));
         }
-        assert_eq!(s.down_target, 220 * 32);
+        assert_eq!(s.down_growth.target, 220 * 32);
         assert_eq!(s.down.capacity(), 190 * 32);
         for pos in [160, 130, 100] {
             assert_eq!(s.push(view(&p, pos, 100, 8, 9)), Push::Moved);

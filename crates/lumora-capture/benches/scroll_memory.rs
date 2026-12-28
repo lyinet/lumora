@@ -10,6 +10,8 @@
 //! `-- --memory-3` repeats the short peak-memory set after the first-growth
 //! reservation change.
 //! `-- --memory-4` keeps those cases for the two-part export comparison.
+//! `-- --memory-5` adds fine steps and a variable-step reversal, using
+//! five measured samples per case.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -77,7 +79,7 @@ unsafe impl GlobalAlloc for TrackingAllocator {
 #[global_allocator]
 static ALLOCATOR: TrackingAllocator = TrackingAllocator;
 
-const SAMPLES: usize = 9;
+const DEFAULT_SAMPLES: usize = 9;
 
 fn page(width: usize, height: usize) -> Vec<u8> {
     let mut data = Vec::with_capacity(height * width * 4);
@@ -100,6 +102,7 @@ fn end_peak(base: usize) -> usize {
     PEAK_BYTES.load(Ordering::SeqCst).saturating_sub(base)
 }
 
+#[derive(Clone, Copy)]
 struct Case {
     width: usize,
     height: usize,
@@ -133,11 +136,13 @@ impl Case {
             let expected = if i == 0 {
                 Push::Started
             } else if pos < low {
+                let rows = (low - pos) * self.step;
                 low = pos;
-                Push::Prepended(self.step)
+                Push::Prepended(rows)
             } else if pos > high {
+                let rows = (pos - high) * self.step;
                 high = pos;
-                Push::Appended(self.step)
+                Push::Appended(rows)
             } else {
                 Push::Moved
             };
@@ -160,7 +165,7 @@ impl Case {
         (peak, ns)
     }
 
-    fn report(&self, name: &str, timed: bool) {
+    fn report<const SAMPLES: usize>(&self, name: &str, timed: bool) {
         let page = page(self.width, self.height + self.positions.iter().max().unwrap() * self.step);
         if timed {
             self.sample(&page, true);
@@ -182,8 +187,19 @@ impl Case {
     }
 }
 
+fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'static str, Case)>) {
+    let report = |(name, case): (_, Case)| case.report::<SAMPLES>(name, true);
+    if std::env::args().any(|arg| arg == "--reverse") {
+        cases.rev().for_each(report);
+    } else {
+        cases.for_each(report);
+    }
+}
+
 fn main() {
-    let memory = std::env::args().any(|arg| matches!(arg.as_str(), "--memory-2" | "--memory-3" | "--memory-4"));
+    let fifth = std::env::args().any(|arg| arg == "--memory-5");
+    let memory =
+        fifth || std::env::args().any(|arg| matches!(arg.as_str(), "--memory-2" | "--memory-3" | "--memory-4"));
     let timed = memory || std::env::args().any(|arg| arg == "--stitch");
     let (width, height, header, footer, step) = if timed { (1280, 800, 32, 16, 240) } else { (256, 120, 0, 0, 37) };
     let down = Case { width, height, header, footer, step, positions: &[0, 1, 2, 3, 4, 5, 6, 7] };
@@ -192,7 +208,7 @@ fn main() {
     // Unequal signature cell widths exercise the general path.
     let uneven = Case { width: 1366, ..down };
     if memory {
-        let mut cases = [
+        let cases = [
             ("two_down", Case { positions: &[0, 1], ..down }),
             ("two_up", Case { positions: &[1, 0], ..down }),
             ("three_down", Case { positions: &[0, 1, 2], ..down }),
@@ -205,18 +221,29 @@ fn main() {
             ("mixed", mixed),
             ("uneven", uneven),
         ];
-        if std::env::args().any(|arg| arg == "--reverse") {
-            cases.reverse();
-        }
-        for (name, case) in cases {
-            case.report(name, true);
+        if fifth {
+            let extra = [
+                ("fine_down", Case { step: 32, positions: &[0, 1, 2, 3], ..down }),
+                (
+                    "fine_up",
+                    Case {
+                        step: 32,
+                        positions: &[17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+                        ..down
+                    },
+                ),
+                ("varied", Case { step: 16, positions: &[2, 3, 5, 8, 6, 4, 2, 0], ..down }),
+            ];
+            report_cases::<5>(cases.into_iter().chain(extra));
+        } else {
+            report_cases::<DEFAULT_SAMPLES>(cases.into_iter());
         }
         return;
     }
-    down.report("down", timed);
-    up.report("up", timed);
+    down.report::<DEFAULT_SAMPLES>("down", timed);
+    up.report::<DEFAULT_SAMPLES>("up", timed);
     if timed {
-        mixed.report("mixed", true);
-        uneven.report("uneven", true);
+        mixed.report::<DEFAULT_SAMPLES>("mixed", true);
+        uneven.report::<DEFAULT_SAMPLES>("uneven", true);
     }
 }
