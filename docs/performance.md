@@ -7,6 +7,49 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Recording encoder backpressure, second pass under sustained load · 录屏编码背压第二轮（持续阻塞） · 錄影編碼背壓第二輪（持續阻塞）
+
+**AV** · [Periodic · 周期回放 · 週期重播](performance-recording-encoding-2.tsv) · [Mixed · 混合 · 混合](performance-recording-encoding-2-mixed.tsv) · [Dense · 密集 · 密集](performance-recording-encoding-2-dense.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · `4c52b1d` → AV · 0.7.0
+
+```sh
+cargo test --locked -j 1 -p lumora-capture --test video_retry -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --encoding-2
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --encoding-2-mixed
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --encoding-2-dense
+```
+
+| Case · 场景 · 情境 | fps | Frames · 帧数 · 格數 | Written · 写入 · 寫入 | Probes · 重试检查 · 重試檢查 | Held total (ms) · 累计持帧 · 累計持格 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| alternating | 30 | 128 | 0 → 59 | 128 → 128 | 2,112 → 3,115 |
+| alternating | 60 | 128 | 0 → 59 | 128 → 128 | 1,312 → 1,577.5 |
+| reverse | 30 | 128 | 1 → 60 | 128 → 128 | 2,112 → 3,115 |
+| reverse | 60 | 128 | 1 → 60 | 128 → 128 | 1,312 → 1,577.5 |
+| blocked | 30 | 128 | 0 → 0 | 128 → 128 | 2,112 → 2,316 |
+| blocked | 60 | 128 | 0 → 0 | 128 → 128 | 1,312 → 1,366 |
+| tail | 30 | 12 | 1 → 1 | 12 → 12 | 198 → 215 |
+| tail | 60 | 12 | 1 → 1 | 12 → 12 | 123 → 127.5 |
+| late_trial | 30 | 12 | 2 → 1 | 11 → 10 | 185 → 198.333 |
+| late_trial | 60 | 12 | 2 → 1 | 11 → 10 | 115.5 → 119.166 |
+
+| Replay · 回放 · 重播 | fps | More / same / fewer writes · 写入增 / 平 / 减 · 寫入增 / 平 / 減 | Written · 写入 · 寫入 | Probes · 重试检查 · 重試檢查 | Held total (s) · 累计持帧 · 累計持格 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| mixed | 30 | 0 / 4,096 / 0 | 340,549 → 340,549 | 315,738 → 315,737 | 6,030.246 → 6,030.276 |
+| mixed | 60 | 1 / 4,095 / 0 | 321,578 → 321,579 | 281,484 → 281,484 | 3,735.720 → 3,735.724 |
+| dense | 30 | 2,705 / 1,160 / 231 | 64,095 → 69,768 | 494,337 → 491,294 | 9,924.848 → 10,370.448 |
+| dense | 60 | 2,132 / 1,578 / 386 | 57,333 → 60,668 | 441,419 → 439,007 | 5,942.243 → 6,042.006 |
+
+**English** · At 60 fps with alternating 12 and 40 ms stalls (24 and 40 ms at 30 fps), every long retry used to hit the slower frame. After five long misses without a write, the next frame gets the same long wait. A hit allows another trial after one miss. A failed trial preserves normal backoff with the latest dispatch lag. Direct writes reset the count. The queue still holds at most one frame and one timer.
+
+Each profile replays 4,096 clips of 128 frames per rate. Mixed repeats AS and gains one write overall. Dense starts every frame busy and adds dispatch jitter. It gains 7.42% in writes with 3.44% more total time holding frames, and 617 clips lose writes. In `late_trial`, a timer arriving 12 ms late at 30 fps or 5 ms late at 60 fps loses a frame to the next direct write. These are virtual clock counts. Native encoder throughput and memory still need measurement on macOS.
+
+**简体中文** · 60 fps 下交替阻塞 12 和 40 毫秒（30 fps 下为 24 和 40 毫秒）时，原来的长重试总是遇到更慢的帧。连续五次长重试失败且期间没有写入，下一帧沿用长等待。若成功，下次失败后仍可再试一次。若尝试失败，按最新调度迟到时间正常退避。直接写入会清零计数。队列仍最多保留一帧和一个定时任务。
+
+每种负载、每个帧率各回放 4,096 段，每段 128 帧。混合回放沿用 AS，共多写一帧。密集回放中每帧首次写入都遇阻，并模拟调度抖动。总写入增加 7.42%，累计持帧时间增加 3.44%，其中 617 段写入减少。`late_trial` 中定时器在 30 fps 下迟到 12 毫秒或在 60 fps 下迟到 5 毫秒，下一帧直接写入导致上一帧丢失。以上为虚拟时钟计数，编码吞吐和内存仍需在 macOS 实测。
+
+**繁體中文** · 60 fps 下交替阻塞 12 和 40 毫秒（30 fps 下為 24 和 40 毫秒）時，原本的長重試總是遇到較慢的畫格。連續五次長重試失敗且期間沒有寫入，下一格沿用長等待。若成功，下次失敗後仍可再試一次。若嘗試失敗，依最新排程延遲正常退避。直接寫入會將計數歸零。佇列仍最多保留一格和一個計時工作。
+
+每種負載、每個影格率各重播 4,096 段，每段 128 格。混合重播沿用 AS，共多寫一格。密集重播中每格首次寫入都受阻，並模擬排程抖動。總寫入增加 7.42%，累計持格時間增加 3.44%，其中 617 段寫入減少。`late_trial` 中計時器在 30 fps 下延遲 12 毫秒或在 60 fps 下延遲 5 毫秒，下一格直接寫入導致上一格遺失。以上為虛擬時鐘計數，編碼吞吐量和記憶體仍需在 macOS 實測。
+
 ## Scrolling capture memory, second pass · 滚动截图内存第二轮 · 捲動截圖記憶體第二輪
 
 **AU** · [Raw data · 原始数据 · 原始資料](performance-scroll-memory-2.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · `e1e88aa` → AU · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1

@@ -110,12 +110,13 @@ fn subtract_dispatch_lateness_without_probing_earlier_than_eight_ms() {
 }
 
 #[test]
-fn prolonged_stalls_alternate_instead_of_pinning_every_frame_for_longer() {
+fn prolonged_stalls_extend_only_one_short_wait_per_five_failed_pairs() {
     for (fps, late) in [(30, 25_000), (60, 12_500)] {
         let mut queue = VideoRetry::new(fps);
         for id in 0..256 {
             let delay = queue.on_frame(true, Instant::now, || id).unwrap();
-            assert_eq!(delay.as_micros(), if id % 2 == 0 { 8_000 } else { late });
+            let trial = id != 0 && id % 10 == 0;
+            assert_eq!(delay.as_micros(), if id % 2 == 1 || trial { late } else { 8_000 });
             assert_eq!(queue.take(), Some(id));
             let due = Instant::now();
             queue.on_retry_busy(due, due);
@@ -402,4 +403,115 @@ fn trial_cooldown_does_not_block_normal_backoff_or_proven_recovery() {
     assert_eq!(recover(&mut slot, at + step, Duration::ZERO), delay);
     direct(&mut slot);
     assert_eq!(busy(&mut slot, at + step * 2 + Duration::from_millis(16)), delay);
+}
+
+fn missed_probe(slot: &mut VideoRetry<()>, at: Instant, lag: Duration) -> Duration {
+    let delay = busy(slot, at);
+    let due = at + delay;
+    slot.on_retry_busy(due + lag, due);
+    delay
+}
+
+#[test]
+fn alternating_stalls_recover_in_either_phase_with_dispatch_lag() {
+    for (fps, stall) in [(30, 24), (60, 12)] {
+        for phase in [0, 1] {
+            let mut slot = VideoRetry::new(fps);
+            let start = Instant::now();
+            let period = Duration::from_secs(1) / fps;
+            let lag = Duration::from_millis(2);
+            for id in 0..128 {
+                let at = start + period * id;
+                let delay = busy(&mut slot, at);
+                let ready = id % 2 == phase && delay + lag >= Duration::from_millis(stall);
+                assert_eq!(ready, id % 2 == phase && (id == 1 || id >= 10));
+                let due = at + delay;
+                if ready {
+                    slot.on_retry_written(due + lag);
+                } else {
+                    slot.on_retry_busy(due + lag, due);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn failed_trial_uses_current_dispatch_lag_for_the_regular_wait() {
+    let start = Instant::now();
+    let period = Duration::from_secs(1) / 60;
+    for (lag_ms, expected_us) in [(0, 12_500), (2, 10_500), (5, 8_000)] {
+        let mut slot = VideoRetry::new(60);
+        for id in 0..10 {
+            missed_probe(&mut slot, start + period * id, Duration::from_millis(1));
+        }
+        let trial = missed_probe(&mut slot, start + period * 10, Duration::from_millis(lag_ms));
+        assert_eq!(trial, Duration::from_micros(11_500));
+        let next = missed_probe(&mut slot, start + period * 11, Duration::ZERO);
+        assert_eq!(next, Duration::from_micros(expected_us));
+        let after = busy(&mut slot, start + period * 12);
+        assert_eq!(after == VIDEO_RETRY_DELAY, next > VIDEO_RETRY_DELAY);
+    }
+}
+
+#[test]
+fn direct_write_resets_partial_full_and_successful_trials() {
+    let start = Instant::now();
+    let period = Duration::from_secs(1) / 60;
+    for count in [8, 10, 11] {
+        let mut slot = VideoRetry::new(60);
+        for id in 0..count {
+            let at = start + period * id;
+            if id == 10 {
+                let delay = busy(&mut slot, at);
+                slot.on_retry_written(at + delay);
+            } else {
+                missed_probe(&mut slot, at, Duration::ZERO);
+            }
+        }
+        direct(&mut slot);
+        for id in 0..10 {
+            let delay = missed_probe(&mut slot, start + period * (count + 1 + id), Duration::ZERO);
+            assert_eq!(delay == VIDEO_RETRY_DELAY, id % 2 == 0);
+        }
+    }
+}
+
+#[test]
+fn ordinary_retry_success_clears_prior_long_misses() {
+    let start = Instant::now();
+    let period = Duration::from_secs(1) / 60;
+    for index in [8, 9] {
+        let mut slot = VideoRetry::new(60);
+        for id in 0..index {
+            missed_probe(&mut slot, start + period * id, Duration::ZERO);
+        }
+        let at = start + period * index;
+        let delay = busy(&mut slot, at);
+        slot.on_retry_written(at + delay);
+        for id in 1..=8 {
+            let next = missed_probe(&mut slot, at + period * id, Duration::ZERO);
+            assert_eq!(next == VIDEO_RETRY_DELAY, (index + id) % 2 == 1);
+        }
+    }
+}
+
+#[test]
+fn another_prolonged_stall_after_recovery_returns_to_alternating() {
+    let start = Instant::now();
+    let period = Duration::from_secs(1) / 60;
+    let mut slot = VideoRetry::new(60);
+    for id in 0..10 {
+        missed_probe(&mut slot, start + period * id, Duration::ZERO);
+    }
+    for id in 10..14 {
+        let at = start + period * id;
+        let delay = busy(&mut slot, at);
+        assert_eq!(delay, Duration::from_micros(12_500));
+        slot.on_retry_written(at + delay);
+    }
+    for id in 14..22 {
+        let delay = missed_probe(&mut slot, start + period * id, Duration::ZERO);
+        assert_eq!(delay == VIDEO_RETRY_DELAY, id >= 17 && id % 2 == 1);
+    }
 }

@@ -1,0 +1,3 @@
+fps	clips	frames_per_clip	better	equal	worse	written_before	written_after	probes_before	probes_after	held_us_before	held_us_after
+30	4096	128	2705	1160	231	64095	69768	494337	491294	9924847576	10370447567
+60	4096	128	2132	1578	386	57333	60668	441419	439007	5942242963	6042006273

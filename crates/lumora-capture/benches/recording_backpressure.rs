@@ -4,6 +4,8 @@
 //! Add `-- --encoding` to compare adaptive retries with recovery feedback (AH).
 //! Use `-- --encoding-mixed` for short non-periodic clips (AH).
 //! Add `-- --frames-2` or `-- --frames-2-mixed` for intermittent stalls (AS).
+//! Add `-- --encoding-2` or `-- --encoding-2-mixed` for prolonged stalls (AV).
+//! Use `-- --encoding-2-dense` for sustained backpressure with jitter (AV).
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
@@ -22,6 +24,9 @@ fn main() {
             "--encoding-mixed" => return mixed([Policy::Adaptive, Policy::Recovery]),
             "--frames-2" => return drops(),
             "--frames-2-mixed" => return mixed([Policy::Recovery, Policy::Intermittent]),
+            "--encoding-2" => return encoding_pressure(),
+            "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
+            "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
             _ => {}
         }
     }
@@ -73,7 +78,7 @@ fn main() {
     }
 }
 
-// S, AH and AS drive the actual slot with a virtual clock, including timers that
+// S, AH, AS and AV drive the actual slot with a virtual clock, including timers that
 // arrive after a newer frame. A handle models one explicit retry retain.
 struct Frame {
     id: u32,
@@ -87,6 +92,7 @@ enum Policy {
     Adaptive,
     Recovery,
     Intermittent,
+    Shifted,
 }
 
 fn frames(encoding: bool) {
@@ -179,18 +185,89 @@ fn drops() {
     }
 }
 
+// AV replays consecutive stalls. Validate every written id, including a final
+// pending frame when no later callback arrives.
+fn encoding_pressure() {
+    const LEN: usize = 128;
+    println!("case\tpolicy\tfps\tframes\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us");
+    for (fps, busy) in [(30, 24), (60, 12)] {
+        pressure_pair("ready", fps, [0], [0], LEN, |_, _| true);
+        pressure_pair("steady", fps, [busy], [0], LEN, |id, _| id > 0);
+        pressure_pair("blocked", fps, [40], [0], LEN, |_, _| false);
+        for (case, lag) in [("alternating", 0), ("adjusted", 2)] {
+            pressure_pair(case, fps, [busy, 40], [lag; 2], LEN, |id, shifted| shifted && id >= 10 && id % 2 == 0);
+        }
+        pressure_pair("reverse", fps, [40, busy], [0; 2], LEN, |id, shifted| {
+            id == 1 || (shifted && id >= 11 && id % 2 == 1)
+        });
+        // A failed trial must not displace the regular long wait that
+        // rescues the last frame when the screen becomes static.
+        let mut tail = [40; 12];
+        tail[11] = busy;
+        pressure_pair("tail", fps, tail, [0; 12], tail.len(), |id, _| id == 11);
+
+        // Unexpected dispatch lag can let a direct write overtake a trial
+        // even though the old short timer would have written both frames.
+        let mut stalls = [40; 12];
+        stalls[10] = 2;
+        stalls[11] = 0;
+        let mut lag = [0; 12];
+        lag[10] = if fps == 30 { 12 } else { 5 };
+        pressure_pair("late_trial", fps, stalls, lag, stalls.len(), |id, shifted| id == 11 || (id == 10 && !shifted));
+    }
+    pressure_pair("coalesced", 60, [40], [12], LEN, |_, _| false);
+    pressure_pair("overrun", 60, [0, 12, 0, 12, 0, 2, 0, 0], [0, 0, 0, 0, 0, 5, 0, 0], LEN, |id, _| {
+        let mask = if id % 64 < 8 { 0xd5 } else { 0xf5 };
+        mask & (1 << (id % 8)) != 0
+    });
+}
+
+fn pressure_pair<const N: usize>(
+    case: &str,
+    fps: u32,
+    stalls: [u64; N],
+    lag: [u64; N],
+    frames: usize,
+    expected: impl Fn(u32, bool) -> bool,
+) {
+    for (mode, policy) in [(Policy::Intermittent, "4c52b1d"), (Policy::Shifted, "shifted")] {
+        let (written, probes, deferred, peak, held) = replay(mode, fps, stalls, lag.map(Duration::from_millis), frames);
+        let ids = (0..frames as u32).filter(|&id| expected(id, mode == Policy::Shifted));
+        assert!(written.iter().copied().eq(ids), "{case} {fps} {policy}");
+        let count = written.len();
+        let lost = frames - count;
+        let micros = held.as_micros();
+        println!("{case}\t{policy}\t{fps}\t{frames}\t{probes}\t{deferred}\t{count}\t{lost}\t{peak}\t{micros}");
+    }
+}
+
 // Synthetic variable stalls and dispatch jitter. Replay each clip twice
 // from a cold start, and count regressions as well as total throughput.
 fn mixed(policies: [Policy; 2]) {
+    clips(policies, false);
+}
+
+fn clips(policies: [Policy; 2], dense: bool) {
     const LEN: usize = 128;
     const CLIPS: usize = 4096;
     let mut seed = 42u32;
     let mut next = |n: usize| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        (seed >> 8) as usize % n
+        if dense {
+            // Scale the full word. Using the low bits with eight levels
+            // would repeat a handful of clips across the entire run.
+            ((u64::from(seed) * n as u64) >> 32) as usize
+        } else {
+            (seed >> 8) as usize % n
+        }
     };
     println!("fps\tclips\tframes_per_clip\tbetter\tequal\tworse\twritten_before\twritten_after\tprobes_before\tprobes_after\theld_us_before\theld_us_after");
     for (fps, levels) in [(30, [0, 0, 0, 0, 2, 6, 15, 24, 24, 30, 40]), (60, [0, 0, 0, 0, 2, 6, 10, 12, 12, 16, 20])] {
+        let levels: &[u64] = match (dense, fps) {
+            (false, _) => &levels,
+            (true, 30) => &[15, 24, 30, 40, 40, 40, 40, 40],
+            (true, _) => &[10, 12, 16, 20, 20, 20, 20, 20],
+        };
         let (mut better, mut worse) = (0, 0);
         let (mut writes, mut probes, mut held) = ([0; 2], [0; 2], [0; 2]);
         for _ in 0..CLIPS {
@@ -252,11 +329,14 @@ fn replay<const N: usize>(
                 if at >= frame.ready {
                     written.push(frame.id);
                     // 980ed80 only fed back busy probes.
-                    if matches!(mode, Policy::Recovery | Policy::Intermittent) {
+                    if matches!(mode, Policy::Recovery | Policy::Intermittent | Policy::Shifted) {
                         slot.on_retry_written(start + at);
                     }
-                } else if mode == Policy::Intermittent {
+                } else if mode == Policy::Shifted {
                     slot.on_retry_busy(start + at, start + (at - lateness));
+                } else if mode == Policy::Intermittent {
+                    // 4c52b1d had isolated-miss feedback but no phase shift.
+                    slot.backoff_after_miss(start + at, start + (at - lateness));
                 } else if adaptive {
                     // S and AH applied backoff without tracking isolated misses.
                     slot.backoff(lateness);

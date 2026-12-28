@@ -37,11 +37,20 @@ enum Hint {
     Extend(Duration),
 }
 
+// Alternating short and long delays can put every long probe on the
+// unwritable half of a repeating two-frame stall.
+enum Cadence {
+    Alternating(u8), // failed long probes since the last write or trial
+    Shifted,
+    Recovered,
+}
+
 pub(crate) struct VideoRetry<T> {
     latest: Option<T>,
     timer: Timer,
     delay: Duration,
     late_delay: Duration,
+    cadence: Cadence,
     burst: Burst,
     hint: Option<(Instant, Hint)>,
     trial_after: Option<Instant>,
@@ -56,6 +65,7 @@ impl<T> VideoRetry<T> {
             timer: Timer::Idle,
             delay: VIDEO_RETRY_DELAY,
             late_delay,
+            cadence: Cadence::Alternating(0),
             burst: Burst::Uncertain,
             hint: None,
             trial_after: None,
@@ -79,6 +89,7 @@ impl<T> VideoRetry<T> {
                 self.hint = None;
             }
             self.delay = VIDEO_RETRY_DELAY;
+            self.cadence = Cadence::Alternating(0);
             self.burst = Burst::Learning;
             if !matches!(self.timer, Timer::Idle) {
                 self.timer = Timer::Armed;
@@ -127,6 +138,10 @@ impl<T> VideoRetry<T> {
     /// after 1.5 frame intervals so a static screen cannot carry the hint
     /// into a later burst. Keep any dispatch compensation already applied.
     pub(crate) fn on_retry_written(&mut self, now: Instant) {
+        self.cadence = match self.cadence {
+            Cadence::Shifted | Cadence::Recovered if self.delay > VIDEO_RETRY_DELAY => Cadence::Recovered,
+            _ => Cadence::Alternating(0),
+        };
         if self.delay == VIDEO_RETRY_DELAY {
             self.burst = Burst::Uncertain;
         } else if !matches!(self.burst, Burst::Uncertain) {
@@ -144,10 +159,35 @@ impl<T> VideoRetry<T> {
         (due > now).then(|| due - now)
     }
 
+    /// Change which frames get the longer wait without adding a timer.
+    pub(crate) fn on_retry_busy(&mut self, now: Instant, due: Instant) {
+        const MISSED_LONG_PROBES: u8 = 5;
+        if self.delay > VIDEO_RETRY_DELAY {
+            match self.cadence {
+                Cadence::Alternating(n) if n + 1 < MISSED_LONG_PROBES => {
+                    self.cadence = Cadence::Alternating(n + 1);
+                }
+                // Try the same compensated delay on the opposite frame.
+                // A successful switch earns another try after one miss.
+                Cadence::Alternating(_) | Cadence::Recovered => {
+                    self.cadence = Cadence::Shifted;
+                    return;
+                }
+                Cadence::Shifted => {
+                    // This trial replaced a short wait. Apply the usual
+                    // backoff from that wait with the latest dispatch lag.
+                    self.cadence = Cadence::Alternating(0);
+                    self.delay = VIDEO_RETRY_DELAY;
+                }
+            }
+        }
+        self.backoff_after_miss(now, due);
+    }
+
     /// Alternating busy and direct frames never get to use the normal
     /// backoff. Require two short misses across single direct writes before
     /// borrowing the adjusted delay. A single miss is often just jitter.
-    pub(crate) fn on_retry_busy(&mut self, now: Instant, due: Instant) {
+    pub(crate) fn backoff_after_miss(&mut self, now: Instant, due: Instant) {
         self.backoff(now.saturating_duration_since(due));
         if self.delay == VIDEO_RETRY_DELAY {
             // Dispatch already supplied the whole wait. Do not count a
