@@ -2,6 +2,7 @@
 //! Append `-- --ocr-only` for a short, platform-independent OCR and redaction run.
 //! Append `-- --ocr-batch` for twelve-page OCR assembly and history backfill.
 //! Append `-- --ocr-batch-2` for short paired history refreshes (add `--reverse` to swap order).
+//! Append `-- --ocr-batch-3` for short paired refreshes with active searches.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -27,32 +28,46 @@ fn measure<I, O>(name: &str, prepare: impl Fn() -> I, run: impl Fn(I) -> O, chec
     println!("{name}\t{samples}\t{p50:.6}\t{p95:.6}");
 }
 
+fn repetitions(short: bool) -> (usize, usize) {
+    // `cargo test --all-targets` runs the same correctness checks once.
+    let bench = std::env::args().any(|s| s == "--bench");
+    if !bench {
+        (0, 1)
+    } else if short {
+        (1, 5)
+    } else {
+        (3, 41)
+    }
+}
+
+fn sample_ms<I, O>(prepare: impl FnOnce() -> I, run: impl FnOnce(I) -> O, check: impl FnOnce(O)) -> f64 {
+    let input = black_box(prepare());
+    let start = Instant::now();
+    let result = black_box(run(input));
+    let elapsed = start.elapsed();
+    check(result);
+    elapsed.as_secs_f64() * 1_000.0
+}
+
 fn timings<I, O>(
     short: bool,
     prepare: impl Fn() -> I,
     run: impl Fn(I) -> O,
     mut check: impl FnMut(O),
 ) -> (usize, f64, f64) {
-    // `cargo test --all-targets` runs the same correctness checks once.
-    let bench = std::env::args().any(|s| s == "--bench");
-    let (warmup, samples) = if !bench {
-        (0, 1)
-    } else if short {
-        (1, 5)
-    } else {
-        (3, 41)
-    };
+    let (warmup, samples) = repetitions(short);
     let mut times = Vec::with_capacity(samples);
     for i in 0..warmup + samples {
-        let input = black_box(prepare());
-        let start = Instant::now();
-        let result = black_box(run(input));
-        let elapsed = start.elapsed();
-        check(result);
+        let ms = sample_ms(&prepare, &run, &mut check);
         if i >= warmup {
-            times.push(elapsed.as_secs_f64() * 1_000.0);
+            times.push(ms);
         }
     }
+    percentiles(times)
+}
+
+fn percentiles(mut times: Vec<f64>) -> (usize, f64, f64) {
+    let samples = times.len();
     times.sort_by(f64::total_cmp);
     let p95 = times[(samples * 95).div_ceil(100) - 1];
     (samples, times[samples / 2], p95)
@@ -235,7 +250,7 @@ fn ocr_batch(preprocess_only: bool) {
 
 /// Time the same late batch through publication to HistorySearch. Keep the
 /// pre-existing snapshot alive during recognition, as the window does.
-fn ocr_batch_refresh() {
+fn ocr_batch_refresh(third_pass: bool) {
     use lumora_core::history::HistorySearch;
     use std::rc::Rc;
 
@@ -244,12 +259,23 @@ fn ocr_batch_refresh() {
     if std::env::args().any(|s| s == "--reverse") {
         order.reverse();
     }
-    for (case, count, dense, query) in [
-        ("small", 48, false, ""),
-        ("history", 5_000, false, ""),
-        ("pages", 5_000, true, ""),
-        ("query", 5_000, false, "row 127"),
-    ] {
+    let pass = if third_pass { 3 } else { 2 };
+    let cases = if third_pass {
+        [
+            ("history", 5_000, false, ""),
+            ("query", 5_000, false, "row 127"),
+            ("miss", 5_000, false, "row 128"),
+            ("name", 5_000, false, "screenshot"),
+        ]
+    } else {
+        [
+            ("small", 48, false, ""),
+            ("history", 5_000, false, ""),
+            ("pages", 5_000, true, ""),
+            ("query", 5_000, false, "row 127"),
+        ]
+    };
+    for (case, count, dense, query) in cases {
         let existing = count - pages.len();
         let mut index = HistoryIndex::default();
         for i in 0..count {
@@ -271,9 +297,9 @@ fn ocr_batch_refresh() {
         for (item, text) in oracle.items[existing..].iter_mut().zip(&expected) {
             item.ocr_text = Some(text.clone());
         }
-        for current in order {
-            let (n, p50, p95) = timings(
-                true,
+        let measure_batch = |current: bool| {
+            let policy = if current { pass } else { pass - 1 };
+            sample_ms(
                 || {
                     let snapshot = Rc::new(index.items.clone());
                     let search = HistorySearch::new(snapshot.clone(), Filter::All, query);
@@ -288,8 +314,10 @@ fn ocr_batch_refresh() {
                         .zip(&pages)
                         .map(|((pos, item), page)| (pos, item.clone(), assemble(page)))
                         .collect();
-                    let (changed, patch) = if current {
-                        idx.backfill_ocr_batch(results, search.can_patch_ocr(&snapshot))
+                    let (changed, patch) = if policy >= 2 {
+                        // Pass two only patched when there was no search term.
+                        let eligible = policy == 3 || !search.has_query();
+                        idx.backfill_ocr_batch(results, eligible && search.can_patch_ocr(&snapshot))
                     } else {
                         let mut changed = false;
                         for (pos, item, text) in results {
@@ -303,20 +331,51 @@ fn ocr_batch_refresh() {
                         snapshot = Rc::new(idx.items.clone());
                         false
                     };
-                    search.replace_items(snapshot.clone(), 60);
-                    (idx, snapshot, search, changed, patched)
+                    let refresh = search.replace_items(snapshot.clone(), 60);
+                    (idx, snapshot, search, changed, patched, refresh)
                 },
-                |(idx, snapshot, search, changed, patched)| {
+                |(idx, snapshot, search, changed, patched, refresh)| {
                     assert!(changed);
-                    assert_eq!(patched, current && query.is_empty());
+                    assert_eq!(patched, policy == 3 || (policy == 2 && query.is_empty()));
+                    assert_eq!(refresh, matches!(case, "query" | "miss"));
                     assert_eq!(idx, oracle);
                     assert_eq!(*snapshot, oracle.items);
-                    let start = if query.is_empty() { 0 } else { existing };
-                    assert!(search.iter().eq(&oracle.items[start..]));
+                    assert!(search.iter().eq(matching_items(&oracle.items, Filter::All, query)));
                 },
-            );
+            )
+        };
+        let (warmup, samples) = repetitions(true);
+        let mut times = order.map(|_| Vec::with_capacity(samples));
+        if third_pass && warmup > 0 {
+            // The no-query control showed an odd/even timing bias. Give
+            // both policies both positions in every sample (ABBA or BAAB).
+            for round in 0..warmup + samples {
+                let mut totals = [0.0; 2];
+                for side in [0, 1, 1, 0] {
+                    totals[side] += measure_batch(order[side]);
+                }
+                if round >= warmup {
+                    for side in 0..2 {
+                        times[side].push(totals[side] / 2.0);
+                    }
+                }
+            }
+        } else {
+            // Preserve the separate blocks of --ocr-batch-2 and the
+            // single correctness check per policy without --bench.
+            for (current, times) in order.into_iter().zip(&mut times) {
+                for round in 0..warmup + samples {
+                    let ms = measure_batch(current);
+                    if round >= warmup {
+                        times.push(ms);
+                    }
+                }
+            }
+        }
+        for (current, times) in order.into_iter().zip(times) {
+            let (n, p50, p95) = percentiles(times);
             let version = if current { "after" } else { "base" };
-            println!("ocr_batch2_{case}_{version}\t{n}\t{p50:.6}\t{p95:.6}");
+            println!("ocr_batch{pass}_{case}_{version}\t{n}\t{p50:.6}\t{p95:.6}");
         }
     }
 }
@@ -750,8 +809,12 @@ fn main() {
         ocr_batch(true);
         return;
     }
+    if std::env::args().any(|s| s == "--ocr-batch-3") {
+        ocr_batch_refresh(true);
+        return;
+    }
     if std::env::args().any(|s| s == "--ocr-batch-2") {
-        ocr_batch_refresh();
+        ocr_batch_refresh(false);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch") {

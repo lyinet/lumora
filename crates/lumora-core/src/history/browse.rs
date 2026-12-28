@@ -13,6 +13,9 @@ pub struct HistorySearch {
     filter: Filter,
     terms: Vec<String>,
     hits: Vec<usize>,
+    // Insertion slots in application order, until the window publishes the
+    // patched snapshot. Its focused tile still uses the previous grid order.
+    ocr_insertions: Vec<usize>,
     // A primary path identifies one capture in HistoryIndex. Only hits can
     // enter this set, including hits beyond the last materialised page.
     selected: HashSet<PathBuf>,
@@ -29,6 +32,7 @@ impl HistorySearch {
     }
 
     fn rescan(&mut self) {
+        self.ocr_insertions.clear();
         self.hits.clear();
         if self.filter == Filter::All && self.terms.is_empty() {
             self.hits.extend(0..self.items.len());
@@ -57,6 +61,16 @@ impl HistorySearch {
     /// Resolve a grid position in result order, independent of the current page.
     pub fn get(&self, index: usize) -> Option<&HistoryItem> {
         self.hits.get(index).map(|&i| &self.items[i])
+    }
+
+    /// Resolve the tile that had focus before the latest OCR insertions.
+    pub fn get_before_ocr(&self, mut index: usize) -> Option<&HistoryItem> {
+        for &slot in &self.ocr_insertions {
+            if slot <= index {
+                index = index.checked_add(1)?;
+            }
+        }
+        self.get(index)
     }
 
     pub fn selected(&self) -> &HashSet<PathBuf> {
@@ -118,13 +132,9 @@ impl HistorySearch {
         !self.terms.is_empty()
     }
 
-    /// With no query, adding OCR text cannot change membership, order,
-    /// selection or visible cells. A modal dialog can pin an older snapshot.
+    /// Only the app and window may own the snapshot. A modal dialog can pin it.
     pub fn can_patch_ocr(&self, snapshot: &Rc<Vec<HistoryItem>>) -> bool {
-        !self.has_query()
-            && Rc::ptr_eq(&self.items, snapshot)
-            && Rc::strong_count(snapshot) == 2
-            && Rc::weak_count(snapshot) == 0
+        Rc::ptr_eq(&self.items, snapshot) && Rc::strong_count(snapshot) == 2 && Rc::weak_count(snapshot) == 0
     }
 
     /// Called only for a matching index revision. On failure the caller
@@ -140,7 +150,18 @@ impl HistorySearch {
         *snapshot = Rc::default();
         let items = Rc::get_mut(&mut self.items).unwrap();
         for (position, _, text) in patch.0 {
-            items[position].ocr_text = Some(text);
+            let item = &mut items[position];
+            item.ocr_text = Some(text);
+            // Backfill only populates missing text. It cannot remove a name
+            // match or affect any other row. Use the query at delivery time.
+            if self.terms.is_empty() || !self.filter.accepts(item) {
+                continue;
+            }
+            let Err(slot) = self.hits.binary_search(&position) else { continue };
+            if item.contains_terms(&self.terms) {
+                self.hits.insert(slot, position);
+                self.ocr_insertions.push(slot);
+            }
         }
         *snapshot = self.items.clone();
         true
@@ -160,6 +181,7 @@ impl HistorySearch {
         if self.terms == next {
             return false;
         }
+        self.ocr_insertions.clear();
         self.selected.clear();
         let empty_message_changed = self.is_empty() && self.terms.is_empty() != next.is_empty();
 
@@ -184,12 +206,16 @@ impl HistorySearch {
     /// Replace the snapshot even when the displayed cells can be reused.
     /// Return true when their content, order, count or empty state may differ.
     pub fn replace_items(&mut self, items: Rc<Vec<HistoryItem>>, limit: usize) -> bool {
-        if Rc::ptr_eq(&self.items, &items) && !self.is_empty() {
-            return false;
+        let inserted = !self.ocr_insertions.is_empty();
+        self.ocr_insertions.clear();
+        if Rc::ptr_eq(&self.items, &items) {
+            // Even an unchanged empty grid may need to leave the loading state.
+            return inserted || self.is_empty();
         }
         let mut next = Self { items, filter: self.filter, terms: std::mem::take(&mut self.terms), ..Self::default() };
         next.rescan();
-        let changed = self.hits.is_empty()
+        let changed = inserted
+            || self.hits.is_empty()
             || self.hits.len() != next.hits.len()
             || self.iter().zip(next.iter()).take(limit).any(|(a, b)| !same_cell(a, b));
         // Preserve selection by identity, even if an OCR refresh moves an
@@ -435,8 +461,61 @@ mod tests {
     }
 
     #[test]
+    fn ocr_patch_rechecks_the_current_query_and_filter() {
+        for filter in Filter::ALL {
+            for query in ["ready", "例", "计划 完成", "已完成 READY", "example", "needle", ""] {
+                let mut idx = pending();
+                let mut snapshot = Rc::new(idx.items.clone());
+                let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "old query");
+                let (_, patch) = idx.backfill_ocr_batch(results(&idx), search.can_patch_ocr(&snapshot));
+                search.set_filter(filter);
+                search.set_query(query);
+                let before = search.len();
+                let ptr = snapshot.as_ptr();
+                assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+                assert_eq!(snapshot.as_ptr(), ptr);
+                assert_eq!(*snapshot, idx.items);
+                assert!(search.iter().eq(matching_items(&idx.items, filter, query)));
+                assert_eq!(search.replace_items(snapshot.clone(), 1), search.len() != before || search.is_empty());
+                search.set_query("");
+                assert!(search.iter().eq(matching_items(&idx.items, filter, "")));
+            }
+        }
+    }
+
+    #[test]
+    fn ocr_patch_inserts_in_snapshot_order_and_preserves_grid_identity() {
+        let mut idx = HistoryIndex::default();
+        for name in ["a", "found-b", "c", "d", "found-e", "f"] {
+            idx.items.push(HistoryItem::new(name.into(), ItemKind::Screenshot, FileMeta::default()));
+        }
+        let mut snapshot = Rc::new(idx.items.clone());
+        let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "found");
+        search.set_all_selected(true);
+        let selected = search.selected().clone();
+        assert_eq!(search.thumbnail_rows(6).count(), 2);
+        // Mix new and existing hits, in an order different from the grid.
+        let batch =
+            [5, 2, 1, 0, 4, 3].map(|i| (i, snapshot[i].clone(), if i == 3 { "other" } else { "FOUND" }.into())).into();
+        let (_, patch) = idx.backfill_ocr_batch(batch, search.can_patch_ocr(&snapshot));
+        assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+        assert!(search.iter().eq(matching_items(&idx.items, Filter::All, "found")));
+        assert_eq!(search.get_before_ocr(0), Some(&idx.items[1]));
+        assert_eq!(search.get_before_ocr(1), Some(&idx.items[4]));
+        assert_eq!(search.get_before_ocr(2), None);
+        assert!(search.replace_items(snapshot.clone(), 2));
+        assert!(!search.replace_items(snapshot.clone(), 2));
+        assert_eq!(search.get_before_ocr(0), search.get(0));
+        assert_eq!(search.selected(), &selected);
+        assert!(!search.all_selected());
+        for (item, key) in search.thumbnail_rows(6) {
+            assert_eq!(key, item.thumb_key());
+        }
+    }
+
+    #[test]
     fn ocr_patch_is_atomic_when_the_window_changes_during_recognition() {
-        for case in ["query", "dialog", "weak", "other", "stale", "missing"] {
+        for case in ["dialog", "weak", "other", "stale", "missing"] {
             let mut idx = pending();
             let mut rows = idx.items.clone();
             if case == "stale" {
@@ -445,22 +524,19 @@ mod tests {
                 rows.truncate(1);
             }
             let mut snapshot = Rc::new(rows.clone());
-            let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "");
+            let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "ready");
             let (_, patch) = idx.backfill_ocr_batch(results(&idx), true);
             let pinned = (case == "dialog").then(|| snapshot.clone());
             let weak = (case == "weak").then(|| Rc::downgrade(&snapshot));
-            if case == "query" {
-                search.set_query("ready");
-            } else if case == "other" {
+            if case == "other" {
                 search.replace_items(Rc::new(rows.clone()), 1);
             }
             assert!(!search.try_patch_ocr(&mut snapshot, patch.unwrap()), "{case}");
             assert_eq!(*snapshot, rows);
             assert_eq!(*search.items, rows);
+            assert!(search.is_empty());
             search.replace_items(Rc::new(idx.items.clone()), 1);
-            if case == "query" {
-                assert!(search.iter().eq(&idx.items[..1]));
-            }
+            assert!(search.iter().eq(&idx.items[..1]));
             drop((pinned, weak));
         }
     }

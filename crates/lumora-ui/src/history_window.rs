@@ -995,8 +995,9 @@ impl HistoryWindow {
     pub fn set_snapshot(&self, items: Rc<Vec<HistoryItem>>, expired: usize, days: u64) {
         let s = &self.state;
         let initial = s.loading.replace(false);
-        let previous =
-            s.focused_index().and_then(|index| s.search.borrow().get(index).map(|item| (index, item.path.clone())));
+        let previous = s
+            .focused_index()
+            .and_then(|index| s.search.borrow().get_before_ocr(index).map(|item| (index, item.path.clone())));
         let changed = s.search.borrow_mut().replace_items(items, s.limit.get());
         s.expired.set((expired, days));
         s.update_banner();

@@ -84,7 +84,7 @@ pub(crate) fn restore(search: &HistorySearch, limit: usize, old: usize, path: &P
 mod tests {
     use std::rc::Rc;
 
-    use lumora_core::history::{FileMeta, Filter, HistoryItem, ItemKind};
+    use lumora_core::history::{FileMeta, Filter, HistoryIndex, HistoryItem, ItemKind};
 
     use super::*;
 
@@ -154,6 +154,24 @@ mod tests {
         for code in [48, 51, 53, 117] {
             assert_eq!(key(code, false, 0, 2, 1, 1), None);
         }
+    }
+
+    #[test]
+    fn ocr_insertions_move_focus_with_the_original_capture() {
+        let mut index = HistoryIndex::default();
+        for name in ["a", "match-b", "c", "match-d"] {
+            index.items.push(HistoryItem::new(name.into(), ItemKind::Screenshot, FileMeta::default()));
+        }
+        let mut snapshot = Rc::new(index.items.clone());
+        let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "match");
+        let batch = [0, 2].map(|i| (i, snapshot[i].clone(), "match".into())).into();
+        let (_, patch) = index.backfill_ocr_batch(batch, search.can_patch_ocr(&snapshot));
+        assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+
+        let path = search.get_before_ocr(1).unwrap().path.clone();
+        assert!(search.replace_items(snapshot.clone(), 4));
+        assert_eq!(restore(&search, 4, 1, &path), Some(3));
+        assert_eq!(restore(&search, 2, 1, &path), Some(1));
     }
 
     #[test]

@@ -155,6 +155,39 @@ Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 2
 
 **繁體中文** · `small` 共 48 筆，其餘情境各 5,000 筆，均處理最後 12 筆。既有項目在 `pages` 中存整頁文字，其餘存短文字。`query` 搜尋 `row 127` 找到新增的 12 筆，10 對中僅 5 對較快。每輪 5 對，第 2、4 對反轉順序。每條路徑預熱 1 次、計時 5 批。表中為最佳化前後 P50 的中位數、兩者比值和配對勝次。P95 為 5 次中的最大值。
 
+## Batch OCR, third pass · 批量 OCR 第三轮 · 批次 OCR 第三輪
+
+**AT3** · [Raw data · 原始数据 · 原始資料](performance-ocr-batch-3.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · [HistorySearch](../crates/lumora-core/src/history/browse.rs) · `1bc55ca` → AT3 · 0.7.0
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib history::browse::tests::ocr_ -- --test-threads=1
+cargo test --locked -j 1 -p lumora-ui --lib history_keys::tests::ocr_ -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-batch-3
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-batch-3 --reverse
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-batch-3
+```
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · ABBA / BAAB / ABBA
+
+| Metric / 指标 / 指標 | P50 ms · A → B | × | P95 ms · A → B | Faster / 更快 / 較快 |
+| --- | ---: | ---: | ---: | ---: |
+| `ocr_batch3_history` | 0.088387 → 0.086445 | 1.02× | 0.096350 → 0.090370 | 2/3 |
+| `ocr_batch3_query` | 1.035139 → 0.073020 | 14.18× | 1.243782 → 0.075985 | 3/3 |
+| `ocr_batch3_miss` | 1.072189 → 0.076425 | 14.03× | 1.473422 → 0.080922 | 3/3 |
+| `ocr_batch3_name` | 0.836366 → 0.056184 | 14.89× | 0.959440 → 0.062975 | 3/3 |
+
+**English** · A uses the second-pass policy, copying and searching all 5,000 items when a query is active. B checks only the 12 updated rows against the current query and filter. New hits enter in snapshot order, preserving selection and tracking the original focused tile. Stale revisions or pinned snapshots still require a full copy. `row 127` adds 12 hits, `row 128` finds none and `screenshot` already matches every filename. Both paths use the same no-query control. Its 1.02× is within run-to-run variation.
+
+**简体中文** · A 沿用第二轮策略，搜索时复制并重搜全部 5,000 条历史。B 只按当前搜索词和筛选条件检查更新的 12 条。新命中按快照顺序插入，保留已有选择并追踪原焦点条目。版本不符或快照被额外持有时仍回退到完整复制。`row 127` 新增 12 条命中，`row 128` 无命中，`screenshot` 已匹配全部文件名。无搜索词时两边路径相同，1.02× 属于测量波动。
+
+**繁體中文** · A 沿用第二輪策略，搜尋時複製並重新搜尋全部 5,000 筆歷史。B 只依目前的搜尋詞和篩選條件檢查更新的 12 筆。新命中依快照順序插入，保留既有選取並追蹤原焦點項目。版本不符或快照被額外持有時仍改用完整複製。`row 127` 新增 12 筆命中，`row 128` 無命中，`screenshot` 已符合全部檔名。無搜尋詞時兩邊路徑相同，1.02× 屬於測量波動。
+
+**English** · Each run warms up once and times five groups in one executable. Each sample averages two batches per policy, balancing odd and even positions. The table shows medians of the three P50s and P95s, the P50 ratio and paired P50 wins. P95 is the largest of five averages. Timing covers selection, assembly of 128 multilingual lines per page, backfill and search publication. It excludes setup, verification, I/O, decoding, Vision, queues and AppKit. The offline workspace lacked `toml`, so Linux measurements used an isolated build of the relevant Rust sources.
+
+**简体中文** · 每轮在同一程序中预热一组、计时五组。每组每条路径取两批的平均耗时，平衡奇偶顺序。表中列出三轮 P50 和 P95 的中位数、P50 比值及配对胜次。P95 是五个均值中的最大值。计时包括筛选、每页 128 行多语文本组装、回填和搜索结果更新，不含准备、校验、读写、解码、Vision、队列或 AppKit。工作区离线缺少 `toml`，Linux 实测采用相关 Rust 源码的隔离构建。
+
+**繁體中文** · 每輪在同一程式中預熱一組、計時五組。每組每條路徑取兩批的平均耗時，平衡奇偶順序。表中列出三輪 P50 和 P95 的中位數、P50 比值及配對勝次。P95 是五個平均值中的最大值。計時包括篩選、每頁 128 行多語文字組合、回填和搜尋結果更新，不含準備、驗證、讀寫、解碼、Vision、佇列或 AppKit。工作區離線缺少 `toml`，Linux 實測採用相關 Rust 原始碼的隔離建置。
+
 ## Recording frame drops, second pass · 录屏丢帧第二轮 · 錄影掉格第二輪
 
 **AS** · [Periodic · 周期回放 · 週期重播](performance-recording-frames-2.tsv) · [Mixed · 混合回放 · 混合重播](performance-recording-frames-2-mixed.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · `1e7b988` → AS

@@ -392,7 +392,7 @@ impl App {
                     self.show_history_snapshot();
                     return;
                 }
-                // A query or modal dialog started during recognition. Keep
+                // A dialog pinned the snapshot or a newer edit intervened. Keep
                 // the batch active until the background snapshot arrives.
                 h.ocr_running = true;
                 let shared = h.index.clone();
