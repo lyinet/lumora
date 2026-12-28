@@ -3,7 +3,7 @@
 //! Times the shared Rust work separately from the macOS bitmap compositor.
 //! Pass `-- --layers` for a short paired live layer comparison.
 //! Pass `-- --layer-order` for a short paired reorder / undo / redo comparison.
-//! Pass `-- --layer-splice` for paired single-layer insertions and removals.
+//! Pass `-- --layer-splice` for paired insertions, removals and badge renumbering.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 #[allow(unused_imports)]
@@ -216,6 +216,7 @@ enum Splice {
     Append,
     Badge,
     Delete,
+    Renumber,
 }
 
 // Each group returns to the original document via undo, redo, undo.
@@ -228,9 +229,19 @@ fn splice_pass(count: usize, edit: Splice, incremental: bool, check_each: bool) 
     let mut elapsed = std::time::Duration::ZERO;
     const GROUPS: usize = 8;
     for group in 0..GROUPS {
-        // Odd positions in both rotated fixtures are never badges.
-        let deleting = matches!(edit, Splice::Delete);
-        let index = if deleting { ((group * 2 + 1) * count / (2 * GROUPS)) | 1 } else { count };
+        let deleting = matches!(edit, Splice::Delete | Splice::Renumber);
+        let index = match edit {
+            // Odd positions in both rotated fixtures are never badges.
+            Splice::Delete => ((group * 2 + 1) * count / (2 * GROUPS)) | 1,
+            Splice::Renumber => {
+                // Sample creation ranks below the newest, then undo the fixture's rotation.
+                let rank = group * (count / 4 - 1) / GROUPS;
+                let index = (4 * rank + count / 2) % count;
+                assert_eq!(doc.step_number(original[index].id), Some(rank as u32 + 1));
+                index
+            }
+            _ => count,
+        };
         for action in 0..4 {
             let start = Instant::now();
             let changed = match action {
@@ -239,7 +250,7 @@ fn splice_pass(count: usize, edit: Splice, incremental: bool, check_each: bool) 
                     let shape = match edit {
                         Splice::Append => Shape::Rect { rect: Rect::new(8.0, 9.0, 48.0, 24.0), rounded: true },
                         Splice::Badge => Shape::Step { center: Point::new(32.0, 21.0) },
-                        Splice::Delete => unreachable!(),
+                        Splice::Delete | Splice::Renumber => unreachable!(),
                     };
                     doc.add(shape, Style::default());
                     true
@@ -265,8 +276,10 @@ fn splice_pass(count: usize, edit: Splice, incremental: bool, check_each: bool) 
             elapsed += start.elapsed();
             let adding = (action % 2 == 0) != deleting;
             assert!(changed);
-            assert_eq!(inserted, (incremental && adding).then_some(index));
-            assert_eq!(removed, incremental && !adding);
+            // Renumbering replaces multiple children, so both paths prepare the parent array.
+            let single = incremental && !matches!(edit, Splice::Renumber);
+            assert_eq!(inserted, (single && adding).then_some(index));
+            assert_eq!(removed, single && !adding);
             assert_eq!(cache.entries().len(), doc.items().len());
             if check_each || (group + 1 == GROUPS && action == 3) {
                 check_frame(&cache, &doc);
@@ -437,6 +450,7 @@ fn main() {
                 (Splice::Append, ["append_full", "append_single"]),
                 (Splice::Badge, ["badge_full", "badge_single"]),
                 (Splice::Delete, ["delete_full", "delete_single"]),
+                (Splice::Renumber, ["renumber_full", "renumber_cached"]),
             ] {
                 live_layers(count, |n, single, check| splice_pass(n, edit, single, check), names);
             }

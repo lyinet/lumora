@@ -922,6 +922,33 @@ A、B 两轮使用同一程序，每轮三组。两条路径交替先后顺序�
 
 A、B 兩輪使用同一程式，每輪三組。兩條路徑交替先後順序，各預熱一次、取樣九次。表中取三組 P50 和 P95 各自的中位數，倍率按 P50 中位數相除，勝場按配對 P50 統計。九個樣本的 P95 即最大值。1,024 層時，新增最新徽章的兩輪結果均約為每 32 次操作 0.026 ms，約快 35 倍。Linux 隔離建置未計入 Core Animation、顯示或匯出。
 
+### Badge renumbering · 徽章重新编号 · 徽章重新編號
+
+[TSV](performance-editor-renumber.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · Lumora 0.7.0 · `5488053` → Δ · Linux x86_64 · CPU 1 · rustc 1.99.1 · `--layer-splice`
+
+| Layers · 图层 · 圖層 | Metric · 指标 · 指標 | Before P50 (ms) | After P50 (ms) | Before P95 (ms) | After P95 (ms) | P50 speedup · 提速 · 加速 | Wins · 胜场 · 勝場 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | `append_single` | 0.005645 | 0.005207 | 0.008008 | 0.005619 | 1.08× | 6/6 |
+| 32 | `badge_single` | 0.007706 | 0.007785 | 0.010026 | 0.018322 | 0.99× | 1/6 |
+| 32 | `delete_single` | 0.008684 | 0.008653 | 0.009923 | 0.010317 | 1.00× | 4/6 |
+| 32 | `renumber_cached` | 0.114684 | 0.042790 | 0.135464 | 0.045269 | 2.68× | 6/6 |
+| 1024 | `append_single` | 0.021784 | 0.017336 | 0.024041 | 0.022558 | 1.26× | 6/6 |
+| 1024 | `badge_single` | 0.025472 | 0.020816 | 0.029194 | 0.023630 | 1.22× | 6/6 |
+| 1024 | `delete_single` | 0.073255 | 0.073054 | 0.084076 | 0.082488 | 1.00× | 3/6 |
+| 1024 | `renumber_cached` | 3.327560 | 1.149857 | 3.669821 | 1.203228 | 2.89× | 6/6 |
+
+**English** · Each `renumber_cached` sample runs eight cycles of deleting an older badge, undoing, redoing and undoing again (32 operations). Both builds use the same benchmark above. Before uses `layers.rs` from `5488053`. After scans the cache once, rebuilds only badges whose numbers changed and the restored badge, then prepares the parent array. Loading a document also reserves one extra slot for the first append. At 1,024 layers, renumbering took 1.150 ms per sample, down from 3.328 ms. At 32 layers, appending the newest badge took 1.0% longer at P50 and P95 rose from 0.010 to 0.018 ms.
+
+A and B each contain three paired groups with alternating build order. Each path gets one warmup and nine samples per group. The table shows medians of six group P50s and P95s, the ratio of median P50s and paired P50 wins. P95 is the maximum of nine. The TSV also retains the full reconciliation controls and excluded pilot runs (`initial` had renumbering only). The isolated Linux build used cached itoa 1.0.18 and syn 3.0.9. Timings exclude initial cache construction, Core Animation, display and export.
+
+**简体中文** · `renumber_cached` 每个样本包含八组操作，每组删除一个较早编号的徽章，接着撤销、重做、再撤销，共 32 次操作。两版使用上方同一基准，改动前使用 `5488053` 的 `layers.rs`。改动后扫描一次缓存，只重建编号变化的徽章和恢复的徽章，再准备父层数组。加载文档时也为首次追加预留一个位置。1,024 层重新编号每个样本从 3.328 毫秒降至 1.150 毫秒。32 层追加最新徽章的 P50 耗时增加 1.0%，P95 从 0.010 升至 0.018 毫秒。
+
+A、B 两轮各三组配对，交替运行新旧版本。每组各路径预热一次、采样九次。表中取六组 P50 和 P95 各自的中位数，倍率按 P50 中位数相除，胜场按配对 P50 统计。九个样本的 P95 即最大值。TSV 还保留全量核对对照和未计入汇总的试测（`initial` 仅优化重新编号）。Linux 隔离构建使用缓存的 itoa 1.0.18 和 syn 3.0.9。计时不含初始缓存构建、Core Animation、显示和导出。
+
+**繁體中文** · `renumber_cached` 每個樣本包含八組操作，每組刪除一個較早編號的徽章，接著復原、重做、再復原，共 32 次操作。兩版使用上方同一基準，改動前使用 `5488053` 的 `layers.rs`。改動後掃描一次快取，只重建編號變動的徽章和復原的徽章，再準備父圖層陣列。載入文件時也為首次新增預留一個位置。1,024 層重新編號每個樣本從 3.328 毫秒降至 1.150 毫秒。32 層新增最新徽章的 P50 耗時增加 1.0%，P95 從 0.010 升至 0.018 毫秒。
+
+A、B 兩輪各三組配對，交替執行新舊版本。每組各路徑暖身一次、取樣九次。表中取六組 P50 和 P95 各自的中位數，倍率按 P50 中位數相除，勝場按配對 P50 統計。九個樣本的 P95 即最大值。TSV 也保留完整核對對照和未計入彙總的試測（`initial` 僅最佳化重新編號）。Linux 隔離建置使用快取的 itoa 1.0.18 和 syn 3.0.9。計時不含初始快取建置、Core Animation、顯示和匯出。
+
 ## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
 
 **AF** · [TSV](performance-history-cleanup.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d2be636 + AF · Linux x86_64 · CPU 1 · rustc 1.99.1
