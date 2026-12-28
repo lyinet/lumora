@@ -4,6 +4,7 @@
 //! Append `-- --ocr-batch-2` for short paired history refreshes (add `--reverse` to swap order).
 //! Append `-- --ocr-batch-3` for short paired refreshes with active searches.
 //! Append `-- --ocr-batch-4` for short assembly and current-policy history measurements.
+//! Append `-- --ocr-batch-5` for short split-run assembly and history measurements.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -170,6 +171,26 @@ fn ocr_pages() -> OcrPages {
     OcrPages { whole, split, expected }
 }
 
+fn vary_runs(pages: &mut [Vec<TextBox>]) {
+    // Vary the baseline and height within each row, keeping rows disjoint.
+    for page in pages {
+        for (i, b) in page.iter_mut().enumerate() {
+            b.rect.origin.y += (i * 7 % 5) as f64;
+            b.rect.size.height -= (i * 5 % 3) as f64;
+        }
+    }
+}
+
+fn shuffle_runs(pages: &mut [Vec<TextBox>]) {
+    // Same boxes, deterministic permutation. No RNG in the timed loop.
+    for page in pages {
+        let len = page.len();
+        for i in 0..len {
+            page.swap(i, (i * 157 + 43) % len);
+        }
+    }
+}
+
 fn ocr_batch(preprocess_only: bool) {
     let OcrPages { whole, mut split, expected } = ocr_pages();
     let measure_pages = |metric: &str, pages: &[Vec<TextBox>]| {
@@ -183,21 +204,9 @@ fn ocr_batch(preprocess_only: bool) {
     measure_pages("ocr_batch_lines", &whole);
     measure_pages("ocr_batch_runs", &split);
     if preprocess_only {
-        // Vary the baseline and height within each row, keeping rows disjoint.
-        for page in &mut split {
-            for (i, b) in page.iter_mut().enumerate() {
-                b.rect.origin.y += (i * 7 % 5) as f64;
-                b.rect.size.height -= (i * 5 % 3) as f64;
-            }
-        }
+        vary_runs(&mut split);
         measure_pages("ocr_batch_uneven", &split);
-        for page in &mut split {
-            // Same boxes, deterministic permutation. No RNG in the timed loop.
-            let len = page.len();
-            for i in 0..len {
-                page.swap(i, (i * 157 + 43) % len);
-            }
-        }
+        shuffle_runs(&mut split);
         measure_pages("ocr_batch_shuffled", &split);
         return;
     }
@@ -249,7 +258,7 @@ fn ocr_batch(preprocess_only: bool) {
     );
 }
 
-fn short_batch(metric: &str, mut sample: impl FnMut() -> f64) {
+fn short_batch(pass: u8, metric: &str, mut sample: impl FnMut() -> f64) {
     let (warmup, samples) = repetitions(true);
     // As in AT3, balance odd/even positions. A correctness run needs only one batch.
     let mut average = || if warmup == 0 { sample() } else { (sample() + sample()) / 2.0 };
@@ -257,12 +266,12 @@ fn short_batch(metric: &str, mut sample: impl FnMut() -> f64) {
         average();
     }
     let (n, p50, p95) = percentiles((0..samples).map(|_| average()).collect());
-    println!("ocr_batch4_{metric}\t{n}\t{p50:.6}\t{p95:.6}");
+    println!("ocr_batch{pass}_{metric}\t{n}\t{p50:.6}\t{p95:.6}");
 }
 
-fn ocr_batch_assembly(pages: &OcrPages) {
+fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
     let measure = |case: &str, batch: &[Vec<TextBox>], expected: &[String]| {
-        short_batch(case, || {
+        short_batch(pass, case, || {
             sample_ms(
                 || batch,
                 |batch| batch.iter().map(|page| assemble(page)).collect::<Vec<_>>(),
@@ -271,6 +280,31 @@ fn ocr_batch_assembly(pages: &OcrPages) {
         });
     };
     measure("lines", &pages.whole, &pages.expected);
+    if pass == 5 {
+        measure("runs", &pages.split, &pages.expected);
+        let mut split = pages.split.clone();
+        // Bottom-up pages can still arrive left to right within each row.
+        for page in split.iter_mut().skip(1).step_by(2) {
+            for row in page.chunk_by_mut(|a, b| a.rect.min_y() == b.rect.min_y()) {
+                row.reverse();
+            }
+        }
+        measure("rows", &split, &pages.expected);
+        // Model the conversion from normalised Vision boxes to pixels.
+        for b in split.iter_mut().flatten() {
+            let height = b.rect.height() / 3100.0;
+            let y = 1.0 - (b.rect.min_y() / 3100.0 + height);
+            b.rect.origin.y = (1.0 - y - height) * 2160.0;
+            b.rect.size.height = height * 2160.0;
+        }
+        measure("fractional", &split, &pages.expected);
+        split.clone_from(&pages.split);
+        vary_runs(&mut split);
+        measure("uneven", &split, &pages.expected);
+        shuffle_runs(&mut split);
+        measure("shuffled", &split, &pages.expected);
+        return;
+    }
     let mut varied = pages.whole.clone();
     for page in &mut varied {
         for (i, line) in page.iter_mut().enumerate() {
@@ -302,12 +336,12 @@ fn ocr_batch_refresh(pass: u8) {
     use std::rc::Rc;
 
     let batch = ocr_pages();
-    if pass == 4 {
-        ocr_batch_assembly(&batch);
+    if pass >= 4 {
+        ocr_batch_assembly(pass, &batch);
     }
-    let OcrPages { whole: pages, expected, .. } = batch;
-    // Preserve AT2/AT3's lifetime for the unused split observations.
-    drop(batch.split);
+    let OcrPages { whole, split, expected } = batch;
+    let (pages, unused) = if pass == 5 { (split, whole) } else { (whole, split) };
+    drop(unused);
     let mut order = [pass - 1, pass];
     if std::env::args().any(|s| s == "--reverse") {
         order.reverse();
@@ -395,9 +429,9 @@ fn ocr_batch_refresh(pass: u8) {
                 },
             )
         };
-        // AT4 compares two builds of assemble, both with AT3 publication.
-        if pass == 4 {
-            short_batch(case, || measure_batch(3));
+        // AT4 and AT5 compare builds of assemble, both with AT3 publication.
+        if pass >= 4 {
+            short_batch(pass, case, || measure_batch(3));
             continue;
         }
         let (warmup, samples) = repetitions(true);
@@ -863,6 +897,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-5") {
+        ocr_batch_refresh(5);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-4") {

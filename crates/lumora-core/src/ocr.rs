@@ -223,6 +223,56 @@ fn ordered_lines<'a>(boxes: impl Iterator<Item = &'a TextBox> + Clone) -> Option
     Some(join_lines(boxes.map(|b| (&b.rect, std::iter::once(b))), capacity))
 }
 
+/// Borrow aligned runs directly when rows are disjoint and already in order.
+/// Row direction and the order of runs within a row are independent.
+fn aligned_rows<'a>(rows: impl Iterator<Item = &'a [TextBox]>) -> Option<String> {
+    let mut lines = Vec::new();
+    let mut bottom = f64::NEG_INFINITY;
+    let mut capacity = 0;
+    let mut reverse_runs = None;
+    for row in rows {
+        let r = &row[0].rect;
+        let mid = r.mid().y;
+        // Interior midpoints keep the stable sort from interleaving rows.
+        if !(r.min_y() >= bottom && r.min_y() < mid && mid < r.max_y() && r.max_y().is_finite()) {
+            return None;
+        }
+        bottom = r.max_y();
+        for b in row {
+            if !(b.rect.height() == r.height() && b.rect.max_x() > b.rect.min_x())
+                || b.text.chars().all(char::is_whitespace)
+            {
+                return None;
+            }
+            capacity += b.text.len() + 2;
+        }
+        for pair in row.windows(2) {
+            // Reverse only strictly descending columns. Reversing equal
+            // x positions would lose the original order of tied runs.
+            let descending = pair[0].rect.min_x().total_cmp(&pair[1].rect.min_x()).is_gt();
+            if *reverse_runs.get_or_insert(descending) != descending {
+                return None;
+            }
+        }
+        // Pixel conversion may round a union's height. Every run has
+        // the same vertical span, so one union suffices if its bottom
+        // stays fixed. Preserve that height for the paragraph median.
+        let mut rect = *r;
+        if row.len() > 1 && bottom - r.min_y() != r.height() {
+            rect = r.union(&row[1].rect);
+            if rect.max_y() != bottom || vertical_overlap(r, &row[1].rect) < 0.5 {
+                return None;
+            }
+        }
+        lines.push((rect, row));
+    }
+    Some(if reverse_runs == Some(true) {
+        join_lines(lines.iter().map(|(rect, row)| (rect, row.iter().rev())), capacity)
+    } else {
+        join_lines(lines.iter().map(|(rect, row)| (rect, row.iter())), capacity)
+    })
+}
+
 /// Join observations into text in reading order.
 pub fn assemble(boxes: &[TextBox]) -> String {
     let ordered = match boxes {
@@ -232,6 +282,14 @@ pub fn assemble(boxes: &[TextBox]) -> String {
     };
     if let Some(text) = ordered {
         return text;
+    }
+    if let [first, .., last] = boxes {
+        let rows = boxes.chunk_by(|a, b| a.rect.min_y() == b.rect.min_y());
+        let aligned =
+            if first.rect.min_y() > last.rect.min_y() { aligned_rows(rows.rev()) } else { aligned_rows(rows) };
+        if let Some(text) = aligned {
+            return text;
+        }
     }
     let mut sorted = sorted_runs(boxes);
     let capacity = sorted.iter().map(|(b, _)| b.text.len() + 2).sum();
@@ -534,6 +592,63 @@ mod tests {
         ];
         // Union rounds the height to 2. A gap of 2 exceeds 0.9 × 2 but not 0.9 × 2.5.
         assert_eq!(assemble(&boxes), "A B\n\nC");
+    }
+
+    #[test]
+    fn split_rows_handle_both_directions_touching_edges_and_mixed_heights() {
+        let run = |s, x, y, h| TextBox::new(s, Rect::new(x, y, 8.0, h));
+        let rows = [
+            vec![run("　前", 0.0, 0.0, 8.0), run("後", 8.0, 0.0, 8.0), run("!", 16.0, 0.0, 8.0)],
+            vec![run("middle", 0.0, 8.0, 12.0)],
+            vec![run("last", 0.0, 30.0, 10.0), run(" row ", 8.0, 30.0, 10.0)],
+        ];
+        let expected = "前後!\nmiddle\n\nlast row";
+        for bottom_up in [false, true] {
+            for right_first in [false, true] {
+                let mut input = rows.clone();
+                if bottom_up {
+                    input.reverse();
+                }
+                if right_first {
+                    for row in &mut input {
+                        row.reverse();
+                    }
+                }
+                let boxes: Vec<_> = input.into_iter().flatten().collect();
+                assert_eq!(assemble(&boxes), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn split_rows_use_the_union_height_even_with_interior_midpoints() {
+        let y = 2.0_f64.powi(53);
+        let boxes = [
+            TextBox::new("A", Rect::new(0.0, y, 8.0, 6.8)),
+            TextBox::new("B", Rect::new(9.0, y, 8.0, 6.8)),
+            TextBox::new("C", Rect::new(0.0, y + 12.0, 8.0, 4.0)),
+        ];
+        // The first midpoint is interior, but the union rounds 6.8 to 6.
+        // Only the rounded median makes the six-unit gap a paragraph.
+        let rows = boxes.chunk_by(|a, b| a.rect.min_y() == b.rect.min_y());
+        assert_eq!(aligned_rows(rows).as_deref(), Some("A B\n\nC"));
+        assert_eq!(assemble(&boxes), "A B\n\nC");
+    }
+
+    #[test]
+    fn split_rows_preserve_ties_and_fall_back_on_late_exceptions() {
+        let run = |s, x, y| TextBox::new(s, Rect::new(x, y, 8.0, 8.0));
+        let mut boxes = [run("B", 9.0, 0.0), run("A", 0.0, 0.0), run("C", 0.0, 10.0), run("D", 0.0, 10.0)];
+        // Reversing the page's columns would also reverse the tied C and D.
+        assert_eq!(assemble(&boxes), "A B\nC D");
+        boxes[3] = run("　", -9.0, 10.0);
+        assert_eq!(assemble(&boxes), "A B\nC");
+        boxes[3] = run("D", -9.0, 10.0);
+        boxes[3].rect.size.height = 4.0;
+        assert_eq!(assemble(&boxes), "A B\nD C");
+        boxes[2] = run("C", 27.0, 4.0);
+        boxes[3] = run("D", 18.0, 4.0);
+        assert_eq!(assemble(&boxes), "A B D C");
     }
 
     #[test]
