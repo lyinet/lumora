@@ -626,15 +626,46 @@ fn colour_words(cell: &[u8]) -> u32 {
     sum
 }
 
+// Limit specialization to six four-pixel groups (1536 px at 64 cells)
+// to keep code size down and preserve the wide-cell loop.
+const SHORT_CELL_PIXELS: usize = 24;
+
+#[inline(always)]
+fn colour_mean(cell: &[u8], channels: u32) -> u8 {
+    ((colour_block(cell) + channels / 2) / channels) as u8
+}
+
+/// Give the optimizer a constant slice length and divisor together. This
+/// also works when neighbouring cells differ in width by a pixel.
+#[inline(always)]
+fn short_colour_mean(cell: &[u8]) -> u8 {
+    let mean = |pixels: usize| colour_mean(&cell[..pixels * 4], (pixels * 3) as u32);
+    macro_rules! sizes {
+        ($($pixels:literal),*) => {
+            match cell.len() / 4 {
+                $($pixels => mean($pixels),)*
+                pixels => mean(pixels),
+            }
+        }
+    }
+    sizes!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)
+}
+
 impl Sig {
     fn of(f: &Frame) -> Sig {
         let cells = CELLS.min(f.width);
         // Equal-width capture cells tile the entire buffer, including row
         // boundaries. One pass needs neither a bounds table nor wide division.
         let pixels = f.width / cells;
+        let short = f.width <= cells * SHORT_CELL_PIXELS;
         if f.bpp == 4 && pixels * cells == f.width && pixels <= BLOCK_PIXELS {
-            let n = (pixels * 3) as u32;
-            let data = f.data.chunks_exact(pixels * 4).map(|cell| ((colour_block(cell) + n / 2) / n) as u8).collect();
+            let chunks = f.data.chunks_exact(pixels * 4);
+            let data = if short {
+                chunks.map(short_colour_mean).collect()
+            } else {
+                let n = (pixels * 3) as u32;
+                chunks.map(|cell| colour_mean(cell, n)).collect()
+            };
             return Sig { height: f.height, cells, data };
         }
         let mut bounds = [(0, 0, 0); CELLS];
@@ -650,8 +681,8 @@ impl Sig {
         if f.bpp == 4 && f.width <= cells * BLOCK_PIXELS {
             for row in rows {
                 for &(start, end, n) in bounds.iter() {
-                    let n = n as u32;
-                    data.push(((colour_block(&row[start..end]) + n / 2) / n) as u8);
+                    let cell = &row[start..end];
+                    data.push(if short { short_colour_mean(cell) } else { colour_mean(cell, n as u32) });
                 }
             }
         } else {
@@ -2144,13 +2175,36 @@ mod tests {
     }
 
     #[test]
+    fn short_colour_means_round_every_possible_rgb_sum() {
+        for pixels in 1..=SHORT_CELL_PIXELS {
+            let mut bytes = [0; SHORT_CELL_PIXELS * 4];
+            let cell = &mut bytes[..pixels * 4];
+            for (i, pixel) in cell.chunks_exact_mut(4).enumerate() {
+                pixel[3] = (i * 41 + 17) as u8;
+            }
+            let n = pixels * 3;
+            // Fill one RGB channel at a time, skipping alpha. This visits
+            // both sides of every rounding boundary, including exact ties.
+            for sum in 0..=n * 255 {
+                if sum > 0 {
+                    let channel = (sum - 1) / 255;
+                    cell[channel + channel / 3] += 1;
+                }
+                assert_eq!(short_colour_mean(cell), ((sum + n / 2) / n) as u8, "pixels={pixels} sum={sum}");
+            }
+        }
+    }
+
+    #[test]
     fn signatures_match_scalar_means_for_all_formats_and_cell_boundaries() {
+        let short = CELLS * SHORT_CELL_PIXELS;
         // 5440 is exactly 85 pixels per BGRA cell, the vector block limit.
         // The next width takes the chunked fallback path.
-        for width in [
+        let widths = [
             1, 7, 63, 64, 65, 127, 129, 192, 1280, 1281, 1366, 5440, 5441, 5568, 5632, 10880, 16320, 16383, 16384,
             16385, 32769,
-        ] {
+        ];
+        for width in widths.into_iter().chain([short - 1, short, short + 1, short + CELLS]) {
             for bpp in 1..=4 {
                 let row = width * bpp;
                 let mut data = vec![255; row * 3];
