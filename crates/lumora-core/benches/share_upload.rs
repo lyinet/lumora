@@ -1,6 +1,7 @@
 //! Short, serial replay through the real share adapter. No HTTP or wall-clock backoff.
 //! Compare whole PUT retries against part PUT retries at the same logical offset.
 //! Pass `-- --parts` for a single build's multipart timings and a small-file control.
+//! Use `-- --parts-short` for the same cases with one warmup and nine samples.
 
 use std::fs::{self, File};
 use std::hint::black_box;
@@ -149,9 +150,8 @@ impl Case {
         nanos
     }
 
-    fn run_parts(self, source: &ShareSource) {
-        const SAMPLES: usize = 41;
-        for _ in 0..3 {
+    fn run_parts<const SAMPLES: usize>(self, source: &ShareSource, warmups: usize) {
+        for _ in 0..warmups {
             self.measure(source, true);
         }
         let mut times = [0; SAMPLES];
@@ -208,7 +208,8 @@ fn main() {
     drop(block);
     drop(file);
     let source = ShareSource::from_path(&path).unwrap();
-    let parts_only = std::env::args().any(|arg| arg == "--parts");
+    let short = std::env::args().any(|arg| arg == "--parts-short");
+    let parts_only = short || std::env::args().any(|arg| arg == "--parts");
     if parts_only {
         println!("metric\tsamples\tp50_ms\tp95_ms");
     } else {
@@ -217,8 +218,10 @@ fn main() {
         );
     }
     let run = |case: Case| {
-        if parts_only {
-            case.run_parts(&source);
+        if short {
+            case.run_parts::<RUNS>(&source, 1);
+        } else if parts_only {
+            case.run_parts::<41>(&source, 3);
         } else {
             for group in 1..=3 {
                 case.run(&source, group);

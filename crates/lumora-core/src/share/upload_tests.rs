@@ -282,6 +282,20 @@ fn short_first_read_aborts_without_sending_partial_bytes() {
 }
 
 #[test]
+fn short_middle_read_never_sends_a_partial_or_stale_part() {
+    let store = Store::new(2 * P + 1, Fault::Resize(1, P as u64 + 17));
+    let err = publish(store, &[Begin, Part(1, P), Abort]).unwrap_err();
+    assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
+}
+
+#[test]
+fn growth_before_tail_never_extends_the_announced_payload() {
+    let store = Store::new(P + 13, Fault::Resize(1, 2 * P as u64));
+    let err = publish(store, &[Begin, Part(1, P), Part(2, 13), Abort]).unwrap_err();
+    assert!(matches!(err, ShareError::InvalidSource(_)));
+}
+
+#[test]
 fn first_retry_reuses_buffered_bytes_after_source_truncation() {
     let err = publish(Store::new(P + 1, Fault::TruncateAndRetry), &[Begin, Part(1, P), Wait(50), Part(1, P), Abort])
         .unwrap_err();

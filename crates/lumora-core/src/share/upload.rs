@@ -91,27 +91,22 @@ fn send_parts(
     file: &mut File,
     total_bytes: u64,
 ) -> Result<(), ShareError> {
-    let mut buffer = Vec::with_capacity(PART_BYTES);
+    // Align the payload for large sequential copies without zeroing a whole part.
+    const ALIGN: usize = 64;
+    let mut buffer = Vec::<u8>::with_capacity(PART_BYTES + ALIGN);
+    let padding = (buffer.as_ptr() as usize).wrapping_neg() % ALIGN;
     let mut remaining = total_bytes;
     let mut number = 1;
     while remaining > 0 {
-        let len = remaining.min(PART_BYTES as u64) as usize;
-        if buffer.is_empty() {
-            // Fill reserved capacity directly. The exact read keeps any
-            // growth beyond the announced length out of this upload.
-            let spare = buffer.spare_capacity_mut();
-            // SAFETY: `len` is at most PART_BYTES, which is the reserved
-            // capacity. `read_exact` initializes exactly this slice before
-            // the vector length is updated.
-            let part = unsafe { std::slice::from_raw_parts_mut(spare.as_mut_ptr().cast::<u8>(), len) };
-            file.read_exact(part)?;
-            // SAFETY: `read_exact` returned only after every byte was written.
-            unsafe { buffer.set_len(len) };
-        } else {
-            file.read_exact(&mut buffer[..len])?;
+        let len = remaining.min(PART_BYTES as u64);
+        buffer.resize(padding, 0);
+        // Bound each read to the announced length. Only expose initialized bytes,
+        // and keep them unchanged until all attempts for this part have finished.
+        if file.take(len).read_to_end(&mut buffer)? as u64 != len {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
         }
-        put_with_retry(store, || upload.put_part(number, &buffer[..len]))?;
-        remaining -= len as u64;
+        put_with_retry(store, || upload.put_part(number, &buffer[padding..]))?;
+        remaining -= len;
         number += 1;
     }
     // A resize can also occur while the transport is sending the last part.

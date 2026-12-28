@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -687,6 +687,44 @@ Use the paired script below with `run=AR` for the separate builds (`measured`, t
 **繁體中文** · 首段限制讀取長度，直接填入預留空間，後續各段覆寫同一緩衝區。剛過門檻（8 MiB 加 1 位元組）時，九對耗時中位數均下降。32 MiB 加 64 KiB 的結果受執行順序影響，首輪無故障 P95 從 4.83 升至 5.99 毫秒。同一行程對照的 18 對分段 P50 均下降，大檔案加速 1.03–1.06 倍。64 KiB 單次 PUT 為對照。本機計時不含 HTTP、簽章及退避等待。
 
 下方配對指令碼設定 `run=AR`，分別建置兩版，執行兩輪（`measured`、`repeat`）。兩版使用相同的測試程式，僅 `share/upload.rs` 不同。補充對照 `same` 將兩版 `send_parts` 函式本體編入同一本機程式，每次計時發佈前切換版本，使用同一檔案並交替先後順序。每版每組預熱 3 次、計時 41 次，表中各百分位數取三組中位數。測試核對無故障、中段重試一次、尾段重試一或兩次、尾段失敗三次的傳送量、請求數、合併及中止次數。隔離建置省略設定模組與 TOML 測試，使用快取的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可執行 T 組。
+
+## Multipart uploads, fifth pass · 分享分片第五轮 · 分享分段第五輪
+
+**AZ5** · [Raw data · 原始数据 · 原始資料](performance-share-upload-5.tsv) · [Rust](../crates/lumora-core/benches/share_upload.rs) · [Core · 核心](../crates/lumora-core/src/share/upload.rs) · `18a9c8c` → `work` · Lumora 0.7.0
+
+**English** · The clearest gain was at 8 MiB + 1 byte. P50 fell 10.8% and improved in 11 of 12 comparisons. For 32 MiB + 64 KiB, the five P50 medians fell 4.1–6.8%, but the two series disagreed. The new code won 29/30 comparisons in `comparison` and 8/30 in `reverse`. Three large cases had higher P95. The 64 KiB single PUT barely changed.
+
+**简体中文** · 8 MiB 加 1 字节的边界场景改善最稳定，P50 降低 10.8%，12 次配对中 11 次更快。32 MiB 加 64 KiB 的五个场景合并后，P50 中位数降低 4.1% 至 6.8%，但两组结果方向不同。新版在 `comparison` 中有 29/30 次更快，在 `reverse` 中只有 8/30 次更快。三个大文件场景的 P95 上升。64 KiB 单次 PUT 基本持平。
+
+**繁體中文** · 8 MiB 加 1 位元組的邊界情境改善最穩定，P50 降低 10.8%，12 次配對中有 11 次更快。32 MiB 加 64 KiB 的五個情境合併後，P50 中位數降低 4.1% 至 6.8%，但兩組結果方向不同。新版在 `comparison` 中有 29/30 次更快，在 `reverse` 中只有 8/30 次更快。三個大檔案情境的 P95 上升。64 KiB 單次 PUT 大致持平。
+
+| Metric · 指标 · 指標 | P50 base (ms) | P50 clear (ms) | P50 work (ms) | work / base − 1 | P50 work < base | P95 base → work (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `upload_clean` | 3.219164 | 3.293200 | 2.998890 | -6.8% | 8/12 | 3.530967 → 3.566360 |
+| `upload_middle` | 3.142544 | 3.195960 | 2.975294 | -5.3% | 7/12 | 3.364568 → 3.686154 |
+| `upload_tail` | 3.155213 | 3.235594 | 3.026045 | -4.1% | 8/12 | 3.710376 → 3.237086 |
+| `upload_twice` | 3.129671 | 3.276615 | 2.989486 | -4.5% | 7/12 | 3.306405 → 3.512824 |
+| `upload_exhausted` | 3.165138 | 3.310096 | 3.005109 | -5.1% | 7/12 | 3.569640 → 3.215954 |
+| `upload_boundary` | 0.628437 | 0.619538 | 0.560710 | -10.8% | 11/12 | 0.905487 → 0.830214 |
+| `upload_small` | 0.018613 | 0.018653 | 0.018628 | +0.1% | 6/12 | 0.019389 → 0.020616 |
+
+**English** · `base` uses the original upload module. Both safe versions limit each read to the remaining part length with `take` and `read_to_end`. They reuse the same buffer for retries and abort on short reads. `clear` clears an 8 MiB vector before each read. `work` reserves 64 extra bytes and keeps a 0–63 byte prefix to align the payload. The prefix stays local. Against `clear`, `work` won 40/60 large P50 comparisons.
+
+**简体中文** · `base` 使用原上传模块。两个安全版本都用 `take` 和 `read_to_end` 限制每次读取的分片长度，重试复用原缓冲区，短读即中止。`clear` 每次读取前清空容量为 8 MiB 的向量。`work` 多预留 64 字节，保留 0 至 63 字节的前缀以对齐数据，前缀不上传。与 `clear` 相比，`work` 在大文件 P50 配对中有 40/60 次更快。
+
+**繁體中文** · `base` 使用原上傳模組。兩個安全版本都用 `take` 和 `read_to_end` 限制每次讀取的分段長度，重試時重用同一緩衝區，讀取不足即中止。`clear` 每次讀取前清空容量為 8 MiB 的向量。`work` 多預留 64 位元組，保留 0 至 63 位元組的前綴以對齊資料，前綴不上傳。與 `clear` 相比，`work` 在大檔案 P50 配對中有 40/60 次更快。
+
+```sh
+cargo bench --locked -j 1 -p lumora-core --bench share_upload -- --parts-short
+```
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · `publish_at` · 2 × 6 × (1 + 9)
+
+**English** · Use the same driver for all three builds. The isolated setup follows AZ4 below with current sources, replacing only `src/share/upload.rs` for the controls. Run the six permutations of (base, clear, work), then repeat in reverse order. Each run warms up once and times nine calls per case. The table takes the median of 12 per-run percentiles. P95 is the maximum of nine. All 36 default-driver rows matched across builds outside timing. The local sink excludes HTTP, signing and backoff.
+
+**简体中文** · 三版共用同一驱动。沿用下方 AZ4 隔离配置，使用当前源码，两个对照版仅替换 `src/share/upload.rs`。依次跑完 (base, clear, work) 的六种排列，再以相反顺序复测。每次每项预热一次，计时九次。表中各分位数取 12 次运行对应分位数的中位数，P95 是九次采样的最大值。默认驱动的 36 行非计时字段在三版中逐行一致。本地接收端不含 HTTP、签名和退避等待。
+
+**繁體中文** · 三版共用同一驅動程式。沿用下方 AZ4 隔離設定，使用目前的原始碼，兩個對照版只替換 `src/share/upload.rs`。依序跑完 (base, clear, work) 的六種排列，再以相反順序複測。每次每項暖身一次，計時九次。表中各百分位數取 12 次執行對應百分位數的中位數，P95 是九次取樣的最大值。預設驅動程式的 36 列非計時欄位在三版中逐列一致。本機接收端不含 HTTP、簽章和退避等待。
 
 ## Multipart uploads, fourth pass · 分享分片第四轮 · 分享分段第四輪
 
