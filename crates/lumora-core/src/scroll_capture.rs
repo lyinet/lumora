@@ -564,13 +564,54 @@ const BLOCK_PIXELS: usize = u16::MAX as usize / (3 * u8::MAX as usize);
 /// Sum RGB or BGR, skipping alpha.
 #[inline(always)]
 fn colour_block(cell: &[u8]) -> u32 {
-    debug_assert!(cell.len() <= BLOCK_PIXELS * 4);
-    let pair_bytes = std::mem::size_of::<u64>();
-    let pair_count = cell.len() / pair_bytes;
+    debug_assert!(cell.len() <= BLOCK_PIXELS * 4 && cell.len() % 4 == 0);
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if let Some(last) = cell.last_chunk::<16>() {
+        return colour_sse2(cell, last);
+    }
+    colour_words(cell)
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[inline(always)]
+fn colour_sse2(cell: &[u8], last: &[u8; 16]) -> u32 {
+    use std::arch::x86_64::*;
+
+    // SAFETY: SSE2 is enabled at compile time. Each unaligned load reads
+    // exactly 16 bytes from a full chunk or the final 16 bytes of this cell.
+    unsafe {
+        let rgb = _mm_set1_epi32(0x00ff_ffff);
+        let zero = _mm_setzero_si128();
+        // SAD against zero sums the unsigned bytes in two eight-byte
+        // halves. Both totals together fit in 16 bits by BLOCK_PIXELS.
+        let mut sums = zero;
+        let mut chunks = cell.chunks_exact(16);
+        for chunk in &mut chunks {
+            let pixels = _mm_loadu_si128(chunk.as_ptr().cast());
+            sums = _mm_add_epi64(sums, _mm_sad_epu8(_mm_and_si128(pixels, rgb), zero));
+        }
+        // Align the last load to the end of the cell. Mask out pixels
+        // already counted above, as well as alpha.
+        if !chunks.remainder().is_empty() {
+            let mask = match chunks.remainder().len() {
+                4 => _mm_slli_si128::<12>(rgb),
+                8 => _mm_slli_si128::<8>(rgb),
+                _ => _mm_slli_si128::<4>(rgb),
+            };
+            let pixels = _mm_loadu_si128(last.as_ptr().cast());
+            sums = _mm_add_epi64(sums, _mm_sad_epu8(_mm_and_si128(pixels, mask), zero));
+        }
+        (_mm_cvtsi128_si32(sums) + _mm_cvtsi128_si32(_mm_srli_si128::<8>(sums))) as u32
+    }
+}
+
+#[inline(always)]
+fn colour_words(cell: &[u8]) -> u32 {
     // Each word holds two pixels. Add green separately so the two
     // accumulations are independent until the final reduction.
     let (mut outer, mut green) = (0u64, 0u64);
-    for pair in cell[..pair_count * pair_bytes].chunks(pair_bytes) {
+    let mut pairs = cell.chunks_exact(8);
+    for pair in &mut pairs {
         let word = u64::from_le_bytes(pair.try_into().unwrap());
         outer += word & 0x00ff_00ff_00ff_00ff;
         green += word & 0x0000_ff00_0000_ff00;
@@ -579,7 +620,7 @@ fn colour_block(cell: &[u8]) -> u32 {
     // Multiplication by four base-2^16 ones puts the sum in the top
     // lane. No partial sum can carry into its neighbour.
     let mut sum = (lanes.wrapping_mul(0x0001_0001_0001_0001) >> 48) as u32;
-    if let [a, b, c, _] = &cell[pair_count * pair_bytes..] {
+    if let [a, b, c, _] = pairs.remainder() {
         sum += u32::from(*a) + u32::from(*b) + u32::from(*c);
     }
     sum
@@ -2001,11 +2042,43 @@ mod tests {
     }
 
     #[test]
+    fn colour_blocks_match_rgb_sums_at_every_length_and_alignment() {
+        let mut bytes = [0u8; BLOCK_PIXELS * 4 + 15];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = (i * 73 + i / 7) as u8;
+        }
+        for offset in 0..16 {
+            for pixels in 1..=BLOCK_PIXELS {
+                let block = &bytes[offset..offset + pixels * 4];
+                let expected: u32 = block.chunks_exact(4).flat_map(|p| &p[..3]).map(|&v| u32::from(v)).sum();
+                assert_eq!(colour_words(block), expected, "portable offset={offset} pixels={pixels}");
+                assert_eq!(colour_block(block), expected, "offset={offset} pixels={pixels}");
+            }
+        }
+    }
+
+    #[test]
+    fn colour_blocks_ignore_alpha_even_in_partial_vectors() {
+        let mut bytes = [255u8; BLOCK_PIXELS * 4];
+        for (i, pixel) in bytes.chunks_exact_mut(4).enumerate() {
+            pixel[3] = (i * 41) as u8;
+        }
+        for pixels in 1..=BLOCK_PIXELS {
+            let block = &bytes[..pixels * 4];
+            let white = pixels as u32 * 3 * 255;
+            assert_eq!(colour_words(block), white);
+            assert_eq!(colour_block(block), white);
+        }
+    }
+
+    #[test]
     fn signatures_match_scalar_means_for_all_formats_and_cell_boundaries() {
         // 5440 is exactly 85 pixels per BGRA cell, the vector block limit.
         // The next width takes the chunked fallback path.
-        for width in [1, 7, 63, 64, 65, 127, 129, 192, 1280, 1281, 1366, 5440, 5441, 16320, 16383, 16384, 16385, 32769]
-        {
+        for width in [
+            1, 7, 63, 64, 65, 127, 129, 192, 1280, 1281, 1366, 5440, 5441, 5568, 5632, 10880, 16320, 16383, 16384,
+            16385, 32769,
+        ] {
             for bpp in 1..=4 {
                 let row = width * bpp;
                 let mut data = vec![255; row * 3];

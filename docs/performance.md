@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1105,6 +1105,53 @@ Each run used one warm-up pair and five alternating pairs per case. Rust include
 兩版都使用自動路徑。AK 檢查第一張影格的透明度，後續只檢查變動矩形，也能識別僅透明度變動的像素。每次匯出快取兩個小圖塊，BGRA 與 GIF 資料合計最多 64 KiB。尺寸和像素完全一致才重用，每次重新寫入位置和延遲。插入點閃爍的 9 張影格只需編碼 3 次。邊框在第 2 張影格變動時會退回完整影格編碼，到第 3 張才變動時則沿用增量路徑。
 
 每輪每個情境暖機一對，再交替測五對。Rust 包含 BGRA 複製和 GIF 組裝，合計另含 Pillow 裁切與編碼，排除管線傳輸、準備與驗證。50 對中 Rust 有 46 對較快，合計有 32 對較快。移動游標複測中兩版都呼叫編碼器 9 次，編碼耗時中位數從 21.596 升到 41.249 毫秒，總耗時有波動。每對輸出逐位元組一致。Pillow 核對 RGB、延遲和無限循環，FFmpeg 另驗上述情境和四角位移共 54 張影格，像素全部一致。AVFoundation、ImageIO、照片色彩與磁碟寫入仍需在 Mac 上用同一錄影驗證。
+
+## Scroll stitching, fourth pass · 滚动拼接第四轮 · 捲動拼接第四輪
+
+**AJ4** · [Raw data · 原始数据 · 原始資料](performance-scroll-stitch-4.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · [Core · 核心 · 核心](../crates/lumora-core/src/scroll_capture.rs) · `7244012` → AJ4 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+| Case · 场景 · 情境 | P50 ms | Speedup · 加速 · 加速 | Faster pairs · 更快组数 · 較快組數 | P95 ms | Peak B, both · 两版峰值字节 · 兩版峰值位元組 |
+|---|---:|---:|---:|---:|---:|
+| `down` | 9.478 → 8.679 | 1.09× | 4/4 | 10.577 → 8.998 | 15,669,312 |
+| `up` | 9.479 → 8.329 | 1.14× | 4/4 | 15.198 → 8.488 | 16,793,600 |
+| `mixed` | 4.395 → 3.688 | 1.19× | 4/4 | 5.158 → 3.920 | 13,211,712 |
+| `uneven` | 11.069 → 10.059 | 1.10× | 4/4 | 11.745 → 10.299 | 16,715,072 |
+| `scroll_peak_down_bytes` | — | — | — | — | 489,200 |
+| `scroll_peak_up_bytes` | — | — | — | — | 510,976 |
+
+**English** · On x86-64 with SSE2 the stitcher sums RGB in groups of four pixels. It masks alpha and any pixels counted twice by the last overlapping load. Short cells and other targets use the portable path. P50 fell in all 16 timed pairs. Reversing direction (`mixed`) gained the most at 1.19×. Peak live Rust allocation requests above the prepared page stayed the same in all six cases. Apple Silicon was not measured.
+
+The third-pass workload uses eight 1280 × 800 frames (1366 wide for `uneven`), fixed 32/16 px bars, 240 px steps and hints from the third frame. Four pairs alternate AB and BA. Each timed run warms up once and samples nine times. The table shows medians of run percentiles. P95 is each run’s maximum, too few samples to establish tail latency. Timing covers pushes and checked export. Each sample checks the push results, dimensions, every output pixel and live bytes after release. The two 256 × 120 cases measure only memory. Native capture, encoding and rendering are excluded.
+
+**简体中文** · 在支持 SSE2 的 x86-64 上，拼接器每次对四个像素的 RGB 通道求和，屏蔽透明通道和末次重叠读取中已计入的像素。短单元和其他平台走通用路径。16 组计时的 P50 全部下降，折返（`mixed`）提升最大，达到 1.19×。六项相对于预生成页面的 Rust 活跃分配请求字节峰值均不变。未测 Apple Silicon。
+
+沿用第三轮场景，八帧 1280 × 800（`uneven` 宽 1366），固定顶栏和底栏各 32、16 像素，步长 240 像素，第三帧起提供滚动提示。四对按 AB、BA 交替。每次计时先预热一次再采样九次，表中取各组分位数的中位数。每组 P95 等于最大值，样本不足以判断稳定尾延迟。计时包含推入帧和带检查的导出。每次核对推入状态、尺寸、全部输出像素及释放后的活跃字节数。两项 256 × 120 场景仅测内存。未计入原生采集、编码或渲染。
+
+**繁體中文** · 在支援 SSE2 的 x86-64 上，拼接器每次加總四個像素的 RGB 通道，遮罩透明通道及最後一次重疊讀取中已計入的像素。短單元和其他平台使用通用路徑。16 組計時的 P50 全部下降，折返（`mixed`）提升最大，達到 1.19×。六項相對於預先產生頁面的 Rust 作用中配置請求位元組峰值均不變。未測 Apple Silicon。
+
+沿用第三輪情境，八幀 1280 × 800（`uneven` 寬 1366），固定頂欄和底欄各 32、16 像素，步長 240 像素，第三幀起提供捲動提示。四對按 AB、BA 交替。每次計時先暖機一次再取樣九次，表中取各組百分位數的中位數。每組 P95 等於最大值，樣本不足以判斷穩定尾端延遲。計時包含推入影格和帶檢查的匯出。每次核對推入狀態、尺寸、全部輸出像素及釋放後的作用中位元組數。兩項 256 × 120 情境僅測記憶體。未計入原生擷取、編碼或渲染。
+
+**Linux reproduction · Linux 复测 · Linux 複測** · SHA-256 · `scroll_capture.rs 39abf5b9a998 → cd40b772e7a3` · `scroll_memory.rs 7ffd006dbbf8`
+
+```bash
+set -euo pipefail
+d=target/scroll-aj4-repro
+core=crates/lumora-core/src
+mkdir -p "$d"
+git show "7244012:$core/scroll_capture.rs" > "$d/base.rs"
+cp "$core/scroll_capture.rs" "$d/after.rs"
+flags=(--edition 2021 -D warnings -C codegen-units=1 -C opt-level=3)
+for v in base after; do
+  printf '#[path = "%s"] pub mod %s;\n' "../../$core/geometry.rs" geometry "../../$core/scroll_trigger.rs" scroll_trigger "$v.rs" scroll_capture > "$d/lib-$v.rs"
+  taskset -c 1 rustc "${flags[@]}" --crate-name lumora_core --crate-type rlib "$d/lib-$v.rs" -o "$d/lib$v.rlib"
+  taskset -c 1 rustc "${flags[@]}" --extern lumora_core="$d/lib$v.rlib" crates/lumora-capture/benches/scroll_memory.rs -o "$d/$v"
+done
+for v in base after after base base after after base; do
+  echo "$v"
+  taskset -c 1 "$d/$v" --stitch
+  taskset -c 1 "$d/$v"
+done
+```
 
 ## Scroll stitching, third pass · 滚动拼接第三轮 · 捲動拼接第三輪
 
