@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -419,6 +419,108 @@ Use the paired script below with `run=AR` for the separate builds (`measured`, t
 **繁體中文** · 首段限制讀取長度，直接填入預留空間，後續各段覆寫同一緩衝區。剛過門檻（8 MiB 加 1 位元組）時，九對耗時中位數均下降。32 MiB 加 64 KiB 的結果受執行順序影響，首輪無故障 P95 從 4.83 升至 5.99 毫秒。同一行程對照的 18 對分段 P50 均下降，大檔案加速 1.03–1.06 倍。64 KiB 單次 PUT 為對照。本機計時不含 HTTP、簽章及退避等待。
 
 下方配對指令碼設定 `run=AR`，分別建置兩版，執行兩輪（`measured`、`repeat`）。兩版使用相同的測試程式，僅 `share/upload.rs` 不同。補充對照 `same` 將兩版 `send_parts` 函式本體編入同一本機程式，每次計時發佈前切換版本，使用同一檔案並交替先後順序。每版每組預熱 3 次、計時 41 次，表中各百分位數取三組中位數。測試核對無故障、中段重試一次、尾段重試一或兩次、尾段失敗三次的傳送量、請求數、合併及中止次數。隔離建置省略設定模組與 TOML 測試，使用快取的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可執行 T 組。
+
+## Multipart uploads, fourth pass · 分享分片第四轮 · 分享分段第四輪
+
+**AZ4** · [Raw data · 原始数据 · 原始資料](performance-share-upload-4.tsv) · [Rust](../crates/lumora-core/benches/share_upload.rs) · [Core · 核心](../crates/lumora-core/src/share/upload.rs) · `8864616` · Lumora 0.7.0
+
+**English** · Keep the third pass. In four archived pairs (`paired`), the candidate (`slice`) took 1.88–9.35% longer at P50 than `base` in all five 32 MiB + 64 KiB cases. It won only 3 of 20 comparisons. The 8 MiB + 1 byte boundary and 64 KiB control each split 2–2. The candidate source was unavailable after restart. Only the current implementation can be rebuilt.
+
+**简体中文** · 保留第三轮。上轮留下了四组配对数据（`paired`）。在五个 32 MiB 加 64 KiB 的场景中，候选版（`slice`）的 P50 用时均高于基线（`base`），增加 1.88% 至 9.35%，20 次比较中仅 3 次更快。8 MiB 加 1 字节的边界场景和 64 KiB 对照场景各为两胜两负。重启后未找到候选版源码，只能重建现行实现。
+
+**繁體中文** · 保留第三輪。上輪留下四組配對資料（`paired`）。在五個 32 MiB 加 64 KiB 的情境中，候選版（`slice`）的 P50 耗時均高於基準版（`base`），增加 1.88% 至 9.35%，20 次比較中僅 3 次較快。8 MiB 加 1 位元組的邊界情境和 64 KiB 對照情境各為兩勝兩負。重新啟動後未找到候選版原始碼，只能重建現行實作。
+
+**Archived pairs · 历史配对 · 歷史配對** · `paired` · ms · Δ = (slice / base − 1) × 100%
+
+| Metric · 指标 · 指標 | P50 base → slice | P50 Δ | Faster slice · 候选更快 · 候選較快 | P95 base → slice |
+| --- | ---: | ---: | ---: | ---: |
+| `upload_clean` | 4.056748 → 4.429933 | +9.20% | 0/4 | 6.944212 → 6.421979 |
+| `upload_middle` | 4.372791 → 4.455000 | +1.88% | 0/4 | 5.937277 → 17.236399 |
+| `upload_tail` | 4.134314 → 4.467253 | +8.05% | 1/4 | 4.850212 → 20.100488 |
+| `upload_twice` | 4.148520 → 4.449126 | +7.25% | 1/4 | 4.775250 → 5.859291 |
+| `upload_exhausted` | 4.001775 → 4.375856 | +9.35% | 1/4 | 4.977123 → 17.416219 |
+| `upload_boundary` | 0.715648 → 0.721066 | +0.76% | 2/4 | 1.056779 → 0.927761 |
+| `upload_small` | 0.019239 → 0.019219 | -0.10% | 2/4 | 0.026786 → 0.019459 |
+
+**Current code · 现行代码 · 現行程式碼** · `8864616` · Linux x86-64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · ms
+
+| Metric · 指标 · 指標 | review P50 | review P95 | repeat P50 | repeat P95 |
+| --- | ---: | ---: | ---: | ---: |
+| `upload_clean` | 4.473929 | 5.188305 | 5.114283 | 6.222736 |
+| `upload_middle` | 4.462181 | 5.067178 | 5.107654 | 6.073096 |
+| `upload_tail` | 4.694739 | 5.375631 | 5.067523 | 7.140632 |
+| `upload_twice` | 4.673683 | 5.390618 | 4.957153 | 6.236326 |
+| `upload_exhausted` | 4.673908 | 5.585074 | 4.924594 | 6.624568 |
+| `upload_boundary` | 0.711717 | 1.021737 | 0.709619 | 1.022574 |
+| `upload_small` | 0.019124 | 0.027727 | 0.019299 | 0.035469 |
+
+**English** · Each P50 or P95 is the median of that percentile across four runs. Each `--parts` run warms up three times and times 41 calls to `publish_at` per case. The two fresh builds (`review`, `repeat`) ran independently. Their timing varied even with identical source and lockfiles, so compare versions only within `paired`. The default driver’s 36 rows agreed across all four sets on bytes, requests, faults, starts, completions, aborts and outcomes. Checks run outside timing. The local sink excludes HTTP, signing and backoff.
+
+**简体中文** · 各分位数取四次运行对应分位数的中位数。`--parts` 每个场景预热 3 次，计时 41 次 `publish_at`。两次独立构建（`review`、`repeat`）源码和锁文件相同，用时仍有波动，版本比较只用 `paired`。无参数基准的 36 行非计时字段在四组中逐行吻合，核对了字节数、请求、故障、开始、完成、中止和成功状态。校验在计时外执行。本地接收端不含 HTTP、签名和退避等待。
+
+**繁體中文** · 各百分位數取四次執行對應百分位數的中位數。`--parts` 每個情境暖身 3 次，計時 41 次 `publish_at`。兩次獨立建置（`review`、`repeat`）原始碼和鎖定檔相同，耗時仍有波動，版本比較只用 `paired`。無參數基準的 36 列非計時欄位在四組中逐列吻合，核對了位元組數、請求、故障、開始、完成、中止和成功狀態。檢查在計時外執行。本機接收端不含 HTTP、簽章和退避等待。
+
+<details>
+<summary>Linux reproduction · Linux 隔离复测 · Linux 隔離複測</summary>
+
+**English** · Run from the repository root with cached dependencies. The isolated copy omits two TOML tests, `pref_serde_uses_tags` and `style_serde_round_trip`. Both profiles passed 32 share and 7 language tests.
+
+**简体中文** · 在项目根目录使用缓存依赖运行。隔离副本省略依赖 TOML 的 `pref_serde_uses_tags` 和 `style_serde_round_trip`。调试版和优化版各通过 32 项分享测试及 7 项语言测试。
+
+**繁體中文** · 在專案根目錄使用快取相依套件執行。隔離副本省略依賴 TOML 的 `pref_serde_uses_tags` 和 `style_serde_round_trip`。偵錯版和最佳化版各通過 32 項分享測試及 7 項語言測試。
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d target/share-az4.XXXXXX)
+echo "$d"
+git archive 8864616:crates/lumora-core benches/share_upload.rs \
+  src/{color,geometry,selection,snap,share,lumora_doc,filename,i18n,beautify}.rs \
+  src/share/{local,policy_tests,upload,upload_tests}.rs \
+  src/annotate/{document,editor,mod,path,render,shape,style}.rs | tar -x -C "$d"
+(
+  cd "$d"
+  sed -i '906,920d' src/i18n.rs
+  sed -i '977,1004d' src/beautify.rs
+  printf 'pub mod %s;\n' annotate color geometry selection snap i18n share lumora_doc beautify filename > src/lib.rs
+  echo 'pub use geometry::{Point, Rect, Size};' >> src/lib.rs
+  cat > Cargo.toml <<'TOML'
+[workspace]
+[package]
+name = "lumora-core"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.80"
+[dependencies]
+serde = {version="=1.0.229", features=["derive"]}
+serde_json = {version="=1.0.154", features=["float_roundtrip"]}
+thiserror = "=2.0.21"
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+[profile.dev]
+codegen-units = 1
+[[bench]]
+name = "share_upload"
+harness = false
+TOML
+  mkdir tmp
+  export TMPDIR="$PWD/tmp" CARGO_TARGET_DIR="$PWD/target" RAYON_NUM_THREADS=1
+  taskset -c 1 cargo generate-lockfile --offline
+  for mode in dev release; do
+    taskset -c 1 cargo test --offline --locked -j 1 --profile "$mode" --lib -- share:: i18n:: --test-threads=1 --quiet
+  done
+  for run in counts 1 2 3 4; do
+    args=()
+    if [[ $run != counts ]]; then args=(--parts); fi
+    taskset -c 1 cargo bench --offline --locked -j 1 --bench share_upload -- "${args[@]}" > "$run.tsv"
+  done
+)
+```
+
+</details>
 
 ## Multipart uploads, third pass · 分享分片第三轮 · 分享分段第三輪
 
