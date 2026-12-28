@@ -6,6 +6,7 @@
 //! Pass `-- --layer-order` for a short paired reorder / undo / redo comparison.
 //! Pass `-- --layer-splice` for paired insertions, removals and badge renumbering.
 //! Pass `-- --layer-text` for inline text confirmation, replacement and deletion.
+//! Pass `-- --layer-finish` for gesture release and crop history with a warm cache.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 #[allow(unused_imports)]
@@ -18,7 +19,7 @@ use std::time::Instant;
 
 use layers::{LayerUpdate, Layers};
 use lumora_core::annotate::{
-    Annotation, Document, Editor, Effect, Fill, Input, Key, RedactMode, RenderOp, Shape, Style,
+    Annotation, Document, Editor, Effect, Fill, Input, Key, RedactMode, RenderOp, Shape, Style, Tool,
 };
 use lumora_core::{Point, Rect, Size};
 
@@ -373,6 +374,81 @@ fn text_pass(count: usize, edit: TextEdit, incremental: bool, check_each: bool) 
     elapsed.as_secs_f64() * 1_000.0
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Finish {
+    Release,
+    Adjust,
+    Crop,
+}
+
+// Start each release from a displayed drag. Include the actual editor
+// command, reconciliation and parent update preparation on both paths.
+fn finish_pass(count: usize, edit: Finish, incremental: bool, check_each: bool) -> f64 {
+    let drawing = edit != Finish::Crop;
+    let mut editor = Editor::with_document(fixture(count - usize::from(drawing)));
+    let crop = editor.document().crop();
+    let mut cache = Layers::new();
+    sync_layers(&mut cache, editor.document(), false);
+    let mut elapsed = std::time::Duration::ZERO;
+    const EDITS: usize = 32;
+    for tick in 0..EDITS {
+        let at = Point::new(190.0 + tick as f64, 160.0);
+        if drawing {
+            editor.set_tool(Tool::Rect);
+            editor.handle(Input::Down { at: Point::new(100.0, 80.0), clicks: 1, shift: false });
+            editor.handle(Input::Drag { at, shift: false });
+            sync_layers(&mut cache, editor.document(), true);
+        }
+        let up = if edit == Finish::Adjust { Point::new(at.x + 5.0, at.y) } else { at };
+        let revision = editor.document().revision();
+        let start = Instant::now();
+        let effect = if drawing {
+            editor.handle(Input::Up { at: up, shift: false })
+        } else {
+            match tick % 4 {
+                0 => editor.reset_crop(),
+                2 => editor.redo(),
+                _ => editor.undo(),
+            }
+        };
+        let update = sync_layers(&mut cache, editor.document(), incremental);
+        let changed = match update {
+            LayerUpdate::Reload => {
+                black_box(cache.entries().iter().map(|c| &c.layer).collect::<Vec<_>>());
+                true
+            }
+            LayerUpdate::Replace { index, old } => {
+                black_box((&old, &cache.entries()[index].layer));
+                true
+            }
+            LayerUpdate::Unchanged => false,
+            _ => panic!("unexpected layer update on release or crop"),
+        };
+        elapsed += start.elapsed();
+
+        let doc = editor.document();
+        assert_eq!(doc.items().len(), count);
+        assert_eq!(doc.revision(), revision + if edit == Finish::Adjust { 2 } else { 1 });
+        if drawing {
+            let item = &doc.items()[count - 1];
+            assert_eq!(effect, Effect::Inserted(item.id));
+            assert_eq!(&cache.entries()[count - 1].item, item);
+        } else {
+            assert_eq!(effect, Effect::Redraw);
+            assert_eq!(doc.crop(), if tick % 2 == 0 { None } else { crop });
+        }
+        assert_eq!(changed, edit == Finish::Adjust);
+        if check_each || tick + 1 == EDITS {
+            check_frame(&cache, doc);
+        }
+        if drawing {
+            assert_eq!(editor.undo(), Effect::Redraw);
+            sync_layers(&mut cache, editor.document(), true);
+        }
+    }
+    elapsed.as_secs_f64() * 1_000.0
+}
+
 fn live_layers(count: usize, pass: impl Fn(usize, bool, bool) -> f64, names: [&str; 2]) {
     let (warmup, samples) = if std::env::args().any(|s| s == "--bench") { (1, 9) } else { (0, 1) };
     let mut full = Vec::new();
@@ -578,6 +654,18 @@ fn main() {
                 (TextEdit::Clear, ["clear_full", "clear_single"]),
             ] {
                 live_layers(count, |n, single, check| text_pass(n, edit, single, check), names);
+            }
+        }
+        return;
+    }
+    if std::env::args().any(|s| s == "--layer-finish") {
+        for count in [32, 1024] {
+            for (edit, names) in [
+                (Finish::Release, ["release_full", "release_sync"]),
+                (Finish::Adjust, ["adjust_full", "adjust_sync"]),
+                (Finish::Crop, ["crop_full", "crop_sync"]),
+            ] {
+                live_layers(count, |n, single, check| finish_pass(n, edit, single, check), names);
             }
         }
         return;

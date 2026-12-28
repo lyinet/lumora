@@ -1822,6 +1822,41 @@ The same benchmark ran against `c7b88c0` and the updated layer cache in isolated
 
 兩版隔離建置使用同一份新基準，基線為 `c7b88c0`。六對行程交替執行新舊版本。每個行程交替執行 `full` 和 `single`，各暖身一次、取樣九次。表格比較兩版 `single`，列出各行程 P50 和 P95 的中位數、P50 比值和配對勝數。單一行程 P95 為樣本最大值。TSV 以毫秒記錄，另含 `--layers`、`--layer-order`、`--layer-splice` 三對複測，12 項增量路徑的 P50 比值為 0.97× 至 1.03×。Linux 短測不含 AppKit、Core Animation、螢幕顯示和匯出。
 
+## Live editor layers, sixth pass · 编辑器图层合成第六轮 · 編輯器圖層合成第六輪
+
+[TSV](performance-editor-finish.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · [Layers](../crates/lumora-ui/src/editor/layers.rs) · [Document](../crates/lumora-core/src/annotate/document.rs) · Lumora 0.7.0 · `583cd46` → `work` · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-finish
+```
+
+| Metric · 指标 · 指標 | P50 base (µs) | P50 work (µs) | P95 base (µs) | P95 work (µs) | P50 base/work | Wins · 胜 · 勝 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `release_sync_32` | 29.578 | 5.764 | 35.802 | 6.429 | 5.13× | 6/6 |
+| `adjust_sync_32` | 34.431 | 9.005 | 41.267 | 16.283 | 3.82× | 6/6 |
+| `crop_sync_32` | 24.557 | 2.134 | 31.282 | 2.247 | 11.51× | 6/6 |
+| `release_sync_1024` | 890.916 | 7.083 | 978.049 | 8.886 | 125.77× | 6/6 |
+| `adjust_sync_1024` | 918.600 | 11.067 | 1001.130 | 13.625 | 83.01× | 6/6 |
+| `crop_sync_1024` | 886.365 | 2.239 | 975.591 | 2.635 | 395.88× | 6/6 |
+
+**English** · Each sample sums 32 commands on 32 or 1,024 layers. `release` ends a rectangle gesture at the last displayed position. `adjust` releases five points to the right and replaces the final layer. `crop` cycles through reset, undo, redo and undo. The cache can skip revisions that only record history or change the visible rectangle. A scale change, batch or unverified edit still requires reconciliation.
+
+Both isolated builds used the same benchmark. The table compares the live `sync` paths across six alternating process pairs. Each process interleaves `full` and `sync`, with one warmup and nine samples per path. Each cell is the median of six process percentiles. P95 is each process's maximum. The TSV uses milliseconds. Timing includes editor commands, cache work and preparing parent updates. Drag setup, checks, AppKit and Core Animation are excluded.
+
+The TSV also covers `--layers`, `--layer-order`, `--layer-splice` and `--layer-text`. At 1,024 layers, confirming unchanged text took 21.39 → 14.02 µs. Badge insertion rose from 15.14 to 16.04 µs and text replacement from 27.03 to 28.09 µs. Short runs cannot establish long-term trends.
+
+**简体中文** · 每个样本累计 32 次操作，文档含 32 或 1,024 个图层。`release` 在矩形拖动的最后显示位置松手。`adjust` 在右移 5 点后松手，替换最后一层。`crop` 循环执行重置裁剪、撤销、重做、撤销。只记录历史或更改可见矩形时，缓存可以跳过扫描。缩放变化、批处理或无法确认的编辑仍需全量核对。
+
+两版隔离构建使用同一份基准。表格比较实时 `sync` 路径，六对进程交替先后顺序。每个进程交替运行 `full` 和 `sync`，每条路径预热一次、采样九次。表中取六个进程各分位数的中位数，单进程 P95 为最大值。TSV 单位为毫秒。计时包含编辑器命令、缓存同步和父图层更新准备，排除拖动准备、校验、AppKit 和 Core Animation。
+
+TSV 也包含 `--layers`、`--layer-order`、`--layer-splice` 和 `--layer-text`。1,024 层确认未变文本耗时从 21.39 降至 14.02 µs。徽章插入从 15.14 增至 16.04 µs，文本替换从 27.03 增至 28.09 µs。短测无法判定长期趋势。
+
+**繁體中文** · 每個樣本累計 32 次操作，文件含 32 或 1,024 個圖層。`release` 在矩形拖曳的最後顯示位置放開。`adjust` 在右移 5 點後放開，替換最後一層。`crop` 循環執行重設裁切、復原、重做、復原。只記錄歷史或變更可見矩形時，快取可以跳過掃描。縮放變化、批次操作或無法確認的編輯仍需完整核對。
+
+兩版隔離建置使用同一份基準。表格比較即時 `sync` 路徑，六對行程交替先後順序。每個行程交替執行 `full` 和 `sync`，每條路徑暖身一次、取樣九次。表中取六個行程各百分位數的中位數，單一行程 P95 為最大值。TSV 單位為毫秒。計時包含編輯器命令、快取同步和父圖層更新準備，排除拖曳準備、檢查、AppKit 和 Core Animation。
+
+TSV 也包含 `--layers`、`--layer-order`、`--layer-splice` 和 `--layer-text`。1,024 層確認未變文字耗時從 21.39 降至 14.02 µs。徽章插入從 15.14 增至 16.04 µs，文字替換從 27.03 增至 28.09 µs。短測無法判定長期趨勢。
+
 ## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
 
 **AF** · [TSV](performance-history-cleanup.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d2be636 + AF · Linux x86_64 · CPU 1 · rustc 1.99.1

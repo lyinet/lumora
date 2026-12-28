@@ -461,24 +461,34 @@ impl Editor {
     /// Finish inline text editing. `size` is the measured text size. Empty
     /// text deletes an existing annotation (or creates nothing).
     pub fn commit_text(&mut self, id: Option<AnnotationId>, origin: Point, text: &str, size: Size) -> Effect {
-        let text = text.trim_end_matches('\n').to_string();
+        let text = text.trim_end_matches('\n');
         let empty = text.trim().is_empty();
-        match id.and_then(|i| self.doc.get(i).cloned()) {
+        match id.and_then(|i| self.doc.get(i)) {
             Some(before) => {
+                let id = before.id;
                 if empty {
                     self.selected = None;
-                    self.doc.remove(before.id);
+                    self.doc.remove(id);
                     return Effect::Redraw;
                 }
+                self.selected = Some(id);
+                // Confirming the same field only reveals its cached layer.
+                // Keep the original origin and background on an edit.
+                if let Shape::Text { text: old, size: old_size, .. } = &before.shape {
+                    if old == text && *old_size == size {
+                        return Effect::Redraw;
+                    }
+                }
                 let background = matches!(before.shape, Shape::Text { background: true, .. });
-                let shape = Shape::Text { origin: text_origin(&before.shape, origin), text, size, background };
-                self.doc.update(before.id, |a| a.shape = shape);
-                self.selected = Some(before.id);
+                let shape =
+                    Shape::Text { origin: text_origin(&before.shape, origin), text: text.to_owned(), size, background };
+                self.doc.update(id, |a| a.shape = shape);
                 Effect::Redraw
             }
             None if empty => Effect::Redraw,
             None => {
-                let shape = Shape::Text { origin, text, size, background: self.options.text_background };
+                let shape =
+                    Shape::Text { origin, text: text.to_owned(), size, background: self.options.text_background };
                 let id = self.doc.add(shape, self.style);
                 self.selected = Some(id);
                 Effect::Inserted(id)
@@ -1054,6 +1064,28 @@ mod tests {
         let n = e.document().history().undo_len();
         e.commit_text(None, p(0.0, 0.0), "", Size::ZERO);
         assert_eq!(e.document().history().undo_len(), n);
+    }
+
+    #[test]
+    fn confirming_text_reselects_without_history_but_resizing_is_undoable() {
+        let mut e = editor();
+        let size = Size::new(60.0, 24.0);
+        let origin = p(25.0, 30.0);
+        let Effect::Inserted(id) = e.commit_text(None, origin, "Hello", size) else { panic!() };
+        let original = e.document().get(id).unwrap().clone();
+        let revision = e.document().revision();
+        e.select(None);
+        assert_eq!(e.commit_text(Some(id), Point::ZERO, "Hello\n", size), Effect::Redraw);
+        assert_eq!(e.selected(), Some(id));
+        assert_eq!(e.document().revision(), revision);
+        assert_eq!(e.document().history().undo_len(), 1);
+        let resized = Size::new(95.0, 24.0);
+        e.commit_text(Some(id), Point::ZERO, "Hello", resized);
+        assert_eq!(e.document().revision(), revision + 1);
+        assert!(matches!(e.document().get(id).unwrap().shape,
+            Shape::Text { origin: pos, size, .. } if pos == origin && size == resized));
+        assert_eq!(e.undo(), Effect::Redraw);
+        assert_eq!(e.document().get(id), Some(&original));
     }
 
     #[test]

@@ -3,7 +3,10 @@
 
 use std::collections::HashMap;
 
-use lumora_core::annotate::{document::LayerEdit, Annotation, AnnotationId, Document, Shape};
+use lumora_core::annotate::{
+    document::{LayerChanges, LayerEdit},
+    Annotation, AnnotationId, Document, Shape,
+};
 
 pub(super) struct Cached<L> {
     pub item: Annotation,
@@ -70,11 +73,8 @@ impl<L> Layers<L> {
         Some(&self.entries[self.text_index].layer)
     }
 
-    fn single_edit(&self, doc: &Document, text_scale: f64, editing: Option<AnnotationId>) -> Option<LayerEdit> {
-        if text_scale != self.text_scale {
-            return None;
-        }
-        let edit = doc.layer_edit_since(self.revision?)?;
+    fn single_edit(&self, doc: &Document, changes: LayerChanges, editing: Option<AnnotationId>) -> Option<LayerEdit> {
+        let LayerChanges::Single(edit) = changes else { return None };
         let len = self.entries.len();
         let expected = match edit {
             LayerEdit::Insert(_) => len + 1,
@@ -128,7 +128,14 @@ impl<L> Layers<L> {
         mut build: impl FnMut(&Annotation, Option<u32>) -> L,
         mut hide: impl FnMut(&L, bool),
     ) -> LayerUpdate<L> {
-        if self.revision == Some(doc.revision()) && self.text_scale == text_scale {
+        let changes = match self.revision {
+            Some(rev) if self.text_scale == text_scale => doc.layer_changes_since(rev),
+            _ => LayerChanges::Reconcile,
+        };
+        if changes == LayerChanges::Unchanged {
+            // Keep the base for the next edit current after a crop or
+            // the undo record for an already displayed gesture.
+            self.revision = Some(doc.revision());
             // Opening or dismissing an unchanged field only affects visibility.
             if editing != self.editing {
                 for id in [self.editing, editing].into_iter().flatten() {
@@ -141,7 +148,7 @@ impl<L> Layers<L> {
             return LayerUpdate::Unchanged;
         }
 
-        let index = match self.single_edit(doc, text_scale, editing) {
+        let index = match self.single_edit(doc, changes, editing) {
             Some(LayerEdit::Insert(index)) if u32::try_from(index).is_ok() => {
                 let item = &doc.items()[index];
                 let step = if matches!(item.shape, Shape::Step { .. }) {
@@ -656,6 +663,64 @@ mod tests {
         assert!(matches!(sync(&editor, None), LayerUpdate::Insert { index: 1 }));
         assert_eq!(editor.undo(), Effect::Redraw);
         assert!(matches!(sync(&editor, None), LayerUpdate::Replace { index: 1, old: (5, _) }));
+    }
+
+    #[test]
+    fn crops_preserve_visibility_and_the_next_single_edit() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let text = |x| Shape::Text {
+            origin: Point::new(x, 0.0),
+            text: "A".into(),
+            size: Size::new(30.0, 20.0),
+            background: false,
+        };
+        let ids = doc.add_many(vec![text(0.0), text(60.0)], Style::default());
+        let mut cache = Layers::new();
+        let build = |_: &Annotation, _: Option<u32>| Cell::new(false);
+        cache.sync(&doc, 1.0, Some(ids[0]), build, Cell::set);
+        assert!(doc.set_crop(Some(Rect::new(20.0, 10.0, 60.0, 40.0))));
+        assert!(doc.undo());
+        assert!(doc.redo());
+        let update = cache.sync(&doc, 1.0, Some(ids[1]), |_, _| panic!("same canvas"), Cell::set);
+        assert!(matches!(update, LayerUpdate::Unchanged));
+        assert!(!cache.entries()[0].layer.get());
+        assert!(cache.entries()[1].layer.get());
+
+        assert!(doc.update(ids[0], |a| a.style.opacity = 60));
+        let update = cache.sync(&doc, 1.0, Some(ids[1]), build, Cell::set);
+        assert!(matches!(update, LayerUpdate::Replace { index: 0, .. }));
+        assert!(doc.set_crop(None));
+        let update = cache.sync(&doc, 2.0, Some(ids[1]), build, Cell::set);
+        assert!(matches!(update, LayerUpdate::Reload));
+        assert!(cache.entries()[1].layer.get());
+
+        // A replacement followed by a crop still needs its new contents.
+        assert!(doc.update(ids[1], |a| a.shape = text(45.0)));
+        assert!(doc.set_crop(Some(Rect::new(0.0, 0.0, 55.0, 45.0))));
+        let update = cache.sync(&doc, 2.0, None, build, Cell::set);
+        assert!(matches!(update, LayerUpdate::Replace { index: 1, .. }));
+        assert_eq!(cache.entries()[1].item, doc.items()[1]);
+        assert!(!cache.entries()[1].layer.get());
+    }
+
+    #[test]
+    fn releasing_beyond_the_last_drag_renders_the_final_geometry() {
+        use lumora_core::annotate::{Editor, Effect, Input, Tool};
+
+        let mut editor = Editor::new(Size::new(160.0, 90.0));
+        editor.set_tool(Tool::Rect);
+        editor.handle(Input::Down { at: Point::ZERO, clicks: 1, shift: false });
+        editor.handle(Input::Drag { at: Point::new(40.0, 30.0), shift: false });
+        let mut cache = Layers::new();
+        let build = |item: &Annotation, _: Option<u32>| item.shape.clone();
+        cache.sync(editor.document(), 1.0, None, build, |_, _| unreachable!());
+        let old = cache.entries()[0].layer.clone();
+        let up = editor.handle(Input::Up { at: Point::new(65.0, 50.0), shift: false });
+        assert!(matches!(up, Effect::Inserted(_)));
+        let update = cache.sync(editor.document(), 1.0, None, build, |_, _| unreachable!());
+        assert!(matches!(update, LayerUpdate::Replace { index: 0, .. }));
+        assert_ne!(cache.entries()[0].layer, old);
+        assert_eq!(cache.entries()[0].layer, editor.document().items()[0].shape);
     }
 
     #[test]

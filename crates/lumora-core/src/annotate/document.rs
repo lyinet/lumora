@@ -135,6 +135,14 @@ pub enum LayerEdit {
     Reorder { from: usize, to: usize },
 }
 
+/// Work needed to bring a view's paint-ordered annotations up to date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerChanges {
+    Unchanged,
+    Single(LayerEdit),
+    Reconcile,
+}
+
 /// The document being edited.
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -153,13 +161,23 @@ struct DocumentState {
     next_id: AnnotationId,
     /// Bumped on every change, so views can cheaply tell they're stale.
     revision: u64,
-    /// Other mutations invalidate this hint by advancing the revision.
+    /// Last revision that could have changed the paint-ordered items.
+    layer_revision: u64,
+    /// A hint is valid only at its stamped document or layer revision.
     last_edit: Option<(u64, LayerEdit)>,
 }
 
 impl Document {
     pub fn new(size: Size) -> Self {
-        let state = DocumentState { size, items: Vec::new(), crop: None, next_id: 1, revision: 0, last_edit: None };
+        let state = DocumentState {
+            size,
+            items: Vec::new(),
+            crop: None,
+            next_id: 1,
+            revision: 0,
+            layer_revision: 0,
+            last_edit: None,
+        };
         Document { state, history: History::default() }
     }
 
@@ -209,6 +227,25 @@ impl Document {
 
     pub fn revision(&self) -> u64 {
         self.state.revision
+    }
+
+    /// Changes to the layers since a previous revision of this document.
+    /// Crops affect the visible rect, and recording a gesture affects history.
+    /// Neither changes the canvas or the items used to render the layers.
+    #[inline]
+    pub fn layer_changes_since(&self, revision: u64) -> LayerChanges {
+        let state = &self.state;
+        if (state.layer_revision..=state.revision).contains(&revision) {
+            return LayerChanges::Unchanged;
+        }
+        // A pointer release can update the last frame and then record the
+        // gesture. Only use a hint stamped by the actual layer mutation.
+        if let Some((at, edit)) = state.last_edit {
+            if at == state.layer_revision && revision.checked_add(1) == Some(at) {
+                return LayerChanges::Single(edit);
+            }
+        }
+        LayerChanges::Reconcile
     }
 
     /// Index of the only annotation that may have changed in place since
@@ -375,8 +412,13 @@ impl DocumentState {
         Rect { origin: Point::ZERO, size: self.size }
     }
 
+    fn advance_layers(&mut self, revisions: u64) {
+        self.revision += revisions;
+        self.layer_revision = self.revision;
+    }
+
     fn mark_edit(&mut self, edit: LayerEdit) {
-        self.revision += 1;
+        self.advance_layers(1);
         self.last_edit = Some((self.revision, edit));
     }
 
@@ -441,7 +483,7 @@ impl DocumentState {
                     self.items.append(detached);
                 }
                 // Match the old per-item changes plus the enclosing batch.
-                self.revision += ids.len() as u64 + 1;
+                self.advance_layers(ids.len() as u64 + 1);
                 *verified_at = self.revision;
                 true
             }
@@ -462,19 +504,19 @@ impl DocumentState {
                 }
                 self.items.insert(*index, item.clone());
                 self.next_id = self.next_id.max(item.id + 1);
-                Some(LayerEdit::Insert(*index))
+                LayerEdit::Insert(*index)
             }
             (Command::Delete { index, item }, false) | (Command::Insert { index, item }, true) => {
                 if self.items.get(*index).map(|a| a.id) != Some(item.id) {
                     return false;
                 }
                 self.items.remove(*index);
-                Some(LayerEdit::Remove { index: *index, id: item.id })
+                LayerEdit::Remove { index: *index, id: item.id }
             }
             (Command::Replace { before, after }, _) => match self.index_of(before.id) {
                 Some(i) if before.id == after.id => {
                     self.items[i] = if undo { before } else { after }.clone();
-                    Some(LayerEdit::Replace(i))
+                    LayerEdit::Replace(i)
                 }
                 _ => return false,
             },
@@ -488,12 +530,13 @@ impl DocumentState {
                 } else {
                     self.items[*to..=*from].rotate_right(1);
                 }
-                Some(LayerEdit::Reorder { from: *from, to: *to })
+                LayerEdit::Reorder { from: *from, to: *to }
             }
             (Command::Crop { before, after }, _) => {
                 let crop = if undo { before } else { after };
                 self.crop = crop.and_then(|r| r.normalized().intersection(&self.canvas()));
-                None
+                self.revision += 1;
+                return true;
             }
             (Command::Batch(cmds), _) => {
                 // The commands already encode the rollback log. Undo walks
@@ -507,14 +550,12 @@ impl DocumentState {
                         return false;
                     }
                 }
-                None
+                // A batch's final child cannot stand in for the entire batch.
+                self.advance_layers(1);
+                return true;
             }
         };
-        if let Some(edit) = edit {
-            self.mark_edit(edit);
-        } else {
-            self.revision += 1;
-        }
+        self.mark_edit(edit);
         true
     }
 }
@@ -545,7 +586,7 @@ impl Document {
             ids.push(id);
             self.state.items.push(Annotation { id, shape, style });
         }
-        self.state.revision += count as u64 + 1;
+        self.state.advance_layers(count as u64 + 1);
         self.history.push(Step::Tail {
             start,
             ids: ids.clone(),
@@ -580,7 +621,10 @@ impl Document {
         let Some(index) = self.index_of(before.id) else { return };
         if self.state.items[index] != before {
             self.history.push(Step::Replace { index, other: before });
-            self.state.mark_edit(LayerEdit::Replace(index));
+            // The live gesture already advanced layer_revision. Preserve the
+            // replacement hint for consumers tracking individual revisions.
+            self.state.revision += 1;
+            self.state.last_edit = Some((self.state.revision, LayerEdit::Replace(index)));
         }
     }
 
@@ -611,7 +655,7 @@ impl Document {
         }
         let ids = self.state.items.iter().map(|a| a.id).collect();
         let detached = std::mem::take(&mut self.state.items);
-        self.state.revision += count as u64 + 1;
+        self.state.advance_layers(count as u64 + 1);
         self.history.push(Step::Tail { start: 0, ids, detached, verified_at: self.state.revision });
         true
     }
@@ -658,6 +702,61 @@ mod tests {
 
     fn doc() -> Document {
         Document::new(Size::new(200.0, 100.0))
+    }
+
+    #[test]
+    fn only_synchronized_gestures_and_crops_can_skip_layer_work() {
+        let mut d = doc();
+        let item = Annotation { id: d.new_id(), shape: rect_shape(0.0), style: Style::default() };
+        d.insert_untracked(item.clone());
+        let drawn = d.revision();
+        d.record(Command::Insert { index: 0, item: item.clone() });
+        assert!(d.set_crop(Some(Rect::new(5.0, 0.0, 40.0, 40.0))));
+        assert!(d.undo());
+        assert!(d.redo());
+        assert_eq!(d.layer_changes_since(drawn), LayerChanges::Unchanged);
+        assert_eq!(d.layer_changes_since(drawn - 1), LayerChanges::Single(LayerEdit::Insert(0)));
+        assert_eq!(d.layer_edit_since(drawn - 1), None);
+        assert_eq!(d.layer_changes_since(d.revision() + 1), LayerChanges::Reconcile);
+
+        let before_move = d.revision();
+        d.set_untracked(Annotation { shape: rect_shape(20.0), ..item.clone() });
+        let moved = d.revision();
+        d.record_change(item);
+        assert_eq!(d.layer_changes_since(moved), LayerChanges::Unchanged);
+        assert_eq!(d.layer_changes_since(before_move), LayerChanges::Reconcile);
+        assert!(d.undo());
+        assert_eq!(d.layer_changes_since(moved), LayerChanges::Reconcile);
+        let undone = d.revision();
+        assert!(d.redo());
+        assert_eq!(d.layer_changes_since(undone), LayerChanges::Single(LayerEdit::Replace(0)));
+    }
+
+    #[test]
+    fn a_trailing_crop_never_masks_changes_to_the_layer_list() {
+        let mut d = doc();
+        let id = d.add(rect_shape(0.0), Style::default());
+        let mut previous = d.revision();
+        d.add_many(vec![rect_shape(10.0), rect_shape(20.0)], Style::default());
+        let mut changed = |d: &Document| {
+            assert_eq!(d.layer_changes_since(previous), LayerChanges::Reconcile);
+            previous = d.revision();
+            assert_eq!(d.layer_changes_since(previous), LayerChanges::Unchanged);
+        };
+        changed(&d);
+        assert!(d.undo());
+        changed(&d);
+        assert!(d.redo());
+        changed(&d);
+        assert!(d.clear());
+        changed(&d);
+        assert!(d.undo());
+        changed(&d);
+        let crop = Command::Crop { before: None, after: Some(Rect::new(0.0, 0.0, 40.0, 40.0)) };
+        assert!(d.execute(Command::Batch(vec![Command::Reorder { id, from: 0, to: 2 }, crop])));
+        changed(&d);
+        assert!(d.undo());
+        changed(&d);
     }
 
     #[test]
