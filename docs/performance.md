@@ -7,6 +7,48 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Scrolling capture memory, second pass · 滚动截图内存第二轮 · 捲動截圖記憶體第二輪
+
+**AU** · [Raw data · 原始数据 · 原始資料](performance-scroll-memory-2.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · `e1e88aa` → AU · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- scroll_capture:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --memory-2
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --memory-2 --reverse
+```
+
+| Case · 场景 · 情境 | Peak B · 峰值字节 · 峰值位元組 | Reduction · 降幅 · 降幅 | P50 ms · Forward · 正序 · 正序 | P50 ms · Reverse · 反序 · 反序 | Faster pairs · 更快组数 · 較快組數 |
+|---|---:|---:|---:|---:|---:|
+| `two_down` | 10,752,000 → 8,296,512 | 22.84% | 1.201 → 1.247 | 1.177 → 1.173 | 3/6 |
+| `two_up` | 9,523,200 → 8,296,512 | 12.88% | 1.213 → 1.220 | 1.222 → 1.177 | 4/6 |
+| `three_down` | 10,754,112 → 10,754,112 | 0.00% | 5.090 → 1.656 | 1.612 → 1.673 | 4/6 |
+| `six_down` | 16,896,000 → 13,211,712 | 21.81% | 3.043 → 3.309 | 2.950 → 3.073 | 1/6 |
+| `small_steps` | 11,245,632 → 10,590,272 | 5.83% | 3.480 → 3.412 | 3.346 → 3.317 | 3/6 |
+| `ten_small` | 11,614,272 → 11,614,272 | 0.00% | 4.503 → 4.239 | 4.226 → 4.176 | 4/6 |
+| `both_ends` | 20,070,400 → 18,841,600 | 6.12% | 17.923 → 18.396 | 17.873 → 17.597 | 3/6 |
+| `down` | 16,898,112 → 15,669,312 | 7.27% | 3.819 → 4.106 | 3.950 → 3.993 | 0/6 |
+| `up` | 16,898,112 → 16,793,600 | 0.62% | 4.612 → 4.816 | 12.359 → 10.574 | 3/6 |
+| `mixed` | 14,438,400 → 13,211,712 | 8.50% | 4.357 → 4.479 | 4.416 → 4.509 | 2/6 |
+| `uneven` | 18,026,432 → 16,715,072 | 7.27% | 5.688 → 6.061 | 5.715 → 6.026 | 1/6 |
+
+**English** · Peak live bytes fell in nine cases and held steady in two. On a two-frame downward capture, releasing overlapping pixels before growing the output saved 22.84%. The first append keeps its full allowance. Later growth can defer part of the reservation, with a fresh budget check when the other end grows. Copying and resizing cost time. Eight frames down were slower in all six pairs. At width 1366, six extra pairs running only `uneven` in fresh processes gave P50 **5.748 → 6.005 ms**, slower in all six.
+
+Both revisions used the same AU driver and isolated Rust modules compiled with `-O -C codegen-units=1`. The locked workspace lacked an offline dependency. Each case order had three pairs alternating version order, one warm-up and nine samples per case. The table shows medians of P50 times for pushing frames and checked export. Peak P50 and P95 were identical across pairs. The separate `isolated` rows filter the case loop to `uneven`. Each replay checks frame outcomes, dimensions, every pixel and live bytes after dropping the output.
+
+BGRA inputs are 1280 × 800 with 32/16 px fixed bands and 240 px steps, except `uneven` (1366 wide), `small_steps` (64 px) and `ten_small` (72 px). The default is eight frames. `both_ends` goes 4 → 0 → 8 in 13 frames. Peak counts live Rust allocation sizes above the prepared page, including an input frame. Reallocation counts the size difference. Allocator overhead, process RSS, native capture and encoding were outside this test.
+
+**简体中文** · 活跃分配峰值 9 项下降、2 项持平。扩容前释放输入帧的重叠部分，两帧向下峰值降低 22.84%。首次向下追加保留整步预留，后续可分两次申请，另一端增长后重新检查预算。复制和扩容也有耗时，八帧向下六对均变慢。宽 1366 的 `uneven` 另用新进程单独测六对，P50 **5.748 → 6.005 ms**，六对均变慢。
+
+工作区离线缺依赖，两个版本用同一份 AU 基准和隔离模块，以 `-O -C codegen-units=1` 编译。正反场景顺序各三对，交替版本先后，每项预热一次、采样九次。表中时间为逐帧推入和检查后导出的 P50 组间中位数。各组峰值 P50 和 P95 相同。原始表的 `isolated` 行只在场景循环中保留 `uneven`。每次核对推入状态、尺寸、全部像素及释放成品后的活跃字节。
+
+默认八帧 1280 × 800 BGRA，固定顶栏和底栏各 32、16 像素，步长 240 像素。`uneven` 宽 1366，`small_steps` 和 `ten_small` 步长各 64、72 像素。`both_ends` 用 13 帧按 4 → 0 → 8 折返。峰值扣除预建页面，包含一帧输入，重分配只计大小差额。未测分配器内部开销、进程 RSS、原生采集或编码。
+
+**繁體中文** · 使用中的配置量峰值有 9 項下降、2 項持平。擴充前釋放輸入影格的重疊部分，兩幀向下峰值降低 22.84%。首次向下追加保留整步空間，後續可分兩次申請，另一端增長後重新檢查預算。複製和擴充也會耗時，八幀向下六對均變慢。寬 1366 的 `uneven` 另用新行程單獨測六對，P50 **5.748 → 6.005 ms**，六對均變慢。
+
+工作區離線缺少相依套件，兩個版本使用同一份 AU 基準和隔離模組，以 `-O -C codegen-units=1` 編譯。正反情境順序各三對，交替版本先後，每項預熱一次、取樣九次。表中時間為逐幀推入和檢查後匯出的 P50 組間中位數。各組峰值 P50 和 P95 相同。原始表的 `isolated` 列只在情境迴圈保留 `uneven`。每次核對推入狀態、尺寸、全部像素及釋放成品後使用中的位元組數。
+
+預設八幀 1280 × 800 BGRA，固定頂欄和底欄各 32、16 像素，步長 240 像素。`uneven` 寬 1366，`small_steps` 和 `ten_small` 步長各 64、72 像素。`both_ends` 用 13 幀按 4 → 0 → 8 折返。峰值扣除預建頁面，包含一幀輸入，重新配置只計大小差額。未測配置器內部開銷、行程 RSS、原生擷取或編碼。
+
 ## Batch OCR, second pass · 批量 OCR 第二轮 · 批次 OCR 第二輪
 
 **AT** · [Raw data · 原始数据 · 原始資料](performance-ocr-batch-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · `ded7d4a` → 0.7.0
