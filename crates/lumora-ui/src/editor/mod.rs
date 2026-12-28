@@ -1168,6 +1168,16 @@ impl State {
                 match update {
                     LayerUpdate::Unchanged => {}
                     LayerUpdate::Remove { old } => old.removeFromSuperlayer(),
+                    LayerUpdate::Append { start } => {
+                        for entry in &cache.entries()[start..] {
+                            self.annotations.addSublayer(&entry.layer);
+                        }
+                    }
+                    LayerUpdate::RemoveTail { old } => {
+                        for child in old {
+                            child.removeFromSuperlayer();
+                        }
+                    }
                     LayerUpdate::Insert { index } | LayerUpdate::Move { index } => {
                         let child = &*cache.entries()[index as usize].layer;
                         if matches!(update, LayerUpdate::Move { .. }) {

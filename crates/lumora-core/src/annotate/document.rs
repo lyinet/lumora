@@ -143,6 +143,15 @@ pub enum LayerChanges {
     Reconcile,
 }
 
+/// A single edit and a bulk suffix transfer are mutually exclusive.
+/// Keep one hint so advancing a drag doesn't also invalidate a second cache.
+#[derive(Debug, Clone, Copy)]
+enum LayerHint {
+    Reconcile,
+    Single(u64, LayerEdit),
+    Tail { before: u64, old_len: usize },
+}
+
 /// The document being edited.
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -163,8 +172,7 @@ struct DocumentState {
     revision: u64,
     /// Last revision that could have changed the paint-ordered items.
     layer_revision: u64,
-    /// A hint is valid only at its stamped document or layer revision.
-    last_edit: Option<(u64, LayerEdit)>,
+    layer_hint: LayerHint,
 }
 
 impl Document {
@@ -176,7 +184,7 @@ impl Document {
             next_id: 1,
             revision: 0,
             layer_revision: 0,
-            last_edit: None,
+            layer_hint: LayerHint::Reconcile,
         };
         Document { state, history: History::default() }
     }
@@ -240,12 +248,20 @@ impl Document {
         }
         // A pointer release can update the last frame and then record the
         // gesture. Only use a hint stamped by the actual layer mutation.
-        if let Some((at, edit)) = state.last_edit {
+        if let LayerHint::Single(at, edit) = state.layer_hint {
             if at == state.layer_revision && revision.checked_add(1) == Some(at) {
                 return LayerChanges::Single(edit);
             }
         }
         LayerChanges::Reconcile
+    }
+
+    /// Previous item count if only a suffix was added or removed since
+    /// `revision`. The first min(old, new) items are unchanged. A view that
+    /// cannot handle batches can still use `layer_changes_since` alone.
+    pub fn layer_tail_since(&self, revision: u64) -> Option<usize> {
+        let LayerHint::Tail { before, old_len } = self.state.layer_hint else { return None };
+        (before == revision).then_some(old_len)
     }
 
     /// Index of the only annotation that may have changed in place since
@@ -261,7 +277,7 @@ impl Document {
     /// Return a hint only for the immediately preceding revision of this
     /// document. A batch or a missed revision requires full reconciliation.
     pub fn layer_edit_since(&self, revision: u64) -> Option<LayerEdit> {
-        let (at, edit) = self.state.last_edit?;
+        let LayerHint::Single(at, edit) = self.state.layer_hint else { return None };
         (at == self.state.revision && revision.checked_add(1) == Some(at)).then_some(edit)
     }
 
@@ -415,16 +431,24 @@ impl DocumentState {
     fn advance_layers(&mut self, revisions: u64) {
         self.revision += revisions;
         self.layer_revision = self.revision;
+        self.layer_hint = LayerHint::Reconcile;
+    }
+
+    fn mark_tail(&mut self, old_len: usize) {
+        let before = self.revision;
+        // Match the old per-item changes plus the enclosing batch.
+        self.advance_layers(old_len.abs_diff(self.items.len()) as u64 + 1);
+        self.layer_hint = LayerHint::Tail { before, old_len };
     }
 
     fn mark_edit(&mut self, edit: LayerEdit) {
         self.advance_layers(1);
-        self.last_edit = Some((self.revision, edit));
+        self.layer_hint = LayerHint::Single(self.revision, edit);
     }
 
     fn index_of(&self, id: AnnotationId) -> Option<usize> {
         // Selection checks after undo/redo often ask for the layer we just edited.
-        if let Some((at, edit)) = self.last_edit {
+        if let LayerHint::Single(at, edit) = self.layer_hint {
             let index = match edit {
                 LayerEdit::Insert(index) | LayerEdit::Replace(index) => Some(index),
                 LayerEdit::Reorder { to, .. } => Some(to),
@@ -475,6 +499,7 @@ impl DocumentState {
                         }
                     }
                 }
+                let old_len = self.items.len();
                 if *start == 0 {
                     std::mem::swap(&mut self.items, detached);
                 } else if attached {
@@ -482,8 +507,7 @@ impl DocumentState {
                 } else {
                     self.items.append(detached);
                 }
-                // Match the old per-item changes plus the enclosing batch.
-                self.advance_layers(ids.len() as u64 + 1);
+                self.mark_tail(old_len);
                 *verified_at = self.revision;
                 true
             }
@@ -497,8 +521,8 @@ impl DocumentState {
             (Command::Insert { index, item }, false) | (Command::Delete { index, item }, true) => {
                 // IDs are unique. Restoring the most recently removed ID
                 // cannot collide until another edit advances the revision.
-                let just_removed = matches!(self.last_edit,
-                    Some((at, LayerEdit::Remove { id, .. })) if at == self.revision && id == item.id);
+                let just_removed = matches!(self.layer_hint,
+                    LayerHint::Single(at, LayerEdit::Remove { id, .. }) if at == self.revision && id == item.id);
                 if *index > self.items.len() || (!just_removed && self.index_of(item.id).is_some()) {
                     return false;
                 }
@@ -586,7 +610,7 @@ impl Document {
             ids.push(id);
             self.state.items.push(Annotation { id, shape, style });
         }
-        self.state.advance_layers(count as u64 + 1);
+        self.state.mark_tail(start);
         self.history.push(Step::Tail {
             start,
             ids: ids.clone(),
@@ -624,7 +648,7 @@ impl Document {
             // The live gesture already advanced layer_revision. Preserve the
             // replacement hint for consumers tracking individual revisions.
             self.state.revision += 1;
-            self.state.last_edit = Some((self.state.revision, LayerEdit::Replace(index)));
+            self.state.layer_hint = LayerHint::Single(self.state.revision, LayerEdit::Replace(index));
         }
     }
 
@@ -655,7 +679,7 @@ impl Document {
         }
         let ids = self.state.items.iter().map(|a| a.id).collect();
         let detached = std::mem::take(&mut self.state.items);
-        self.state.advance_layers(count as u64 + 1);
+        self.state.mark_tail(count);
         self.history.push(Step::Tail { start: 0, ids, detached, verified_at: self.state.revision });
         true
     }
@@ -742,6 +766,39 @@ mod tests {
         let undone = d.revision();
         assert!(d.redo());
         assert_eq!(d.layer_changes_since(undone), LayerChanges::Single(LayerEdit::Replace(0)));
+    }
+
+    #[test]
+    fn tail_hint_requires_the_exact_pre_batch_revision() {
+        let mut d = doc();
+        let style = Style::default();
+        let id = d.add(rect_shape(0.0), style);
+        let before = d.revision();
+        d.add_many(vec![rect_shape(10.0), rect_shape(20.0)], style);
+        let added = d.revision();
+        assert_eq!(added, before + 3);
+        assert_eq!(d.layer_tail_since(before), Some(1));
+        assert_eq!(d.layer_tail_since(before - 1), None);
+        assert_eq!(d.layer_tail_since(before + 1), None);
+        assert_eq!(d.layer_tail_since(added), None);
+        assert_eq!(d.layer_edit_since(before), None);
+        assert!(d.undo());
+        assert_eq!(d.layer_tail_since(added), Some(3));
+        assert_eq!(d.layer_tail_since(before), None);
+        let removed = d.revision();
+        assert!(d.redo());
+        assert!(d.set_crop(Some(Rect::new(0.0, 0.0, 40.0, 40.0))));
+        assert_eq!(d.layer_tail_since(removed), Some(1));
+        assert!(d.update(id, |a| a.style.opacity = 42));
+        assert_eq!(d.layer_tail_since(removed), None);
+        let full = d.revision();
+        assert!(d.clear());
+        assert_eq!(d.layer_tail_since(full), Some(3));
+        let empty = d.revision();
+        assert!(d.undo());
+        assert_eq!(d.layer_tail_since(empty), Some(0));
+        assert!(d.execute(Command::Batch(vec![Command::Reorder { id, from: 0, to: 2 }])));
+        assert_eq!(d.layer_tail_since(empty), None);
     }
 
     #[test]

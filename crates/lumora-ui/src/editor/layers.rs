@@ -19,6 +19,14 @@ pub(super) enum LayerUpdate<L> {
     Insert {
         index: u32,
     },
+    /// Attach the new suffix in paint order.
+    Append {
+        start: usize,
+    },
+    /// Retain all detached children until their native parent is updated.
+    RemoveTail {
+        old: Vec<L>,
+    },
     /// Keep the child alive until it is detached from its parent.
     Remove {
         old: L,
@@ -90,6 +98,43 @@ impl<L> Layers<L> {
             }
         }
         (doc.items().len() == expected).then_some(edit)
+    }
+
+    /// Smart redaction appends several ordinary layers in one undo step.
+    /// A suffix containing badges can change numbers in the prefix on
+    /// replay. Leave it, and whole-document swaps, to reconciliation.
+    fn sync_tail(
+        &mut self,
+        doc: &Document,
+        build: &mut impl FnMut(&Annotation, Option<u32>) -> L,
+        hide: &mut impl FnMut(&L, bool),
+    ) -> Option<LayerUpdate<L>> {
+        let start = doc.layer_tail_since(self.revision?)?;
+        let len = doc.items().len();
+        if start != self.entries.len() || start == 0 || len == 0 {
+            return None;
+        }
+        let update = if start < len {
+            let tail = &doc.items()[start..];
+            if tail.iter().any(|a| matches!(a.shape, Shape::Step { .. })) {
+                return None;
+            }
+            self.entries.extend(tail.iter().map(|item| {
+                let layer = build(item, None);
+                if self.editing == Some(item.id) {
+                    hide(&layer, true);
+                }
+                Cached { item: item.clone(), step: None, layer }
+            }));
+            LayerUpdate::Append { start }
+        } else {
+            if self.entries[len..].iter().any(|c| c.step.is_some()) {
+                return None;
+            }
+            LayerUpdate::RemoveTail { old: self.entries.drain(len..).map(|c| c.layer).collect() }
+        };
+        self.revision = Some(doc.revision());
+        Some(update)
     }
 
     /// The badge being inserted or removed is absent from the cache. Its
@@ -206,7 +251,14 @@ impl<L> Layers<L> {
                 return LayerUpdate::Move { index: to as u32 };
             }
             Some(LayerEdit::Replace(index)) => index,
-            _ => return self.sync_all(doc, text_scale, editing, build, hide),
+            _ => {
+                if self.text_scale == text_scale && self.editing == editing {
+                    if let Some(update) = self.sync_tail(doc, &mut build, &mut hide) {
+                        return update;
+                    }
+                }
+                return self.sync_all(doc, text_scale, editing, build, hide);
+            }
         };
         let item = &doc.items()[index];
         let cached = &mut self.entries[index];
@@ -313,6 +365,89 @@ mod tests {
     use lumora_core::annotate::Style;
     use lumora_core::{Point, Rect, Size};
     use std::cell::Cell;
+
+    #[test]
+    fn tail_updates_retain_siblings_and_restore_hidden_children() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let text = Shape::Text { origin: Point::ZERO, text: "A".into(), size: doc.size(), background: false };
+        let style = Style::default();
+        let badge = Shape::Step { center: Point::ZERO };
+        doc.add(badge.clone(), style);
+        let field = doc.add(text.clone(), style);
+        let mut cache = Layers::new();
+        let mut built = 0;
+        let mut sync = |doc: &Document, editing, serials: &[usize]| {
+            let update = cache.sync(
+                doc,
+                1.0,
+                editing,
+                |_, _| {
+                    built += 1;
+                    (built, Cell::new(false))
+                },
+                |layer, hidden| layer.1.set(hidden),
+            );
+            assert_eq!(cache.entries().len(), doc.items().len());
+            assert_eq!(cache.entries().len(), serials.len());
+            for ((entry, (item, step)), serial) in cache.entries().iter().zip(doc.items_with_steps()).zip(serials) {
+                assert_eq!((&entry.item, entry.step), (item, step));
+                assert_eq!(entry.layer.0, *serial);
+                assert_eq!(entry.layer.1.get(), editing == Some(item.id));
+            }
+            update
+        };
+        let prefix = Some(field);
+        assert!(matches!(sync(&doc, prefix, &[1, 2]), LayerUpdate::Reload));
+        let ids = doc.add_many(vec![text.clone(), text], style);
+        assert!(matches!(sync(&doc, prefix, &[1, 2, 3, 4]), LayerUpdate::Append { start: 2 }));
+        let tail = Some(ids[1]);
+        assert!(matches!(sync(&doc, tail, &[1, 2, 3, 4]), LayerUpdate::Unchanged));
+        assert!(doc.undo());
+        let LayerUpdate::RemoveTail { old } = sync(&doc, tail, &[1, 2]) else { panic!("expected tail removal") };
+        assert_eq!(old.len(), 2);
+        assert_eq!((old[0].0, old[1].0), (3, 4));
+        assert!(old[1].1.get());
+        assert!(doc.redo());
+        assert!(matches!(sync(&doc, tail, &[1, 2, 5, 6]), LayerUpdate::Append { start: 2 }));
+        assert!(matches!(sync(&doc, None, &[1, 2, 5, 6]), LayerUpdate::Unchanged));
+        doc.add(badge, style);
+        assert!(matches!(sync(&doc, None, &[1, 2, 5, 6, 7]), LayerUpdate::Insert { index: 4 }));
+    }
+
+    #[test]
+    fn tail_reconciles_badges_missed_edits_scale_and_visibility() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let text = Shape::Text { origin: Point::ZERO, text: "A".into(), size: doc.size(), background: false };
+        let style = Style::default();
+        let id = doc.add(text.clone(), style);
+        let mut cache = Layers::new();
+        let mut reload = |doc: &Document, scale, editing| {
+            let update = cache.sync(doc, scale, editing, |_, _| (scale, Cell::new(false)), |l, v| l.1.set(v));
+            assert!(matches!(update, LayerUpdate::Reload));
+            assert_eq!(cache.entries().len(), doc.items().len());
+            for (entry, (item, step)) in cache.entries().iter().zip(doc.items_with_steps()) {
+                assert_eq!((&entry.item, entry.step), (item, step));
+                assert_eq!(entry.layer.0, scale);
+                assert_eq!(entry.layer.1.get(), editing == Some(item.id));
+            }
+        };
+        reload(&doc, 1.0, None);
+        doc.add_many(vec![text.clone(), Shape::Step { center: Point::ZERO }], style);
+        reload(&doc, 1.0, None);
+        assert!(doc.undo());
+        reload(&doc, 1.0, None);
+        assert!(doc.update(id, |a| a.style.opacity = 42));
+        doc.add_many(vec![text.clone()], style);
+        reload(&doc, 1.0, None);
+        doc.add_many(vec![text.clone()], style);
+        reload(&doc, 2.0, None);
+        doc.add_many(vec![text], style);
+        reload(&doc, 2.0, Some(id));
+        assert!(doc.clear());
+        reload(&doc, 2.0, Some(id));
+        assert!(doc.undo());
+        reload(&doc, 2.0, Some(id));
+    }
 
     #[test]
     fn first_append_to_a_loaded_document_keeps_cache_capacity() {

@@ -8,9 +8,12 @@
 //! Pass `-- --layer-text` for inline text confirmation, replacement and deletion.
 //! Pass `-- --layer-finish` for gesture release and crop history with a warm cache.
 //! Pass `-- --layer-stroke` for live freehand samples and filtered pointer jitter.
+//! Pass `-- --layer-tail` for smart redaction batches and their undo / redo.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
-#[allow(unused_imports)]
+// Native-only fields are passed to black_box with the whole update so the
+// same benchmark can run against older layer implementations.
+#[allow(unused_imports, dead_code)]
 #[path = "../src/editor/layers.rs"]
 mod layers;
 
@@ -467,6 +470,73 @@ fn live_layers(count: usize, pass: impl Fn(usize, bool, bool) -> f64, names: [&s
     report(&format!("{}_{count}", names[1]), single);
 }
 
+// Time the first application separately (both vectors may grow). Then
+// measure 16 undo/redo pairs with the same document and warm layer cache.
+fn tail_layers(count: usize, batch: usize) {
+    let samples = if std::env::args().any(|s| s == "--bench") { 5 } else { 1 };
+    let rects: Vec<_> = (0..batch).map(|i| Rect::new(40.0, 24.0 + 12.0 * i as f64, 64.0, 10.0)).collect();
+    let mut apply = Vec::new();
+    let mut undo = Vec::new();
+    let mut redo = Vec::new();
+    for run in 0..=samples {
+        let mut editor = Editor::with_document(fixture(count));
+        let mut cache = Layers::new();
+        sync_layers(&mut cache, editor.document(), false);
+        let sync = |cache: &mut Layers<Vec<RenderOp>>, doc: &Document| {
+            let update = sync_layers(cache, doc, true);
+            match update {
+                LayerUpdate::Reload => {
+                    black_box(cache.entries().iter().map(|c| &c.layer).collect::<Vec<_>>());
+                }
+                LayerUpdate::Unchanged => panic!("missed batch"),
+                _ => {
+                    // Appended children are in the cache, removed ones in the update.
+                    black_box((&cache.entries()[count..], &update));
+                }
+            }
+        };
+        let start = Instant::now();
+        let result = editor.add_redactions(black_box(&rects), RedactMode::Pixelate);
+        sync(&mut cache, editor.document());
+        let first = start.elapsed();
+        assert_eq!(result, (batch, Effect::Redraw));
+        if run == 0 {
+            check_frame(&cache, editor.document());
+        }
+        let mut removed = std::time::Duration::ZERO;
+        let mut restored = std::time::Duration::ZERO;
+        for _ in 0..16 {
+            let start = Instant::now();
+            let effect = editor.undo();
+            sync(&mut cache, editor.document());
+            removed += start.elapsed();
+            assert_eq!(effect, Effect::Redraw);
+            assert_eq!(editor.document().items().len(), count);
+            if run == 0 {
+                check_frame(&cache, editor.document());
+            }
+            let start = Instant::now();
+            let effect = editor.redo();
+            sync(&mut cache, editor.document());
+            restored += start.elapsed();
+            assert_eq!(effect, Effect::Redraw);
+            assert_eq!(editor.document().items().len(), count + batch);
+            if run == 0 {
+                check_frame(&cache, editor.document());
+            }
+        }
+        check_frame(&cache, editor.document());
+        if run > 0 {
+            apply.push(first.as_secs_f64() * 1_000.0);
+            undo.push(removed.as_secs_f64() * 1_000.0);
+            redo.push(restored.as_secs_f64() * 1_000.0);
+        }
+    }
+    for (name, times) in [("apply", apply), ("undo", undo), ("redo", redo)] {
+        report(&format!("tail_{name}_{count}_{batch}"), times);
+    }
+}
+
 // Time 32 pointer events on a displayed stroke. The suffix is the number
 // of points already drawn, independent of the 31 background layers.
 fn stroke_layers(tool: Tool, name: &str, points: usize) {
@@ -670,6 +740,14 @@ fn native() {
 
 fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
+    if std::env::args().any(|s| s == "--layer-tail") {
+        for count in [32, 1024] {
+            for batch in [1, 8] {
+                tail_layers(count, batch);
+            }
+        }
+        return;
+    }
     if std::env::args().any(|s| s == "--layer-stroke") {
         for points in [32, 1024] {
             stroke_layers(Tool::Pen, "pen", points);

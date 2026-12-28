@@ -730,17 +730,19 @@ impl Editor {
     }
 
     fn commit_creation(&mut self, id: AnnotationId) -> Effect {
-        let Some(mut item) = self.doc.get(id).cloned() else { return Effect::Redraw };
+        let Some(index) = self.doc.index_of(id) else { return Effect::Redraw };
+        let item = &self.doc.items()[index];
         if !item.shape.is_meaningful(&item.style) {
             self.doc.remove_untracked(id);
             return Effect::Redraw;
         }
-        // Tidy freehand strokes once, at the end.
+        // The last drag already updated the layer. Only freehand cleanup
+        // can change its geometry before recording the insertion.
+        let mut item = item.clone();
         if let Shape::Pen { points } | Shape::Highlighter { points } = &mut item.shape {
             *points = simplify(points, PEN_SIMPLIFY);
+            self.doc.set_untracked(item.clone());
         }
-        self.doc.set_untracked(item.clone());
-        let index = self.doc.index_of(id).unwrap_or(0);
         self.doc.record(Command::Insert { index, item });
         self.selected = Some(id);
         Effect::Inserted(id)
