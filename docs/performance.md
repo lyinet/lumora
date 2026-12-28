@@ -910,6 +910,35 @@ cargo test --locked -j 1 -p lumora-core --lib -- export:: history:: i18n:: --tes
 
 **繁體中文** · 本輪讓連續批次重用一個 `Copier` 工作區。複製緩衝區只在來源檔案需要時增長，目標資料夾變更時清除同名後綴快取。兩次短測使用同一個隔離最佳化建置。每次交替執行三組配對，每種方法每組暖身一次並取樣五次。表格取六個 P50 的中位數。選取列用來核對未變更的選取基準。複製列計入排入、檔案複製、同步和防覆寫發布，檔名與位元組在計時外核對。八個 8 KiB 檔案沒有穩定收益。三十二個 256 位元組檔案整體為 1.06 倍，六組配對中批次方式有三組較快。資料是同一建置的 Linux 結果，不能推斷 macOS 或端對端匯出耗時。
 
+## Share links, third pass · 分享链接第三轮 · 分享連結第三輪
+
+**AY** · [Raw data · 原始数据 · 原始資料](performance-share-links-3.tsv) · [Rust](../crates/lumora-core/benches/share_links.rs) · `3a73996` → AY · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · µs
+
+```sh
+mkdir -p target/perf-tmp
+TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-core --bench share_links -- --manage
+cargo test --locked -j 1 -p lumora-core --lib -- share:: i18n:: --test-threads=1
+```
+
+| Method · 方法 · 方法 | 3a73996 P50 | AY P50 | 3a73996 P95 | AY P95 | P50 × | Faster P50 · 更快 · 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `validate` | 27.981 | 27.111 | 41.673 | 32.308 | 1.03× | 3/3 |
+| `list` | 408.172 | 373.199 | 436.715 | 612.508 | 1.09× | 3/3 |
+| `sweep` | 401.241 | 361.222 | 414.081 | 435.072 | 1.11× | 3/3 |
+| `revoke` | 84.888 | 76.815 | 110.726 | 116.885 | 1.11× | 2/3 |
+
+**English** · Each scan reuses a buffer and, on Unix, the encoded root URL. It still reads and checks every manifest. Revocation checks for leftover files only on a missing path. Each run creates 24 local links, half private with expiry and half public without expiry. A sample validates one private link, lists all 24, scans all 24 for the next expiry without deleting anything, or revokes one distinct link. Warm cache; no publishing, UI, clipboard or network time.
+
+Use the same `--manage` driver for both builds. Only `crates/lumora-core/src/share/local.rs` comes from `3a73996` in the baseline. Three alternating pairs, three warmups and 21 samples per method per build in each pair. The table reports medians of the three P50s and P95s. P50 fell in 11 of 12 comparisons, but list, sweep and revoke P95 rose. These short runs do not establish a tail latency improvement. Both builds used an isolated core with cached `itoa` 1.0.18 and `syn` 3.0.9.
+
+**简体中文** · 每次扫描复用读取缓冲区，在 Unix 上还复用编码后的根目录 URL，仍逐份读取并校验清单。撤销仅在路径缺失时检查残留文件。每次运行创建 24 条本地链接，一半私密且限时，一半公开且永久。每个样本校验一条私密链接、列出全部 24 条、扫描全部 24 条求最近到期时间（无删除），或撤销一条不同的链接。使用热缓存，不计发布、界面、剪贴板或网络。
+
+两版使用相同的 `--manage` 驱动，基线仅将 `crates/lumora-core/src/share/local.rs` 换成 `3a73996` 版本。交替顺序跑三组，每组每版每项预热 3 次、采样 21 次，分别取三组 P50 和 P95 的中位数。12 次配对中 11 次 P50 下降，但列表、扫描和撤销的 P95 上升，短测不能证明尾延迟改善。两版均隔离构建核心模块，使用缓存的 `itoa` 1.0.18 和 `syn` 3.0.9。
+
+**繁體中文** · 每次掃描重用讀取緩衝區，在 Unix 上也重用編碼後的根目錄 URL，仍逐份讀取並驗證清單。撤銷僅在路徑缺失時檢查殘留檔案。每次執行建立 24 條本機連結，一半私密且限時，一半公開且永久。每個樣本驗證一條私密連結、列出全部 24 條、掃描全部 24 條求最近到期時間（不刪除），或撤銷一條不同的連結。使用熱快取，不計發布、介面、剪貼簿或網路。
+
+兩版使用相同的 `--manage` 驅動程式，基準版僅將 `crates/lumora-core/src/share/local.rs` 換成 `3a73996` 版本。交替順序跑三組，每組每版每項預熱 3 次、取樣 21 次，分別取三組 P50 和 P95 的中位數。12 次配對中 11 次 P50 下降，但列表、掃描和撤銷的 P95 上升，短測無法證明尾端延遲改善。兩版均隔離建置核心模組，使用快取的 `itoa` 1.0.18 和 `syn` 3.0.9。
+
 ## Share links · 分享链接 · 分享連結
 
 **AB** · [TSV](performance-share-links.tsv) · Linux x86_64 · CPU 1 · rustc 1.99.1 · 916773b + local link checks

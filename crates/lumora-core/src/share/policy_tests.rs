@@ -101,6 +101,64 @@ fn restart_recovers_links_without_source_and_honors_deadline() {
 }
 
 #[test]
+fn scans_handle_mixed_manifest_sizes_and_recheck_changes() {
+    let fixture = Fixture::new();
+    let store = LocalFileShareAdapter::new(fixture.0.join("分享 % #1//"));
+    let source = fixture.source();
+    let name = "画面".repeat(1024);
+    let large = ShareSource::new(source.path().to_owned(), &name, source.content_type()).unwrap();
+    let older = store.publish_at(&large, PRIVATE, 1).unwrap();
+    let newer = store.publish_at(&source, PRIVATE, 2).unwrap();
+    let entries = store.list().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].link == newer && entries[0].file_name == source.file_name());
+    assert!(entries[1].link == older && entries[1].file_name == name);
+    store.validate_at(&older, 60).unwrap();
+
+    let dir = store.share_dir(&older.id);
+    let path = dir.join(MANIFEST_FILE_NAME);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.push(b'!');
+    fs::write(path, bytes).unwrap();
+    assert!(store.validate_at(&older, 60).is_err());
+    assert_eq!(store.list().unwrap(), entries[..1]);
+    assert_eq!(store.purge_and_next(61).unwrap(), (0, Some(62)));
+    assert!(dir.join(PAYLOAD_FILE_NAME).exists());
+}
+
+#[test]
+fn persisted_url_must_match_both_root_and_object_key() {
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    let link = store.publish_at(&fixture.source(), PRIVATE, 1).unwrap();
+    let dir = store.share_dir(&link.id);
+    let path = dir.join(MANIFEST_FILE_NAME);
+    let mut manifest: ShareManifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for url in [link.url.replace("%23", "#"), format!("{}x", link.url)] {
+        manifest.link.url = url;
+        fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert!(store.list().unwrap().is_empty());
+        assert!(store.validate_at(&manifest.link, 10).is_err());
+        assert!(store.revoke(&manifest.link).is_err());
+        assert_eq!(store.purge_expired(61).unwrap(), 0);
+        assert!(dir.join(PAYLOAD_FILE_NAME).exists());
+    }
+}
+
+#[test]
+fn missing_manifest_does_not_authorize_orphan_removal() {
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    let link = store.publish_at(&fixture.source(), PRIVATE, 1).unwrap();
+    let dir = store.share_dir(&link.id);
+    fs::remove_file(dir.join(MANIFEST_FILE_NAME)).unwrap();
+    assert!(store.revoke(&link).is_err());
+    assert_eq!(fs::read(dir.join(PAYLOAD_FILE_NAME)).unwrap(), b"flat export");
+    fs::remove_file(dir.join(PAYLOAD_FILE_NAME)).unwrap();
+    store.revoke(&link).unwrap();
+}
+
+#[test]
 fn reject_mismatched_links_and_keep_unrelated_files() {
     let f = Fixture::new();
     let store = f.adapter();

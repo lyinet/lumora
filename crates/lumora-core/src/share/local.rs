@@ -4,7 +4,7 @@ use super::{
     PAYLOAD_FILE_NAME,
 };
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 /// A managed copy and its original download name. No source path or payload.
@@ -22,23 +22,47 @@ fn check_key(link: &ShareLink) -> Result<(), ShareError> {
     Ok(())
 }
 
-fn manifest_at(dir: &Path, id: &str) -> Result<ShareManifest, ShareError> {
-    let path = dir.join(MANIFEST_FILE_NAME);
-    if !fs::symlink_metadata(&path)?.is_file() {
-        return Err(ShareError::InvalidLink("expected a regular manifest".into()));
+struct ManifestReader {
+    bytes: Vec<u8>,
+    root_url: String,
+}
+
+impl ManifestReader {
+    fn new(root: &Path) -> Self {
+        Self { bytes: Vec::new(), root_url: file_url(&root.join("")) }
     }
-    let manifest: ShareManifest = serde_json::from_slice(&fs::read(path)?)?;
-    let link = &manifest.link;
-    check_key(link)?;
-    if link.id.as_str() != id
-        || link.url != file_url(&dir.join(PAYLOAD_FILE_NAME))
-        || link.expires_at.is_some_and(|end| end <= link.created_at)
-        || manifest.file_name.trim().is_empty()
-        || manifest.content_type.trim().is_empty()
-    {
-        return Err(ShareError::InvalidLink("inconsistent share metadata".into()));
+
+    fn read(&mut self, dir: &Path, id: &str) -> Result<ShareManifest, ShareError> {
+        let path = dir.join(MANIFEST_FILE_NAME);
+        let metadata = fs::symlink_metadata(&path)?;
+        if !metadata.is_file() {
+            return Err(ShareError::InvalidLink("expected a regular manifest".into()));
+        }
+        let limit = metadata.len().saturating_add(1);
+        self.bytes.clear();
+        self.bytes.reserve(limit.min(4096) as usize);
+        fs::File::open(path)?.take(limit).read_to_end(&mut self.bytes)?;
+        if self.bytes.len() as u64 != metadata.len() {
+            return Err(ShareError::InvalidLink("inconsistent share metadata".into()));
+        }
+        let manifest: ShareManifest = serde_json::from_slice(&self.bytes)?;
+        let link = &manifest.link;
+        check_key(link)?;
+        let url_matches = if cfg!(unix) {
+            link.url.strip_prefix(&self.root_url) == Some(link.object_key.as_str())
+        } else {
+            link.url == file_url(&dir.join(PAYLOAD_FILE_NAME))
+        };
+        if link.id.as_str() != id
+            || !url_matches
+            || link.expires_at.is_some_and(|end| end <= link.created_at)
+            || manifest.file_name.trim().is_empty()
+            || manifest.content_type.trim().is_empty()
+        {
+            return Err(ShareError::InvalidLink("inconsistent share metadata".into()));
+        }
+        Ok(manifest)
     }
-    Ok(manifest)
 }
 
 // A share owns two files. Never recursively delete an unexpected child.
@@ -58,7 +82,10 @@ fn remove_copy(dir: &Path) -> Result<(), ShareError> {
 impl LocalFileShareAdapter {
     fn checked_dir(&self, link: &ShareLink) -> Result<PathBuf, ShareError> {
         let dir = self.share_dir(&link.id);
-        if !fs::symlink_metadata(&dir)?.is_dir() || manifest_at(&dir, link.id.as_str())?.link != *link {
+        if !fs::symlink_metadata(&dir)?.is_dir() {
+            return Err(ShareError::InvalidLink("expected a share directory".into()));
+        }
+        if ManifestReader::new(&self.root).read(&dir, link.id.as_str())?.link != *link {
             return Err(ShareError::InvalidLink("share metadata does not match the link".into()));
         }
         Ok(dir)
@@ -116,6 +143,7 @@ impl LocalFileShareAdapter {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         };
+        let mut reader = ManifestReader::new(&self.root);
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name();
@@ -124,7 +152,7 @@ impl LocalFileShareAdapter {
                 continue;
             }
             let dir = entry.path();
-            if let Ok(manifest) = manifest_at(&dir, id) {
+            if let Ok(manifest) = reader.read(&dir, id) {
                 visit(&dir, manifest)?;
             }
         }
@@ -155,20 +183,16 @@ impl LocalFileShareAdapter {
 
     pub(super) fn remove_link(&self, link: &ShareLink) -> Result<(), ShareError> {
         check_key(link)?;
-        let dir = self.share_dir(&link.id);
-        match fs::symlink_metadata(&dir) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-            Ok(metadata) if !metadata.is_dir() => {
-                return Err(ShareError::InvalidLink("expected a share directory".into()))
+        match self.checked_dir(link) {
+            Ok(dir) => remove_copy(&dir),
+            Err(ShareError::Io(error)) if error.kind() == ErrorKind::NotFound => {
+                let dir = self.share_dir(&link.id);
+                if dir.join(MANIFEST_FILE_NAME).try_exists()? || dir.join(PAYLOAD_FILE_NAME).try_exists()? {
+                    return Err(error.into());
+                }
+                Ok(())
             }
-            Ok(_) => (),
+            Err(error) => Err(error),
         }
-        // Revocation may leave unrelated files behind. A missing manifest
-        // with a remaining payload is ambiguous and must not authorize deletion.
-        if !dir.join(MANIFEST_FILE_NAME).try_exists()? && !dir.join(PAYLOAD_FILE_NAME).try_exists()? {
-            return Ok(());
-        }
-        remove_copy(&self.checked_dir(link)?)
     }
 }
