@@ -36,7 +36,7 @@ Lumora 目前只寫入本機檔案系統或剪貼簿。
 
 `begin_multipart` 接收物件鍵、中繼資料與檔案長度。回傳的 `MultipartUpload` 管理上傳工作階段與依序排列的回執。重試使用緩衝區內相同資料，覆寫同一段號，段號從 1 開始。讀取、分段寫入或合併失敗時嘗試中止一次。合併成功後才產生連結，產生失敗時嘗試刪除已完成的物件。若合併回應遺失，傳輸層需核實遠端狀態。
 
-整檔或每段 PUT 各自最多嘗試三次。`retry_delay` 預設僅對逾時、連線重設、連線中止與管道中斷重試，依序等待 50、100 毫秒。儲存服務可覆寫該方法分類傳輸錯誤，也可回傳 `None` 避免重複重試。同步呼叫應放在介面執行緒之外。建立、合併、中止與產生連結各至多執行一次。見[分段基準 AR](performance.md#multipart-uploads-second-pass--分享分片第二轮--分享分段第二輪) 與[短基準 T](performance.md#share-upload-retries--分享上传重试--分享上傳重試)。
+整檔或每段 PUT 各自最多嘗試三次。`retry_delay` 預設僅對逾時、連線重設、連線中止與管道中斷重試，依序等待 50、100 毫秒。儲存服務可覆寫該方法分類傳輸錯誤，也可回傳 `None` 避免重複重試。同步呼叫應放在介面執行緒之外。建立、合併、中止與產生連結各至多執行一次。見[分段基準 AR](performance.md#multipart-uploads-second-pass--分享分片第二轮--分享分段第二輪)、[第三輪基準 AZ](performance.md#multipart-uploads-third-pass--分享分片第三轮--分享分段第三輪)以及[短基準 T](performance.md#share-upload-retries--分享上传重试--分享上傳重試)。
 
 ## 本機適配器
 

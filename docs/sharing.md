@@ -36,7 +36,7 @@ A store opts in by returning `Some(self)` from `S3CompatibleStore::multipart` an
 
 `begin_multipart` receives the object key, metadata and file length. The returned `MultipartUpload` owns the session and ordered receipts. Each retry replaces the same one-based part number using the buffered bytes. A failed read, part or completion triggers one best-effort abort. URL creation runs only after completion. A URL failure triggers deletion of the completed object. If a completion response is lost, the transport must reconcile the remote state.
 
-Each file or part PUT gets up to three attempts. The default `retry_delay` accepts timeout, connection reset, connection aborted and broken pipe errors, waiting 50 then 100 ms. Override it to classify transport errors or return `None` to avoid stacking retries. Keep this synchronous work off the UI thread. Begin, complete, abort and URL creation run at most once. See [multipart benchmark AR](performance.md#multipart-uploads-second-pass--分享分片第二轮--分享分段第二輪) and [short benchmark T](performance.md#share-upload-retries--分享上传重试--分享上傳重試).
+Each file or part PUT gets up to three attempts. The default `retry_delay` accepts timeout, connection reset, connection aborted and broken pipe errors, waiting 50 then 100 ms. Override it to classify transport errors or return `None` to avoid stacking retries. Keep this synchronous work off the UI thread. Begin, complete, abort and URL creation run at most once. See [multipart benchmark AR](performance.md#multipart-uploads-second-pass--分享分片第二轮--分享分段第二輪), [third-pass benchmark AZ](performance.md#multipart-uploads-third-pass--分享分片第三轮--分享分段第三輪) and [short benchmark T](performance.md#share-upload-retries--分享上传重试--分享上傳重試).
 
 ## Local adapter
 

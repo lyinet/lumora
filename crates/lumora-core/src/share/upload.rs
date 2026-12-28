@@ -97,11 +97,16 @@ fn send_parts(
     while remaining > 0 {
         let len = remaining.min(PART_BYTES as u64) as usize;
         if buffer.is_empty() {
-            // Fill the allocation directly on the first read. The limit keeps
-            // the next part in the file even if the source grows.
-            if file.take(len as u64).read_to_end(&mut buffer)? != len {
-                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
-            }
+            // Fill reserved capacity directly. The exact read keeps any
+            // growth beyond the announced length out of this upload.
+            let spare = buffer.spare_capacity_mut();
+            // SAFETY: `len` is at most PART_BYTES, which is the reserved
+            // capacity. `read_exact` initializes exactly this slice before
+            // the vector length is updated.
+            let part = unsafe { std::slice::from_raw_parts_mut(spare.as_mut_ptr().cast::<u8>(), len) };
+            file.read_exact(part)?;
+            // SAFETY: `read_exact` returned only after every byte was written.
+            unsafe { buffer.set_len(len) };
         } else {
             file.read_exact(&mut buffer[..len])?;
         }

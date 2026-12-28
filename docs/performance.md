@@ -222,6 +222,38 @@ Use the paired script below with `run=AR` for the separate builds (`measured`, t
 
 下方配對指令碼設定 `run=AR`，分別建置兩版，執行兩輪（`measured`、`repeat`）。兩版使用相同的測試程式，僅 `share/upload.rs` 不同。補充對照 `same` 將兩版 `send_parts` 函式本體編入同一本機程式，每次計時發佈前切換版本，使用同一檔案並交替先後順序。每版每組預熱 3 次、計時 41 次，表中各百分位數取三組中位數。測試核對無故障、中段重試一次、尾段重試一或兩次、尾段失敗三次的傳送量、請求數、合併及中止次數。隔離建置省略設定模組與 TOML 測試，使用快取的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可執行 T 組。
 
+## Multipart uploads, third pass · 分享分片第三轮 · 分享分段第三輪
+
+**AZ** · [Raw data · 原始数据 · 原始資料](performance-share-upload-3.tsv) · [Rust](../crates/lumora-core/benches/share_upload.rs) · `1e7b988` → AZ · `run=AZ`
+
+```sh
+cargo bench --locked -j 1 -p lumora-core --bench share_upload -- --parts
+```
+
+Lumora 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 3 × (3 + 41) · ms
+
+| Metric · 指标 · 指標 | round2 → round3 P50 | P50 × | round2 P95 | round3 P95 |
+| --- | ---: | ---: | ---: | ---: |
+| `upload_clean` | 4.553917 → 4.513406 | 1.009× | 5.726788 | 31.317177 |
+| `upload_middle` | 4.808759 → 4.788459 | 1.004× | 5.894019 | 36.611656 |
+| `upload_tail` | 4.373246 → 4.328157 | 1.010× | 34.205624 | 34.369149 |
+| `upload_twice` | 4.516701 → 4.544753 | 0.994× | 6.034419 | 34.091352 |
+| `upload_exhausted` | 4.562590 → 4.504432 | 1.013× | 4.947218 | 4.852866 |
+| `upload_boundary` | 0.708113 → 0.698138 | 1.014× | 0.876886 | 0.905780 |
+| `upload_small` | 0.019399 → 0.019379 | 1.001× | 0.019569 | 0.019840 |
+
+**English** · Round three reads the first part directly into reserved `Vec` capacity with one exact, length-bounded read. Later parts and retries still reuse that allocation, and the final source-length check remains. Against the second pass, the three-pair same-process medians improved 0.4–1.3% for clean, middle, tail and exhausted large uploads, while the twice-retried tail regressed 0.6%. The 8 MiB + 1 byte boundary improved 1.4%, and the 64 KiB control was unchanged. P95 had scheduler outliers in the after build, so this short run establishes a small P50 result only. It excludes HTTP, signing, backoff and native cloud transport.
+
+The driver alternated the second-pass source and the current source in one release binary. Each case used three pairs, three warmups and 41 timed samples per version per pair. It checked bytes, request counts, completion, abort and retry behavior outside timing. The isolated build omitted settings and TOML tests and used cached dependencies.
+
+**简体中文** · 第三轮用一次受长度限制的精确读取，直接写入 `Vec` 已预留的容量。后续分片和重试仍复用该缓冲区，末尾的源文件长度检查保持不变。与第二轮相比，同一进程三组配对的中位数在无故障、中段故障、尾片故障和耗尽重试的大文件场景提升 0.4–1.3%，尾片重试两次回退 0.6%。8 MiB 加 1 字节的边界场景提升 1.4%，64 KiB 对照项基本不变。P95 出现调度离群值，因此本短测只支持小幅 P50 结果，不代表尾延迟改善。计时不含 HTTP、签名、退避等待和云端原生传输。
+
+驱动在同一个 release 二进制中交替运行第二轮源码和当前源码。每个场景有三组配对，每个版本每组预热 3 次并计时 41 次。计时外核对字节数、请求数、完成、中止和重试行为。隔离构建省略设置模块和 TOML 测试，使用缓存依赖。
+
+**繁體中文** · 第三輪以一次受長度限制的精確讀取，直接寫入 `Vec` 已預留的容量。後續分段和重試仍重用該緩衝區，結尾的來源檔案長度檢查保持不變。與第二輪相比，同一行程三組配對的中位數在無故障、中段故障、尾段故障和耗盡重試的大檔案情境提升 0.4–1.3%，尾段重試兩次回退 0.6%。8 MiB 加 1 位元組的邊界情境提升 1.4%，64 KiB 對照項大致不變。P95 出現排程離群值，因此本短測只支持小幅 P50 結果，不能代表尾端延遲改善。計時不含 HTTP、簽章、退避等待和雲端原生傳輸。
+
+指令程式在同一個 release 二進位檔中交替執行第二輪原始碼和目前原始碼。每個情境有三組配對，每個版本每組暖身 3 次並計時 41 次。計時外核對位元組數、請求數、完成、中止和重試行為。隔離建置省略設定模組和 TOML 測試，使用快取相依套件。
+
 ## Editor undo and redo, fourth pass · 编辑器撤销与重做第四轮 · 編輯器復原與重做第四輪
 
 **AX** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-4.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · `10d8766` → AX · 0.7.0 · `run=AX`
