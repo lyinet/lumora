@@ -1,10 +1,11 @@
 //! Synthetic history cleanup. No file probes, Trash calls, index I/O or UI.
+//! Pass `--single` to compare one-path requests with the second pass.
 use std::hint::black_box;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use lumora_core::history::{
-    expired_count_sorted, selected_for_trash, FileMeta, HistoryIndex, HistoryItem, ItemKind, Retention,
+    expired_count_sorted, find_primary, selected_for_trash, FileMeta, HistoryIndex, HistoryItem, ItemKind, Retention,
 };
 
 const SAMPLES: usize = 5;
@@ -44,6 +45,13 @@ fn paired(metric: &str, rows: usize, count: usize, repeats: usize, mut measure: 
     }
 }
 
+// Keep both baselines independent of changes to HistoryIndex::remove.
+fn previous_remove(index: &mut HistoryIndex, path: &Path) -> bool {
+    let before = index.items.len();
+    index.items.retain(|item| item.path != path);
+    index.items.len() != before
+}
+
 fn selected(index: &HistoryIndex, count: usize) {
     let rows = &index.items;
     let paths: Vec<PathBuf> = rows[rows.len() - count..].iter().map(|i| i.path.clone()).collect();
@@ -72,7 +80,7 @@ fn selected(index: &HistoryIndex, count: usize) {
         } else {
             let mut changed = false;
             for path in black_box(&paths) {
-                changed |= copy.remove(path);
+                changed |= previous_remove(&mut copy, path);
             }
             changed
         };
@@ -82,6 +90,56 @@ fn selected(index: &HistoryIndex, count: usize) {
         assert_eq!(copy.items, rows[..rows.len() - count]);
         elapsed
     });
+}
+
+// Compare the actual single-delete lookup, without a selection Vec on either side.
+fn previous_lookup<'a>(rows: &'a [HistoryItem], path: &Path) -> Option<&'a HistoryItem> {
+    rows.iter().find(|item| item.path == path)
+}
+
+fn single(index: &HistoryIndex, case: &str, path: &Path) {
+    let repeats = if case == "first" { 4096 } else { 32 };
+    let rows = &index.items;
+    let paths = [path.to_path_buf()];
+    let path = paths[0].as_path();
+    let expected = previous_lookup(rows, path);
+    assert_eq!(find_primary(rows, path), expected);
+    assert_eq!(selected_for_trash(rows, &paths), expected.as_slice());
+    paired(&format!("lookup_{case}"), rows.len(), 1, repeats, |current| {
+        let lookup = if current { find_primary } else { previous_lookup };
+        let start = Instant::now();
+        for _ in 0..repeats {
+            black_box(lookup(black_box(rows), black_box(path)));
+        }
+        start.elapsed().as_nanos()
+    });
+
+    let mut remaining = index.clone();
+    let changed = previous_remove(&mut remaining, path);
+    paired(&format!("remove_{case}"), rows.len(), 1, 1, |current| {
+        let mut copy = index.clone();
+        let start = Instant::now();
+        let actual =
+            if current { copy.remove_many(black_box(&paths)) } else { previous_remove(&mut copy, black_box(path)) };
+        black_box((&copy, actual));
+        let elapsed = start.elapsed().as_nanos();
+        assert_eq!(actual, changed);
+        assert_eq!(copy, remaining);
+        elapsed
+    });
+}
+
+fn single_cases() {
+    let mut index = fixture(1024);
+    let rows = &index.items;
+    single(&index, "first", &rows[0].path);
+    single(&index, "middle", &rows[rows.len() / 2].path);
+    single(&index, "last", &rows.last().unwrap().path);
+    single(&index, "missing", Path::new("Captures/Screen-9999.png"));
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}/Screen.png").into();
+    }
+    single(&index, "same_name", &index.items.last().unwrap().path);
 }
 
 // Keep the old age predicate here too, independent of the current cutoff.
@@ -114,6 +172,9 @@ fn banner(index: &HistoryIndex) {
 
 fn main() {
     println!("metric\trows\tcount\tpair\tstrategy\trepeats\tsamples\tp50_ns");
+    if std::env::args().any(|arg| arg == "--single") {
+        return single_cases();
+    }
     selected(&fixture(120), 120);
     let index = fixture(1024);
     for count in [1, 4, 1024] {

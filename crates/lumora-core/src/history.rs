@@ -473,6 +473,36 @@ pub fn expired(items: &[HistoryItem], now: u64, retention: Retention) -> Vec<&Hi
     items.iter().filter(|i| i.created_at < cutoff).collect()
 }
 
+// Most captures have distinct names in the same directory. On Unix a
+// different suffix rules out a match unless a trailing slash or '/.' hides
+// the final component. Always let Path decide equality for candidates.
+fn primary_matcher(path: &Path) -> impl Fn(&HistoryItem) -> bool + '_ {
+    #[cfg(unix)]
+    let name = path.file_name().unwrap_or_default().as_encoded_bytes();
+    move |item| {
+        #[cfg(unix)]
+        {
+            let bytes = item.path.as_os_str().as_encoded_bytes();
+            if !bytes.ends_with(name) && !matches!(bytes.last(), Some(b'/' | b'.')) {
+                return false;
+            }
+        }
+        item.path == path
+    }
+}
+
+/// Borrow the first row with this primary path, ignoring sidecars.
+pub fn find_primary<'a>(items: &'a [HistoryItem], path: &Path) -> Option<&'a HistoryItem> {
+    // Avoid preparing a scan for the newest capture. Include it in the
+    // fallback scan too, since a different spelling can be the same Path.
+    let first = items.first()?;
+    if first.path.as_os_str() == path.as_os_str() {
+        return Some(first);
+    }
+    let matches = primary_matcher(path);
+    items.iter().find(|item| matches(item))
+}
+
 /// Resolve selected primary paths once, in request order (also the order of
 /// Trash errors). Ignore stale or repeated paths. Borrow even large OCR rows.
 pub fn selected_for_trash<'a>(items: &'a [HistoryItem], paths: &[PathBuf]) -> Vec<&'a HistoryItem> {
@@ -480,7 +510,7 @@ pub fn selected_for_trash<'a>(items: &'a [HistoryItem], paths: &[PathBuf]) -> Ve
         return Vec::new();
     }
     if let [path] = paths {
-        return items.iter().find(|item| item.path == *path).into_iter().collect();
+        return find_primary(items, path).into_iter().collect();
     }
 
     let mut pending = HashMap::with_capacity(paths.len());
@@ -613,7 +643,7 @@ impl HistoryIndex {
     }
 
     pub fn get(&self, path: &Path) -> Option<&HistoryItem> {
-        self.items.iter().find(|i| i.path == path)
+        find_primary(&self.items, path)
     }
 
     fn get_mut(&mut self, path: &Path) -> Option<&mut HistoryItem> {
@@ -635,7 +665,8 @@ impl HistoryIndex {
     /// Forget the item whose primary file is `path`.
     pub fn remove(&mut self, path: &Path) -> bool {
         let before = self.items.len();
-        self.items.retain(|i| i.path != path);
+        let matches = primary_matcher(path);
+        self.items.retain(|item| !matches(item));
         self.items.len() != before
     }
 
@@ -1498,6 +1529,43 @@ mod tests {
         assert!(selected_for_trash(&rows, &paths[1..2]).is_empty());
         assert!(selected_for_trash(&rows, &[]).is_empty());
         assert!(selected_for_trash(&[], &paths).is_empty());
+    }
+
+    #[test]
+    fn single_cleanup_matches_path_equality_for_first_hit_and_all_removals() {
+        let aliases = ["a/./b.png", "a//b.png/", "a/b.png/.", "a/b.png"];
+        let similar = ["a/long-b.png", "b.png", "/a/b.png", "a/b.lumora", "other/b.png", "a/B.png"];
+        let special =
+            ["", ".", "..", "/", "a", "./a", "a/", "a/.", "a/..", "a/图.png", "a/.hidden", "a/end.", "a/.../"];
+        let mut paths: Vec<_> = aliases.into_iter().chain(similar).chain(special).map(PathBuf::from).collect();
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            for raw in [b"a/\xff.png" as &[u8], b"a/\xfe.png", b"a/./\xff.png/."] {
+                paths.push(std::ffi::OsStr::from_bytes(raw).into());
+            }
+        }
+        let mut index = HistoryIndex::default();
+        for (n, path) in paths.iter().enumerate() {
+            let mut row = HistoryItem::new(
+                path.clone(),
+                ItemKind::Screenshot,
+                FileMeta { created: n as u64, modified: 0, len: 0 },
+            );
+            row.document = Some("sidecar.lumora".into());
+            row.ocr_text = Some(n.to_string());
+            index.items.push(row);
+        }
+        assert!(find_primary(&[], &paths[0]).is_none());
+        paths.extend(["sidecar.lumora".into(), "missing.png".into(), "a/../b.png".into()]);
+        for path in paths {
+            let expected = index.items.iter().find(|row| row.path == path);
+            assert_eq!(index.get(&path), expected);
+            assert_eq!(selected_for_trash(&index.items, std::slice::from_ref(&path)), expected.as_slice());
+            let mut remaining = index.clone();
+            assert_eq!(remaining.remove_many(std::slice::from_ref(&path)), expected.is_some());
+            assert!(remaining.items.iter().eq(index.items.iter().filter(|row| row.path != path)));
+        }
     }
 
     #[test]

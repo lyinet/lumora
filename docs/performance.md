@@ -712,6 +712,42 @@ A、B 使用同一份以缓存依赖隔离构建的优化程序。每条合成�
 
 A、B 使用同一份以快取相依套件隔離建置的最佳化程式。每筆模擬截圖帶 512 位元組 OCR 文字。查找和移除取最後 N 筆。記錄各半，分別恰滿 30 天和 31 天。表中為三組 P50 的中位數，舊 → 新。兩種方法交替先後，每組各暖機一次並取五個樣本。每個樣本測一批，橫幅測 256 次再換算為單次。排除資料準備、檔案檢查、移至垃圾桶、索引讀寫和介面耗時。
 
+## History cleanup, third pass · 历史清理第三轮 · 歷史清理第三輪
+
+[TSV](performance-history-cleanup-3.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d1a057f + Δ · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo bench --locked -j 1 -p lumora-core --bench history_cleanup -- --single
+cargo bench --locked -j 1 -p lumora-core --bench history_cleanup
+```
+
+| Operation · 操作 | Target · 目标 · 目標 | A · P50 (ns) | B · P50 (ns) |
+| --- | --- | ---: | ---: |
+| Lookup · 查找 · 查詢 | First · 首项 · 首項 | 11.115 → 6.279 (1.77×) | 17.964 → 10.000 (1.80×) |
+| Remove · 移除 | First · 首项 · 首項 | 71,047.000 → 7,411.000 (9.59×) | 110,396.000 → 14,541.000 (7.59×) |
+| Lookup · 查找 · 查詢 | Middle · 中间项 · 中間項 | 35,457.875 → 1,897.844 (18.68×) | 38,382.562 → 1,969.844 (19.49×) |
+| Remove · 移除 | Middle · 中间项 · 中間項 | 70,606.000 → 5,748.000 (12.28×) | 72,749.000 → 5,809.000 (12.52×) |
+| Lookup · 查找 · 查詢 | Last · 末项 · 末項 | 71,001.844 → 3,591.000 (19.77×) | 73,158.781 → 3,615.750 (20.23×) |
+| Remove · 移除 | Last · 末项 · 末項 | 68,612.000 → 4,016.000 (17.08×) | 68,603.000 → 4,206.000 (16.31×) |
+| Lookup · 查找 · 查詢 | Miss · 未命中 | 71,379.281 → 3,557.219 (20.07×) | 69,657.906 → 3,562.219 (19.55×) |
+| Remove · 移除 | Miss · 未命中 | 68,923.000 → 4,546.000 (15.16×) | 68,683.000 → 4,096.000 (16.77×) |
+| Lookup · 查找 · 查詢 | Last, same name · 同名末项 · 同名末項 | 121,151.719 → 122,104.094 (0.99×) | 119,676.688 → 122,127.250 (0.98×) |
+| Remove · 移除 | Last, same name · 同名末项 · 同名末項 | 117,827.000 → 130,525.000 (0.90×) | 118,017.000 → 119,098.000 (0.99×) |
+| Select · 解析所选 · 解析所選 | AF last · AF 末项 · AF 末項 | 68,974.000 → 3,656.000 (18.87×) | 68,282.000 → 4,016.000 (17.00×) |
+| Remove · 移除 | AF last · AF 末项 · AF 末項 | 69,625.000 → 4,326.000 (16.09×) | 68,803.000 → 4,477.000 (15.37×) |
+
+**EN** · With 1,024 distinct capture names, looking up the last row for single deletion was 19.77–20.23× faster. Removing it from the index was 16.31–17.08× faster. On Unix the scan skips incompatible filename suffixes and checks full paths for possible matches. When all names were identical across different folders, lookup took 1–2% longer and removal took 1–11% longer.
+
+The first ten rows compare second-pass and current direct lookup or index removal. The AF rerun uses its original single-selection baseline, which clones the row, and the original removal loop. Only the one-path cases are included here. A and B used the same isolated optimized build with cached dependencies, 1,024 synthetic rows and 512 bytes of OCR per row. Each cell is the median of three paired P50s, previous → current. Order alternated, with one warm-up and five samples per method per pair. Each sample times 4,096 first-row lookups, 32 other lookups or one removal or AF operation, normalized per operation. Setup, file checks, Trash, index I/O and UI are excluded.
+
+**简** · 1024 条截图文件名各不相同时，单删末项的查找提速 19.77–20.23 倍，索引移除提速 16.31–17.08 倍。Unix 上先按文件名后缀排除不可能匹配的记录，再核对完整路径。若所有文件同名且分属不同目录，查找耗时增加约 1%–2%，移除耗时增加约 1%–11%。
+
+前十行对比第二轮与本轮的直接查找或索引移除。AF 复测沿用会克隆记录的原单选基线和原移除循环，此处只收录请求一条路径的场景。A、B 使用同一份以缓存依赖隔离构建的优化程序，1024 条合成记录各带 512 字节 OCR 文本。每格为三组配对 P50 的中位数，旧 → 新。两种方法交替先后，每组各预热一次、采样五次。每个样本查找首项 4096 次、其他位置 32 次，移除或 AF 操作各一次，均折算为单次耗时。排除数据准备、文件检查、移入废纸篓、索引读写和界面耗时。
+
+**繁** · 1024 筆截圖檔名各不相同時，單獨刪除末筆的查詢加快 19.77–20.23 倍，索引移除加快 16.31–17.08 倍。Unix 上先依檔名尾碼排除不可能相符的記錄，再核對完整路徑。若所有檔案同名且分屬不同資料夾，查詢耗時增加約 1%–2%，移除耗時增加約 1%–11%。
+
+前十列比較第二輪與本輪的直接查詢或索引移除。AF 複測沿用會複製記錄的原單選基準與原移除迴圈，此處只收錄請求一條路徑的情境。A、B 使用同一份以快取依賴隔離建置的最佳化程式，1024 筆合成記錄各帶 512 位元組 OCR 文字。每格為三組配對 P50 的中位數，舊 → 新。兩種方法交替先後，每組各暖機一次、取樣五次。每個樣本查詢首筆 4096 次、其他位置 32 次，移除或 AF 操作各一次，皆換算為單次耗時。排除資料準備、檔案檢查、移至垃圾桶、索引讀寫與介面耗時。
+
 ## First launch and permissions · 首次引导与权限 · 首次引導與權限
 
 **AE** · [TSV](performance-onboarding.tsv) · [Guide / 引导 / 引導](onboarding.md) · [Rust](../crates/lumora-core/benches/onboarding.rs) · Linux x86_64 · CPU 1 · rustc 1.99.1

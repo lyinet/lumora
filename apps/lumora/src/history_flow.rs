@@ -454,7 +454,7 @@ impl App {
     }
 
     fn history_item(&self, path: &Path) -> Option<HistoryItem> {
-        self.history.borrow().snapshot.iter().find(|i| i.path == path).cloned()
+        history::find_primary(&self.history.borrow().snapshot, path).cloned()
     }
 
     /// `false` (with a toast and a rescan) when the file has gone.
@@ -595,7 +595,7 @@ impl App {
 
     fn history_delete(self: &Rc<Self>, path: &Path) {
         let snapshot = self.history.borrow().snapshot.clone();
-        let Some(item) = snapshot.iter().find(|item| item.path == path) else { return };
+        let Some(item) = history::find_primary(&snapshot, path) else { return };
         let confirmed = lumora_ui::util::confirm_alert(
             self.mtm,
             &trf(Msg::HistoryDeleteTitle, &[&item.file_name()]),
