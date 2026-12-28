@@ -1,5 +1,6 @@
 //! Synthetic history cleanup. No file probes, Trash calls, index I/O or UI.
 //! Pass `--single` to compare one-path requests with the second pass.
+//! Pass `--batch` on both revisions to time the public multi-path operations.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -142,6 +143,75 @@ fn single_cases() {
     single(&index, "same_name", &index.items.last().unwrap().path);
 }
 
+// Time only the linked implementation. Compare separate builds of the
+// same harness so a local copy of the baseline gets no inlining advantage.
+fn batch(index: &HistoryIndex, case: &str, paths: &[PathBuf]) {
+    let rows = &index.items;
+    let count = paths.len();
+    // The fixtures have unique rows and requests. Check order and survivors
+    // independently of both the hash tables and the suffix filter.
+    let expected: Vec<_> = paths.iter().filter_map(|path| previous_lookup(rows, path)).collect();
+    assert_eq!(selected_for_trash(rows, paths), expected);
+    let remaining: Vec<_> = rows.iter().filter(|row| !paths.contains(&row.path)).collect();
+    let measure = |op: &str, repeats: usize, run: &mut dyn FnMut() -> u128| {
+        run();
+        let mut times: [_; SAMPLES] = std::array::from_fn(|_| run());
+        times.sort_unstable();
+        let p50 = times[SAMPLES / 2] as f64 / repeats as f64;
+        println!("{op}_{case}\t{}\t{count}\t{repeats}\t{SAMPLES}\t{p50:.3}", rows.len());
+    };
+    let repeats = if case == "first" { 128 } else { 4 };
+    measure("select", repeats, &mut || {
+        let start = Instant::now();
+        for _ in 0..repeats {
+            black_box(selected_for_trash(black_box(rows), black_box(paths)));
+        }
+        start.elapsed().as_nanos()
+    });
+    measure("remove", 1, &mut || {
+        let mut copy = index.clone();
+        let start = Instant::now();
+        let changed = copy.remove_many(black_box(paths));
+        black_box((&copy, changed));
+        let elapsed = start.elapsed().as_nanos();
+        assert_eq!(changed, !expected.is_empty());
+        assert!(copy.items.iter().eq(remaining.iter().copied()));
+        elapsed
+    });
+}
+
+fn batch_cases() {
+    println!("metric\trows\tcount\trepeats\tsamples\tp50_ns");
+    let run = |index: &HistoryIndex, case: &str, rows: &[HistoryItem]| {
+        let paths: Vec<_> = rows.iter().rev().map(|row| row.path.clone()).collect();
+        batch(index, case, &paths);
+    };
+    let small = fixture(120);
+    run(&small, "last", &small.items[116..]);
+    let mut index = fixture(1024);
+    let rows = &index.items;
+    run(&index, "first", &rows[..4]);
+    for count in [2, 4, 16, 32, 64, 65] {
+        run(&index, "last", &rows[rows.len() - count..]);
+    }
+    let missing: Vec<_> = (9000..9004).map(|i| format!("Captures/Screen-{i}.png").into()).collect();
+    batch(&index, "missing", &missing);
+    run(&index, "all", rows);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/Lumora 2026-11-15 at 04.{:02}.{:02}.png", i / 60, i % 60).into();
+    }
+    let spread = [37, 915, 637, 255].map(|i| index.items[i].path.clone());
+    batch(&index, "spread", &spread);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}/Screen.png").into();
+    }
+    run(&index, "same_name", &index.items[1020..]);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}").into();
+    }
+    run(&index, "short", &index.items[1020..]);
+}
+
 // Keep the old age predicate here too, independent of the current cutoff.
 fn previous_count(rows: &[HistoryItem], now: u64, retention: Retention) -> usize {
     let Some(days) = retention.days() else { return 0 };
@@ -171,6 +241,9 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--batch") {
+        return batch_cases();
+    }
     println!("metric\trows\tcount\tpair\tstrategy\trepeats\tsamples\tp50_ns");
     if std::env::args().any(|arg| arg == "--single") {
         return single_cases();

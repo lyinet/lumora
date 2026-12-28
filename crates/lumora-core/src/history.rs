@@ -546,6 +546,43 @@ pub fn find_primary<'a>(items: &'a [HistoryItem], path: &Path) -> Option<&'a His
     items.iter().find(|item| matches(item))
 }
 
+// Sparse batches spend most of the scan hashing paths that cannot match.
+// Give each requested filename suffix one bit. Collisions still go through
+// the original Path map/set, as do spellings ending in '/' or '/.'.
+fn batch_candidates(paths: &[PathBuf], rows: usize) -> Option<impl Fn(&HistoryItem) -> bool> {
+    // Skip setup for dense batches. Only Unix has the separator rules below.
+    if !cfg!(unix) || paths.len() > 64 || paths.len() > rows / 4 {
+        return None;
+    }
+    fn bit(tail: &[u8; 8]) -> (usize, u64) {
+        // Mix the digits before common extensions into the top ten bits.
+        let key = u64::from_le_bytes(*tail).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 54;
+        ((key >> 6) as usize, 1 << (key & 63))
+    }
+
+    let mut mask = [0u64; 16];
+    let mut distinct = 0;
+    for path in paths {
+        // Short or absent names disable the filter: the preceding bytes
+        // may include redundant separators.
+        let (word, flag) = bit(path.file_name()?.as_encoded_bytes().last_chunk()?);
+        if mask[word] & flag == 0 {
+            mask[word] |= flag;
+            distinct += 1;
+        }
+    }
+    // Repeated exports of one name in different folders often share
+    // this suffix across the whole index.
+    if distinct == 1 {
+        return None;
+    }
+    Some(move |item: &HistoryItem| {
+        let Some(tail) = item.path.as_os_str().as_encoded_bytes().last_chunk() else { return false };
+        let (word, flag) = bit(tail);
+        matches!(tail[7], b'/' | b'.') || mask[word] & flag != 0
+    })
+}
+
 /// Resolve selected primary paths once, in request order (also the order of
 /// Trash errors). Ignore stale or repeated paths. Borrow even large OCR rows.
 pub fn selected_for_trash<'a>(items: &'a [HistoryItem], paths: &[PathBuf]) -> Vec<&'a HistoryItem> {
@@ -561,12 +598,20 @@ pub fn selected_for_trash<'a>(items: &'a [HistoryItem], paths: &[PathBuf]) -> Ve
         pending.entry(path.as_path()).or_insert(slot);
     }
     let mut selected = vec![None; paths.len()];
-    for item in items {
+    let mut select = |item: &'a HistoryItem| {
         if let Some(slot) = pending.remove(item.path.as_path()) {
             selected[slot] = Some(item);
-            if pending.is_empty() {
-                break;
-            }
+            return pending.is_empty();
+        }
+        false
+    };
+    // A selection of the newest captures can finish before filter setup.
+    let mut rows = items.iter();
+    if !rows.by_ref().take(paths.len()).any(&mut select) {
+        if let Some(candidate) = batch_candidates(paths, rows.len()) {
+            rows.filter(|item| candidate(item)).any(select);
+        } else {
+            rows.any(select);
         }
     }
     selected.into_iter().flatten().collect()
@@ -723,7 +768,11 @@ impl HistoryIndex {
         }
         let gone: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
         let before = self.items.len();
-        self.items.retain(|item| !gone.contains(item.path.as_path()));
+        if let Some(candidate) = batch_candidates(paths, before) {
+            self.items.retain(|item| !candidate(item) || !gone.contains(item.path.as_path()));
+        } else {
+            self.items.retain(|item| !gone.contains(item.path.as_path()));
+        }
         self.items.len() != before
     }
 
@@ -1670,6 +1719,81 @@ mod tests {
             let mut remaining = index.clone();
             assert_eq!(remaining.remove_many(std::slice::from_ref(&path)), expected.is_some());
             assert!(remaining.items.iter().eq(index.items.iter().filter(|row| row.path != path)));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_filter_skips_dense_short_or_indistinguishable_requests() {
+        let paths: Vec<_> = (0..65).map(|i| PathBuf::from(format!("shot-{i:04}.png"))).collect();
+        assert!(batch_candidates(&paths[..64], 256).is_some());
+        assert!(batch_candidates(&paths[..64], 255).is_none());
+        assert!(batch_candidates(&paths, 1024).is_none());
+        for other in ["dir/shot-0000.png", "dir/x.png", "dir/.."] {
+            assert!(batch_candidates(&[paths[0].clone(), other.into()], 1024).is_none());
+        }
+    }
+
+    #[test]
+    fn batch_cleanup_checks_full_paths_and_keeps_the_first_alias_in_request_order() {
+        let mut index = HistoryIndex::default();
+        let paths = [
+            "a/./Screen-0001.png/.",
+            "other/Screen-0001.png",
+            "a//Screen-0001.png",
+            "a/Screen-0002.png/",
+            "a/Screen-0003.png",
+            "a/图像-0004.png",
+            "a/12345678",
+            "a/filename.",
+            "a/t.png",
+            "",
+            "a/..",
+        ]
+        .map(PathBuf::from);
+        #[cfg(unix)]
+        let raw = {
+            use std::os::unix::ffi::OsStrExt;
+            PathBuf::from(std::ffi::OsStr::from_bytes(b"a/raw-00\xff4.png"))
+        };
+        #[cfg(not(unix))]
+        let raw = PathBuf::from("a/raw-0004.png");
+        // Put the aliases beyond the unfiltered prefix in selected_for_trash.
+        let filler = (0..80).map(|n| PathBuf::from(format!("filler/{n:04}.png")));
+        for (n, path) in filler.chain(paths).chain([raw.clone()]).enumerate() {
+            let mut row = HistoryItem::new(path, ItemKind::Screenshot, meta(100, n as u64));
+            row.document = Some("a/Screen-0001.lumora".into());
+            row.ocr_text = Some(n.to_string());
+            index.items.push(row);
+        }
+        let requested = [
+            "a/Screen-0002.png",
+            "a/Screen-0001.lumora",
+            "filler/0000.png",
+            "a/Screen-0001.png",
+            "a//Screen-0001.png/",
+            "a/./图像-0004.png/.",
+            "a/12345678",
+            "a/filename.",
+            "a/t.png",
+            "",
+            "a/..",
+        ]
+        .map(PathBuf::from);
+        for count in 2..=requested.len() {
+            let mut batch = requested[..count].to_vec();
+            batch.push(raw.clone());
+            let mut expected = Vec::new();
+            for (i, path) in batch.iter().enumerate() {
+                if !batch[..i].contains(path) {
+                    expected.extend(index.items.iter().find(|row| row.path == *path));
+                }
+            }
+            assert_eq!(selected_for_trash(&index.items, &batch), expected);
+            let mut remaining = index.clone();
+            assert!(remaining.remove_many(&batch));
+            assert!(remaining.items.iter().eq(index.items.iter().filter(|row| !batch.contains(&row.path))));
+            assert!(!remaining.remove_many(&batch));
         }
     }
 

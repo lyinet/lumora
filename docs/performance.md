@@ -1250,6 +1250,43 @@ The first ten rows compare second-pass and current direct lookup or index remova
 
 前十列比較第二輪與本輪的直接查詢或索引移除。AF 複測沿用會複製記錄的原單選基準與原移除迴圈，此處只收錄請求一條路徑的情境。A、B 使用同一份以快取依賴隔離建置的最佳化程式，1024 筆合成記錄各帶 512 位元組 OCR 文字。每格為三組配對 P50 的中位數，舊 → 新。兩種方法交替先後，每組各暖機一次、取樣五次。每個樣本查詢首筆 4096 次、其他位置 32 次，移除或 AF 操作各一次，皆換算為單次耗時。排除資料準備、檔案檢查、移至垃圾桶、索引讀寫與介面耗時。
 
+## History cleanup, fourth pass · 历史清理第四轮 · 歷史清理第四輪
+
+[TSV](performance-history-cleanup-4.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · [History · 历史 · 歷史](../crates/lumora-core/src/history.rs) · Lumora 0.7.0 · `9a31f54` → Δ · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+| Case · 场景 · 情境 | Rows / paths · 记录数 / 路径数 · 筆數 / 路徑數 | Select · 选择 · 選取 (µs) | Remove · 移除 (µs) |
+|---|---:|---:|---:|
+| Last · 末尾 | 120 / 4 | 6.350 → 1.303 (4.87×) | 6.700 → 1.362 (4.92×) |
+| First · 开头 · 開頭 | 1024 / 4 | 0.580 → 0.592 (0.98×) | 54.572 → 8.638 (6.32×) |
+| Last · 末尾 | 1024 / 2 | 48.864 → 5.196 (9.40×) | 51.156 → 5.938 (8.61×) |
+| Last · 末尾 | 1024 / 4 | 51.196 → 5.810 (8.81×) | 53.440 → 6.715 (7.96×) |
+| Last · 末尾 | 1024 / 16 | 56.829 → 9.664 (5.88×) | 58.653 → 10.526 (5.57×) |
+| Last · 末尾 | 1024 / 32 | 56.952 → 14.131 (4.03×) | 61.182 → 14.697 (4.16×) |
+| Last · 末尾 | 1024 / 64 | 60.413 → 21.781 (2.77×) | 64.182 → 23.175 (2.77×) |
+| Last · 末尾 | 1024 / 65 | 60.957 → 64.069 (0.95×) | 64.096 → 65.779 (0.97×) |
+| Missing · 未命中 | 1024 / 4 | 50.870 → 4.905 (10.37×) | 53.225 → 5.408 (9.84×) |
+| All · 全部 | 1024 / 1024 | 130.193 → 134.004 (0.97×) | 141.878 → 143.962 (0.99×) |
+| Spread · 分散 | 1024 / 4 | 60.597 → 4.512 (13.43×) | 70.902 → 8.042 (8.82×) |
+| Same name · 同名 | 1024 / 4 | 56.511 → 58.436 (0.97×) | 58.343 → 58.192 (1.00×) |
+| Short · 短文件名 · 短檔名 | 1024 / 4 | 38.314 → 39.661 (0.97×) | 40.616 → 40.356 (1.01×) |
+
+**English** · For the last four of 1,024 rows, selection sped up 8.81× and index removal 7.96×. On Unix, a 1,024-bit mask of the last eight filename bytes skips unlikely matches. Full path comparisons still decide matches, including trailing `/` or `/.` aliases. Selection scans up to one row per request before building the mask. Both operations skip the mask above 64 requests or one quarter of the rows left to scan, for missing or short names, or when all suffixes map to one bit. At 65 requests, selection and removal took 5% and 3% longer.
+
+Both isolated builds used the same `--batch` harness. The table shows the median of six process P50s per version, with alternating run order, one warmup and five timed samples per case. Ratios use unrounded times. Selection order and survivors were checked outside timing. The synthetic rows include 512 bytes of OCR text each. Timing excludes fixture cloning, disk I/O, Trash and UI. The workspace lacked the locked `toml` dependency. The commands below target a complete workspace.
+
+**简体中文** · 从 1,024 条记录中选择末尾 4 条提速 8.81 倍，从索引移除提速 7.96 倍。Unix 上用文件名末 8 字节构造 1,024 位掩码，跳过不可能匹配的记录。是否匹配仍由完整路径决定，兼容末尾的 `/` 和 `/.`。选择时先扫描与请求数相同的行数，全部命中即可结束。两种操作在请求超过 64 条或超过待扫描行数的四分之一、文件名缺失或不足 8 字节、所有后缀映射到同一位时跳过掩码。请求 65 条时，选择和移除耗时分别增加 5% 和 3%。
+
+两个隔离版本共用同一份 `--batch` 基准。每版运行 6 个进程，每对交替先后顺序。每个场景预热 1 次、采样 5 次，表中取各进程 P50 的中位数，倍率按未舍入耗时计算。选择顺序与保留记录在计时外核对。每条合成记录含 512 字节 OCR 文本，计时排除数据克隆、磁盘读写、废纸篓和界面操作。工作区缺少锁定依赖 `toml`，以下命令供依赖齐全时运行。
+
+**繁體中文** · 從 1,024 筆記錄中選取末尾 4 筆加快 8.81 倍，從索引移除加快 7.96 倍。Unix 上以檔名末 8 個位元組建立 1,024 位元遮罩，略過不可能相符的記錄。是否相符仍由完整路徑決定，支援結尾的 `/` 和 `/.`。選取時先掃描與請求數相同的筆數，全部命中即可結束。兩種操作在請求超過 64 筆或超過待掃描筆數的四分之一、檔名缺失或不足 8 個位元組、所有尾碼對應到同一位元時略過遮罩。請求 65 筆時，選取與移除耗時分別增加 5% 和 3%。
+
+兩個隔離版本使用同一份 `--batch` 基準。每版執行 6 個行程，每對交替先後順序。每個情境預熱 1 次、取樣 5 次，表中取各行程 P50 的中位數，倍率依未四捨五入的耗時計算。選取順序與保留記錄在計時外核對。每筆合成記錄含 512 個位元組的 OCR 文字，計時排除資料複製、磁碟讀寫、垃圾桶與介面操作。工作區缺少鎖定相依套件 `toml`，以下指令供相依套件齊全時執行。
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- history:: i18n:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-core --bench history_cleanup -- --batch
+```
+
 ## First launch and permissions · 首次引导与权限 · 首次引導與權限
 
 **AE** · [TSV](performance-onboarding.tsv) · [Guide / 引导 / 引導](onboarding.md) · [Rust](../crates/lumora-core/benches/onboarding.rs) · Linux x86_64 · CPU 1 · rustc 1.99.1
