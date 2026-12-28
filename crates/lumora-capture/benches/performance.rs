@@ -3,6 +3,7 @@
 //! Append `-- --ocr-batch` for twelve-page OCR assembly and history backfill.
 //! Append `-- --ocr-batch-2` for short paired history refreshes (add `--reverse` to swap order).
 //! Append `-- --ocr-batch-3` for short paired refreshes with active searches.
+//! Append `-- --ocr-batch-4` for short assembly and current-policy history measurements.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -248,19 +249,70 @@ fn ocr_batch(preprocess_only: bool) {
     );
 }
 
+fn short_batch(metric: &str, mut sample: impl FnMut() -> f64) {
+    let (warmup, samples) = repetitions(true);
+    // As in AT3, balance odd/even positions. A correctness run needs only one batch.
+    let mut average = || if warmup == 0 { sample() } else { (sample() + sample()) / 2.0 };
+    for _ in 0..warmup {
+        average();
+    }
+    let (n, p50, p95) = percentiles((0..samples).map(|_| average()).collect());
+    println!("ocr_batch4_{metric}\t{n}\t{p50:.6}\t{p95:.6}");
+}
+
+fn ocr_batch_assembly(pages: &OcrPages) {
+    let measure = |case: &str, batch: &[Vec<TextBox>], expected: &[String]| {
+        short_batch(case, || {
+            sample_ms(
+                || batch,
+                |batch| batch.iter().map(|page| assemble(page)).collect::<Vec<_>>(),
+                |texts| assert_eq!(texts, expected),
+            )
+        });
+    };
+    measure("lines", &pages.whole, &pages.expected);
+    let mut varied = pages.whole.clone();
+    for page in &mut varied {
+        for (i, line) in page.iter_mut().enumerate() {
+            line.rect.size.height -= (i % 4) as f64;
+        }
+    }
+    measure("varied", &varied, &pages.expected);
+    let mut cjk = pages.whole.clone();
+    for line in cjk.iter_mut().flatten() {
+        line.text = format!("截图 {} 擷取", line.text);
+    }
+    let expected: Vec<_> = pages
+        .expected
+        .iter()
+        .map(|page| page.lines().map(|s| format!("截图 {s} 擷取")).collect::<Vec<_>>().join("\n"))
+        .collect();
+    measure("cjk", &cjk, &expected);
+    for line in cjk.iter_mut().flatten() {
+        line.text = format!("\u{3000}{}\u{a0}", line.text);
+    }
+    measure("padded", &cjk, &expected);
+    measure("runs", &pages.split, &pages.expected);
+}
+
 /// Time the same late batch through publication to HistorySearch. Keep the
 /// pre-existing snapshot alive during recognition, as the window does.
-fn ocr_batch_refresh(third_pass: bool) {
+fn ocr_batch_refresh(pass: u8) {
     use lumora_core::history::HistorySearch;
     use std::rc::Rc;
 
-    let OcrPages { whole: pages, expected, .. } = ocr_pages();
-    let mut order = [false, true];
+    let batch = ocr_pages();
+    if pass == 4 {
+        ocr_batch_assembly(&batch);
+    }
+    let OcrPages { whole: pages, expected, .. } = batch;
+    // Preserve AT2/AT3's lifetime for the unused split observations.
+    drop(batch.split);
+    let mut order = [pass - 1, pass];
     if std::env::args().any(|s| s == "--reverse") {
         order.reverse();
     }
-    let pass = if third_pass { 3 } else { 2 };
-    let cases = if third_pass {
+    let cases = if pass >= 3 {
         [
             ("history", 5_000, false, ""),
             ("query", 5_000, false, "row 127"),
@@ -297,8 +349,7 @@ fn ocr_batch_refresh(third_pass: bool) {
         for (item, text) in oracle.items[existing..].iter_mut().zip(&expected) {
             item.ocr_text = Some(text.clone());
         }
-        let measure_batch = |current: bool| {
-            let policy = if current { pass } else { pass - 1 };
+        let measure_batch = |policy: u8| {
             sample_ms(
                 || {
                     let snapshot = Rc::new(index.items.clone());
@@ -344,9 +395,14 @@ fn ocr_batch_refresh(third_pass: bool) {
                 },
             )
         };
+        // AT4 compares two builds of assemble, both with AT3 publication.
+        if pass == 4 {
+            short_batch(case, || measure_batch(3));
+            continue;
+        }
         let (warmup, samples) = repetitions(true);
         let mut times = order.map(|_| Vec::with_capacity(samples));
-        if third_pass && warmup > 0 {
+        if pass == 3 && warmup > 0 {
             // The no-query control showed an odd/even timing bias. Give
             // both policies both positions in every sample (ABBA or BAAB).
             for round in 0..warmup + samples {
@@ -363,18 +419,18 @@ fn ocr_batch_refresh(third_pass: bool) {
         } else {
             // Preserve the separate blocks of --ocr-batch-2 and the
             // single correctness check per policy without --bench.
-            for (current, times) in order.into_iter().zip(&mut times) {
+            for (policy, times) in order.into_iter().zip(&mut times) {
                 for round in 0..warmup + samples {
-                    let ms = measure_batch(current);
+                    let ms = measure_batch(policy);
                     if round >= warmup {
                         times.push(ms);
                     }
                 }
             }
         }
-        for (current, times) in order.into_iter().zip(times) {
+        for (policy, times) in order.into_iter().zip(times) {
             let (n, p50, p95) = percentiles(times);
-            let version = if current { "after" } else { "base" };
+            let version = if policy == pass { "after" } else { "base" };
             println!("ocr_batch{pass}_{case}_{version}\t{n}\t{p50:.6}\t{p95:.6}");
         }
     }
@@ -809,12 +865,16 @@ fn main() {
         ocr_batch(true);
         return;
     }
+    if std::env::args().any(|s| s == "--ocr-batch-4") {
+        ocr_batch_refresh(4);
+        return;
+    }
     if std::env::args().any(|s| s == "--ocr-batch-3") {
-        ocr_batch_refresh(true);
+        ocr_batch_refresh(3);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-2") {
-        ocr_batch_refresh(false);
+        ocr_batch_refresh(2);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch") {

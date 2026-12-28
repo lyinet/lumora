@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -327,6 +327,42 @@ Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · A
 **简体中文** · 每轮在同一程序中预热一组、计时五组。每组每条路径取两批的平均耗时，平衡奇偶顺序。表中列出三轮 P50 和 P95 的中位数、P50 比值及配对胜次。P95 是五个均值中的最大值。计时包括筛选、每页 128 行多语文本组装、回填和搜索结果更新，不含准备、校验、读写、解码、Vision、队列或 AppKit。工作区离线缺少 `toml`，Linux 实测采用相关 Rust 源码的隔离构建。
 
 **繁體中文** · 每輪在同一程式中預熱一組、計時五組。每組每條路徑取兩批的平均耗時，平衡奇偶順序。表中列出三輪 P50 和 P95 的中位數、P50 比值及配對勝次。P95 是五個平均值中的最大值。計時包括篩選、每頁 128 行多語文字組合、回填和搜尋結果更新，不含準備、驗證、讀寫、解碼、Vision、佇列或 AppKit。工作區離線缺少 `toml`，Linux 實測採用相關 Rust 原始碼的隔離建置。
+
+## Batch OCR, fourth pass · 批量 OCR 第四轮 · 批次 OCR 第四輪
+
+**AT4** · [Raw data · 原始数据 · 原始資料](performance-ocr-batch-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · [assemble](../crates/lumora-core/src/ocr.rs) · `b4d6a93` → AT4 · 0.7.0
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib ocr::tests -- --test-threads=1
+cargo test --locked -j 1 -p lumora-core --lib history::browse::tests::ocr_ -- --test-threads=1
+taskset -c 1 cargo bench --locked -j 1 -p lumora-capture --bench performance -- --ocr-batch-4
+```
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · ms / 12 pages · 毫秒 / 12 页 · 毫秒 / 12 頁
+
+| Metric · 指标 · 指標 | Main P50 · 主测 · 主測 | × | Main P95 · 主测 · 主測 | Reverse P50 · 反向复核 · 反向複核 | × | Wins · 胜次 · 勝次 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ocr_batch4_lines` | 0.030083 → 0.016925 | 1.78× | 0.036117 → 0.017614 | 0.029933 → 0.017066 | 1.75× | 4/4 · 4/4 |
+| `ocr_batch4_varied` | 0.037269 → 0.023784 | 1.57× | 0.043881 → 0.027036 | 0.036971 → 0.024094 | 1.53× | 4/4 · 4/4 |
+| `ocr_batch4_cjk` | 0.036931 → 0.030115 | 1.23× | 0.043826 → 0.030183 | 0.037131 → 0.029967 | 1.24× | 4/4 · 4/4 |
+| `ocr_batch4_padded` | 0.051324 → 0.044404 | 1.16× | 0.066765 → 0.053498 | 0.068788 → 0.044342 | 1.55× | 4/4 · 4/4 |
+| `ocr_batch4_runs` | 0.215591 → 0.207038 | 1.04× | 0.231204 → 0.226835 | 0.234319 → 0.210200 | 1.11× | 3/4 · 4/4 |
+| `ocr_batch4_history` | 0.049379 → 0.036778 | 1.34× | 0.057925 → 0.040649 | 0.054710 → 0.038078 | 1.44× | 4/4 · 4/4 |
+| `ocr_batch4_query` | 0.066858 → 0.052529 | 1.27× | 0.074535 → 0.068455 | 0.069765 → 0.055714 | 1.25× | 4/4 · 4/4 |
+| `ocr_batch4_miss` | 0.063198 → 0.055474 | 1.14× | 0.070646 → 0.070188 | 0.065218 → 0.053528 | 1.22× | 3/4 · 3/4 |
+| `ocr_batch4_name` | 0.048849 → 0.036976 | 1.32× | 0.054362 → 0.055067 | 0.051217 → 0.038618 | 1.33× | 4/4 · 3/4 |
+
+**English** · Ordered whole lines assembled 1.78× as fast in the main run and 1.75× as fast in reverse order at P50. `assemble` validates every row before skipping the sort buffer, including on bottom-up pages. Overlap, blank runs or ambiguous midpoints fall back to stable sorting. Printable non-space ASCII at both ends lets the join skip trimming. The other cases exercise varying heights, Chinese text at both ends, Unicode padding and four runs per line. Split runs showed little change. Reverse pair 3 includes a 0.187106 ms baseline for `padded`, so its 1.55× ratio is sensitive to noise.
+
+**简体中文** · 有序整行组装的 P50 加速比为主测 1.78×、反向复核 1.75×。`assemble` 逐行验证正序或倒序页面，确认后跳过排序缓冲区。重叠、纯空白或中点有歧义时回退到稳定排序。首尾均为可打印的非空格 ASCII 字符时跳过修剪。其余场景覆盖变行高、中文首尾、Unicode 空白和每行四段。分段场景变化较小。反向第三轮 `padded` 的基线为 0.187106 ms，1.55× 的比值受波动影响。
+
+**繁體中文** · 有序整行組合的 P50 加速比為主測 1.78×、反向複核 1.75×。`assemble` 逐行驗證正序或倒序頁面，確認後略過排序緩衝區。重疊、純空白或中點有歧義時改用穩定排序。首尾均為可列印的非空格 ASCII 字元時略過修剪。其餘情境涵蓋不同列高、中文首尾、Unicode 空白和每行四段。分段情境變化較小。反向第三輪 `padded` 的基準為 0.187106 ms，1.55× 的比值受波動影響。
+
+**English** · Use the AT4 benchmark in both builds, changing only `ocr.rs` from `b4d6a93` (A) to AT4 (B). Run once per letter in AB / BA / AB / BA order, then BA / AB / BA / AB for verification. Each process warms up one pair of batches and times five pairs, averaging each pair. P95 is the largest average. The table gives the median of four process percentiles, the A/B P50 ratio and paired P50 wins in main and reverse order. Each page has 128 lines. The last four cases include selection, assembly, backfill and AT3 search publication for the last 12 of 5,000 items with queries `""`, `row 127`, `row 128` and `screenshot`. Setup, checks, I/O, Vision and UI are excluded. The offline workspace lacked `toml`, so these measurements used an isolated build of the relevant Rust sources.
+
+**简体中文** · 两个构建都使用 AT4 基准，仅将 `ocr.rs` 从 `b4d6a93`（A）换成 AT4（B）。主测顺序为 AB / BA / AB / BA，复核为 BA / AB / BA / AB，每个字母运行一个进程。每进程预热一组，计时五组，每组取两批的均值，P95 为最大均值。表中列出四轮各分位数的中位数、P50 的 A/B 比值、主测和反向复核的配对胜次。每页 128 行。最后四项涵盖从 5,000 条历史中筛选末尾 12 条、组装、回填及按 AT3 策略更新搜索结果，搜索词依次为 `""`、`row 127`、`row 128` 和 `screenshot`。不含准备、校验、读写、Vision 和界面。工作区离线缺少 `toml`，实测采用相关 Rust 源码的隔离构建。
+
+**繁體中文** · 兩個建置都使用 AT4 基準，僅將 `ocr.rs` 從 `b4d6a93`（A）換成 AT4（B）。主測順序為 AB / BA / AB / BA，複核為 BA / AB / BA / AB，每個字母執行一個行程。每行程暖機一組，計時五組，每組取兩批的平均值，P95 為最大平均值。表中列出四輪各分位數的中位數、P50 的 A/B 比值、主測和反向複核的配對勝次。每頁 128 行。最後四項涵蓋從 5,000 筆歷史中篩選末尾 12 筆、組合、回填及依 AT3 策略更新搜尋結果，搜尋詞依序為 `""`、`row 127`、`row 128` 和 `screenshot`。不含準備、驗證、讀寫、Vision 和介面。工作區離線缺少 `toml`，實測採用相關 Rust 原始碼的隔離建置。
 
 ## Recording frame drops, second pass · 录屏丢帧第二轮 · 錄影掉格第二輪
 

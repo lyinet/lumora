@@ -205,8 +205,34 @@ fn contiguous_rows(sorted: &[(&TextBox, f64)]) -> Option<Vec<Row>> {
     Some(rows)
 }
 
+/// Whole lines often arrive in reading order or its reverse. Validate the
+/// entire page before joining so a late overlap still uses the stable sort.
+fn ordered_lines<'a>(boxes: impl Iterator<Item = &'a TextBox> + Clone) -> Option<String> {
+    let mut bottom = f64::NEG_INFINITY;
+    let mut capacity = 0;
+    for b in boxes.clone() {
+        let r = &b.rect;
+        // Strictly interior midpoints exclude ties, even with rounded edges.
+        let mid = r.mid().y;
+        if !(r.min_y() >= bottom && r.min_y() < mid && mid < r.max_y()) || b.text.chars().all(char::is_whitespace) {
+            return None;
+        }
+        bottom = r.max_y();
+        capacity += b.text.len() + 2;
+    }
+    Some(join_lines(boxes.map(|b| (&b.rect, std::iter::once(b))), capacity))
+}
+
 /// Join observations into text in reading order.
 pub fn assemble(boxes: &[TextBox]) -> String {
+    let ordered = match boxes {
+        [a, b, ..] if a.rect.max_y() <= b.rect.min_y() => ordered_lines(boxes.iter()),
+        [a, b, ..] if b.rect.max_y() <= a.rect.min_y() => ordered_lines(boxes.iter().rev()),
+        _ => None,
+    };
+    if let Some(text) = ordered {
+        return text;
+    }
     let mut sorted = sorted_runs(boxes);
     let capacity = sorted.iter().map(|(b, _)| b.text.len() + 2).sum();
     if separate_lines(&sorted) {
@@ -246,7 +272,12 @@ fn join_lines<'a, I: Iterator<Item = &'a TextBox>>(
             out.push_str(if rect.min_y() - p.max_y() > gap { "\n\n" } else { "\n" });
         }
         for (i, b) in runs.enumerate() {
-            let t = b.text.trim();
+            // Avoid decoding both ends of an already trimmed ASCII-bounded
+            // run. Other edges still use Unicode whitespace rules.
+            let t = match b.text.as_bytes() {
+                [b'!'..=b'~', .., b'!'..=b'~'] => b.text.as_str(),
+                _ => b.text.trim(),
+            };
             if i != 0 {
                 out.push_str(joiner(&out, t));
             }
@@ -416,6 +447,52 @@ mod tests {
     fn big_gaps_become_paragraph_breaks() {
         let boxes = vec![tb("Title", 0.0, 0.1, 0.2), tb("Body one", 0.0, 0.25, 0.3), tb("Body two", 0.0, 0.295, 0.3)];
         assert_eq!(assemble(&boxes), "Title\n\nBody one\nBody two");
+    }
+
+    #[test]
+    fn ordered_pages_preserve_trim_touching_edges_and_upper_median_in_both_directions() {
+        let mut boxes = [
+            TextBox::new("　起點 ", Rect::new(0.0, 0.0, 8.0, 2.0)),
+            TextBox::new("B", Rect::new(0.0, 2.0, 8.0, 25.0)),
+            TextBox::new(" C\t", Rect::new(0.0, 36.0, 8.0, 10.0)),
+            TextBox::new("结尾", Rect::new(0.0, 56.0, 8.0, 3.0)),
+        ];
+        // A gap of 9 equals the threshold. Only the gap of 10 starts a paragraph.
+        let expected = "起點\nB\nC\n\n结尾";
+        assert_eq!(ordered_lines(boxes.iter()).as_deref(), Some(expected));
+        assert_eq!(assemble(&boxes), expected);
+        boxes.reverse();
+        assert_eq!(assemble(&boxes), expected);
+    }
+
+    #[test]
+    fn assembly_trims_unicode_and_ascii_edges_on_whole_lines_and_split_runs() {
+        for padding in ["", " ", "\t", "\u{b}", "\u{a0}", "\u{2003}", "\u{3000}"] {
+            for word in ["x", "!文字~", "中英", "A　B"] {
+                for text in [format!("{padding}{word}"), format!("{word}{padding}")] {
+                    let first = tb(&text, 0.0, 0.0, 0.2);
+                    let next = tb("end", 0.3, 0.05, 0.1);
+                    assert_eq!(assemble(&[first.clone(), next]), format!("{word}\nend"));
+                    assert_eq!(assemble(&[first, tb("end", 0.3, 0.0, 0.1)]), format!("{word} end"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ordered_pages_fall_back_on_late_overlaps_blanks_and_rounded_midpoints() {
+        let mut boxes = [
+            TextBox::new("one", Rect::new(0.0, 0.0, 8.0, 10.0)),
+            TextBox::new("two", Rect::new(0.0, 10.0, 8.0, 10.0)),
+            TextBox::new("three", Rect::new(9.0, 15.0, 8.0, 10.0)),
+        ];
+        assert!(ordered_lines(boxes.iter()).is_none());
+        assert_eq!(assemble(&boxes), "one\ntwo three");
+        boxes[2] = TextBox::new("\u{2003}\t", Rect::new(0.0, 20.0, 8.0, 10.0));
+        assert_eq!(assemble(&boxes), "one\ntwo");
+        boxes[2] = TextBox::new("far", Rect::new(0.0, 1e16, 8.0, 2.0));
+        assert!(ordered_lines(boxes.iter()).is_none());
+        assert_eq!(assemble(&boxes), "one\ntwo\n\nfar");
     }
 
     #[test]
