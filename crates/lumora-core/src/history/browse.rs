@@ -111,7 +111,7 @@ impl HistorySearch {
         if self.thumbnail_keys.borrow().len() < shown {
             self.thumbnail_keys.borrow_mut().resize_with(shown, || None);
         }
-        let mut directory = None;
+        let mut common_prefix = None;
         self.hits[..shown].iter().enumerate().map(move |(slot, &i)| {
             let item = &self.items[i];
             let mut keys = self.thumbnail_keys.borrow_mut();
@@ -120,8 +120,8 @@ impl HistorySearch {
                     return (item, key.clone());
                 }
             }
-            let prefix = directory.get_or_insert_with(|| ThumbDirectory::new(&item.path));
-            let key: Rc<str> = prefix.key(item).into();
+            let prefix = common_prefix.get_or_insert_with(|| ThumbPrefix::new(&item.path));
+            let key = prefix.key(item);
             keys[slot] = Some((i, key.clone()));
             (item, key)
         })
@@ -250,39 +250,43 @@ fn same_cell(a: &HistoryItem, b: &HistoryItem) -> bool {
         && a.dimensions() == b.dimensions()
 }
 
-// Only the first uncached row of this iterator sets the prefix. Match the
-// literal bytes including the separator: path normalization changes disk keys.
-struct ThumbDirectory<'a> {
-    bytes: &'a [u8],
+// Adjacent captures often share both a directory and a filename prefix.
+// Keep the common literal bytes for this traversal only. Path normalization
+// would change disk keys, and a partial UTF-8 character cannot start a suffix.
+struct ThumbPrefix<'a> {
+    text: &'a str,
     hash: u64,
 }
 
-impl<'a> ThumbDirectory<'a> {
+impl<'a> ThumbPrefix<'a> {
     fn new(path: &'a std::path::Path) -> Self {
-        let path = path.to_str().unwrap_or_default();
-        let end = path.rfind(std::path::MAIN_SEPARATOR).map_or(0, |i| i + 1);
-        let bytes = &path.as_bytes()[..end];
-        Self { bytes, hash: super::thumb_hash(super::THUMB_SEED, bytes) }
+        let text = path.to_str().unwrap_or_default();
+        Self { text, hash: super::thumb_hash(super::THUMB_SEED, text.as_bytes()) }
     }
 
-    fn key(&self, item: &HistoryItem) -> String {
+    fn key(&mut self, item: &HistoryItem) -> Rc<str> {
         let path = item.path.as_os_str().as_encoded_bytes();
-        if let Some(suffix) = path.strip_prefix(self.bytes) {
-            // A valid prefix ends at a separator. Invalid native filenames
-            // still need the original full-path lossy conversion.
-            if suffix.is_ascii() || std::str::from_utf8(suffix).is_ok() {
-                let hash = super::thumb_hash(self.hash, suffix);
-                return super::finish_thumb_key(hash, item.size_bytes, item.modified_at);
+        if !path.starts_with(self.text.as_bytes()) {
+            let mut end = self.text.as_bytes().iter().zip(path).take_while(|(a, b)| a == b).count();
+            while !self.text.is_char_boundary(end) {
+                end -= 1;
             }
+            self.text = &self.text[..end];
+            self.hash = super::thumb_hash(super::THUMB_SEED, self.text.as_bytes());
         }
-        item.thumb_key()
+        let suffix = &path[self.text.len()..];
+        if !suffix.is_ascii() && std::str::from_utf8(suffix).is_err() {
+            return item.thumb_key().into();
+        }
+        let hash = super::thumb_hash(self.hash, suffix);
+        super::finish_thumb_key(hash, item.size_bytes, item.modified_at)
     }
 }
 
 /// Decoded thumbnails shared across window opens. A miss at capacity
 /// evicts one least-recently-used image, preserving the rest of the page.
 pub struct ThumbnailCache<T> {
-    by_key: HashMap<String, usize>,
+    by_key: HashMap<SlotKey, usize>,
     // A circular list in LRU order. Indices stay valid when the Vec grows.
     slots: Vec<Slot<T>>,
     oldest: usize,
@@ -295,26 +299,40 @@ struct Slot<T> {
     next: usize,
 }
 
-// Each slot needs a second copy of the map key for eviction. All generated
-// file stems fit inline, but callers may still use arbitrary strings.
+// Store generated stems inline in both the index and the eviction list.
+// Other lengths still work for callers that supply arbitrary strings.
+#[derive(Clone, PartialEq, Eq)]
 enum SlotKey {
     Inline([u8; 16]),
     Other(Box<str>),
 }
 
 impl SlotKey {
-    fn new(key: &str) -> Self {
-        match key.as_bytes().try_into() {
+    fn new(key: impl AsRef<str> + Into<Box<str>>) -> Self {
+        match key.as_ref().as_bytes().try_into() {
             Ok(bytes) => Self::Inline(bytes),
             Err(_) => Self::Other(key.into()),
         }
     }
 
-    fn as_str(&self) -> &str {
+    fn as_bytes(&self) -> &[u8] {
         match self {
-            Self::Inline(bytes) => std::str::from_utf8(bytes).unwrap(),
-            Self::Other(key) => key,
+            Self::Inline(bytes) => bytes,
+            Self::Other(key) => key.as_bytes(),
         }
+    }
+}
+
+impl std::borrow::Borrow<[u8]> for SlotKey {
+    fn borrow(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+// Match borrowed lookups exactly, without hashing the enum discriminant.
+impl std::hash::Hash for SlotKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_bytes().hash(state);
     }
 }
 
@@ -328,7 +346,11 @@ impl<T> ThumbnailCache<T> {
     pub const CAPACITY: usize = 600;
 
     pub fn get(&mut self, key: &str) -> Option<&T> {
-        let &i = self.by_key.get(key)?;
+        // Replaying a resident page in order keeps hitting the head.
+        let i = match self.slots.get(self.oldest) {
+            Some(slot) if slot.key.as_bytes() == key.as_bytes() => self.oldest,
+            _ => *self.by_key.get(key.as_bytes())?,
+        };
         self.touch(i);
         Some(&self.slots[i].image)
     }
@@ -355,6 +377,15 @@ impl<T> ThumbnailCache<T> {
     }
 
     pub fn insert(&mut self, key: String, image: T) {
+        self.insert_key(SlotKey::new(key), image);
+    }
+
+    /// Accept a completed request's key without allocating a String for a 16-byte stem.
+    pub fn insert_borrowed(&mut self, key: &str, image: T) {
+        self.insert_key(SlotKey::new(key), image);
+    }
+
+    fn insert_key(&mut self, key: SlotKey, image: T) {
         use std::collections::hash_map::Entry;
 
         let len = self.slots.len();
@@ -375,14 +406,14 @@ impl<T> ThumbnailCache<T> {
                 // Install the new mapping before removing the old one so
                 // the incoming key only needs one hash-table probe.
                 let slot = &mut self.slots[self.oldest];
-                let old = std::mem::replace(&mut slot.key, SlotKey::new(entry.key()));
+                let old = std::mem::replace(&mut slot.key, entry.key().clone());
                 entry.insert(self.oldest);
-                self.by_key.remove(old.as_str());
+                self.by_key.remove(&old);
                 self.oldest = slot.next;
                 slot.image = image;
             }
             Entry::Vacant(entry) => {
-                self.slots.push(Slot { key: SlotKey::new(entry.key()), image, prev: len, next: len });
+                self.slots.push(Slot { key: entry.key().clone(), image, prev: len, next: len });
                 entry.insert(len);
                 if len != 0 {
                     self.append(len);
@@ -645,6 +676,27 @@ mod tests {
     }
 
     #[test]
+    fn thumbnail_prefix_shrinks_at_character_boundaries_and_shorter_paths() {
+        // The first two emoji share three bytes. The last path has no common prefix.
+        let paths = ["历史/截图 📷 001.png", "历史/截图 📸 002.png", "历史/截图 ", "历史/", "a.png"];
+        let items = paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let meta = FileMeta { len: i as u64, created: 0, modified: u64::MAX };
+                HistoryItem::new(path.into(), ItemKind::Screenshot, meta)
+            })
+            .collect();
+        let search = HistorySearch::new(Rc::new(items), Filter::All, "");
+        let rows: Vec<_> = search.thumbnail_rows(paths.len()).collect();
+        assert_eq!(rows.len(), paths.len());
+        for ((item, key), (_, again)) in rows.into_iter().zip(search.thumbnail_rows(paths.len())) {
+            assert_eq!(key.as_ref(), item.thumb_key());
+            assert!(Rc::ptr_eq(&key, &again));
+        }
+    }
+
+    #[test]
     fn thumbnail_keys_are_lazy_and_follow_snapshot_positions() {
         let mut search = HistorySearch::new(Rc::new(sample()), Filter::All, "");
         assert!(search.thumbnail_rows(1).next().is_some());
@@ -791,7 +843,11 @@ mod tests {
                     expected.push_back(hit);
                 }
             } else {
-                cache.insert(keys[i].clone(), step);
+                if step % 2 == 0 {
+                    cache.insert_borrowed(&keys[i], step);
+                } else {
+                    cache.insert(keys[i].clone(), step);
+                }
                 expected.push_back((i, step));
                 if expected.len() > cap {
                     expected.pop_front();
@@ -803,8 +859,8 @@ mod tests {
                 let mut slot = cache.oldest;
                 for &(id, image) in &expected {
                     let entry = &cache.slots[slot];
-                    assert_eq!(entry.key.as_str(), keys[id]);
-                    assert_eq!(cache.by_key[entry.key.as_str()], slot);
+                    assert_eq!(entry.key.as_bytes(), keys[id].as_bytes());
+                    assert_eq!(cache.by_key[entry.key.as_bytes()], slot);
                     assert_eq!(entry.image, image);
                     assert_eq!(cache.slots[entry.next].prev, slot);
                     slot = entry.next;
@@ -812,6 +868,28 @@ mod tests {
                 assert_eq!(slot, cache.oldest);
             }
         }
+    }
+
+    #[test]
+    fn borrowed_keys_survive_request_reuse_and_replace_owned_entries() {
+        let mut cache = ThumbnailCache::default();
+        let keys = ["", "缩略图1234567", "0123456789abcdef", "0123456789abcdef0", "a\0b"];
+        let mut request = String::new();
+        for (i, key) in keys.iter().enumerate() {
+            request.clear();
+            request.push_str(key);
+            cache.insert_borrowed(&request, i);
+        }
+        drop(request);
+        for (i, key) in keys.iter().enumerate().rev() {
+            assert_eq!(cache.get(key), Some(&i));
+            cache.insert((*key).to_owned(), i + 10);
+            assert_eq!(cache.get(key), Some(&(i + 10)));
+            cache.insert_borrowed(key, i + 20);
+            assert_eq!(cache.get(key), Some(&(i + 20)));
+        }
+        assert_eq!(cache.slots.len(), keys.len());
+        assert_eq!(cache.by_key.len(), keys.len());
     }
 
     #[test]
@@ -830,7 +908,7 @@ mod tests {
                 cache.insert(format!("{round}/{i}"), i);
             }
             assert_eq!(cache.by_key.len(), cap);
-            assert_eq!(cache.slots[cache.oldest].key.as_str(), *key);
+            assert_eq!(cache.slots[cache.oldest].key.as_bytes(), key.as_bytes());
         }
     }
 

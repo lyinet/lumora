@@ -1048,13 +1048,13 @@ impl HistoryWindow {
         let (pw, ph) = lumora_capture::image::pixel_size(image);
         let ns = NSImage::initWithCGImage_size(NSImage::alloc(), image, CGSize::new(pw as f64, ph as f64));
         s.requested.borrow_mut().remove(key);
-        if let Some(buttons) = s.thumb_buttons.borrow_mut().remove(key) {
-            s.displayed.borrow_mut().insert(Rc::<str>::from(key), ns.clone());
+        if let Some((display_key, buttons)) = s.thumb_buttons.borrow_mut().remove_entry(key) {
+            s.displayed.borrow_mut().insert(display_key, ns.clone());
             for b in buttons {
                 b.setImage(Some(&ns));
             }
         }
-        s.cache.0.borrow_mut().insert(key.to_string(), ns);
+        s.cache.0.borrow_mut().insert_borrowed(key, ns);
     }
 
     /// A thumbnail couldn't be made: keep the placeholder, don't ask again.

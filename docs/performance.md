@@ -1612,6 +1612,42 @@ Run the Bash block in U with these substitutions. · 按以下替换运行 U 组
 
 `084ee98` → `12ffb2c` · `target/scroll-u-repro` → `target/scroll-aj-repro` · SHA-256 · `scroll_capture.rs 20f11975f5f1` · `scroll_memory.rs eb33184d1cc2`
 
+## History thumbnails, fifth pass · 历史缩略图第五轮 · 歷史縮圖第五輪
+
+**R5** · [Raw data · 原始数据 · 原始資料](performance-thumbnail-r5.tsv) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · `b31b9b3` → R5 · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib history:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench thumbnails -- --cache
+```
+
+| 120 images · 120 张 · 120 張 | P50 µs | P50 × | Faster pairs · 更快组数 · 較快組數 | P95 µs | Allocations · 分配次数 · 配置次數 |
+|---|---:|---:|---:|---:|---:|
+| First display · 首次显示 · 首次顯示 | 24.947 → 16.905 | 1.48× | 5/5 | 40.300 → 17.356 | 242 → 122 |
+| Repeat display · 重复显示 · 重複顯示 | 6.640 → 4.367 | 1.52× | 5/5 | 7.031 → 4.787 | 1 → 1 |
+| Filtered display · 筛选显示 · 篩選顯示 | 27.421 → 22.895 | 1.20× | 5/5 | 38.959 → 23.645 | 242 → 122 |
+| Fill empty cache · 空缓存填充 · 空快取填入 | 9.294 → 4.957 | 1.87× | 5/5 | 10.115 → 5.098 | 122 → 2 |
+| Replace existing · 原位替换 · 原位替換 | 5.588 → 4.046 | 1.38× | 5/5 | 6.019 → 4.186 | 120 → 0 |
+| Evict oldest · 满载淘汰 · 滿載淘汰 | 13.099 → 9.054 | 1.45× | 5/5 | 13.931 → 9.634 | 120 → 0 |
+
+**English** · R5 reuses the hash of the common literal path prefix, builds shared grid keys directly and checks the oldest slot first on ordered replay. The window reuses the pending button key. The cache copies 16-byte request keys inline. Disk stems, the 600-image limit and LRU order are unchanged.
+
+Five alternating pairs used one warm-up and nine samples per metric per process. The table reports medians of process percentiles. P95 is each process's maximum at this sample size. Allocation counts came from a separate run. Display uses resident images with similar filenames. Filtering selects every fifth image from 600 before timing. Arrivals include the old key copy or the new borrowed insertion. Disk, decoding and AppKit are excluded.
+
+The commands above are for a complete workspace. Offline Cargo lacked `toml`. An isolated build used cached `itoa` 1.0.18 and `syn` 3.0.9, omitted three TOML tests and passed 351 tests in each of debug and release. The macOS window was not run.
+
+**简体中文** · R5 复用原始路径公共前缀的哈希，直接生成共享网格键，顺序重访时先检查最久未使用的槽位。窗口复用待更新按钮的键，缓存内联保存 16 字节请求键。磁盘文件名、600 张容量和 LRU 顺序不变。
+
+五组交替配对，每个进程的每项指标预热一次、采样九次。表中数值为各进程分位数的中位数，此时 P95 是单进程的最大值。分配次数另测。显示使用文件名相近、已驻留内存的图片，筛选在计时前从 600 张中每五张选一张。图片到达计时包含旧版复制键或新版借用键插入的成本。未计磁盘、解码和 AppKit。
+
+上方命令供完整工作区复验。离线 Cargo 缺少 `toml`，隔离构建使用缓存的 `itoa` 1.0.18 和 `syn` 3.0.9，排除三项 TOML 测试，调试版和发布版各通过 351 项。未运行 macOS 窗口。
+
+**繁體中文** · R5 重用原始路徑共同前綴的雜湊值，直接產生共用網格鍵，依序重訪時先檢查最久未使用的槽位。視窗重用待更新按鈕的鍵，快取內嵌儲存 16 位元組的請求鍵。磁碟檔名、600 張容量和 LRU 順序不變。
+
+五組交替配對，每個行程的每項指標暖機一次、取樣九次。表中數值為各行程百分位數的中位數，此時 P95 是單一行程的最大值。配置次數另測。顯示使用檔名相近、已駐留記憶體的圖片，篩選在計時前從 600 張中每五張選一張。圖片送達計時包含舊版複製鍵或新版借用鍵插入的成本。未計磁碟、解碼和 AppKit。
+
+上方指令供完整工作區複驗。離線 Cargo 缺少 `toml`，隔離建置使用快取的 `itoa` 1.0.18 和 `syn` 3.0.9，排除三項 TOML 測試，偵錯版和發行版各通過 351 項。未執行 macOS 視窗。
+
 ## History thumbnail keys and cache · 历史缩略图键与缓存 · 歷史縮圖鍵與快取
 
 **AZ** · [Raw data · 原始数据 · 原始資料](performance-thumbnail-az.tsv) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · `d2f659a` → AZ · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1

@@ -91,8 +91,8 @@ fn memory(baseline: bool, grid: Grid) {
     report(metric, &mut samples);
 }
 
-// One page of arriving images. Include ownership of each key as in
-// HistoryWindow::set_thumbnail, but exclude decoding and native controls.
+// One page of borrowed request keys as in HistoryWindow::set_thumbnail.
+// Only cache insertion is timed, excluding decoding and native controls.
 fn arrivals() {
     let cap = ThumbnailCache::<usize>::CAPACITY;
     let keys: Vec<_> = (0..cap + PAGE).map(|i| format!("{i:016x}")).collect();
@@ -107,7 +107,7 @@ fn arrivals() {
             }
             let start = Instant::now();
             for (i, key) in keys[first..first + PAGE].iter().enumerate() {
-                cache.insert(key.clone(), cap + i);
+                cache.insert_borrowed(key, cap + i);
             }
             let elapsed = start.elapsed();
             for (i, key) in keys.iter().enumerate() {

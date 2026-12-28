@@ -413,17 +413,19 @@ pub fn thumb_key(path: &Path, len: u64, modified: u64) -> String {
     finish_thumb_key(hash, len, modified)
 }
 
-fn finish_thumb_key(path_hash: u64, len: u64, modified: u64) -> String {
+// Materialise the disk String or the shared grid key directly from the same
+// ASCII bytes, so a grid rebuild never needs an intermediate String here.
+fn finish_thumb_key<K: for<'a> From<&'a str>>(path_hash: u64, len: u64, modified: u64) -> K {
     let h = thumb_hash(path_hash, &[0]);
     let h = thumb_hash(h, &len.to_le_bytes());
     let h = thumb_hash(h, &modified.to_le_bytes());
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut key = String::with_capacity(16);
-    for byte in h.to_be_bytes() {
-        key.push(HEX[(byte >> 4) as usize] as char);
-        key.push(HEX[(byte & 15) as usize] as char);
+    let mut key = [0; 16];
+    for (pair, byte) in key.chunks_exact_mut(2).zip(h.to_be_bytes()) {
+        pair[0] = HEX[(byte >> 4) as usize];
+        pair[1] = HEX[(byte & 15) as usize];
     }
-    key
+    K::from(std::str::from_utf8(&key).unwrap())
 }
 
 /// Delete cached thumbnails (`<key>.png` in `dir`) whose key is not in
