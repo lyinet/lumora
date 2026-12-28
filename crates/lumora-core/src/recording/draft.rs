@@ -42,7 +42,9 @@ pub fn complete_prefix_at(
     len: u64,
     mut read_exact_at: impl FnMut(&mut [u8], u64) -> io::Result<()>,
 ) -> io::Result<u64> {
-    const SMALL: usize = 64;
+    // Round header spacing in 64-byte steps independently of the initial read size.
+    const SMALL: usize = 56;
+    const GRANULARITY: usize = 64;
     let mut window = [0; 2048];
     let mut span = SMALL;
     let (mut base, mut limit) = (0, 0);
@@ -58,7 +60,7 @@ pub fn complete_prefix_at(
             // Keep the full refill for adjacent metadata. After a payload
             // jump, try just enough for a repeat of this header spacing.
             // At least double on misses so rising sizes reach the cap quickly.
-            let needed = (gap as usize + 8).next_multiple_of(SMALL);
+            let needed = (gap as usize + 8).next_multiple_of(GRANULARITY);
             span = needed.max(2 * span).min(window.len());
             window.len()
         } else {
@@ -457,7 +459,7 @@ mod tests {
         // The first mdat starts at 120. The next one fits exactly in 128 B.
         let second = append_fragment(&mut bytes, 120);
         let third = append_fragment(&mut bytes, 120);
-        assert_eq!(complete_reads(&bytes), [(0, 64), (120, 2048), (second, 128), (third, 128)]);
+        assert_eq!(complete_reads(&bytes), [(0, 56), (120, 2048), (second, 128), (third, 128)]);
     }
 
     #[test]
@@ -473,7 +475,7 @@ mod tests {
             }
             assert_eq!(
                 complete_reads(&bytes),
-                [(0, 64), (span - 8, 2048), (second, span), (header, 2048), (third, grown)]
+                [(0, 56), (span - 8, 2048), (second, span), (header, 2048), (third, grown)]
             );
         }
     }
@@ -496,16 +498,18 @@ mod tests {
 
     #[test]
     fn headers_and_extended_sizes_can_straddle_a_refill() {
-        // With a 16-byte free box the next header starts at 64,
-        // triggering a 2 KiB refill. Otherwise test the initial window.
-        for (prefix, limit) in [(48usize, 64usize), (64, 64 + 2048)] {
-            for offset in (limit - 16).max(prefix + 8)..=limit + 1 {
-                let mut bytes = boxes(&[b"ftyp", b"moov", b"moof", b"mdat"]);
-                if prefix > bytes.len() {
-                    bytes.extend(16u32.to_be_bytes());
-                    bytes.extend(b"free");
-                    bytes.extend([0; 8]);
-                }
+        // Four 8-byte boxes leave room to straddle the first window.
+        // Four 16-byte boxes put the next moof at 64, where the refill starts.
+        for (size, limit) in [(8usize, 56usize), (16, 64 + 2048)] {
+            let mut init = Vec::new();
+            for kind in [b"ftyp", b"moov", b"moof", b"mdat"] {
+                init.extend((size as u32).to_be_bytes());
+                init.extend_from_slice(kind);
+                init.resize(init.len() + size - 8, 0);
+            }
+            let prefix = init.len();
+            for offset in limit - 16..=limit + 1 {
+                let mut bytes = init.clone();
                 bytes.extend(((offset - prefix) as u32).to_be_bytes());
                 bytes.extend(b"moof");
                 bytes.resize(offset, 0);
@@ -541,7 +545,7 @@ mod tests {
                 }
                 Ok(())
             });
-            assert_eq!(reads, [(0, 64), (next, 24)]);
+            assert_eq!(reads, [(0, 56), (next, 24)]);
             if fail {
                 assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
             } else {

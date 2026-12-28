@@ -1,10 +1,81 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
+```
+
+## Recording recovery, fourth pass · 录屏恢复第四轮 · 錄影復原第四輪
+
+**AX4** · [Raw data · 原始数据 · 原始資料](performance-recording-recovery-4.tsv) · [Rust](../crates/lumora-core/benches/recording_recovery.rs) · [Scanner · 扫描器 · 掃描器](../crates/lumora-core/src/recording/draft.rs) · `e371097` → AX4 · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+| Case · 场景 · 情境 | Reads · 请求 · 請求 | Bytes · 字节 · 位元組 | P50 µs · AX3 → AX4 | P95 µs · AX3 → AX4 |
+|---|---:|---:|---:|---:|
+| short | 5 | 307 → 275 | 6.349 → 6.550 · -3.15% | 6.880 → 7.011 · -1.90% |
+| dense | 129 | 8,243 → 7,219 | 156.339 → 157.471 · -0.72% | 195.623 → 179.419 · +8.28% |
+| large | 17 | 1,075 → 947 | 20.997 → 21.076 · -0.38% | 26.796 → 23.120 · +13.72% |
+| compact | 34 | 8,231 → 8,223 | 41.612 → 41.833 · -0.53% | 55.804 → 53.260 · +4.56% |
+| regular | 34 | 20,519 → 20,511 | 42.463 → 42.334 · +0.30% | 54.212 → 52.564 · +3.04% |
+| varying | 35 | 21,799 → 21,791 | 43.560 → 43.400 · +0.37% | 55.332 → 56.751 · -2.56% |
+| medium | 34 | 53,287 → 53,279 | 44.171 → 44.141 · +0.07% | 55.133 → 57.121 · -3.61% |
+| wide | 66 | 4,199 → 3,679 | 80.461 → 80.315 · +0.18% | 98.087 → 96.595 · +1.52% |
+
+**English** · AX4 lowers the initial positional-read window from 64 to 56 bytes. The scanner keeps the same recovery boundary and request count in all eight warm fixtures. Counted read volume falls from 117,660 to 115,924 bytes, a 1.48% aggregate reduction. The six process pairs use three AB/BA pairs in each case order, with four rounds per process, three warmups and 21 samples per round. P50 moved between 3.15% slower and 0.37% faster, which is within the short-run timing noise. P95 fell in five cases by up to 13.72%, while three cases varied by up to 3.61%. This round records a smaller read footprint with roughly neutral scan latency. It does not measure repair copies, decoding, synchronization, native macOS recovery or end-to-end recording.
+
+**简体中文** · AX4 将定位读取的初始窗口从 64 字节降到 56 字节。八个预热场景的恢复边界和请求数全部保持一致。统计读取量从 117,660 字节降至 115,924 字节，合计减少 1.48%。每种顺序跑三对 AB/BA 进程，每个进程四轮，每轮预热 3 次、采样 21 次。P50 变化范围为变慢 3.15% 到变快 0.37%，处于短测计时噪声范围。五个场景的 P95 下降，最高下降 13.72%，三个场景波动不超过 3.61%。本轮记录了更小的读取量，扫描延迟大致持平。未测修复复制、解码、同步落盘、macOS 原生恢复或端到端录屏。
+
+**繁體中文** · AX4 將定位讀取的初始視窗從 64 位元組降至 56 位元組。八個預熱情境的復原邊界與請求次數全部維持一致。統計讀取量從 117,660 位元組降至 115,924 位元組，合計減少 1.48%。每種順序跑三對 AB/BA 行程，每個行程四輪，每輪預熱 3 次、取樣 21 次。P50 變化範圍為變慢 3.15% 到變快 0.37%，處於短測計時雜訊範圍。五個情境的 P95 下降，最高下降 13.72%，三個情境波動不超過 3.61%。本輪記錄了更小的讀取量，掃描延遲大致持平。未測修復複製、解碼、同步寫入、macOS 原生復原或端對端錄影。
+
+**Workspace · 工作区 · 工作區**
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib recording:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-core --bench recording_recovery -- --recovery-4
+```
+
+**Measured build · 实测构建 · 實測建置**
+
+The local Cargo cache lacked `toml`, so both scanner revisions used the same benchmark built with `rustc -O`. The `--expect-ax3` flag selects the expected read counts and byte totals for AX3. The six process pairs produced 384 rows. Each P50 and P95 is the median of 24 per-round values for that case and version. Positive percentages mean lower latency. Read totals count one scan per case.
+
+本地 Cargo 缓存缺少 `toml`，因此两个版本的扫描器都用 `rustc -O` 配合同一份基准构建。`--expect-ax3` 只切换 AX3 的请求数和读取字节数断言。六对进程共生成 384 行数据。每个场景、每个版本的 P50 和 P95 分别取 24 轮对应值的中位数，正百分比表示耗时下降。读取总量按每个场景扫描一次合计。
+
+本機 Cargo 快取缺少 `toml`，因此兩個版本的掃描器都用 `rustc -O` 搭配同一份基準建置。`--expect-ax3` 僅切換 AX3 的請求次數與讀取位元組數斷言。六對行程共產生 384 行資料。每個情境、每個版本的 P50 和 P95 分別取 24 輪對應值的中位數，正百分比表示耗時下降。讀取總量按每個情境掃描一次加總。
+
+```sh
+set -eu
+d="$PWD/target/perf-tmp/recovery-4"
+mkdir -p "$d"
+export TMPDIR="$d"
+src=crates/lumora-core/src/recording/draft.rs
+for v in base after; do
+  input="$src"
+  if [ "$v" = base ]; then
+    git show "e371097:$src" > "$d/base.rs"
+    input="$d/base.rs"
+  fi
+  {
+    echo 'pub mod recording {pub mod draft { use std::io::{self,Read,Seek,SeekFrom};'
+    sed -n '/^fn invalid()/,/^fn regular(/{ /^fn regular(/!p; }' "$input"
+    echo '}}'
+  } > "$d/$v-lib.rs"
+  rustc --edition=2021 -O -C codegen-units=1 --crate-type lib --crate-name lumora_core "$d/$v-lib.rs" -o "$d/lib$v.rlib"
+  rustc --edition=2021 -O -C codegen-units=1 crates/lumora-core/benches/recording_recovery.rs --extern lumora_core="$d/lib$v.rlib" -o "$d/$v"
+done
+for direction in forward reverse; do
+  for pair in 1 2 3; do
+    order='base after'
+    if [ "$pair" = 2 ]; then order='after base'; fi
+    for v in $order; do
+      args='--recovery-4'
+      if [ "$direction" = reverse ]; then args="$args --reverse"; fi
+      flag=''
+      if [ "$v" = base ]; then flag='--expect-ax3'; fi
+      taskset -c 1 "$d/$v" $args $flag > "$d/$direction-$pair-$v.tsv"
+    done
+  done
+done
 ```
 
 ## Recording recovery, third pass · 录屏恢复第三轮 · 錄影復原第三輪

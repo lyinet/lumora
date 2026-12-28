@@ -1,7 +1,8 @@
 //! Warm MP4 scans. The default compares streaming through payloads in
 //! 64 KiB chunks with seeking. --recovery-2 compares header seeks with
 //! positional reads on Unix. --recovery-3 runs only the positional scan
-//! for three short rounds. No decoder or AVFoundation dependency.
+//! for three short rounds. --recovery-4 runs four short rounds with the
+//! reduced initial window. No decoder or AVFoundation dependency.
 use lumora_core::recording::draft::complete_prefix;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -96,38 +97,52 @@ fn positional(_: &mut Reader, _: u64) -> io::Result<u64> {
 fn main() -> io::Result<()> {
     let path = std::env::temp_dir().join(format!("lumora-recovery-{}.mp4", std::process::id()));
     let third = std::env::args().any(|arg| arg == "--recovery-3");
-    let positional_scan = third || std::env::args().any(|arg| arg == "--recovery-2");
+    let fourth = std::env::args().any(|arg| arg == "--recovery-4");
+    let reverse = std::env::args().any(|arg| arg == "--reverse");
+    let focused = third || fourth;
+    let positional_scan = focused || std::env::args().any(|arg| arg == "--recovery-2");
     // When building this same bench against the previous revision, only
     // the expected counters change. The linked scanner selects the policy.
-    let expect_aw = third && std::env::args().any(|arg| arg == "--expect-aw");
+    let expect_aw = focused && std::env::args().any(|arg| arg == "--expect-aw");
+    let expect_ax3 = focused && std::env::args().any(|arg| arg == "--expect-ax3");
     // Fixture shape and expected (read requests, bytes) for the positional scan.
-    // Small boxes share a 64-byte read. The last payload has only 31 bytes.
+    // The final read contains a 12-byte moof, an 8-byte mdat header and 31 bytes of payload.
+    let small = if expect_aw || expect_ax3 { 64 } else { 56 };
     let mut cases = vec![
-        ("short", 4, 256 * 1024, [12; 2], (5, 307)),
-        ("dense", 128, 64 * 1024, [12; 2], (129, 8243)),
-        ("large", 16, 1024 * 1024, [12; 2], (17, 1075)),
+        ("short", 4, 256 * 1024, [12; 2], (5, 4 * small + 51)),
+        ("dense", 128, 64 * 1024, [12; 2], (129, 128 * small + 51)),
+        ("large", 16, 1024 * 1024, [12; 2], (17, 16 * small + 51)),
     ];
     // Two reads for the initial headers, then 31 more complete fragments
     // and one torn fragment whose last read stops at EOF.
     let fixed = |name, moof, span| {
         let span = if expect_aw { 2048 } else { span };
-        let bytes = 64 + 2048 + 31 * span + moof as u64 + 8 + 31;
+        let bytes = small + 2048 + 31 * span + moof as u64 + 8 + 31;
         (name, 32, 256 * 1024, [moof; 2], (34, bytes))
     };
-    if third {
+    if focused {
         cases.extend([fixed("compact", 128, 192), fixed("regular", 512, 576)]);
         // The first 512-byte moof outgrows the 192-byte prediction once.
         // The remaining 30 full fragments fit in 576 bytes per read.
-        let varying = if expect_aw { (34, 65767) } else { (35, 64 + 2048 + 192 + 2048 + 30 * 576 + 167) };
+        let varying = if expect_aw { (34, 65767) } else { (35, small + 2048 + 192 + 2048 + 30 * 576 + 167) };
         cases.push(("varying", 32, 256 * 1024, [128, 512], varying));
     }
     if positional_scan {
         // Wide skips across the entire 2 KiB window, so both headers get small reads.
         cases.push(fixed("medium", 1536, 1600));
-        cases.push(("wide", 32, 256 * 1024, [3072; 2], (66, 4199)));
+        cases.push(("wide", 32, 256 * 1024, [3072; 2], (66, 65 * small + 8 + 31)));
+    }
+    if reverse {
+        cases.reverse();
     }
     let extra = if positional_scan { "\treads" } else { "" };
-    let (label, rounds) = if third { ("round", 3) } else { ("pair", 5) };
+    let (label, rounds) = if fourth {
+        ("round", 4)
+    } else if third {
+        ("round", 3)
+    } else {
+        ("pair", 5)
+    };
     println!("{label}\tcase\tmethod\tbytes_read\tend\tp50_us\tp95_us{extra}");
     for (case, count, payload, moof, expected_window) in cases {
         let mut f = File::create_new(&path)?;
@@ -144,7 +159,7 @@ fn main() -> io::Result<()> {
         };
         for pair in 1..=rounds {
             for baseline in [pair % 2 == 1, pair % 2 == 0] {
-                if third && baseline {
+                if focused && baseline {
                     continue;
                 }
                 let windowed = positional_scan && !baseline;
