@@ -1,5 +1,5 @@
 //! Short, paired comparison within this build. No real captures are read.
-//! Use --queue-4 on both revisions for batch selection only, optionally with --reverse.
+//! Use --queue-4 or --queue-5 on both revisions for selection only, optionally with --reverse.
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
@@ -73,7 +73,7 @@ fn selection(count: usize) {
 
 // Time the History action directly. The view already owns its selection.
 // Keep setup and full snapshot comparisons outside the timed interval.
-fn queue_four(reverse: bool) {
+fn selection_cases(fifth: bool, reverse: bool) {
     const N: usize = 21;
     let repeated = history(false);
     let unique = history(true);
@@ -82,7 +82,7 @@ fn queue_four(reverse: bool) {
     for (i, item) in mixed.iter_mut().enumerate() {
         item.path = format!("Captures/{i:0width$}/Screenshot.png", width = 5 + i % 11).into();
     }
-    let mut cases = [
+    let mut cases = vec![
         ("first", &repeated, 1, 1),
         ("last", &repeated, ROWS, 1),
         ("mixed_last", &mixed, ROWS, 1),
@@ -93,12 +93,29 @@ fn queue_four(reverse: bool) {
         ("unique_partial", &unique, ROWS, 128),
         ("unique_all", &unique, ROWS, ROWS),
     ];
+    let mut collisions;
+    if fifth {
+        collisions = repeated.clone();
+        for (i, item) in collisions.iter_mut().enumerate() {
+            item.path = format!("Captures/{i:05}/Shared/Screenshot.png").into();
+        }
+        cases.extend([
+            ("pair", &repeated, ROWS, 2),
+            ("prefix", &repeated, 128, 128),
+            ("quarter", &repeated, ROWS, ROWS / 4),
+            ("half", &repeated, ROWS, ROWS / 2),
+            ("mixed_partial", &mixed, ROWS, 128),
+            ("unique_sparse", &unique, ROWS, 16),
+            ("collision", &collisions, ROWS, 128),
+        ]);
+    }
     if reverse {
         cases.reverse();
     }
     println!("round\tmetric\tselected\tsamples\tp50_us\tp95_us");
-    for round in 1..=4 {
-        for (metric, items, end, count) in cases {
+    let rounds = if fifth { 5 } else { 4 };
+    for round in 1..=rounds {
+        for &(metric, items, end, count) in &cases {
             let stride = end / count;
             let expected: Vec<_> =
                 items[..end].iter().skip(stride - 1).step_by(stride).filter_map(ExportSource::from_item).collect();
@@ -165,8 +182,9 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 }
 
 fn main() {
-    if std::env::args().any(|arg| arg == "--queue-4") {
-        return queue_four(std::env::args().any(|arg| arg == "--reverse"));
+    let fifth = std::env::args().any(|arg| arg == "--queue-5");
+    if fifth || std::env::args().any(|arg| arg == "--queue-4") {
+        return selection_cases(fifth, std::env::args().any(|arg| arg == "--reverse"));
     }
     let root = std::env::temp_dir().join(format!("lumora-export-bench-{}", std::process::id()));
     fs::create_dir(&root).unwrap();

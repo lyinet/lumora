@@ -647,6 +647,8 @@ struct SuffixEntry {
 
 #[cfg(unix)]
 impl<'a> SuffixIndex<'a> {
+    const MAX_DEPTH: usize = 8;
+
     fn new(paths: &'a [PathBuf]) -> Option<Self> {
         // Repeated exports can have identical names in different folders.
         Self::build(paths, false).or_else(|| Self::build(paths, true))
@@ -654,6 +656,14 @@ impl<'a> SuffixIndex<'a> {
 
     fn component(path: &Path, parent: bool) -> &Path {
         if parent {
+            // Only the parent's final component contributes to the key.
+            // Skip parsing the entire path for a plain last component.
+            use std::os::unix::ffi::OsStrExt;
+            let bytes = path.as_os_str().as_bytes();
+            if !matches!(bytes.last(), None | Some(b'.' | b'/')) {
+                let len = bytes.iter().rposition(|&b| b == b'/').unwrap_or(0);
+                return Path::new(std::ffi::OsStr::from_bytes(&bytes[..len]));
+            }
             path.parent().unwrap_or_else(|| Path::new(""))
         } else {
             path
@@ -689,7 +699,7 @@ impl<'a> SuffixIndex<'a> {
                 }
                 // Bound the number of full comparisons per lookup.
                 depth += 1;
-                if depth == 8 {
+                if depth == Self::MAX_DEPTH {
                     return None;
                 }
                 link = entry.next;
@@ -745,6 +755,45 @@ impl<'a> SuffixIndex<'a> {
         }
         None
     }
+}
+
+/// Drain a sparse selection in history order. Leave the set intact if
+/// the index cannot distinguish its paths, so the caller can scan directly.
+#[cfg(unix)]
+pub(crate) fn drain_indexed_primary<'a>(
+    items: &'a [HistoryItem],
+    selected: &mut HashSet<PathBuf>,
+) -> Option<impl Iterator<Item = (&'a HistoryItem, PathBuf)>> {
+    // Identical final components in both positions force both indexes
+    // into one bucket. Avoid draining and rehashing a known fallback.
+    let mut sample = selected.iter();
+    let first = sample.next()?;
+    if sample
+        .take(SuffixIndex::MAX_DEPTH)
+        .all(|path| path.components().rev().take(2).eq(first.components().rev().take(2)))
+    {
+        return None;
+    }
+
+    let mut paths: Vec<_> = selected.drain().collect();
+    let Some(index) = SuffixIndex::new(&paths) else {
+        selected.extend(paths);
+        return None;
+    };
+    let mut seen = vec![false; paths.len()];
+    let mut hits = Vec::with_capacity(paths.len().min(items.len()));
+    for item in items {
+        let Some(slot) = index.slot(&item.path) else { continue };
+        if !seen[slot] {
+            seen[slot] = true;
+            hits.push((slot, item));
+            if hits.len() == paths.len() {
+                break;
+            }
+        }
+    }
+    // The index borrows the paths. Move them only after the last lookup.
+    Some(hits.into_iter().map(move |(slot, row)| (row, std::mem::take(&mut paths[slot]))))
 }
 
 /// Resolve selected primary paths once, in request order (also the order of

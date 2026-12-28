@@ -57,13 +57,25 @@ pub fn selected_sources(items: &[HistoryItem], mut selected: HashSet<PathBuf>) -
         }
         return sources;
     }
-    for item in items {
-        if selected.is_empty() {
-            break;
-        }
+    let mut rows = items.iter();
+    #[cfg(unix)]
+    let mut try_index = selected.len() > 1 && selected.len() <= items.len() / 4;
+    while !selected.is_empty() {
+        let Some(item) = rows.next() else { break };
         if let Some(path) = selected.take(&item.path) {
             if let Some(source) = ExportSource::snapshot(item, Some(path)) {
                 sources.push(source);
+            }
+            continue;
+        }
+        // Index only sparse selections, after the first miss. A contiguous
+        // prefix or dense selection is cheaper to consume directly.
+        #[cfg(unix)]
+        if try_index {
+            try_index = false;
+            if let Some(hits) = crate::history::drain_indexed_primary(rows.as_slice(), &mut selected) {
+                sources.extend(hits.filter_map(|(row, path)| ExportSource::snapshot(row, Some(path))));
+                break;
             }
         }
     }

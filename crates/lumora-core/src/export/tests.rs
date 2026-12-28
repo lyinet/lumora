@@ -117,6 +117,71 @@ fn selection_moves_exact_paths_into_the_snapshot() {
 }
 
 #[test]
+fn sparse_selection_preserves_prefix_first_rows_and_owned_paths() {
+    let row = |path: &str, kind, len| HistoryItem::new(path.into(), kind, FileMeta { len, modified: len, created: 1 });
+    let mut rows = vec![row("first.png", ItemKind::Screenshot, 1)];
+    rows.extend((0..24).map(|i| row(&format!("other-{i}.png"), ItemKind::Screenshot, i)));
+    rows.extend([
+        row("shots//./alias.PNG", ItemKind::Screenshot, 11),
+        row("shots/alias.PNG", ItemKind::Screenshot, 12),
+        row("wrong.png", ItemKind::Recording, 13),
+        row("wrong.png", ItemKind::Screenshot, 14),
+        row("clip.MOV", ItemKind::Recording, 15),
+        row("clip.MOV", ItemKind::Recording, 16),
+    ]);
+    let clip = PathBuf::from("clip.MOV");
+    let storage = clip.as_os_str().as_encoded_bytes().as_ptr();
+    let selected =
+        HashSet::from([clip, "shots/alias.PNG".into(), "wrong.png".into(), "absent.png".into(), "first.png".into()]);
+    let sources = selected_sources(&rows, selected);
+    let expected = [0, 25, 29].map(|i| ExportSource::from_item(&rows[i]).unwrap());
+    assert_eq!(sources, expected);
+    assert_eq!(sources[1].path().as_os_str(), rows[25].path.as_os_str());
+    assert_eq!(sources[2].path().as_os_str().as_encoded_bytes().as_ptr(), storage);
+}
+
+#[cfg(unix)]
+#[test]
+fn sparse_parent_lookup_matches_unix_aliases_and_non_utf8_directories() {
+    use std::os::unix::ffi::OsStrExt;
+    let row = |bytes: &[u8], len| {
+        HistoryItem::new(
+            std::ffi::OsStr::from_bytes(bytes).into(),
+            ItemKind::Screenshot,
+            FileMeta { len, modified: 2, created: 1 },
+        )
+    };
+    let mut rows = vec![row(b"skip.png", 1); 16];
+    rows.extend([
+        row(b"/root/abcd\xff//./same.png", 2),
+        row(b"/root/abcd\xff/same.png", 3),
+        row(b"/root/second/same.png/.", 4),
+        row(b"/root/third/same.png", 5),
+    ]);
+    let selected =
+        HashSet::from([rows[17].path.clone(), "/root/second/same.png".into(), "/root//third/./same.png/".into()]);
+    let actual = selected_sources(&rows, selected);
+    assert_eq!(actual, [16, 18, 19].map(|i| ExportSource::from_item(&rows[i]).unwrap()));
+    for (source, i) in actual.iter().zip([16, 18, 19]) {
+        assert_eq!(source.path().as_os_str(), rows[i].path.as_os_str());
+    }
+}
+
+#[test]
+fn sparse_selection_falls_back_for_short_names_and_colliding_suffixes() {
+    let row = |path| HistoryItem::new(path, ItemKind::Screenshot, FileMeta { len: 7, modified: 2, created: 1 });
+    for tail in ["shared/same.png", "same.png"] {
+        let mut rows = vec![row("unselected.png".into()); 48];
+        rows.extend((0..10).map(|i| row(format!("folder-{i}-identical/{tail}").into())));
+        let mut selected: HashSet<_> = rows[48..].iter().map(|item| item.path.clone()).collect();
+        let expected: Vec<_> = rows[48..].iter().filter_map(ExportSource::from_item).collect();
+        assert_eq!(selected_sources(&rows, selected.clone()), expected);
+        selected.insert("a".into());
+        assert_eq!(selected_sources(&rows, selected), expected);
+    }
+}
+
+#[test]
 fn fifo_one_worker_at_a_time_across_folders_and_window_lifetimes() {
     let d = Scratch::new();
     let a = d.source("a.png", b"one");
