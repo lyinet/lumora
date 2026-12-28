@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1168,6 +1168,53 @@ Both builds use the current driver with `--fast` and the same isolated Linux man
 **繁體** — 每次打包 16 個像素，並重用連續相同的 BGRA 列，介面圖耗時中位數降低 18.79%。細節圖慢了 1.14%。列尾變化圖修改介面圖每列最後一個像素的紅色通道，讓原本相同的相鄰列比較到末尾。其耗時中位數僅降低 0.52%，P95 上升。保留 Up 濾波與一級 DEFLATE，三項大小均不變。另測 264 張合成圖，兩版 PNG 逐位元組一致。
 
 兩版共用目前基準的 `--fast` 模式及鎖定 PNG 相依套件的 Linux 隔離清單，僅替換 `fast_png.rs`。三組配對交替順序，每組每版每項預熱一次、計時九次。表中分別取三組 P50、P95 的中位數，每組 P95 為九次最大值。計入 BGRA 複製、打包與 PNG 編碼，排除輸入產生、解碼、驗證與磁碟讀寫。本組未測 macOS ImageIO 與 JPEG。
+
+## History search, sixth pass · 历史查询第六轮 · 歷史查詢第六輪
+
+**AN6** · [Raw data · 原始数据 · 原始資料](performance-history-search-6.tsv) · [Search · 搜索 · 搜尋](../crates/lumora-core/src/history.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/history.rs)
+
+0.7.0 · 2026-12-28 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 codegen unit · A = `cc6cdcb` (AN5) · B = AN6 · (AB / BA / AB / BA) × 2
+
+| Metric · 指标 · 指標 | P50 ms A → B | P95 ms A → B | Paired P50 A/B · 配对 · 配對 | Faster P50 pairs · P50 更快组数 · P50 較快組數 |
+|---|---:|---:|---:|---:|
+| `history_cold` | 0.412768 → 0.384496 | 0.479098 → 0.446680 | 1.08× | 8/8 |
+| `history_typing` | 1.126298 → 1.045502 | 1.488380 → 1.303213 | 1.08× | 8/8 |
+| `history_name` | 0.189984 → 0.164312 | 0.262053 → 0.220971 | 1.16× | 8/8 |
+| `history_cjk` | 0.140861 → 0.150086 | 0.191853 → 0.208943 | 0.95× | 3/8 |
+| `history_ocr_hit` | 0.133210 → 0.122358 | 0.184120 → 0.159950 | 1.07× | 7/8 |
+| `history_ocr_char` | 0.665242 → 0.207446 | 0.880530 → 0.296364 | 3.16× | 8/8 |
+| `history_ocr_near` | 0.385442 → 0.320616 | 0.513304 → 0.410485 | 1.20× | 8/8 |
+| `history_miss` | 0.398372 → 0.321122 | 0.452368 → 0.403074 | 1.24× | 6/8 |
+| `history_unicode` | 0.595097 → 0.590040 | 0.781046 → 0.701066 | 1.01× | 5/8 |
+| `history_cjk_miss` | 0.471982 → 0.436774 | 0.687625 → 0.508908 | 1.08× | 7/8 |
+| `history_ocr_k` | 0.473990 → 0.443330 | 0.819042 → 0.573500 | 1.04× | 6/8 |
+
+**English** · A single term checks file names only as needed. A single ASCII character can match OCR directly, including `İ` → `i` plus a combining dot and `K` → `k`. For terms of 2–64 ASCII bytes, an exact case-insensitive suffix match can also skip allocating a lowercased copy. Interior matches still have a full-text fallback.
+
+Both isolated builds used the same AN6 benchmark, including the new `H` query inside “Screenshot”. Each run searched 5,000 synthetic rows and prepared up to 120 thumbnail keys per step. Typing covers six steps. Each metric had one warm-up and nine samples, so P95 is the maximum. Times and paired P50 ratios are separate medians over eight pairs. Snapshot creation, OCR recognition and rendering are excluded.
+
+B was faster in 74/88 P50 and 65/88 P95 comparisons. CJK hits slowed by about 9 µs at P50. The `keyboard` miss changed direction between the two sets of four pairs. Its paired P50 speedup was 0.91× then 1.08×. In three separate debug checks of `set_query` alone, allocation counts fell from 5,002 to 2 for `H` and from 254 to 4 for the cold query.
+
+**简体中文** · 单词查询按需检查文件名。单个 ASCII 字符可直接匹配 OCR，兼顾 `İ` 转为 `i` 加组合点、`K` 转为 `k`。对 2–64 字节的 ASCII 搜索词，若忽略大小写后与文本末尾完全匹配，也可省去整段小写副本。文本中部的命中仍可通过全文检查找到。
+
+两版隔离构建都使用 AN6 基准，新增查询 `H` 命中“Screenshot”内部。每次查询 5,000 条合成记录，每步最多生成 120 个缩略图键，逐字输入共六步。每项预热一次、采样九次，P95 即最大值。耗时与配对 P50 比值分别取八对的中位数。未计快照创建、OCR 识别和渲染。
+
+B 的 P50 在 88 次比较中有 74 次更快，P95 有 65 次更快。中日韩文字命中的 P50 慢约 9 微秒。`keyboard` 未命中的配对 P50 加速比前四对为 0.91×，后四对为 1.08×，方向发生变化。另用调试版单独测量 `set_query` 三次，`H` 的分配次数均从 5,002 降到 2，冷查询从 254 降到 4。
+
+**繁體中文** · 單一搜尋詞只在需要時檢查檔名。單個 ASCII 字元可直接比對 OCR，也涵蓋 `İ` 轉為 `i` 加組合點、`K` 轉為 `k`。對 2–64 位元組的 ASCII 搜尋詞，若忽略大小寫後與文字結尾完全相符，也可省去整段小寫副本。文字中段的相符內容仍可透過全文檢查找到。
+
+兩版隔離建置都使用 AN6 基準，新增查詢 `H` 會在「Screenshot」內找到相符字元。每次查詢 5,000 筆合成記錄，每步最多產生 120 個縮圖鍵，逐字輸入共六步。每項暖機一次、取樣九次，P95 即最大值。耗時與配對 P50 比值各取八對的中位數。未計快照建立、OCR 辨識和算繪。
+
+B 的 P50 在 88 次比較中有 74 次較快，P95 有 65 次較快。中日韓文字命中的 P50 慢約 9 微秒。`keyboard` 未命中的配對 P50 加速比前四對為 0.91×，後四對為 1.08×，方向有所變化。另用偵錯版單獨測量 `set_query` 三次，`H` 的配置次數均從 5,002 降至 2，冷查詢從 254 降至 4。
+
+**Workspace replay with cached dependencies · 缓存依赖齐备后复测 · 快取相依套件齊備後複測**
+
+Use AN6’s benchmark file on both revisions. · 两版均使用 AN6 的基准文件。 · 兩版皆使用 AN6 的基準檔案。
+
+```sh
+cargo test --offline --locked -j 1 -p lumora-core --lib -- history:: i18n:: --test-threads=1
+cargo bench --offline --locked -j 1 -p lumora-capture --bench history -- --search
+```
 
 ## History search, fifth pass · 历史查询第五轮 · 歷史查詢第五輪
 

@@ -178,18 +178,22 @@ impl HistoryItem {
         if terms.is_empty() {
             return true;
         }
-        // A single term can match OCR before we need either file name.
-        // For ASCII, limit speculative work to a short prefix.
-        if let ([term], Some(text)) = (terms, self.ocr_text.as_deref()) {
+        // A single term needs each name at most once. Skip both on an
+        // immediate OCR hit, and the document when the primary name matches.
+        if let [term] = terms {
+            let in_names = || {
+                name_contains(&self.path, term) || self.document.as_deref().is_some_and(|doc| name_contains(doc, term))
+            };
+            let Some(text) = self.ocr_text.as_deref() else { return in_names() };
             if !term.is_ascii() {
-                return text.contains(term)
-                    || SearchName::new(&self.path).contains(term)
-                    || self.document.as_deref().is_some_and(|doc| SearchName::new(doc).contains(term))
-                    || non_ascii_ocr_fallback(text, term);
+                return text.contains(term) || in_names() || non_ascii_ocr_fallback(text, term);
             }
-            if term.len() <= ASCII_SCAN_LIMIT && starts_with_ascii(text.as_bytes(), term.as_bytes()) {
-                return true;
+            if term.len() <= ASCII_SCAN_LIMIT {
+                return starts_with_ascii(text.as_bytes(), term.as_bytes())
+                    || in_names()
+                    || ascii_ocr_after_start(text, term, &mut None);
             }
+            return in_names() || lowercase_ocr(text).contains(term);
         }
         let name = SearchName::new(&self.path);
         let document = self.document.as_deref().map(SearchName::new);
@@ -258,6 +262,33 @@ fn search_file_name(path: &Path) -> &std::ffi::OsStr {
 // Bound byte comparisons on imported names, OCR prefixes and pasted queries.
 const ASCII_SCAN_LIMIT: usize = 64;
 
+fn short_ascii_name(name: &std::ffi::OsStr) -> Option<&[u8]> {
+    let bytes = name.as_encoded_bytes();
+    (bytes.len() <= ASCII_SCAN_LIMIT && bytes.is_ascii()).then_some(bytes)
+}
+
+// For one term we can test the borrowed name directly.
+fn name_contains(path: &Path, term: &str) -> bool {
+    let name = search_file_name(path);
+    if let Some(bytes) = short_ascii_name(name) {
+        ascii_name_contains(bytes, term.as_bytes())
+    } else {
+        name.to_string_lossy().to_lowercase().contains(term)
+    }
+}
+
+fn ascii_name_contains(bytes: &[u8], needle: &[u8]) -> bool {
+    if let [byte] = needle {
+        return contains_ascii_byte(bytes, *byte);
+    }
+    starts_with_ascii(bytes, needle) || contains_ascii_after_start(bytes, needle)
+}
+
+// Query terms are already lowercased. Only letters have a second spelling.
+fn contains_ascii_byte(bytes: &[u8], byte: u8) -> bool {
+    bytes.contains(&byte) || (byte.is_ascii_alphabetic() && bytes.contains(&byte.to_ascii_uppercase()))
+}
+
 // File names are short and commonly ASCII. Borrow their bytes without
 // allocating a lowercase String or decoding a valid ASCII name twice.
 enum SearchName<'a> {
@@ -268,8 +299,7 @@ enum SearchName<'a> {
 impl<'a> SearchName<'a> {
     fn new(path: &'a Path) -> Self {
         let name = search_file_name(path);
-        let bytes = name.as_encoded_bytes();
-        if bytes.len() <= ASCII_SCAN_LIMIT && bytes.is_ascii() {
+        if let Some(bytes) = short_ascii_name(name) {
             Self::Ascii(bytes)
         } else {
             Self::Lower(name.to_string_lossy().to_lowercase())
@@ -279,10 +309,7 @@ impl<'a> SearchName<'a> {
     fn contains(&self, term: &str) -> bool {
         match self {
             Self::Lower(name) => name.contains(term),
-            Self::Ascii(name) => {
-                let needle = term.as_bytes();
-                starts_with_ascii(name, needle) || contains_ascii_after_start(name, needle)
-            }
+            Self::Ascii(name) => ascii_name_contains(name, term.as_bytes()),
         }
     }
 }
@@ -319,10 +346,14 @@ fn may_contain_ascii(text: &str, needle: &[u8]) -> bool {
         .zip(bytes.iter().skip(distance))
         .fold(false, |found, (&x, &y)| found | (((x | 0x20) == first) & ((y | 0x20) == last)));
 
-    // Only two non-ASCII scalars lowercase into ASCII (checked in tests).
-    // İ adds a combining dot after i, so only a final i can match it.
-    // Look across the entire text, including the suffix omitted by zip.
-    possible || (needle.ends_with(b"i") && text.contains('İ')) || (needle.contains(&b'k') && text.contains('K'))
+    possible || unicode_may_match_ascii(text, needle)
+}
+
+// Only two non-ASCII scalars lowercase into ASCII (checked in tests).
+// İ adds a combining dot after i, so only a final i can match it.
+// Look across the entire text, including the suffix omitted by zip.
+fn unicode_may_match_ascii(text: &str, needle: &[u8]) -> bool {
+    (needle.ends_with(b"i") && text.contains('İ')) || (needle.contains(&b'k') && text.contains('K'))
 }
 
 fn ocr_contains(text: &str, term: &str, lowered: &mut Option<String>) -> bool {
@@ -330,23 +361,32 @@ fn ocr_contains(text: &str, term: &str, lowered: &mut Option<String>) -> bool {
         return lower.contains(term);
     }
     if term.is_ascii() {
-        let bytes = text.as_bytes();
-        let needle = term.as_bytes();
-        // Try the start of the first line before scanning the whole text.
-        // Bound exact comparisons for long, pasted queries.
-        if (2..=ASCII_SCAN_LIMIT).contains(&needle.len()) {
-            if starts_with_ascii(bytes, needle) {
-                return true;
-            }
-            if !may_contain_ascii(text, needle) {
-                return false;
-            }
-            if contains_ascii_after_start(&bytes[..bytes.len().min(ASCII_SCAN_LIMIT)], needle) {
-                return true;
-            }
+        if term.len() <= ASCII_SCAN_LIMIT {
+            return starts_with_ascii(text.as_bytes(), term.as_bytes()) || ascii_ocr_after_start(text, term, lowered);
         }
     } else if text.contains(term) {
         // A literal occurrence of a lowercased term survives lowercasing.
+        return true;
+    }
+    lowered.get_or_insert_with(|| lowercase_ocr(text)).contains(term)
+}
+
+// The nonempty, lowercased ASCII term is at most ASCII_SCAN_LIMIT bytes.
+fn ascii_ocr_after_start(text: &str, term: &str, lowered: &mut Option<String>) -> bool {
+    let bytes = text.as_bytes();
+    let needle = term.as_bytes();
+    if let [byte] = needle {
+        // For one byte the two Unicode exceptions are exact matches too.
+        return contains_ascii_byte(bytes, *byte) || unicode_may_match_ascii(text, needle);
+    }
+    if !may_contain_ascii(text, needle) {
+        return false;
+    }
+    // A suffix outside the prefix window is also cheap to verify directly.
+    // Compare bytes since the window can cut through a UTF-8 character.
+    if (bytes.len() > ASCII_SCAN_LIMIT && bytes[bytes.len() - needle.len()..].eq_ignore_ascii_case(needle))
+        || contains_ascii_after_start(&bytes[..bytes.len().min(ASCII_SCAN_LIMIT)], needle)
+    {
         return true;
     }
     lowered.get_or_insert_with(|| lowercase_ocr(text)).contains(term)
@@ -1693,6 +1733,49 @@ mod tests {
         assert!(lower.is_none());
         assert!(ocr_contains("abcK", "abck", &mut lower));
         assert_eq!(lower.as_deref(), Some("abck"));
+    }
+
+    #[test]
+    fn single_byte_matches_do_not_need_a_lowercase_buffer() {
+        for byte in 0..=127u8 {
+            let term = char::from(byte).to_ascii_lowercase().to_string();
+            // Flipping bit 5 also pairs distinct punctuation, such as [ and {.
+            for candidate in [byte, byte ^ 0x20] {
+                let name = [candidate];
+                let expected = candidate.eq_ignore_ascii_case(&byte);
+                assert_eq!(ascii_name_contains(&name, term.as_bytes()), expected);
+                let text = format!("{}{}", "圖".repeat(32), char::from(candidate));
+                let mut lowered = None;
+                assert_eq!(ocr_contains(&text, &term, &mut lowered), expected);
+                assert!(lowered.is_none());
+            }
+        }
+        for text in ["", "İ", "K", "ÉΣ", "iK", "Ｋ"] {
+            for term in ["i", "k", "e"] {
+                let mut lowered = None;
+                assert_eq!(ocr_contains(text, term, &mut lowered), text.to_lowercase().contains(term));
+                assert!(lowered.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn late_ascii_matches_verify_the_suffix_and_keep_the_interior_fallback() {
+        let pad = "畫".repeat(32);
+        for len in [2, 3, 63, 64] {
+            let term = "a".repeat(len);
+            let text = format!("{pad}{}", term.to_uppercase());
+            let mut lowered = None;
+            assert!(ocr_contains(&text, &term, &mut lowered));
+            assert!(lowered.is_none());
+            assert!(ocr_contains(&format!("{text}末"), &term, &mut None));
+        }
+        // A possible pair earlier in the text still needs exact verification.
+        // The last three bytes of 畫X begin inside a UTF-8 character.
+        for (suffix, term) in [("畫X", "abx"), ("A[X", "a{x"), ("aKX", "akx")] {
+            let text = format!("a!x{pad}{suffix}");
+            assert_eq!(ocr_contains(&text, term, &mut None), text.to_lowercase().contains(term));
+        }
     }
 
     #[test]

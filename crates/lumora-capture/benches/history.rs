@@ -91,6 +91,8 @@ fn search_only() {
         ("history_cjk", &items, &["擷取畫面"], &all),
         // Common OCR hits and a miss sharing the "ot" suffix with Screenshot.
         ("history_ocr_hit", &items, &["sCreenShot"], &all),
+        // A single keystroke inside the OCR text, absent from all file names.
+        ("history_ocr_char", &items, &["H"], &all),
         ("history_ocr_near", &items, &["snapshot"], &[]),
         ("history_miss", &items, &["summary"], &[]),
         ("history_unicode", &unicode, &["i\u{307}st ος NEEDLE"], &unicode_hits),
