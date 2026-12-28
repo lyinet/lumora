@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -81,6 +81,42 @@ Each profile replays 4,096 clips of 128 frames per rate. Mixed repeats AS and ga
 **繁體中文** · 60 fps 下交替阻塞 12 和 40 毫秒（30 fps 下為 24 和 40 毫秒）時，原本的長重試總是遇到較慢的畫格。連續五次長重試失敗且期間沒有寫入，下一格沿用長等待。若成功，下次失敗後仍可再試一次。若嘗試失敗，依最新排程延遲正常退避。直接寫入會將計數歸零。佇列仍最多保留一格和一個計時工作。
 
 每種負載、每個影格率各重播 4,096 段，每段 128 格。混合重播沿用 AS，共多寫一格。密集重播中每格首次寫入都受阻，並模擬排程抖動。總寫入增加 7.42%，累計持格時間增加 3.44%，其中 617 段寫入減少。`late_trial` 中計時器在 30 fps 下延遲 12 毫秒或在 60 fps 下延遲 5 毫秒，下一格直接寫入導致上一格遺失。以上為虛擬時鐘計數，編碼吞吐量和記憶體仍需在 macOS 實測。
+
+## Scrolling capture memory, third pass · 滚动截图内存第三轮 · 捲動截圖記憶體第三輪
+
+**AU3** · [Raw data · 原始数据 · 原始資料](performance-scroll-memory-3.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · `d8a3845` → working tree · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- scroll_capture:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --memory-3
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --memory-3 --reverse
+```
+
+| Case · 场景 · 情境 | Peak B · 峰值字节 · 峰值位元組 | Reduction · 降幅 · 降幅 | P50 ms · Forward · 正序 · 正序 | P50 ms · Reverse · 反序 · 反序 | Faster pairs · 更快组数 · 較快組數 |
+|---|---:|---:|---:|---:|---:|
+| `two_down` | 8,296,512 → 8,296,512 | 0.00% | 1.196 → 1.167 | 1.164 → 1.167 | 3/6 |
+| `two_up` | 8,296,512 → 8,296,512 | 0.00% | 1.143 → 1.155 | 1.323 → 1.347 | 2/6 |
+| `three_down` | 10,754,112 → 9,525,312 | 11.43% | 1.531 → 3.509 | 1.550 → 1.603 | 0/6 |
+| `six_down` | 13,211,712 → 13,211,712 | 0.00% | 3.039 → 3.097 | 2.981 → 3.004 | 3/6 |
+| `small_steps` | 10,590,272 → 10,590,272 | 0.00% | 3.158 → 3.187 | 3.110 → 3.066 | 2/6 |
+| `ten_small` | 11,614,272 → 11,614,272 | 0.00% | 3.947 → 3.992 | 3.925 → 3.880 | 2/6 |
+| `both_ends` | 18,841,600 → 18,841,600 | 0.00% | 17.104 → 17.366 | 14.410 → 14.344 | 3/6 |
+| `down` | 15,669,312 → 15,669,312 | 0.00% | 3.895 → 4.025 | 3.907 → 3.861 | 2/6 |
+| `up` | 16,793,600 → 16,793,600 | 0.00% | 4.512 → 4.771 | 4.660 → 4.638 | 3/6 |
+| `mixed` | 13,211,712 → 13,211,712 | 0.00% | 4.336 → 4.308 | 4.373 → 4.118 | 4/6 |
+| `uneven` | 16,715,072 → 16,715,072 | 0.00% | 5.442 → 5.472 | 5.314 → 10.740 | 0/6 |
+
+**English** · The first downward append now reserves only the rows it immediately needs. The next append still uses the remembered target, so longer captures retain the existing growth policy. In this short set, only `three_down` reduced peak live bytes, from 10,754,112 to 9,525,312 B, or 11.43%. The other ten cases were unchanged. The trade-off is an extra reallocation when a capture continues after its first append. Forward `three_down` P50 rose from 1.531 to 3.509 ms, while the reverse median rose from 1.550 to 1.603 ms. This result does not support an end-to-end speed claim.
+
+Three groups ran in each order with the version order alternated, for six pairs per case. Each run warmed up once and took nine samples. The table reports the median of group P50 values. Peak P50 and P95 matched in every recorded case. The isolated Rust driver checked push outcomes, dimensions, every output pixel and live bytes after dropping the result. It excludes RSS, native capture, image encoding and platform export.
+
+**简体中文** · 首次向下追加现在只预留当前立即需要的行数。下一次追加仍使用已记录的目标，因此较长截图继续沿用原有增长策略。在这组短场景中，只有 `three_down` 的活跃分配峰值下降，从 10,754,112 降至 9,525,312 字节，降幅 11.43%。其余十项不变。代价是截图在首次追加后继续增长时会多发生一次扩容。正序 `three_down` 的 P50 从 1.531 毫秒升至 3.509 毫秒，反序中位数从 1.550 毫秒升至 1.603 毫秒。该结果不支持端到端加速结论。
+
+正反顺序各跑三组，版本先后交替，每个场景共六对。每次运行预热一次并采样九次。表中为各组 P50 的中位数，所有记录的峰值 P50 与 P95 均相同。隔离 Rust 驱动核对推入状态、尺寸、每个输出像素，以及释放结果后的活跃字节数。测试不包含 RSS、原生采集、图像编码或平台导出。
+
+**繁體中文** · 首次向下追加現在只預留當下立即需要的列數。下一次追加仍使用已記錄的目標，因此較長截圖繼續沿用原有增長策略。在這組短情境中，只有 `three_down` 的作用中配置峰值下降，從 10,754,112 降至 9,525,312 位元組，降幅 11.43%。其餘十項不變。代價是截圖在首次追加後繼續增長時會多發生一次擴充。正序 `three_down` 的 P50 從 1.531 毫秒升至 3.509 毫秒，反序中位數從 1.550 毫秒升至 1.603 毫秒。這項結果不支持端到端加速結論。
+
+正反順序各跑三組，版本先後交替，每個情境共六對。每次運行暖機一次並取樣九次。表中為各組 P50 的中位數，所有記錄的峰值 P50 與 P95 均相同。隔離 Rust 驅動核對推入狀態、尺寸、每個輸出像素，以及釋放結果後的作用中字節數。測試不包含 RSS、原生擷取、影像編碼或平台匯出。
 
 ## Scrolling capture memory, second pass · 滚动截图内存第二轮 · 捲動截圖記憶體第二輪
 

@@ -1059,9 +1059,10 @@ fn reserve_strip(data: &mut Vec<u8>, extra: usize, limit: usize, both_ends: bool
         let spare = if both_ends { required / 8 } else { required / 4 };
         let steps = spare / extra;
         *target = (required + steps * extra).min(limit);
-        // The first append grows the original viewport. Keep its whole
-        // allowance to avoid immediately reallocating that large buffer.
-        let now = if first { steps } else { steps / 2 };
+        // The first append is common for short captures. Keep that peak tight
+        // while retaining the target for the next strip. Longer runs use half
+        // the allowance so both ends can grow without reserving twice.
+        let now = if first { 0 } else { steps / 2 };
         required + now * extra
     } else {
         // The other end may have grown since this target was set.
@@ -1775,7 +1776,7 @@ mod tests {
     }
 
     #[test]
-    fn strip_reservation_covers_a_second_step_without_counting_the_footer_twice() {
+    fn strip_reservation_defers_first_growth_without_counting_the_footer_twice() {
         let p = page(300, 32);
         for cap in [159, 160, MAX_HEIGHT] {
             let mut s = ScrollStitcher::new(cap);
@@ -1784,11 +1785,10 @@ mod tests {
             assert_eq!(s.push(first), Push::Started);
             assert_eq!(s.push(view(&p, 30, 100, 8, 9)), Push::Appended(30));
             let height = cap.min(160);
-            assert!(s.down.capacity() >= height * 32);
-            let capacity = s.down.capacity();
+            assert!(s.down.capacity() < height * 32);
             let result = if cap <= 160 { Push::Capped(cap - 130) } else { Push::Appended(30) };
             assert_eq!(s.push(view(&p, 60, 100, 8, 9)), result);
-            assert_eq!(s.down.capacity(), capacity);
+            assert!(s.down.capacity() >= height * 32);
             assert_eq!(s.into_image_checked().unwrap(), (32, height, expected(&p, 0, height - 100, 100, 8, 9)));
         }
     }

@@ -7,6 +7,8 @@
 //! Add `-- --stitch` for timed runs with sticky bands and hints. Columns
 //! are case, sample count, P50/P95 peak bytes, P50/P95 stitch nanoseconds.
 //! `-- --memory-2` also covers short captures, small steps and reversals.
+//! `-- --memory-3` repeats the short peak-memory set after the first-growth
+//! reservation change.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -181,14 +183,15 @@ impl Case {
 
 fn main() {
     let memory = std::env::args().any(|arg| arg == "--memory-2");
-    let timed = memory || std::env::args().any(|arg| arg == "--stitch");
+    let memory_3 = std::env::args().any(|arg| arg == "--memory-3");
+    let timed = memory || memory_3 || std::env::args().any(|arg| arg == "--stitch");
     let (width, height, header, footer, step) = if timed { (1280, 800, 32, 16, 240) } else { (256, 120, 0, 0, 37) };
     let down = Case { width, height, header, footer, step, positions: &[0, 1, 2, 3, 4, 5, 6, 7] };
     let up = Case { positions: &[7, 6, 5, 4, 3, 2, 1, 0], ..down };
     let mixed = Case { positions: &[2, 1, 0, 1, 2, 3, 4, 5], ..down };
     // Unequal signature cell widths exercise the general path.
     let uneven = Case { width: 1366, ..down };
-    if memory {
+    if memory || memory_3 {
         let mut cases = [
             ("two_down", Case { positions: &[0, 1], ..down }),
             ("two_up", Case { positions: &[1, 0], ..down }),
