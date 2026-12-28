@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1502,6 +1502,92 @@ The isolated release build used cached dependencies. Each of three rounds ran AB
 **繁體中文** · A 重現 `071f6c2` 的提示產生邏輯，已略過相同狀態。B 直接組合選單與操作提示，只更新受影響的控制項群組。計時前逐一核對每個事件的兩條提示。開啟情境每次重設引導。權限變化依序模擬開啟、要求、拒絕、重新檢查、授權和撤銷。快速鍵在預設、自訂和未綁定之間輪換。無變化情境開啟一次後重複 191 次。切換語言循環使用三種語言。
 
 隔離最佳化建置使用本機快取的相依套件。共三輪，每輪按 AB、BA 兩種順序分別暖身 3 對、取樣 21 對。每個樣本取 192 個事件的平均耗時。P50 和 P95 分別取六組百分位數的中位數，單位為奈秒每事件。P50 A/B 為兩個中位數之比，末欄取六組配對 P50 比值的中位數，減少計時波動的影響。無變化對照組沒有穩定提升，其餘 78 對均為 B 較快。僅測 Rust 提示準備，不含 AppKit、權限檢查或應用程式啟動耗時。
+
+## History accessibility labels, fourth pass · 历史无障碍标签第四轮 · 歷史無障礙標籤第四輪
+
+**BC4** · [Raw data · 原始数据 · 原始資料](performance-history-a11y-4.tsv) · [Rust](../crates/lumora-ui/benches/history_a11y.rs) · [Labels · 标签 · 標籤](../crates/lumora-ui/src/history_labels.rs) · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core -p lumora-ui --lib history -- --test-threads=1
+taskset -c 1 cargo bench --locked -j 1 -p lumora-ui --bench history_a11y
+```
+
+| BC4 | Language · 语言 · 語言 | Labels · 标签 · 標籤 | P50 µs · A → B | P95 µs · A → B | P50 A/B | B faster · B 更快 · B 較快 |
+|---|---|---:|---:|---:|---:|---:|
+| page | en | 840 | 30.1650 → 25.1230 | 33.8210 → 28.7880 | 1.20× | 8/8 |
+| page | zh-Hans | 840 | 30.4155 → 25.5530 | 45.7940 → 42.4835 | 1.19× | 8/8 |
+| page | zh-Hant | 840 | 32.2230 → 23.4355 | 36.9900 → 30.2955 | 1.37× | 8/8 |
+| page_select_all | en | 960 | 38.7385 → 33.1045 | 43.8055 → 37.9020 | 1.17× | 8/8 |
+| page_select_all | zh-Hans | 960 | 37.5060 → 32.1780 | 39.0040 → 40.0805 | 1.17× | 8/8 |
+| page_select_all | zh-Hant | 960 | 38.0325 → 31.9075 | 46.6450 → 39.5840 | 1.19× | 8/8 |
+| select_all | en | 120 | 8.1595 → 0.2630 | 8.9480 → 0.2650 | 31.02× | 8/8 |
+| select_all | zh-Hans | 120 | 8.1225 → 0.2630 | 8.6975 → 0.2650 | 30.88× | 8/8 |
+| select_all | zh-Hant | 120 | 8.1215 → 0.2630 | 8.8270 → 0.2645 | 30.88× | 8/8 |
+| toggle | en | 64 | 7.5560 → 0.1395 | 9.2595 → 0.1435 | 54.16× | 8/8 |
+| toggle | zh-Hans | 64 | 6.7130 → 0.1380 | 7.4315 → 0.1410 | 48.64× | 8/8 |
+| toggle | zh-Hant | 64 | 6.7225 → 0.1380 | 7.4315 → 0.1410 | 48.71× | 8/8 |
+
+**EN** · A uses the third pass at `2ec330d`. B prepares eight translated prefixes per grid. Each thumbnail shares its plain label with the open button and retains a second label from its first selection until the next rebuild. A language mismatch bypasses the cache. `page` builds 120 tiles, half selected. `page_select_all` builds an unselected grid and then selects all 120. Both include the cost of owning the thumbnail and open button strings (`Box<str>` stands in for NSString). After clearing that selection, `select_all` uses the warm cache and `toggle` models 64 Space presses on the last recording. Warm cases stop at the text passed to the setter.
+
+The isolated Cargo release build checked 5,952 labels before timing. Four rounds each ran AB and BA with 3 warmups and 21 paired samples per order. Warm cases average 16 batches per sample. Each column takes the median of eight batch percentiles. B won all 96 P50 pairs. Simplified Chinese `page_select_all` P95 rose 2.8%. These figures exclude selection bookkeeping, AppKit, native string conversion and VoiceOver. Use `2ec330d` for the older BC driver. Its page case omitted ownership costs.
+
+**简体中文** · A 沿用 `2ec330d` 的第三轮逻辑。B 每次建页准备八种本地化动作前缀。缩略图与打开按钮共享普通标签，首次选中后额外保留已选标签，重建时释放。语言不一致时绕过缓存。`page` 建立 120 项，其中一半已选。`page_select_all` 从全部未选建页，再首次全选。两项均计入缩略图及打开按钮持有字符串的成本，用 `Box<str>` 模拟 NSString。清空选择后，`select_all` 再全选，`toggle` 对最后一项录屏模拟 64 次空格切换。这两项测到向控件传递文案为止。
+
+使用隔离 Cargo 优化构建，计时前核对 5,952 条标签。共四轮，每轮按 AB 和 BA 各预热 3 次、配对采样 21 次。缓存命中场景每次采样取 16 批均值。各列取八组每批分位数的中位数。B 在 96 对中 P50 均较低。简中 `page_select_all` 的 P95 上升 2.8%。不含选择集合操作、AppKit、原生字符串转换和 VoiceOver。复现第三轮 BC 请用 `2ec330d`，当时整页未计入持有字符串的开销。
+
+**繁體中文** · A 沿用 `2ec330d` 的第三輪邏輯。B 每次建頁準備八種在地化動作前綴。縮圖與開啟按鈕共用一般標籤，首次選取後額外保留已選標籤，重建時釋放。語言不一致時略過快取。`page` 建立 120 個項目，其中一半已選。`page_select_all` 從全未選建頁，再首次全選。兩項均計入縮圖及開啟按鈕持有字串的成本，以 `Box<str>` 模擬 NSString。清除選取後，`select_all` 再全選，`toggle` 對最後一個錄影項目模擬 64 次空白鍵切換。這兩項測到向控制項傳遞文案為止。
+
+使用隔離 Cargo 最佳化建置，計時前核對 5,952 個標籤。共四輪，每輪以 AB 和 BA 各預熱 3 次、配對取樣 21 次。快取命中情境每次取樣取 16 批平均值。各欄取八組每批百分位數的中位數。B 在 96 對中 P50 均較低。簡中 `page_select_all` 的 P95 上升 2.8%。不含選取集合操作、AppKit、原生字串轉換和 VoiceOver。重現第三輪 BC 請用 `2ec330d`，當時整頁未計入持有字串的成本。
+
+<details>
+<summary>Offline Linux cross-check · Linux 离线复核 · Linux 離線複核</summary>
+
+Run in Bash from the repository root. This smaller rustc build uses the same driver and extracts the required history types. It omits serde and the TOML test. Timings may differ from Cargo.
+
+在仓库根目录用 Bash 执行。精简的 rustc 构建复用同一驱动，提取所需历史类型，省略 serde 和 TOML 测试，耗时可能与 Cargo 不同。
+
+在儲存庫根目錄用 Bash 執行。精簡的 rustc 建置重用同一驅動程式，擷取所需歷史型別，省略 serde 與 TOML 測試，耗時可能與 Cargo 不同。
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d target/history-bc4.XXXXXX)
+export TMPDIR="$PWD/$d"
+python3 - "$d" <<'PY'
+from pathlib import Path
+import re, sys
+out = Path(sys.argv[1])
+src = Path('crates/lumora-core/src')
+def plain(s):
+    s = s.replace('use serde::{Deserialize, Serialize};', '').replace(', Serialize, Deserialize', '')
+    return re.sub(r'^[ \t]*#\[serde\(.*\)\]\n', '', s, flags=re.M)
+lang = (src / 'i18n.rs').read_text()
+lang = lang[:lang.index('    #[test]\n    fn pref_serde_uses_tags')] + lang[lang.index('    #[test]\n    fn formatting_replaces_numbered_placeholders'):]
+(out / 'i18n.rs').write_text(plain(lang))
+h = (src / 'history.rs').read_text()
+item = h[h.rindex('#[derive', 0, h.index('pub enum ItemKind')):h.index('    /// Pixel dimensions')]
+item += h[h.index('    pub fn is_editable('):h.index('    /// Every path')] + '}\n'
+meta = h[h.rindex('#[derive', 0, h.index('pub struct FileMeta')):h.index('impl FileMeta')]
+(out / 'history.rs').write_text('use std::{borrow::Cow, path::PathBuf};\n' + plain(item + meta))
+labels = Path('crates/lumora-ui/src/history_labels.rs').resolve()
+(out / 'lib.rs').write_text(f'''pub mod i18n;
+pub mod history;
+#[cfg(test)] extern crate self as lumora_core;
+#[cfg(test)] #[path="{labels}"] mod history_labels;
+#[test] fn default_english() {{ assert_eq!(i18n::LanguagePref::default(), i18n::LanguagePref::English); }}
+''')
+PY
+flags=(--edition=2021 -Ccodegen-units=1 -Dwarnings)
+rustc "${flags[@]}" --test "$d/lib.rs" -o "$d/tests"
+"$d/tests" --quiet --test-threads=1
+flags+=(-O -Cpanic=abort -Clto=thin)
+rustc "${flags[@]}" --crate-type=rlib --crate-name=lumora_core "$d/lib.rs" --out-dir "$d"
+rustc "${flags[@]}" --extern lumora_core="$d/liblumora_core.rlib" crates/lumora-ui/benches/history_a11y.rs -o "$d/bench"
+taskset -c 1 "$d/bench" --bench > "$d/measurements.tsv"
+echo "$d/measurements.tsv"
+```
+
+</details>
 
 ## History accessibility labels, third pass · 历史无障碍标签第三轮 · 歷史無障礙標籤第三輪
 

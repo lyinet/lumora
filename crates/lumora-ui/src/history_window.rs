@@ -40,7 +40,7 @@ use objc2_foundation::{
 };
 
 use crate::events::{EventSink, HistoryAction, ThumbRequest, UiEvent};
-use crate::history_labels::HistoryLabels;
+use crate::history_labels::{HistoryLabels, HistoryTip, HistoryTips, ThumbnailLabels};
 use crate::tokens::typography;
 use crate::util::{cg_rect, screen_under_mouse, weight, ActionTarget};
 
@@ -138,11 +138,12 @@ pub struct HistoryThumbnails(Rc<RefCell<ThumbnailCache<Retained<NSImage>>>>);
 struct Tile {
     thumb: Retained<NSButton>,
     check: Retained<NSButton>,
+    labels: ThumbnailLabels<Retained<NSString>>,
 }
 
 impl HistoryLabels {
-    fn set_action(&mut self, button: &NSButton, action: &str, name: &str, selected: bool) {
-        let label = NSString::from_str(self.action(action, name, selected));
+    fn set_action(&mut self, button: &NSButton, tip: &HistoryTip, name: &str) {
+        let label = NSString::from_str(self.plain(tip, name));
         button.setAccessibilityLabel(Some(&label));
     }
 }
@@ -157,9 +158,10 @@ impl Tile {
         unsafe { NSAccessibilityPostNotification(&self.thumb, NSAccessibilityTitleChangedNotification) };
     }
 
-    fn sync_selection(&self, labels: &mut HistoryLabels, tip: &str, name: &str, selected: bool) {
+    fn sync_selection(&self, selected: bool, make: impl FnOnce() -> Retained<NSString>) {
         self.check.setState(if selected { NSControlStateValueOn } else { NSControlStateValueOff });
-        labels.set_action(&self.thumb, tip, name, selected);
+        let label = self.labels.for_state(language(), selected, make);
+        self.thumb.setAccessibilityLabel(Some(&label));
     }
 }
 
@@ -334,7 +336,10 @@ impl State {
         self.search.borrow_mut().set_selected(index, selected);
         let visible = self.search.borrow();
         if let (Some(tile), Some(item)) = (self.tiles.borrow().get(index), visible.get(index)) {
-            tile.sync_selection(&mut HistoryLabels::new(language()), open_tip(item), &item.file_name_lossy(), selected);
+            tile.sync_selection(selected, || {
+                let mut labels = HistoryLabels::new(language());
+                NSString::from_str(labels.action(open_tip(item), &item.file_name_lossy(), selected))
+            });
             if self.focused_index() == Some(index) {
                 tile.notify_selection();
             }
@@ -350,7 +355,9 @@ impl State {
         let mut labels = HistoryLabels::new(language());
         for (index, (tile, item)) in self.tiles.borrow().iter().zip(visible.iter()).enumerate() {
             if (tile.check.state() == NSControlStateValueOn) != selected {
-                tile.sync_selection(&mut labels, open_tip(item), &item.file_name_lossy(), selected);
+                tile.sync_selection(selected, || {
+                    NSString::from_str(labels.action(open_tip(item), &item.file_name_lossy(), selected))
+                });
                 if focus == Some(index) {
                     tile.notify_selection();
                 }
@@ -453,7 +460,10 @@ impl State {
         let mut displayed = HashMap::with_capacity(shown);
         let mut wanted = Vec::new();
         let thumb_h = grid.thumb_height();
-        let mut labels = HistoryLabels::new(language());
+        let lang = language();
+        let mut labels = HistoryLabels::new(lang);
+        let tips = HistoryTips::new(lang);
+        let select_tip = NSString::from_str(tips.select.text);
         for (i, (item, key)) in visible.thumbnail_rows(shown).enumerate() {
             let (x, y) = grid.origin(i);
             let cw = grid.cell_width;
@@ -480,8 +490,8 @@ impl State {
                     mtm,
                 )
             };
-            labels.set_action(&checkbox, tr(Msg::HistorySelectItem), &file_name, false);
-            checkbox.setToolTip(Some(&NSString::from_str(tr(Msg::HistorySelectItem))));
+            labels.set_action(&checkbox, &tips.select, &file_name);
+            checkbox.setToolTip(Some(&select_tip));
             checkbox.setFrame(cg_rect(Rect::new(cw - 30.0, 6.0, 26.0, 22.0)));
             targets.push(selection_target);
 
@@ -493,7 +503,8 @@ impl State {
                     s.emit(HistoryAction::Reopen(path.clone()));
                 }
             });
-            let open_tip = open_tip(item);
+            let open_action = if item.is_editable() { &tips.reopen } else { &tips.play };
+            let open_tip = open_action.text;
             let cached =
                 self.cache.0.borrow_mut().get(key.as_ref()).cloned().or_else(|| previous.get(key.as_ref()).cloned());
             let (image, missing) = if let Some(image) = cached {
@@ -505,9 +516,12 @@ impl State {
             let thumb = self.thumbnail(i, &open);
             thumb.setImage(image.as_deref());
             thumb.setAccessibilityHelp(Some(&keyboard_help));
-            let tile = Tile { thumb: thumb.clone(), check: checkbox.clone() };
-            tile.sync_selection(&mut labels, open_tip, &file_name, selected);
-            tiles.push(tile);
+            let tile = Tile {
+                thumb: thumb.clone(),
+                check: checkbox.clone(),
+                labels: ThumbnailLabels::new(lang, NSString::from_str(labels.plain(open_action, &file_name))),
+            };
+            tile.sync_selection(selected, || NSString::from_str(labels.action(open_tip, &file_name, selected)));
             thumb.setBordered(false);
             thumb.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
             thumb.setToolTip(Some(&NSString::from_str(&format!("{open_tip}\n{keyboard_help}"))));
@@ -568,17 +582,17 @@ impl State {
             // Buttons: reopen / play, copy, show in Finder, [trim / GIF], trash.
             let reopen_symbol = if item.is_editable() { "square.and.pencil" } else { "play.circle" };
             type Make = fn(PathBuf) -> HistoryAction;
-            let mut buttons: Vec<(&str, &str, Make)> = vec![
-                (reopen_symbol, open_tip, HistoryAction::Reopen),
-                ("doc.on.doc", tr(Msg::Copy), HistoryAction::Copy),
-                ("folder", tr(Msg::HistoryShowInFinder), HistoryAction::Reveal),
-                ("trash", tr(Msg::HistoryMoveToTrash), HistoryAction::Delete),
+            let mut buttons: Vec<(&str, &HistoryTip, Make)> = vec![
+                (reopen_symbol, open_action, HistoryAction::Reopen),
+                ("doc.on.doc", &tips.copy, HistoryAction::Copy),
+                ("folder", &tips.show, HistoryAction::Reveal),
+                ("trash", &tips.trash, HistoryAction::Delete),
             ];
             if item.kind == ItemKind::Recording {
-                buttons.insert(3, ("scissors", tr(Msg::HistoryTrim), HistoryAction::Trim));
+                buttons.insert(3, ("scissors", &tips.trim, HistoryAction::Trim));
             }
             if item.kind != ItemKind::Document {
-                buttons.insert(2, ("link", tr(Msg::ShareLocal), HistoryAction::Share));
+                buttons.insert(2, ("link", &tips.share, HistoryAction::Share));
             }
             // Six recording actions must fit even at the minimum cell width.
             let step = ((cw - BUTTON - 4.0) / (buttons.len() - 1) as f64).min(BUTTON + 10.0);
@@ -591,13 +605,18 @@ impl State {
                         s.emit(make(path.clone()));
                     }
                 });
-                let b = symbol_button(mtm, symbol, tip, &t);
-                labels.set_action(&b, tip, &file_name, false);
+                let b = symbol_button(mtm, symbol, tip.text, &t);
+                if std::ptr::eq(tip, open_action) {
+                    b.setAccessibilityLabel(Some(&tile.labels.plain));
+                } else {
+                    labels.set_action(&b, tip, &file_name);
+                }
                 b.setFrame(cg_rect(Rect::new(bx, thumb_h + 44.0, BUTTON + 4.0, BUTTON)));
                 cell.addSubview(&b);
                 targets.push(t);
                 bx += step;
             }
+            tiles.push(tile);
             self.grid.addSubview(&cell);
         }
 

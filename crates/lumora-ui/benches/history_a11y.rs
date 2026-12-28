@@ -1,84 +1,143 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench history_a11y
-//! Rust label preparation only. The sink stands in for NSString copying the text.
+//! BC4. Model the native thumbnail and open button strings with Box<str>.
+//! Include initial copies and the first selection in the two page cases.
+//! The warm cases measure preparing text for the accessibility setter.
 #[allow(unused_imports)]
 #[path = "../src/history_labels.rs"]
 mod history_labels;
 
-use std::borrow::Cow;
 use std::hint::black_box;
 use std::time::Instant;
 
-use history_labels::HistoryLabels;
+use history_labels::{HistoryLabels, HistoryTip, HistoryTips, ThumbnailLabels};
 use lumora_core::history::{FileMeta, HistoryItem, ItemKind};
-use lumora_core::i18n::{language, set_language, tr, trf, Language, Msg};
+use lumora_core::i18n::{language, set_language, tr, Language, Msg};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Page,
+    FirstSelectAll,
     SelectAll,
     Toggle,
 }
 
-fn batch<const OLD: bool>(case: Case, rows: &[HistoryItem], mut emit: impl FnMut(&str)) {
-    let mut labels = (!OLD && case != Case::Toggle).then(|| HistoryLabels::new(language()));
-    let count = if case == Case::Toggle { 64 } else { rows.len() };
-    for i in 0..count {
-        let item = if case == Case::Toggle {
-            // Separate Space presses cannot share the grid's temporary buffer.
-            if !OLD {
-                labels = Some(HistoryLabels::new(language()));
-            }
-            &rows[rows.len() - 1]
-        } else {
-            &rows[i]
-        };
-        let mut label = |tip: &str, name: &str, selected| {
-            if OLD {
-                let key = if selected { Msg::HistoryItemSelected } else { Msg::HistoryItemAction };
-                emit(&trf(key, &[&tip, &name]));
-            } else {
-                emit(labels.as_mut().unwrap().action(tip, name, selected));
-            }
-        };
-        let open = tr(if item.is_editable() { Msg::HistoryReopen } else { Msg::HistoryPlay });
-        let name = if OLD { Cow::Owned(item.file_name()) } else { item.file_name_lossy() };
-        if case != Case::Page {
-            label(open, &name, case == Case::SelectAll || i % 2 == 0);
-            continue;
-        }
+type Tile = ThumbnailLabels<Box<str>>;
 
-        // bc41872 read the name again in Tile::sync_selection. The checkbox
-        // and action buttons share the first copy. Only the thumbnail speaks selection.
-        label(tr(Msg::HistorySelectItem), &name, false);
-        if OLD {
-            label(open, &item.file_name(), i % 2 == 0);
+fn open_tip(item: &HistoryItem) -> &'static str {
+    tr(if item.is_editable() { Msg::HistoryReopen } else { Msg::HistoryPlay })
+}
+
+fn page<const CACHED: bool>(rows: &[HistoryItem], first_select_all: bool, mut emit: impl FnMut(&str)) -> Vec<Tile> {
+    let lang = language();
+    let mut labels = HistoryLabels::new(lang);
+    let tips = CACHED.then(|| HistoryTips::new(lang));
+    let mut previous = Vec::with_capacity(if CACHED { 0 } else { rows.len() });
+    let mut tiles = Vec::with_capacity(if CACHED { rows.len() } else { 0 });
+    for (i, item) in rows.iter().enumerate() {
+        let name = item.file_name_lossy();
+        let selected = !first_select_all && i % 2 == 0;
+        if let Some(tips) = &tips {
+            let open = if item.is_editable() { &tips.reopen } else { &tips.play };
+            emit(labels.plain(&tips.select, &name));
+            let tile = Tile::new(lang, Box::<str>::from(labels.plain(open, &name)));
+            emit(&tile.for_state(language(), selected, || labels.action(open.text, &name, selected).into()));
+            emit(&tile.plain);
+            tiles.push(tile);
         } else {
-            label(open, &name, i % 2 == 0);
+            let open = open_tip(item);
+            emit(labels.action(tr(Msg::HistorySelectItem), &name, false));
+            // BC prepared the current state and an independent plain label.
+            let thumb = Box::<str>::from(labels.action(open, &name, selected));
+            let button = Box::<str>::from(labels.action(open, &name, false));
+            emit(&thumb);
+            emit(&button);
+            previous.push((thumb, button));
         }
-        label(open, &name, false);
-        label(tr(Msg::Copy), &name, false);
+        let mut button = |msg, tip: fn(&HistoryTips) -> &HistoryTip| {
+            emit(match &tips {
+                Some(tips) => labels.plain(tip(tips), &name),
+                None => labels.action(tr(msg), &name, false),
+            });
+        };
+        button(Msg::Copy, |t| &t.copy);
         if item.kind != ItemKind::Document {
-            label(tr(Msg::ShareLocal), &name, false);
+            button(Msg::ShareLocal, |t| &t.share);
         }
-        label(tr(Msg::HistoryShowInFinder), &name, false);
+        button(Msg::HistoryShowInFinder, |t| &t.show);
         if item.kind == ItemKind::Recording {
-            label(tr(Msg::HistoryTrim), &name, false);
+            button(Msg::HistoryTrim, |t| &t.trim);
         }
-        label(tr(Msg::HistoryMoveToTrash), &name, false);
+        button(Msg::HistoryMoveToTrash, |t| &t.trash);
+    }
+    if first_select_all {
+        // Start with an unselected grid and charge each side for the first
+        // new owned label. The warm cases below reuse the resulting tiles.
+        let mut labels = HistoryLabels::new(language());
+        for (i, item) in rows.iter().enumerate() {
+            let mut make = || Box::<str>::from(labels.action(open_tip(item), &item.file_name_lossy(), true));
+            if CACHED {
+                emit(&tiles[i].for_state(language(), true, make));
+            } else {
+                previous[i].0 = make();
+                emit(&previous[i].0);
+            }
+        }
+    }
+    black_box(previous);
+    tiles
+}
+
+fn batch<const CACHED: bool>(case: Case, rows: &[HistoryItem], tiles: &[Tile], mut emit: impl FnMut(&str)) {
+    match case {
+        Case::Page | Case::FirstSelectAll => {
+            black_box(page::<CACHED>(rows, case == Case::FirstSelectAll, emit));
+        }
+        Case::SelectAll => {
+            // All 120 rows change from unselected to selected.
+            let mut labels = HistoryLabels::new(language());
+            for (i, item) in rows.iter().enumerate() {
+                if CACHED {
+                    emit(&tiles[i].for_state(language(), true, || {
+                        labels.action(open_tip(item), &item.file_name_lossy(), true).into()
+                    }));
+                } else {
+                    emit(labels.action(open_tip(item), &item.file_name_lossy(), true));
+                }
+            }
+        }
+        Case::Toggle => {
+            for i in 0..64 {
+                let selected = i % 2 == 0;
+                let item = rows.last().unwrap();
+                if CACHED {
+                    emit(&tiles.last().unwrap().for_state(language(), selected, || {
+                        let mut labels = HistoryLabels::new(language());
+                        labels.action(open_tip(item), &item.file_name_lossy(), selected).into()
+                    }));
+                } else {
+                    let mut labels = HistoryLabels::new(language());
+                    emit(labels.action(open_tip(item), &item.file_name_lossy(), selected));
+                }
+            }
+        }
     }
 }
 
-fn measure<const OLD: bool>(case: Case, rows: &[HistoryItem]) -> f64 {
+fn measure<const CACHED: bool>(case: Case, rows: &[HistoryItem], tiles: &[Tile]) -> f64 {
+    // Amortise the clock on short, already-built selection updates.
+    let repeats = if matches!(case, Case::Page | Case::FirstSelectAll) { 1 } else { 16 };
     let start = Instant::now();
-    batch::<OLD>(case, black_box(rows), |text| {
-        black_box(text);
-    });
-    start.elapsed().as_secs_f64() * 1e6
+    for _ in 0..repeats {
+        batch::<CACHED>(case, black_box(rows), black_box(tiles), |text| {
+            black_box(text);
+        });
+    }
+    start.elapsed().as_secs_f64() * 1e6 / f64::from(repeats)
 }
 
 fn main() {
     let bench = std::env::args().any(|arg| arg == "--bench");
-    let (rounds, samples) = if bench { (3, 21) } else { (1, 1) };
+    let (rounds, samples) = if bench { (4, 21) } else { (1, 1) };
     let rows: Vec<_> = (0..120)
         .map(|i| {
             let (kind, ext) = match i % 3 {
@@ -96,14 +155,24 @@ fn main() {
     println!("round\torder\tlang\tcase\tlabels\tmode\tsamples\tp50_us\tp95_us");
     for lang in Language::ALL {
         set_language(lang);
-        for (case, name, count) in
-            [(Case::Page, "page", 840), (Case::SelectAll, "select_all", 120), (Case::Toggle, "toggle", 64)]
-        {
+        let tiles = page::<true>(&rows, true, |_| {});
+        // Clear the selection once. Both states must now be available on each tile.
+        for tile in &tiles {
+            for state in [true, false] {
+                let _label = tile.for_state(lang, state, || panic!("unprimed selection cache"));
+            }
+        }
+        for (case, name, count) in [
+            (Case::Page, "page", 840),
+            (Case::FirstSelectAll, "page_select_all", 960),
+            (Case::SelectAll, "select_all", 120),
+            (Case::Toggle, "toggle", 64),
+        ] {
             let mut expected = Vec::new();
-            batch::<true>(case, &rows, |text| expected.push(text.to_owned()));
+            batch::<false>(case, &rows, &tiles, |text| expected.push(text.to_owned()));
             assert_eq!(expected.len(), count);
             let mut iter = expected.iter();
-            batch::<false>(case, &rows, |text| assert_eq!(iter.next().unwrap(), text));
+            batch::<true>(case, &rows, &tiles, |text| assert_eq!(iter.next().unwrap(), text));
             assert!(iter.next().is_none());
 
             for round in 1..=rounds {
@@ -112,8 +181,11 @@ fn main() {
                     let mut times = [Vec::with_capacity(samples), Vec::with_capacity(samples)];
                     for i in 0..samples + 3 {
                         for (mode, series) in order.chars().zip(&mut times) {
-                            let elapsed =
-                                if mode == 'A' { measure::<true>(case, &rows) } else { measure::<false>(case, &rows) };
+                            let elapsed = if mode == 'A' {
+                                measure::<false>(case, &rows, &tiles)
+                            } else {
+                                measure::<true>(case, &rows, &tiles)
+                            };
                             if i >= 3 {
                                 series.push(elapsed);
                             }
