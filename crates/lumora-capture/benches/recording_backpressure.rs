@@ -8,6 +8,7 @@
 //! Use `-- --encoding-2-dense` for sustained backpressure with jitter (AV).
 //! Use `-- --encoding-3` for a short three-round hot replay (AW).
 //! Use `-- --encoding-4` for four rounds including blocked input, optionally with `--reverse`.
+//! Use `-- --encoding-5` for five rounds with dispatch lag and overdue replacements.
 //! Use `-- --frames-4` for a short four-round frame-drop replay.
 //! Use `-- --frames-5` for five rounds with overdue replacements, or
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
@@ -36,8 +37,9 @@ fn main() {
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
-            "--encoding-3" => return encoding_rounds(false),
-            "--encoding-4" => return encoding_rounds(true),
+            "--encoding-3" => return encoding_rounds(3),
+            "--encoding-4" => return encoding_rounds(4),
+            "--encoding-5" => return encoding_rounds(5),
             _ => {}
         }
     }
@@ -348,37 +350,62 @@ fn encoding_pressure() {
     });
 }
 
-// AW4 adds a permanently busy writer to AW3. Check the exact sequence once
-// outside the timed loop, including the last timer after capture stops.
-fn encoding_rounds(fourth: bool) {
-    const CLIPS: usize = 1_024;
-    const FRAMES: usize = 128;
+// Keep the two-frame replays for AW3/4. AW5 also exercises the current
+// replacement policy with dispatch lag and a four-frame recovery pattern.
+fn encoding_rounds(rounds: u8) {
     let mut cases = [
         ("steady", [12, 12], [0, 0]),
         ("alternating", [12, 40], [0, 0]),
         ("jitter", [12, 10], [0, 5]),
         ("blocked", [40, 40], [0, 0]),
     ];
-    let (rounds, cases) = if fourth { (4, &mut cases[..]) } else { (3, &mut cases[..3]) };
-    let mut policies = [(Policy::Intermittent, "4c52b1d"), (Policy::Shifted, "shifted")];
-    if fourth && std::env::args().any(|arg| arg == "--reverse") {
+    let cases = if rounds == 3 { &mut cases[..3] } else { &mut cases[..] };
+    let mut extra = [("blocked_lag", [40; 4], [1, 2, 1, 2]), ("overdue", [12, 12, 12, 0], [17, 0, 0, 0])];
+    let fifth = rounds == 5;
+    let mut policies = if fifth {
+        [(Policy::Shifted, "shifted"), (Policy::Latest, "latest")]
+    } else {
+        [(Policy::Intermittent, "4c52b1d"), (Policy::Shifted, "shifted")]
+    };
+    let reverse = rounds >= 4 && std::env::args().any(|arg| arg == "--reverse");
+    if reverse {
         cases.reverse();
+        extra.reverse();
         policies.reverse();
     }
     println!("round\tcase\tpolicy\tfps\tclips\tframes\telapsed_us\twritten\tprobes\theld_us");
-    for &(case, stalls, lag) in cases.iter() {
+    if fifth && reverse {
+        encoding_cases(rounds, &extra, policies);
+    }
+    encoding_cases(rounds, cases, policies);
+    if fifth && !reverse {
+        encoding_cases(rounds, &extra, policies);
+    }
+}
+
+fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N])], policies: [(Policy, &str); 2]) {
+    const CLIPS: usize = 1_024;
+    const FRAMES: usize = 128;
+    for &(case, stalls, lag) in cases {
         let lag = lag.map(Duration::from_millis);
+        // Check the exact sequence outside the timed loop, including the
+        // last timer after capture stops.
         for (mode, policy) in policies {
             let (ids, probes, deferred, peak, _) = replay(mode, 60, stalls, lag, FRAMES);
             let expected = (0..FRAMES as u32).filter(|&id| match case {
                 "steady" => id > 0,
-                "alternating" => mode == Policy::Shifted && id >= 10 && id % 2 == 0,
+                "alternating" => mode != Policy::Intermittent && id >= 10 && id % 2 == 0,
                 "jitter" => (id > 0 && id % 2 == 0) || id == FRAMES as u32 - 1,
-                "blocked" => false,
+                "blocked" | "blocked_lag" => false,
+                "overdue" => id % 4 == 3 || (mode == Policy::Latest && id >= 10 && id % 4 != 0),
                 _ => unreachable!(),
             });
             assert!(ids.iter().copied().eq(expected), "{case} {policy}");
-            let counts = if case == "jitter" { (65, 63) } else { (FRAMES as u32, 0) };
+            let counts = match case {
+                "jitter" => (65, 63),
+                "overdue" => (64, 0),
+                _ => (FRAMES as u32, 0),
+            };
             assert_eq!((probes, deferred), counts, "{case} {policy}");
             assert_eq!(peak, 1);
         }

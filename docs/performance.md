@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -256,6 +256,159 @@ Linux x86_64 · CPU 1 · rustc 1.99.1 · 3 process runs · 3 rounds per run · 1
 **简体中文** · 两个版本使用同一个可执行程序依次运行三个场景，每次含三轮，外层连续运行三次。原始文件记录 108 行计时结果。`steady` 使用两个 12 毫秒阻塞，`alternating` 使用 12/40 毫秒交替阻塞，`jitter` 使用 12/10 毫秒阻塞并让每隔一帧迟到 5 毫秒。每次回放都检查帧编号递增，持有帧最多一张。工作区锁定构建仍缺少 `toml`，因此本短测使用基准和独立 `video_retry` 测试的直接 `rustc -O` 构建。
 
 **繁體中文** · 兩個版本使用同一個可執行程式依序執行三種情境，每次含三輪，外層連續執行三次。原始檔案記錄 108 行計時結果。`steady` 使用兩個 12 毫秒阻塞，`alternating` 使用 12/40 毫秒交替阻塞，`jitter` 使用 12/10 毫秒阻塞並讓每隔一格延遲 5 毫秒。每次重播都檢查畫格編號遞增，保留畫格最多一張。工作區鎖定建置仍缺少 `toml`，因此本短測使用基準和獨立 `video_retry` 測試的直接 `rustc -O` 建置。
+
+## Recording encoder backpressure, fifth pass · 录屏编码背压第五轮 · 錄影編碼背壓第五輪
+
+**AW5** · [Raw data · 原始数据 · 原始資料](performance-recording-encoding-5.tsv) · [Rebuilds · 重建复测 · 重建複測](performance-recording-encoding-5-rebuild.tsv) · [Paired runs · 配对复测 · 配對複測](performance-recording-encoding-5-paired.tsv) · [Replay · 回放 · 重播](../crates/lumora-capture/benches/recording_backpressure.rs) · [VideoRetry](../crates/lumora-capture/src/recorder/video_retry.rs) · `79c865c` → AW5 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+**English** · Only `Learning` and `Confirming` check replacement deadlines and recovery hints after a miss. Other states use the original timer’s lag. With `latest`, pooled median replay time fell 1.84% for `blocked` and 2.09% for `blocked_lag`. Both cases wrote zero frames. Both gains recurred in two independent rebuilds. The `steady` and `alternating` cases were slower in all three runs. Results varied for `jitter` and `overdue`. On the first rebuild, `overdue` took 5.99% longer. On the second it took 0.10% less time. This synthetic replay excludes native encoding and end-to-end recording.
+
+**简体中文** · 探测失败后，只有 `Learning` 和 `Confirming` 状态需要检查替换帧截止时间和恢复提示，其余状态按原计时器的调度延迟退避。当前 `latest` 策略下，持续阻塞（`blocked`）和带延迟的持续阻塞（`blocked_lag`）回放耗时中位数分别下降 1.84% 和 2.09%。两个场景均写入零帧，两次独立重建后也都更快。`steady` 和 `alternating` 三次均变慢，`jitter` 和 `overdue` 结果有波动。其中 `overdue` 第一次重建后慢 5.99%，第二次快 0.10%。计时只覆盖合成回放，未测原生编码和端到端录屏。
+
+**繁體中文** · 探測失敗後，只有 `Learning` 和 `Confirming` 狀態需要檢查替換畫格截止時間和復原提示，其餘狀態依原計時器的排程延遲退避。目前 `latest` 策略下，持續阻塞（`blocked`）和帶延遲的持續阻塞（`blocked_lag`）重播耗時中位數分別下降 1.84% 和 2.09%。兩個情境均寫入零格，兩次獨立重建後也都更快。`steady` 和 `alternating` 三次均變慢，`jitter` 和 `overdue` 結果有波動。其中 `overdue` 第一次重建後慢 5.99%，第二次快 0.10%。計時僅涵蓋模擬重播，未測原生編碼和端對端錄影。
+
+| Case · 场景 · 情境 | Policy · 策略 · 策略 | P50 µs · Forward · 正序 · 正序 | P50 µs · Reverse · 反序 · 反序 | P50 µs · Pooled · 合并 · 合併 | Reduction · 降幅 · 降幅 | Faster pairs · 更快组数 · 較快組數 | Rebuild 1 / 2 · 两次重建降幅 · 兩次重建降幅 | Written / probes · 写入 / 探测 · 寫入 / 探測 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `steady` | `latest` | 3,499.5 → 3,536 | 3,504.5 → 3,551 | 3,499.5 → 3,542 | −1.21% | 1/8 | −1.66% / −0.26% | 130,048 / 131,072 |
+| `alternating` | `latest` | 3,597 → 3,605 | 3,642.5 → 3,668 | 3,612.5 → 3,648.5 | −1.00% | 3/8 | −0.12% / −0.68% | 60,416 / 131,072 |
+| `jitter` | `latest` | 3,625.5 → 3,596.5 | 3,641.5 → 3,588.5 | 3,633.5 → 3,592 | 1.14% | 5/8 | −0.83% / −2.05% | 65,536 / 66,560 |
+| `blocked` | `latest` | 4,318.5 → 4,378.5 | 4,352 → 4,216.5 | 4,331.5 → 4,252 | 1.84% | 6/8 | 3.73% / 2.24% | 0 / 131,072 |
+| `blocked_lag` | `latest` | 4,332.5 → 4,289.5 | 4,465.5 → 4,247.5 | 4,356.5 → 4,265.5 | 2.09% | 6/8 | 4.51% / 3.43% | 0 / 131,072 |
+| `overdue` | `latest` | 2,956.5 → 2,998 | 3,010 → 3,027.5 | 2,998 → 3,011 | −0.43% | 3/8 | −5.99% / 0.10% | 93,184 / 65,536 |
+| `steady` | `shifted` | 3,537.5 → 3,514 | 3,470 → 3,492.5 | 3,499.5 → 3,510.5 | −0.31% | 2/8 | 0.07% / 0.30% | 130,048 / 131,072 |
+| `alternating` | `shifted` | 3,578 → 3,593.5 | 3,639 → 3,607 | 3,588.5 → 3,606 | −0.49% | 4/8 | 0.54% / −0.55% | 60,416 / 131,072 |
+| `jitter` | `shifted` | 3,634.5 → 3,579 | 3,610.5 → 3,594.5 | 3,617.5 → 3,590 | 0.76% | 5/8 | 1.97% / −1.35% | 65,536 / 66,560 |
+| `blocked` | `shifted` | 4,396.5 → 4,252 | 4,350.5 → 4,220.5 | 4,376.5 → 4,236.5 | 3.20% | 8/8 | 4.67% / 1.72% | 0 / 131,072 |
+| `blocked_lag` | `shifted` | 4,332.5 → 4,219 | 4,441 → 4,235.5 | 4,390 → 4,234.5 | 3.54% | 6/8 | 6.99% / 1.88% | 0 / 131,072 |
+| `overdue` | `shifted` | 3,633.5 → 3,672 | 3,785.5 → 3,741 | 3,698.5 → 3,694 | 0.12% | 3/8 | −0.12% / −1.83% | 32,768 / 65,536 |
+
+**English** · Each row in the main TSV times 1,024 clips × 128 frames at 60 fps. AW5 keeps the four AW4 cases. `blocked_lag` adds alternating 1/2 ms lag to 40 ms stalls. `overdue` repeats 12/12/12/0 ms stalls with 17/0/0/0 ms lag. `shifted` ignores replacement deadlines. The replay checks IDs, probes, deferrals and peak retention before timing. Writes, probes and total held µs matched across builds. Each direction uses four process pairs (AB/BA/AB/BA), five rounds per process. Reverse flips cases and policies. P50 uses 20 samples per direction or 40 pooled. Wins compare process medians. The two rebuilds repeat the same protocol independently of the 960 primary samples. Each rebuild row records five timings per version in round order. The last two percentages use each rebuild’s own pooled P50. Negative reductions indicate slower runs.
+
+**简体中文** · 主表每条记录计时 1,024 段，每段 128 帧、60 fps。AW5 保留 AW4 四项，`blocked_lag` 在 40 毫秒阻塞上交替叠加 1/2 毫秒延迟，`overdue` 循环使用 12/12/12/0 毫秒阻塞和 17/0/0/0 毫秒延迟。`shifted` 忽略替换帧截止时间。计时前校验写入帧号、探测次数、延期次数和持帧峰值，两版写入数、探测数和累计持帧微秒数一致。每个方向四对进程（AB/BA/AB/BA），每进程五轮，反序同时倒转场景和策略。P50 单方向取 20 个样本，合并取 40 个。胜负按进程中位数判断。两次重建沿用主测流程，与主测的 960 条样本分开统计。重建表每行按轮次记录两个版本各五次耗时，最后两项降幅分别按两次重建各自的合并 P50 计算。负降幅表示变慢。
+
+**繁體中文** · 主表每筆記錄計時 1,024 段，每段 128 格、60 fps。AW5 保留 AW4 四項，`blocked_lag` 在 40 毫秒阻塞上交替疊加 1/2 毫秒延遲，`overdue` 循環使用 12/12/12/0 毫秒阻塞和 17/0/0/0 毫秒延遲。`shifted` 忽略替換畫格截止時間。計時前檢查寫入畫格編號、探測次數、延後次數和保留畫格峰值，兩版寫入數、探測數和累計保留微秒數一致。每個方向四對行程（AB/BA/AB/BA），每行程五輪，反序同時倒轉情境和策略。P50 單向取 20 個樣本，合併取 40 個。勝負依行程中位數判斷。兩次重建沿用主測流程，與主測的 960 筆樣本分開統計。重建表每列按輪次記錄兩個版本各五次耗時，最後兩項降幅分別按兩次重建各自的合併 P50 計算。負降幅表示變慢。
+
+### Fixed policy in one process · 同进程固定策略 · 同行程固定策略
+
+**English** · A separate check compiles only `latest` into each library and repeats every case as a four-frame pattern. Each layout warms up once, then runs 40 pairs per case, 20 in each execution order. AB and BA swap library positions. Both columns show base → after. AA compares the baseline with itself. The overdue slowdown did not recur. This build gives the compiler different inlining opportunities, so its results stay separate from the main benchmark.
+
+**简体中文** · 单独复核时每个库只运行 `latest`，所有场景按四帧循环。每种布局预热一次后，每场景跑 40 对，两种执行顺序各 20 对。AB 和 BA 交换库的位置，表中都按基线 → 新版展示。AA 两侧均为基线。过期场景未重现回退。固定策略会改变编译器的内联选择，结果与主测分列。
+
+**繁體中文** · 單獨複核時每個函式庫只執行 `latest`，所有情境按四格循環。每種配置預熱一次後，每情境跑 40 對，兩種執行順序各 20 對。AB 和 BA 交換函式庫的位置，表中都依基線 → 新版顯示。AA 兩側均為基線。逾期情境未重現退步。固定策略會改變編譯器的內聯選擇，結果與主測分列。
+
+| Case · 场景 · 情境 | AB P50 µs | Reduction · 降幅 · 降幅 | BA P50 µs | Reduction · 降幅 · 降幅 | AA P50 µs | Control · 对照降幅 · 對照降幅 |
+|---|---:|---:|---:|---:|---:|---:|
+| `steady` | 3,411 → 2,986 | 12.46% | 3,400.5 → 3,029.5 | 10.91% | 3,452.5 → 3,370 | 2.39% |
+| `alternating` | 3,535.5 → 3,186 | 9.89% | 3,518 → 3,183 | 9.52% | 3,552 → 3,506.5 | 1.28% |
+| `jitter` | 3,583.5 → 3,138 | 12.43% | 3,677 → 3,142 | 14.55% | 3,580.5 → 3,589 | −0.24% |
+| `blocked` | 4,227 → 3,657.5 | 13.47% | 4,157 → 3,719.5 | 10.52% | 4,203 → 4,131 | 1.71% |
+| `blocked_lag` | 4,173 → 3,624.5 | 13.14% | 4,136 → 3,697 | 10.61% | 4,201 → 4,161 | 0.95% |
+| `overdue` | 3,044.5 → 2,641 | 13.25% | 3,097.5 → 2,635.5 | 14.92% | 3,049.5 → 3,046.5 | 0.10% |
+
+<details>
+<summary>Linux reproduction · Linux 复测 · Linux 複測 · Bash</summary>
+
+A = `base`, B = `after` · [Tests · 测试 · 測試](../crates/lumora-capture/tests/video_retry.rs)
+
+```bash
+set -eu
+mkdir -p target
+d=$(mktemp -d target/encoding-aw5.XXXXXX)
+src=crates/lumora-capture
+flags=(--edition=2021 -O -Ccodegen-units=1 -Dwarnings)
+taskset -c 1 rustc "${flags[@]}" --test "$src/tests/video_retry.rs" -o "$d/tests"
+taskset -c 1 "$d/tests" --test-threads=1 --quiet
+for v in base after; do
+  mkdir "$d/$v"
+  file="$src/src/recorder/video_retry.rs"
+  if [[ $v == base ]]; then
+    git show "79c865c:$file" > "$d/$v/video_retry.rs"
+  else
+    cp "$file" "$d/$v/video_retry.rs"
+  fi
+  sed 's@../src/recorder/video_retry.rs@video_retry.rs@' "$src/benches/recording_backpressure.rs" > "$d/$v/bench.rs"
+  taskset -c 1 rustc "${flags[@]}" "$d/$v/bench.rs" -o "$d/$v/bench"
+done
+for direction in forward reverse; do
+  args=(--encoding-5)
+  if [[ $direction == reverse ]]; then args+=(--reverse); fi
+  for pair in 1 2 3 4; do
+    versions=(base after)
+    if (( pair % 2 == 0 )); then versions=(after base); fi
+    for v in "${versions[@]}"; do
+      taskset -c 1 "$d/$v/bench" "${args[@]}" > "$d/$direction-$pair-$v.tsv"
+    done
+  done
+done
+printf '%s\n' "$d"
+```
+
+**Optional paired check in the same shell · 可选的同一终端配对复核 · 可選的同一終端配對複核**
+
+```bash
+set -eu
+cat > "$d/time.rs" <<'RS'
+
+#[inline(never)]
+pub fn time(stalls: [u64; 4], lag: [Duration; 4]) -> (u128, usize, u64, u128) {
+    let start = Instant::now();
+    let (mut writes, mut probes, mut held_us) = (0, 0, 0);
+    for _ in 0..1024 {
+        let (ids, attempts, _, _, held) = replay(Policy::Latest, 60, stalls, lag, 128);
+        writes += ids.len();
+        probes += u64::from(attempts);
+        held_us += held.as_micros();
+    }
+    std::hint::black_box((start.elapsed().as_micros(), writes, probes, held_us))
+}
+RS
+cat > "$d/pair.rs" <<'RS'
+use std::time::Duration;
+fn main() {
+    let mut cases = [
+        ("steady", [12; 4], [0; 4]),
+        ("alternating", [12, 40, 12, 40], [0; 4]),
+        ("jitter", [12, 10, 12, 10], [0, 5, 0, 5]),
+        ("blocked", [40; 4], [0; 4]),
+        ("blocked_lag", [40; 4], [1, 2, 1, 2]),
+        ("overdue", [12, 12, 12, 0], [17, 0, 0, 0]),
+    ];
+    println!("pair\tcase\tfirst\tleft_us\tright_us\twritten\tprobes\theld_us");
+    for i in 0..=40 {
+        for (idx, &(case, stalls, lag)) in cases.iter().enumerate() {
+            let lag = lag.map(Duration::from_millis);
+            let a = || base::time(stalls, lag);
+            let b = || after::time(stalls, lag);
+            let (first, p, q) = if (i + idx + i / 2) % 2 == 0 {
+                ("left", a(), b())
+            } else {
+                let y = b();
+                ("right", a(), y)
+            };
+            assert_eq!((p.1, p.2, p.3), (q.1, q.2, q.3));
+            if i > 0 {
+                println!("{i}\t{case}\t{first}\t{}\t{}\t{}\t{}\t{}", p.0, q.0, p.1, p.2, p.3);
+            }
+        }
+        cases.reverse();
+    }
+}
+RS
+for layout in base-after after-base base-base; do
+  for v in base after; do
+    origin=${layout%-*}
+    if [[ $v == after ]]; then origin=${layout#*-}; fi
+    cat "$d/$origin/bench.rs" "$d/time.rs" > "$d/$origin/focus.rs"
+    taskset -c 1 rustc "${flags[@]}" -Adead_code --crate-name "$v" --crate-type rlib \
+      "$d/$origin/focus.rs" -o "$d/lib$v.rlib"
+  done
+  taskset -c 1 rustc "${flags[@]}" --extern base="$d/libbase.rlib" --extern after="$d/libafter.rlib" \
+    "$d/pair.rs" -o "$d/pair"
+  taskset -c 1 "$d/pair" > "$d/paired-$layout.tsv"
+done
+```
+
+</details>
 
 ## Recording encoder backpressure, fourth pass · 录屏编码背压第四轮 · 錄影編碼背壓第四輪
 

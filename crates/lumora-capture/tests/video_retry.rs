@@ -550,6 +550,50 @@ fn missed_probe(slot: &mut VideoRetry<()>, at: Instant, lag: Duration) -> Durati
 }
 
 #[test]
+fn startup_and_borrowed_misses_charge_the_original_timer_across_replacements() {
+    let start = Instant::now();
+    let offset = Duration::from_millis(1);
+    let ns = Duration::from_nanos(1);
+    for fps in [30, 47, 60] {
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        let cutoff = long - VIDEO_RETRY_DELAY;
+        for borrowed in [false, true] {
+            for lag in [offset, cutoff - ns, cutoff, cutoff + ns, Duration::from_secs(1)] {
+                let mut slot = VideoRetry::new(fps);
+                let delay = if borrowed {
+                    direct(&mut slot);
+                    let delay = recover(&mut slot, start, offset);
+                    assert_eq!(delay, long - offset);
+                    direct(&mut slot);
+                    delay
+                } else {
+                    VIDEO_RETRY_DELAY
+                };
+                let at = start + Duration::from_millis(50);
+                assert_eq!(slot.on_frame(true, || at, || ()), Some(delay));
+                assert_eq!(slot.on_frame(true, || at + offset, || ()), None);
+                let due = at + delay;
+                let now = due + lag;
+                let Retry::Probe { replacement_due, .. } = slot.poll_retry(now) else {
+                    panic!("expected an overdue replacement");
+                };
+                assert_eq!(replacement_due, Some(due + offset));
+                slot.on_retry_busy(now, due, replacement_due);
+                let expected = long.saturating_sub(lag).max(VIDEO_RETRY_DELAY);
+                let next = now + offset;
+                assert_eq!(busy(&mut slot, next), expected);
+
+                // A successful retry after either miss must not lend its
+                // delay to a new burst across a single direct write.
+                slot.on_retry_written(next + expected);
+                direct(&mut slot);
+                assert_eq!(busy(&mut slot, next + expected + offset), VIDEO_RETRY_DELAY);
+            }
+        }
+    }
+}
+
+#[test]
 fn one_nanosecond_above_the_short_wait_still_counts_as_a_long_probe() {
     let start = Instant::now();
     let tick = Duration::from_millis(40);

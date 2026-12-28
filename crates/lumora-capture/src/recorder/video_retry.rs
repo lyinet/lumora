@@ -254,6 +254,18 @@ impl<T> VideoRetry<T> {
     /// backoff. Require two short misses across single direct writes before
     /// borrowing the adjusted delay. A single miss is often just jitter.
     pub(crate) fn backoff_after_miss(&mut self, now: Instant, due: Instant, replacement_due: Option<Instant>) {
+        if matches!(self.burst, Burst::Learning(_) | Burst::Confirming(_)) {
+            self.learn_after_miss(now, due, replacement_due);
+        } else {
+            // Uncertain bursts and borrowed waits cannot prime another trial.
+            self.backoff(now.saturating_duration_since(due));
+        }
+    }
+
+    // Keep replacement deadlines and hint bookkeeping out of sustained stalls.
+    // Recheck the burst after backoff, which can end a run of misses.
+    #[inline(never)]
+    fn learn_after_miss(&mut self, now: Instant, due: Instant, replacement_due: Option<Instant>) {
         let overdue = replacement_due.filter(|&latest| latest > due);
         let deadline = self.short_probe_deadline(now, due, overdue);
         self.backoff(now.saturating_duration_since(deadline));
