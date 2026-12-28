@@ -229,8 +229,12 @@ impl GifEstimate {
 }
 
 fn gif_frame_count(range: TrimRange, fps: u32) -> (usize, bool) {
-    let wanted = (range.len() * fps as f64).round().max(1.0) as usize;
-    (wanted.min(MAX_GIF_FRAMES), wanted > MAX_GIF_FRAMES)
+    // Length is nonnegative. Add half a frame before truncating. The only
+    // half-frame where this can round up early is 0.5, already covered by
+    // the one-frame minimum. Saturation at u32::MAX is well above the cap.
+    let rounded = (range.len() * f64::from(fps) + 0.5) as u32;
+    let wanted = rounded as usize;
+    (wanted.clamp(1, MAX_GIF_FRAMES), wanted > MAX_GIF_FRAMES)
 }
 
 // ImageIO writes whole frames. Allow for LZW on screen content, a local
@@ -430,6 +434,35 @@ mod tests {
                 elapsed += delay;
                 assert_eq!(elapsed, ((i + 1) as f64 * 100.0 / rate).round() as u32, "fps={fps} i={i}");
             }
+        }
+    }
+
+    #[test]
+    fn gif_frame_count_matches_round_on_both_sides_of_every_tie() {
+        for fps in 1..=50 {
+            for n in 0..=MAX_GIF_FRAMES {
+                let tie = (n as f64 + 0.5) / f64::from(fps);
+                for bits in [tie.to_bits() - 1, tie.to_bits(), tie.to_bits() + 1] {
+                    let range = TrimRange::full(f64::from_bits(bits));
+                    let wanted = (range.len() * f64::from(fps)).round().max(1.0) as usize;
+                    assert_eq!(
+                        gif_frame_count(range, fps),
+                        (wanted.min(MAX_GIF_FRAMES), wanted > MAX_GIF_FRAMES),
+                        "fps={fps} range={range:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gif_estimate_handles_invalid_and_overflowing_durations() {
+        for end in [-1.0, f64::NEG_INFINITY, f64::NAN, f64::MAX, f64::INFINITY] {
+            let estimate = GifEstimate::new(TrimRange { start: 0.0, end }, u32::MAX, (u32::MAX, u32::MAX));
+            let capped = end > 0.0;
+            assert_eq!(estimate.capped, capped);
+            assert_eq!(estimate.frames, if capped { MAX_GIF_FRAMES } else { 1 });
+            assert_eq!(estimate.bytes, gif_bytes(estimate.frames, (u32::MAX, u32::MAX)));
         }
     }
 

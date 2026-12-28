@@ -75,6 +75,8 @@ pub mod text_result;
 pub mod toast;
 #[cfg(target_os = "macos")]
 pub mod transcript_window;
+#[cfg(any(target_os = "macos", test))]
+mod trim_estimate;
 #[cfg(target_os = "macos")]
 pub mod trim_window;
 #[cfg(target_os = "macos")]

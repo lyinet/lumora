@@ -1587,6 +1587,42 @@ The standalone Rust replay repeats each four-frame pattern over 4,096 frames at 
 
 M · Git blobs · `recording_backpressure.rs` de71cdde2b3f · `video_retry.rs` ed3ebc52a0c6 · `recorder.rs` bd3f54ee9b6f
 
+## GIF estimates, third pass · GIF 估算第三轮 · GIF 估算第三輪
+
+**BB** · [Raw data · 原始数据 · 原始資料](performance-gif-estimate-3.tsv) · [Core](../crates/lumora-core/src/clip.rs) · [UI](../crates/lumora-ui/src/trim_estimate.rs) · [Benchmark](../crates/lumora-ui/benches/gif_estimate.rs) · `e6487d9` → BB · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+| Metric · 指标 · 指標 | P50 µs | P95 µs | P50 × | P50 × · 1 / 2 / 3 | Faster · 更快 · 較快 |
+|---|---:|---:|---:|---:|---:|
+| `gif_estimate` | 1.111 → 0.581 | 1.122 → 0.591 | 1.91 | 1.91 / 1.91 / 1.94 | 6/6 |
+| `gif_drag` | 149.304 → 6.289 | 167.566 → 6.344 | 23.74 | 23.44 / 24.13 / 23.49 | 6/6 |
+| `gif_capped` | 194.076 → 1.237 | 209.714 → 1.257 | 156.89 | 161.81 / 155.79 / 157.61 | 6/6 |
+| `gif_changed` | 151.682 → 64.282 | 164.302 → 74.762 | 2.36 | 2.36 / 2.34 / 2.37 | 6/6 |
+
+```bash
+cargo test --locked -j 1 -p lumora-core --lib clip:: -- --test-threads=1
+cargo test --locked -j 1 -p lumora-ui --lib trim_estimate:: -- --test-threads=1
+cargo clippy --locked -j 1 -p lumora-core -p lumora-ui --all-targets -- -D warnings
+for round in 1 2 3; do
+  for mode in A B B A; do
+    args=()
+    if [[ $mode == A ]]; then args=(--baseline); fi
+    cargo bench --locked -j 1 -p lumora-ui --bench gif_estimate -- "${args[@]}"
+  done
+done
+```
+
+**English** · Each sample covers 128 estimates at 640 × 360. The first row repeats the mixed 10/15/20 fps inputs from H. Adding half a frame before truncation preserves the one-frame minimum and the 1,200-frame cap. The other rows include English label formatting at 15 fps. Dragging in 5 ms steps, staying over the cap and advancing by 100 ms require 11, 1 and 128 label writes respectively. Each batch starts empty. The window reuses an unchanged estimate only when the dimensions and language also match. A change in the cap warning always triggers an update.
+
+**简体中文** · 每个样本估算 128 次，尺寸为 640 × 360。首行沿用 H 组的 10、15、20 fps 混合输入。先加半帧再取整，保留至少一帧和 1,200 帧上限。其余三行包含 15 fps 下的英文文案格式化。每次细拖 5 毫秒、始终超限、每次前进 100 毫秒，分别需写入标签 11、1、128 次。每批从空缓存开始。窗口仅在估算结果、尺寸和语言均相同时复用上次显示，超限提示一旦变化就更新。
+
+**繁體中文** · 每個樣本估算 128 次，尺寸為 640 × 360。首列沿用 H 組的 10、15、20 fps 混合輸入。先加半格再取整，保留至少一個畫格及 1,200 個畫格的上限。其餘三列包含 15 fps 下的英文文字格式化。每次微調 5 毫秒、持續超限、每次前進 100 毫秒，分別需寫入標籤 11、1、128 次。每批從空快取開始。視窗僅在估算結果、尺寸和語言都相同時沿用上次顯示，超限提示一有變化就更新。
+
+**English** · A runs the previous formula and formats every label. B runs the current code. Each round pairs AB and BA in separate processes with 3 warmups and 41 samples per metric. Times are medians of six process percentiles per mode. Speedups divide unrounded P50 medians overall and within each round. Checks against export plans and reference text run outside timing. Linux used the same driver in an isolated build with cached dependencies because the locked workspace lacked `toml`. These measurements exclude AppKit, decoding, encoding and file I/O. The 156.89× result applies only to repeated capped estimates.
+
+**简体中文** · A 使用旧公式并逐次生成文案，B 使用当前代码。每轮按 AB、BA 配对，各进程独立运行，每项预热 3 次、采样 41 次。耗时取每种模式六个进程对应分位数的中位数，加速比用总体和各轮未舍入的 P50 中位数相除。计时外核对导出计划和参考文案。Linux 本机缺少工作区锁定的 `toml`，使用缓存依赖隔离构建同一驱动。计时不含 AppKit、解码、编码或文件读写。156.89 倍仅适用于持续超限的重复估算。
+
+**繁體中文** · A 使用舊公式並逐次產生文字，B 使用目前程式碼。每輪按 AB、BA 配對，各行程獨立執行，每項預熱 3 次、取樣 41 次。耗時取每種模式六個行程對應百分位數的中位數，加速比以整體和各輪未捨入的 P50 中位數相除。計時外核對匯出計畫和參考文字。Linux 本機缺少工作區鎖定的 `toml`，使用快取相依套件隔離建置同一驅動程式。計時不含 AppKit、解碼、編碼或檔案讀寫。156.89 倍僅適用於持續超限的重複估算。
+
 ## Recording frames and GIF export · 录屏帧与 GIF 导出 · 錄影畫格與 GIF 匯出
 
 ```sh

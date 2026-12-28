@@ -34,3 +34,7 @@ harness = false
 [[bench]]
 name = "preview"
 harness = false
+
+[[bench]]
+name = "gif_estimate"
+harness = false

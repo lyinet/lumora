@@ -11,7 +11,7 @@ use std::rc::{Rc, Weak};
 
 use lumora_core::clip::{gif_size, time_label, GifEstimate, GifWidth, TrimRange, GIF_FPS};
 use lumora_core::geometry::Rect;
-use lumora_core::i18n::{tr, trf, Msg};
+use lumora_core::i18n::{language, tr, trf, Msg};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -26,6 +26,7 @@ use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
 
 use crate::events::{EventSink, TrimAction, UiEvent};
 use crate::tokens::typography;
+use crate::trim_estimate::EstimateLabel;
 use crate::util::{cg_rect, screen_under_mouse, weight, ActionTarget};
 
 const W: f64 = 580.0;
@@ -80,6 +81,7 @@ struct State {
     width_popup: Retained<NSPopUpButton>,
     fps_popup: Retained<NSPopUpButton>,
     estimate: Retained<NSTextField>,
+    last_estimate: Cell<Option<EstimateLabel>>,
     save: Retained<NSButton>,
     gif: Retained<NSButton>,
     status: Retained<NSTextField>,
@@ -128,18 +130,10 @@ impl State {
         self.length.setStringValue(&NSString::from_str(&length));
         let size = gif_size(self.video.0, self.video.1, self.gif_width());
         let estimate = GifEstimate::new(r, self.gif_fps(), size);
-        let mut text = trf(
-            Msg::GifEstimate,
-            &[
-                &lumora_core::format::file_size(estimate.bytes),
-                &estimate.frames,
-                &lumora_core::format::dimensions(size.0, size.1),
-            ],
-        );
-        if estimate.capped {
-            text = format!("{text} · {}", trf(Msg::GifCapped, &[&estimate.frames]));
+        let label = EstimateLabel::new(estimate, size, language());
+        if let Some(text) = label.changed_text(&self.last_estimate) {
+            self.estimate.setStringValue(&NSString::from_str(&text));
         }
-        self.estimate.setStringValue(&NSString::from_str(&text));
     }
 }
 
@@ -293,6 +287,7 @@ impl TrimWindow {
             width_popup,
             fps_popup,
             estimate,
+            last_estimate: Cell::new(None),
             save: button(mtm, tr(Msg::TrimSave), &noop),
             gif: button(mtm, tr(Msg::GifExport), &noop),
             status,
