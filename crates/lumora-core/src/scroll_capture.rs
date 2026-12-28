@@ -791,22 +791,33 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     let still_band = cmp.score((top..bottom).map(|y| (y, y)), 1.0).unwrap_or_default().ratio();
 
     // The best shift among `shifts`: (ratio, info rows, |dy|, dy).
+    const TIE_EPSILON: f64 = 1e-9;
     let search = |shifts: &mut dyn ShiftCandidates| {
         let mut best: Option<(f64, usize, usize, isize)> = None;
         while let Some(dy) = shifts.next_shift() {
             let d = dy.unsigned_abs();
             let n = band - d;
-            // A perfect match wins every remaining tie once its informative
-            // rows reach the maximum possible overlap of any unvisited shift.
-            // This bound keeps the center-first hint order safe as well as
-            // the full search's increasing-magnitude order.
+            // A zero-error winner with at least n informative rows also has
+            // at least n rows of overlap, hence no larger |dy| than this shift.
+            // Closer shifts may still win later in the center-first search.
+            let require_exact = if let Some((0.0, info, _, _)) = best {
+                if n <= info {
+                    continue;
+                }
+                // Even one bad cell would break the tie. Keep the original
+                // sparse filter for very large frames where it might not.
+                (n * cols.len()) as f64 * TIE_EPSILON < 1.0
+            } else {
+                false
+            };
             // Scrolled down by d: b[top+i] shows what a[top+i+d] showed.
             let pair = move |i: usize| if dy > 0 { (top + i + d, top + i) } else { (top + i, top + i + d) };
             // A sparse pass first rules out most shifts cheaply.
-            if n > 64 && cmp.score((0..n).step_by(7).map(pair), 2.0 * MATCH_TOLERANCE).is_none() {
+            if !require_exact && n > 64 && cmp.score((0..n).step_by(7).map(pair), 2.0 * MATCH_TOLERANCE).is_none() {
                 continue;
             }
-            let Some(s) = cmp.score((0..n).map(pair), MATCH_TOLERANCE) else { continue };
+            let limit = if require_exact { 0.0 } else { MATCH_TOLERANCE };
+            let Some(s) = cmp.score((0..n).map(pair), limit) else { continue };
             let r = s.ratio();
             if s.info < MIN_INFO_ROWS || r > MATCH_TOLERANCE {
                 continue;
@@ -814,7 +825,7 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
             let better = match best {
                 None => true,
                 Some((br, bi, bd, _)) => {
-                    r < br - 1e-9 || ((r - br).abs() <= 1e-9 && (s.info > bi || (s.info == bi && d < bd)))
+                    r < br - TIE_EPSILON || ((r - br).abs() <= TIE_EPSILON && (s.info > bi || (s.info == bi && d < bd)))
                 }
             };
             if better {
@@ -1007,14 +1018,15 @@ pub struct ScrollStitcher {
     rejected_last: bool,
 }
 
-/// Grow once per strip, leaving at most a quarter of the previous
-/// capacity as extra space for small steps. The caller has checked the
-/// requested rows against both limits.
-fn reserve_strip(data: &mut Vec<u8>, extra: usize, limit: usize) {
+/// Reserve whole repeats of the incoming strip so the next equal step
+/// can use the slack. Once both ends have grown, halve the allowance
+/// because either end may stop growing until export.
+fn reserve_strip(data: &mut Vec<u8>, extra: usize, limit: usize, both_ends: bool) {
     let required = data.len() + extra;
     debug_assert!(required <= limit);
     if required > data.capacity() {
-        let target = (data.capacity() + data.capacity() / 4).min(limit).max(required);
+        let spare = if both_ends { required / 8 } else { required / 4 };
+        let target = (required + spare / extra * extra).min(limit);
         data.reserve_exact(target - data.len());
     }
 }
@@ -1317,8 +1329,9 @@ impl ScrollStitcher {
             let from = hd + (down_rows - new_view) as usize;
             // Replace the old footer with new content and the lowest footer.
             // At the height cap there can be a gap between these slices.
+            // The new footer replaces the old one. Only added rows need space.
+            reserve_strip(&mut self.down, take * rb, limit - self.up.len(), !self.up.is_empty());
             self.down.truncate(self.down.len() - ft * rb);
-            reserve_strip(&mut self.down, (take + ft) * rb, limit - self.up.len());
             self.down.extend_from_slice(frame.rows(from, from + take));
             self.down.extend_from_slice(frame.rows(h - ft, h));
             self.summary.appended += 1;
@@ -1335,7 +1348,8 @@ impl ScrollStitcher {
             if !self.fits_rows(rows + take) {
                 return Push::TooLarge;
             }
-            reserve_strip(&mut self.up, take * rb, limit - self.down.len());
+            let both_ends = self.down.len() > frame.data.len();
+            reserve_strip(&mut self.up, take * rb, limit - self.down.len(), both_ends);
             let end = hd + new;
             for row in frame.rows(end - take, end).rchunks_exact(rb) {
                 self.up.extend_from_slice(row);
@@ -1703,6 +1717,37 @@ mod tests {
         let (w, h, pixels) = s.into_image_checked().unwrap();
         assert_eq!(pixels.as_ptr(), pointer);
         assert_eq!((w, h, pixels), (31, 150, want));
+    }
+
+    #[test]
+    fn strip_reservation_covers_a_second_step_without_counting_the_footer_twice() {
+        let p = page(300, 32);
+        for cap in [159, 160, MAX_HEIGHT] {
+            let mut s = ScrollStitcher::new(cap);
+            let mut first = view(&p, 0, 100, 8, 9);
+            first.data = first.data.into_boxed_slice().into_vec();
+            assert_eq!(s.push(first), Push::Started);
+            assert_eq!(s.push(view(&p, 30, 100, 8, 9)), Push::Appended(30));
+            let height = cap.min(160);
+            assert!(s.down.capacity() >= height * 32);
+            let capacity = s.down.capacity();
+            let result = if cap <= 160 { Push::Capped(cap - 130) } else { Push::Appended(30) };
+            assert_eq!(s.push(view(&p, 60, 100, 8, 9)), result);
+            assert_eq!(s.down.capacity(), capacity);
+            assert_eq!(s.into_image_checked().unwrap(), (32, height, expected(&p, 0, height - 100, 100, 8, 9)));
+        }
+    }
+
+    #[test]
+    fn growing_both_ends_fits_the_last_strip_exactly() {
+        let p = page(400, 32);
+        let mut s = ScrollStitcher::new(MAX_HEIGHT);
+        s.max_bytes = 186 * 32;
+        for pos in [100, 75, 100, 130, 100, 75, 55, 75, 100, 130, 141] {
+            assert!(!s.push(view(&p, pos, 100, 8, 9)).is_final());
+        }
+        assert_eq!((s.summary().rows_up, s.summary().rows_down), (45, 41));
+        assert_eq!(s.into_image_checked().unwrap(), (32, 186, expected(&p, 55, 141, 100, 8, 9)));
     }
 
     #[test]
@@ -2198,6 +2243,29 @@ mod tests {
         }
         assert_eq!(s.push_hinted(later, hint(80.0)), Push::Appended(78));
         assert_eq!(s.last_match().unwrap().hint, Some((80, HintUse::Window)));
+    }
+
+    #[test]
+    fn a_single_bad_cell_in_the_extra_overlap_cannot_beat_a_perfect_hint() {
+        let p = periodic_page(600, 32, 2);
+        for sign in [1, -1] {
+            let mut first = view(&p, 0, 200, 0, 0);
+            let mut later = view(&p, 80, 200, 0, 0);
+            // A shift of 78 gains two rows but includes this one bad cell.
+            later.data[120 * 32] ^= 128;
+            for byte in &mut later.data[122 * 32..] {
+                *byte = byte.wrapping_add(37);
+            }
+            if sign < 0 {
+                reverse_rows(&mut first.data, 32);
+                reverse_rows(&mut later.data, 32);
+            }
+            let mut s = ScrollStitcher::new(MAX_HEIGHT);
+            s.push(first);
+            let result = s.push_hinted(later, hint(f64::from(sign * 80)));
+            assert_eq!(result, if sign > 0 { Push::Appended(80) } else { Push::Prepended(80) });
+            assert_eq!(s.last_match().unwrap().mismatch, Some(0.0));
+        }
     }
 
     #[test]

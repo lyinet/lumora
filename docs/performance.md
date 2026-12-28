@@ -7,6 +7,54 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Scroll stitching, third pass · 滚动拼接第三轮 · 捲動拼接第三輪
+
+**AJ** · [Raw data · 原始数据 · 原始資料](performance-scroll-stitch-3.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · `12ffb2c` → AJ · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- scroll_capture:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --stitch
+```
+
+**Primary · 首测 · 初測**
+
+| Case · 场景 · 情境 | P50 ms | Speedup · 加速 · 加速 | Faster pairs · 更快组数 · 較快組數 | P95 ms | Peak B · 峰值字节 · 峰值位元組 |
+|---|---:|---:|---:|---:|---:|
+| `down` | 19.751 → 6.487 | 3.04× | 3/3 | 27.108 → 21.203 | 17,200,512 → 16,898,112 |
+| `up` | 8.270 → 7.682 | 1.08× | 3/3 | 8.539 → 8.005 | 17,894,400 → 16,898,112 |
+| `mixed` | 8.393 → 7.257 | 1.16× | 3/3 | 8.826 → 8.000 | 14,976,000 → 14,438,400 |
+| `uneven` | 22.171 → 21.430 | 1.03× | 2/3 | 23.851 → 28.697 | 18,349,149 → 18,026,432 |
+| `scroll_peak_down_bytes` | — | — | — | — | 531,492 → 527,088 |
+| `scroll_peak_up_bytes` | — | — | — | — | 557,120 → 527,088 |
+
+**Repeat with the same peaks · 复测峰值相同 · 複測峰值相同**
+
+| Case · 场景 · 情境 | P50 ms | Speedup · 加速 · 加速 | Faster pairs · 更快组数 · 較快組數 | P95 ms |
+|---|---:|---:|---:|---:|
+| `down` | 19.518 → 6.080 | 3.21× | 3/3 | 21.832 → 18.448 |
+| `up` | 8.525 → 7.279 | 1.17× | 3/3 | 9.268 → 7.366 |
+| `mixed` | 8.283 → 7.182 | 1.15× | 3/3 | 9.063 → 7.594 |
+| `uneven` | 24.567 → 21.284 | 1.15× | 3/3 | 40.147 → 22.338 |
+
+**English** · Downward stitching was 3.04× faster at 1280 px. At 1366 px, only two pairs improved at P50 in the first run. P95 rose from 23.851 to 28.697 ms, then fell in the repeat. The tail result is inconclusive. The buffer now reserves room for whole steps, excluding the replaced footer. The growth request adds at most 25% of the required size, or 12.5% once both ends grow. This can cost memory on short captures. A separate peak check using only the first two frames of `down` (`two_down`, positions 0 and 1) rose from 9,523,200 to 10,752,000 B. After a perfect match the search skips shifts that cannot win a tie. A closer shift can still win on repeating content.
+
+The same U workload uses eight 1280 × 800 frames, 32/16 px fixed bars, 240 px steps and hints from frame three. `mixed` goes up twice and down five times. `uneven` goes down at width 1366. The two 256 × 120 cases only measure memory. Each series alternates the order across three pairs. Each timed run warms up once and takes nine samples. The table gives medians of run percentiles. P95 is each run’s maximum. Timing covers pushes and checked export. Every run checks the pixels outside the timer. Peaks count live Rust allocation requests above the prepared page, including one input frame and only the net size change on reallocation. Results depend on the allocator and scroll sequence. They exclude RSS, native capture and encoding.
+
+**简体中文** · 1280 像素宽时，向下拼接加速至 3.04 倍。1366 像素宽时，首测只有两组 P50 更快，P95 从 23.851 升至 28.697 毫秒，复测时却下降，尾延迟暂无稳定结论。缓冲区按整步预留空间，替换底栏不占新增行数。每次扩容最多额外申请所需容量的 25%，两端都增长后降至 12.5%。短截图可能用掉更多内存。另取 `down` 前两帧测峰值（`two_down`，位置 0 和 1），结果从 9,523,200 增至 10,752,000 字节。找到零误差匹配后，搜索跳过平局时也无法胜出的位移。重复内容仍可选中更近的位移。
+
+沿用 U 组的 8 帧 1280 × 800 图像，固定顶栏和底栏分别为 32 和 16 像素，步长 240 像素，第 3 帧起提供提示。`mixed` 向上两步再向下五步，`uneven` 以 1366 像素宽度向下滚动。两项 256 × 120 小图只测内存。每轮新旧版交替顺序跑三对，每个计时场景每次预热 1 次、采样 9 次。表中取各次分位数的中位数，每次的 P95 即最大值。只计逐帧拼接和检查后导出，计时外逐像素核验。峰值统计扣除预制页面后的 Rust 活跃分配请求字节，含一帧输入，重新分配仅计净变化。结果受分配器和滚动顺序影响，不含进程 RSS、原生采集及编码。
+
+**繁體中文** · 1280 像素寬時，向下拼接加速至 3.04 倍。1366 像素寬時，初測只有兩組 P50 更快，P95 從 23.851 升至 28.697 毫秒，複測時卻下降，尾端延遲暫無穩定結論。緩衝區依完整步長預留空間，替換底欄不占新增列數。每次擴充最多額外申請所需容量的 25%，兩端都增長後降至 12.5%。短截圖可能用掉更多記憶體。另取 `down` 前兩幀測峰值（`two_down`，位置 0 和 1），結果從 9,523,200 增至 10,752,000 位元組。找到零誤差匹配後，搜尋會略過平手時也無法勝出的位移。重複內容仍可選中較近的位移。
+
+沿用 U 組的 8 幀 1280 × 800 影像，固定頂欄和底欄分別為 32 和 16 像素，步長 240 像素，第 3 幀起提供提示。`mixed` 向上兩步再向下五步，`uneven` 以 1366 像素寬度向下捲動。兩項 256 × 120 小圖只測記憶體。每輪新舊版交替順序跑三對，每個計時情境每次暖機 1 次、取樣 9 次。表中取各次百分位數的中位數，每次的 P95 即最大值。只計逐幀拼接和檢查後匯出，計時外逐像素核對。峰值統計扣除預製頁面後的 Rust 作用中配置請求位元組，含一幀輸入，重新配置僅計淨變化。結果受配置器和捲動順序影響，不含行程 RSS、原生擷取及編碼。
+
+**Linux reproduction · Linux 复测 · Linux 複測**
+
+Run the Bash block in U with these substitutions. · 按以下替换运行 U 组的 Bash 代码。 · 依以下替換執行 U 組的 Bash 程式碼。
+
+`084ee98` → `12ffb2c` · `target/scroll-u-repro` → `target/scroll-aj-repro` · SHA-256 · `scroll_capture.rs 20f11975f5f1` · `scroll_memory.rs eb33184d1cc2`
+
 ## History thumbnails, third pass · 历史缩略图第三轮 · 歷史縮圖第三輪
 
 **AI** · [Raw data · 原始数据 · 原始資料](performance-thumbnail-cache.tsv) · `b370353` → `0.7.0` · Linux x86_64 · CPU 1 · rustc 1.99.1
