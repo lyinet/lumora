@@ -58,12 +58,17 @@ impl Modifiers {
     /// Symbols in Apple's canonical order: ⌃ ⌥ ⇧ ⌘.
     pub fn symbols(self) -> String {
         let mut s = String::new();
+        self.push_symbols(&mut s);
+        s
+    }
+
+    /// Append in the same order without allocating a temporary string.
+    pub(crate) fn push_symbols(self, s: &mut String) {
         for (m, sym) in [(Self::CONTROL, '⌃'), (Self::OPTION, '⌥'), (Self::SHIFT, '⇧'), (Self::COMMAND, '⌘')] {
             if self.contains(m) {
                 s.push(sym);
             }
         }
-        s
     }
 }
 

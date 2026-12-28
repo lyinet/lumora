@@ -151,7 +151,7 @@ macro_rules! messages {
             pub const ALL: &'static [Msg] = &[$(Msg::$key),*];
 
             /// The string in `lang`.
-            pub fn text(self, lang: Language) -> &'static str {
+            pub const fn text(self, lang: Language) -> &'static str {
                 match lang {
                     Language::En => match self { $(Msg::$key => $en),* },
                     Language::ZhHans => match self { $(Msg::$key => $zh_hans),* },

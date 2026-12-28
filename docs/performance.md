@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1462,6 +1462,105 @@ cargo bench --locked -j 1 -p lumora-core --bench onboarding
 **简** · 用缓存依赖隔离构建，同一优化版本跑两次。比较每次格式化两条提示与仅在显示内容变化时格式化。每轮三组交替顺序，各策略每组预热一次、计时七次。每个样本从空状态回放 256 次合成刷新，表中为三组单次刷新 P50 的中位数，TSV 中 P95 为七个样本中的最大值。每次都换语言时无稳定收益。只测 Rust 文案格式化，排除 AppKit、系统授权与启动耗时。
 
 **繁** · 使用快取相依套件隔離建置，同一最佳化版本跑兩次。比較每次格式化兩則提示與僅在顯示內容變更時格式化。每輪三組交替順序，各策略每組預熱一次、計時七次。每個樣本從空狀態重播 256 次合成更新，表中為三組單次更新 P50 的中位數，TSV 中 P95 為七個樣本中的最大值。每次都換語言時無穩定收益。只測 Rust 文案格式化，排除 AppKit、系統授權與啟動耗時。
+
+## First launch guide, fourth pass · 首次引导第四轮 · 首次引導第四輪
+
+**BD4** · [Raw data · 原始数据 · 原始資料](performance-onboarding-4.tsv) · [Rust](../crates/lumora-core/benches/onboarding_refresh.rs) · [Guide · 引导 · 引導](onboarding.md) · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- onboarding:: hotkey:: i18n:: --test-threads=1
+taskset -c 1 cargo bench --locked -j 1 -p lumora-core --bench onboarding_refresh -- --fourth
+```
+
+| BD4 | Language · 语言 · 語言 | P50 ns · A → B | P95 ns · A → B | P50 A/B | B faster · B 更快 · B 較快 |
+|---|---|---:|---:|---:|---:|
+| intro | en | 73.1820 → 17.3180 | 73.4690 → 17.3700 | 4.23× | 8/8 |
+| intro | zh-Hans | 75.3490 → 17.3180 | 77.1745 → 17.5260 | 4.35× | 8/8 |
+| intro | zh-Hant | 74.1510 → 17.3440 | 74.3280 → 17.4220 | 4.28× | 8/8 |
+| ready | en | 191.7240 → 34.8465 | 193.7550 → 35.3645 | 5.50× | 8/8 |
+| ready | zh-Hans | 191.6925 → 34.9480 | 217.3020 → 35.2890 | 5.49× | 8/8 |
+| ready | zh-Hant | 190.9115 → 34.9480 | 235.7945 → 35.1560 | 5.46× | 8/8 |
+| unbound | en | 104.6875 → 17.3180 | 118.7970 → 17.3700 | 6.05× | 8/8 |
+| unbound | zh-Hans | 110.9975 → 17.3700 | 111.3905 → 17.3700 | 6.39× | 8/8 |
+| unbound | zh-Hant | 109.9010 → 17.3440 | 110.0885 → 17.3700 | 6.34× | 8/8 |
+| access | en | 43.1645 → 17.6300 | 43.7105 → 17.8125 | 2.45× | 8/8 |
+| access | zh-Hans | 43.3985 → 17.6590 | 44.1300 → 17.7860 | 2.46× | 8/8 |
+| access | zh-Hant | 43.3985 → 17.6300 | 43.9220 → 17.8125 | 2.46× | 8/8 |
+| shortcut | en | 115.6145 → 27.6720 | 117.2605 → 28.1405 | 4.18× | 8/8 |
+| shortcut | zh-Hans | 116.9195 → 27.5420 | 118.4320 → 27.7240 | 4.25× | 8/8 |
+| shortcut | zh-Hant | 116.7865 → 27.5940 | 118.0680 → 27.8280 | 4.23× | 8/8 |
+| steady | en | 8.1410 → 7.9010 | 8.2425 → 7.9295 | 1.03× | 8/8 |
+| steady | zh-Hans | 8.1410 → 7.8750 | 8.2425 → 7.9320 | 1.03× | 8/8 |
+| steady | zh-Hant | 8.1380 → 7.8750 | 8.2425 → 7.9320 | 1.03× | 8/8 |
+| switch | all | 199.9585 → 35.4170 | 254.4170 → 35.9400 | 5.65× | 8/8 |
+
+**EN** · A reproduces the third pass (`958e305`). B fills in localized menu labels and splits the shortcut template at compile time. The window borrows fixed hints and builds one string for a visible binding. Both versions skip identical presentations and refresh only changed groups. Before timing, each version checks both hints against the general formatter for all 3,648 events.
+
+Each `intro`, `ready` or `unbound` event opens a fresh guide without permission, with permission and ⌥⇧4, or with permission and no binding, respectively. `access` cycles through opening, requesting, denial, recheck, grant and revocation. `shortcut` rotates the default, a custom shortcut and no binding. `steady` repeats the same state after opening. `switch` cycles through all three languages.
+
+Isolated release build, four rounds of AB and BA. Each order warms up for 3 pairs and measures 21 pairs of 192 events. P50 and P95 are the medians of eight batch percentiles in ns per event. The ratio divides the two P50 medians. The last column counts paired P50 wins. The small `steady` difference is within run-to-run variation. Timing ends before NSString conversion, AppKit and permission checks. These figures describe the two hints alone.
+
+**简体中文** · A 复现第三轮（`958e305`）。B 在编译时填入本地化菜单项名称并拆分快捷键模板。窗口直接借用固定提示，仅显示快捷键时构造一个字符串。两版均跳过相同状态，只刷新变化的分组。计时前，两版各用通用格式化结果逐一核对 3,648 个事件的两条提示。
+
+`intro`、`ready`、`unbound` 每次重新打开引导，依次对应未授权、已授权且绑定 ⌥⇧4、已授权且未绑定。`access` 循环打开、请求、拒绝、复查、授权、撤销。`shortcut` 轮换默认、自定义和无快捷键。`steady` 打开后重复同一状态。`switch` 轮换三种语言。
+
+采用隔离优化构建，四轮各跑 AB 和 BA。每种顺序预热 3 对、采样 21 对，每次取 192 个事件的平均耗时。P50、P95 分别取八组对应分位数的中位数，单位为纳秒每事件。倍数为两版 P50 中位数之比，末列统计 B 的 P50 更低的组数。`steady` 的微小差距在复跑波动范围内。只计两条提示的处理时间，不含 NSString 转换、AppKit 和权限检查。
+
+**繁體中文** · A 重現第三輪（`958e305`）。B 在編譯時填入在地化選單項目名稱並拆分快速鍵範本。視窗直接借用固定提示，僅在顯示快速鍵時建立一個字串。兩版均略過相同狀態，只更新有變動的群組。計時前，兩版各用通用格式化結果逐一核對 3,648 個事件的兩則提示。
+
+`intro`、`ready`、`unbound` 每次重新開啟引導，依序對應未授權、已授權且綁定 ⌥⇧4、已授權且未綁定。`access` 循環開啟、請求、拒絕、複查、授權、撤銷。`shortcut` 輪換預設、自訂和無快速鍵。`steady` 開啟後重複相同狀態。`switch` 輪換三種語言。
+
+採用隔離最佳化建置，四輪各跑 AB 和 BA。每種順序暖身 3 對、取樣 21 對，每次取 192 個事件的平均耗時。P50、P95 分別取八組對應百分位數的中位數，單位為奈秒每事件。倍數為兩版 P50 中位數之比，末欄統計 B 的 P50 較低的組數。`steady` 的微小差距在重跑波動範圍內。只計兩則提示的處理時間，不含 NSString 轉換、AppKit 和權限檢查。
+
+<details>
+<summary>Offline Linux cross-check · Linux 离线复核 · Linux 離線複核</summary>
+
+Run in Bash at the repository root with cached dependencies. The isolated copy skips two TOML serialization tests and writes 304 rows plus a header under `target/`.
+
+在仓库根目录用 Bash 运行，需本机缓存依赖。隔离副本跳过两项 TOML 序列化测试，在 `target/` 下写入 304 行数据及一行表头。
+
+在儲存庫根目錄用 Bash 執行，需本機快取相依套件。隔離副本略過兩項 TOML 序列化測試，在 `target/` 下寫入 304 列資料及一列表頭。
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d target/onboarding-bd4.XXXXXX)
+export TMPDIR="$PWD/$d" CARGO_NET_OFFLINE=true
+mkdir "$d"/{src,benches}
+cp crates/lumora-core/src/{action,geometry,hotkey,i18n,onboarding}.rs "$d/src/"
+cp crates/lumora-core/benches/onboarding_refresh.rs "$d/benches/"
+printf 'pub mod %s;\n' action geometry hotkey i18n onboarding > "$d/src/lib.rs"
+echo 'pub use action::Action;' >> "$d/src/lib.rs"
+sed -i '/^    fn pref_serde_uses_tags(/i\    #[cfg(any())]' "$d/src/i18n.rs"
+sed -i '/^    fn serde_round_trip(/i\    #[cfg(any())]' "$d/src/hotkey.rs"
+cat > "$d/Cargo.toml" <<'TOML'
+[workspace]
+[package]
+name = "lumora-core"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.80"
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+thiserror = "=2.0.21"
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+[profile.dev]
+codegen-units = 1
+[[bench]]
+name = "onboarding_refresh"
+harness = false
+TOML
+args=(--manifest-path "$d/Cargo.toml" --offline -j 1)
+taskset -c 1 cargo test "${args[@]}" --lib -- --test-threads=1 --quiet
+taskset -c 1 cargo bench "${args[@]}" --locked --bench onboarding_refresh -- --fourth > "$d/results.tsv"
+wc -l "$d/results.tsv"
+```
+
+</details>
 
 ## First launch guide, third pass · 首次引导第三轮 · 首次引導第三輪
 

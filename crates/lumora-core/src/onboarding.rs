@@ -1,9 +1,9 @@
 //! Screen Recording onboarding. The host owns the system calls and the
 //! window lifetime. Opening the guide never requests permission.
-use std::fmt::Write;
+use std::borrow::Cow;
 
 use crate::hotkey::Hotkey;
-use crate::i18n::{format_args_into, Language, Msg};
+use crate::i18n::{Language, Msg};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Launch {
@@ -123,54 +123,123 @@ impl Presentation {
     }
 
     pub fn menu_hint(self) -> String {
-        hint(Msg::OnboardingMenu.text(self.language), Msg::PermissionMenu.text(self.language), None)
+        self.menu_hint_text().into()
     }
 
     pub fn action_hint(self) -> String {
-        if self.step.allowed() {
-            capture_hint(self.language, self.shortcut)
-        } else {
-            Msg::OnboardingFinder.text(self.language).into()
+        self.action_hint_text().into_owned()
+    }
+
+    /// The guide only needs to borrow this until the native control copies it.
+    pub fn menu_hint_text(self) -> &'static str {
+        hints(self.language).menu
+    }
+
+    /// Only a successfully registered shortcut needs runtime interpolation.
+    pub fn action_hint_text(self) -> Cow<'static, str> {
+        if !self.step.allowed() {
+            return Cow::Borrowed(Msg::OnboardingFinder.text(self.language));
+        }
+        let text = hints(self.language);
+        match self.shortcut {
+            None => Cow::Borrowed(text.unbound),
+            Some(key) => Cow::Owned(with_shortcut(text.shortcut, key)),
         }
     }
 }
 
-/// Use the configured, successfully registered binding. The menu works even
-/// when the user cleared the shortcut or another app owns it.
-fn capture_hint(lang: Language, shortcut: Option<Hotkey>) -> String {
-    let msg = if shortcut.is_some() { Msg::OnboardingShortcut } else { Msg::OnboardingNoShortcut };
-    hint(msg.text(lang), Msg::CaptureArea.text(lang), shortcut)
+struct Hints {
+    menu: &'static str,
+    unbound: &'static str,
+    shortcut: (&'static str, &'static str),
 }
 
-// Each guide template inserts one menu label and, optionally, one shortcut.
-// Allocate the result once and let Hotkey render its own symbols.
-fn hint(template: &str, label: &str, shortcut: Option<Hotkey>) -> String {
-    if let Some((prefix, rest)) = template.split_once("{0}") {
-        let Some(key) = shortcut else {
-            return [prefix, label, rest].concat();
-        };
-        if let Some((middle, suffix)) = rest.split_once("{1}") {
-            // Up to four modifier symbols plus the key label.
-            let capacity = template.len() + label.len() + "⌃⌥⇧⌘".len() + key.key.label.len();
-            let mut text = String::with_capacity(capacity);
-            text.push_str(prefix);
-            text.push_str(label);
-            text.push_str(middle);
-            write!(text, "{key}").expect("writing to a String cannot fail");
-            text.push_str(suffix);
-            return text;
+const fn utf8(bytes: &[u8]) -> &str {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => panic!("invalid UTF-8 in onboarding hint"),
+    }
+}
+
+// Split on the ASCII marker at compile time. Either placeholder can come
+// first. Slice the bytes because str::split_at isn't const on Rust 1.80.
+const fn split_hint(text: &str, digit: u8) -> (&str, &str) {
+    let bytes = text.as_bytes();
+    let mut rest = bytes;
+    while let [_, tail @ ..] = rest {
+        if let [b'{', n, b'}', suffix @ ..] = rest {
+            if *n == digit {
+                return (utf8(bytes.split_at(bytes.len() - rest.len()).0), utf8(suffix));
+            }
         }
+        rest = tail;
     }
-    // A translation can put the shortcut before the menu label.
-    match shortcut {
-        Some(key) => format_args_into(template, &[&label, &key]),
-        None => format_args_into(template, &[&label]),
+    panic!("missing onboarding placeholder")
+}
+
+// Only the menu label is fixed. Leave {1} intact for the shortcut split.
+const fn insert_label<const N: usize>(template: &str, label: &str) -> [u8; N] {
+    let (before, after) = split_hint(template, b'0');
+    let mut bytes = [0; N];
+    let mut i = 0;
+    let parts = [before, label, after];
+    let mut rest = parts.as_slice();
+    while let [part, tail @ ..] = rest {
+        let mut j = 0;
+        while j < part.len() {
+            bytes[i] = part.as_bytes()[j];
+            i += 1;
+            j += 1;
+        }
+        rest = tail;
     }
+    bytes
+}
+
+fn hints(language: Language) -> &'static Hints {
+    macro_rules! labeled {
+        ($lang:expr, $template:ident, $label:ident) => {{
+            const TEMPLATE: &str = Msg::$template.text($lang);
+            const LABEL: &str = Msg::$label.text($lang);
+            const LEN: usize = TEMPLATE.len() - "{0}".len() + LABEL.len();
+            const BYTES: [u8; LEN] = insert_label(TEMPLATE, LABEL);
+            utf8(&BYTES)
+        }};
+    }
+    macro_rules! localized {
+        ($lang:expr) => {{
+            const HINTS: Hints = Hints {
+                menu: labeled!($lang, OnboardingMenu, PermissionMenu),
+                unbound: labeled!($lang, OnboardingNoShortcut, CaptureArea),
+                shortcut: split_hint(labeled!($lang, OnboardingShortcut, CaptureArea), b'1'),
+            };
+            &HINTS
+        }};
+    }
+    match language {
+        Language::En => localized!(Language::En),
+        Language::ZhHans => localized!(Language::ZhHans),
+        Language::ZhHant => localized!(Language::ZhHant),
+    }
+}
+
+fn with_shortcut((prefix, suffix): (&str, &str), key: Hotkey) -> String {
+    let mut text = String::with_capacity(prefix.len() + "⌃⌥⇧⌘".len() + key.key.label.len() + suffix.len());
+    text.push_str(prefix);
+    key.modifiers.push_symbols(&mut text);
+    text.push_str(key.key.label);
+    text.push_str(suffix);
+    text
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::format_args_into;
+
+    fn capture_hint(lang: Language, key: Option<Hotkey>) -> Cow<'static, str> {
+        Presentation::new(Step::Ready, lang, key).action_hint_text()
+    }
 
     #[test]
     fn login_is_silent_and_manual_launch_checks_once() {
@@ -271,11 +340,32 @@ mod tests {
             let fallback = format_args_into(Msg::OnboardingNoShortcut.text(lang), &[&action]);
             assert_eq!(Presentation::new(Step::Intro, lang, None).menu_hint(), menu);
             assert_eq!(capture_hint(lang, None), fallback);
-            for binding in ["⌥⇧4", "cmd+shift+8", "ctrl+option+shift+cmd+a"] {
+            for binding in ["⌥⇧4", "cmd+shift+8", "ctrl+option+shift+cmd+a", "cmd+space", "ctrl+F12"] {
                 let key = binding.parse().unwrap();
                 let expected = format_args_into(Msg::OnboardingShortcut.text(lang), &[&action, &key]);
                 assert_eq!(capture_hint(lang, Some(key)), expected);
-                assert_eq!(hint("{1} → {0}", action, Some(key)), format!("{key} → {action}"));
+            }
+        }
+    }
+
+    #[test]
+    fn reversed_placeholders_preserve_utf8() {
+        const TEXT: &str = "{1} → {0}。";
+        const LABEL: &str = "擷取區域";
+        const BYTES: [u8; TEXT.len() - "{0}".len() + LABEL.len()] = insert_label(TEXT, LABEL);
+        let key = "cmd+shift+8".parse().unwrap();
+        assert_eq!(with_shortcut(split_hint(utf8(&BYTES), b'1'), key), format!("{key} → {LABEL}。"));
+    }
+
+    #[test]
+    fn only_visible_shortcuts_need_owned_text() {
+        let key = Some("cmd+shift+8".parse().unwrap());
+        for lang in Language::ALL {
+            for step in [Step::Intro, Step::Requesting, Step::Settings, Step::Granted, Step::Ready] {
+                let guide = Presentation::new(step, lang, key);
+                assert_eq!(guide.menu_hint_text(), guide.menu_hint());
+                assert_eq!(matches!(guide.action_hint_text(), Cow::Owned(_)), step.allowed());
+                assert!(matches!(Presentation::new(step, lang, None).action_hint_text(), Cow::Borrowed(_)));
             }
         }
     }

@@ -220,7 +220,7 @@ impl Onboarding {
         let changes = next.changes_from(previous);
         let localized = |key: Msg| NSString::from_str(key.text(next.language()));
         if changes.fixed_text {
-            self.menu.setStringValue(&NSString::from_str(&next.menu_hint()));
+            self.menu.setStringValue(&NSString::from_str(next.menu_hint_text()));
             self.window.setTitle(&localized(Msg::WelcomeTitle));
             for (key, field) in &self.labels {
                 field.setStringValue(&localized(*key));
@@ -236,7 +236,7 @@ impl Onboarding {
             self.body.setStringValue(&localized(body));
         }
         if changes.action_hint {
-            self.hint.setStringValue(&NSString::from_str(&next.action_hint()));
+            self.hint.setStringValue(&NSString::from_str(&next.action_hint_text()));
         }
         let allowed = step.allowed();
         if changes.dismiss_title {
