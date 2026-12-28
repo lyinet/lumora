@@ -29,12 +29,16 @@ struct ManifestReader {
 
 impl ManifestReader {
     fn new(root: &Path) -> Self {
-        Self { bytes: Vec::new(), root_url: file_url(&root.join("")) }
+        // Match Path::join on Unix without allocating a temporary root path.
+        let mut root_url = file_url(root);
+        if !root_url.ends_with('/') {
+            root_url.push('/');
+        }
+        Self { bytes: Vec::new(), root_url }
     }
 
-    fn read(&mut self, dir: &Path, id: &str) -> Result<ShareManifest, ShareError> {
-        let path = dir.join(MANIFEST_FILE_NAME);
-        let metadata = fs::symlink_metadata(&path)?;
+    fn read(&mut self, path: &Path, id: &str) -> Result<ShareManifest<'_>, ShareError> {
+        let metadata = fs::symlink_metadata(path)?;
         if !metadata.is_file() {
             return Err(ShareError::InvalidLink("expected a regular manifest".into()));
         }
@@ -51,7 +55,7 @@ impl ManifestReader {
         let url_matches = if cfg!(unix) {
             link.url.strip_prefix(&self.root_url) == Some(link.object_key.as_str())
         } else {
-            link.url == file_url(&dir.join(PAYLOAD_FILE_NAME))
+            link.url == file_url(&path.with_file_name(PAYLOAD_FILE_NAME))
         };
         if link.id.as_str() != id
             || !url_matches
@@ -81,13 +85,15 @@ fn remove_copy(dir: &Path) -> Result<(), ShareError> {
 
 impl LocalFileShareAdapter {
     fn checked_dir(&self, link: &ShareLink) -> Result<PathBuf, ShareError> {
-        let dir = self.share_dir(&link.id);
+        let mut dir = self.share_dir(&link.id);
         if !fs::symlink_metadata(&dir)?.is_dir() {
             return Err(ShareError::InvalidLink("expected a share directory".into()));
         }
+        dir.push(MANIFEST_FILE_NAME);
         if ManifestReader::new(&self.root).read(&dir, link.id.as_str())?.link != *link {
             return Err(ShareError::InvalidLink("share metadata does not match the link".into()));
         }
+        dir.pop();
         Ok(dir)
     }
 
@@ -103,7 +109,8 @@ impl LocalFileShareAdapter {
         if link.is_expired(now) {
             return Err(ShareError::Expired);
         }
-        let payload = self.checked_dir(link)?.join(PAYLOAD_FILE_NAME);
+        let mut payload = self.checked_dir(link)?;
+        payload.push(PAYLOAD_FILE_NAME);
         let meta = fs::symlink_metadata(&payload)?;
         if !meta.is_file() {
             return Err(ShareError::InvalidLink("expected a regular payload".into()));
@@ -128,7 +135,7 @@ impl LocalFileShareAdapter {
     pub fn list(&self) -> Result<Vec<LocalShare>, ShareError> {
         let mut shares = Vec::new();
         self.visit(|_, manifest| {
-            shares.push(LocalShare { link: manifest.link, file_name: manifest.file_name });
+            shares.push(LocalShare { link: manifest.link, file_name: manifest.file_name.into_owned() });
             Ok(())
         })?;
         shares.sort_unstable_by(|a, b| {
@@ -137,13 +144,17 @@ impl LocalFileShareAdapter {
         Ok(shares)
     }
 
-    fn visit(&self, mut visit: impl FnMut(&Path, ShareManifest) -> Result<(), ShareError>) -> Result<(), ShareError> {
+    fn visit(
+        &self,
+        mut visit: impl FnMut(&Path, ShareManifest<'_>) -> Result<(), ShareError>,
+    ) -> Result<(), ShareError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         };
         let mut reader = ManifestReader::new(&self.root);
+        let mut path = PathBuf::new();
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name();
@@ -151,9 +162,14 @@ impl LocalFileShareAdapter {
             if !entry.file_type()?.is_dir() {
                 continue;
             }
-            let dir = entry.path();
-            if let Ok(manifest) = reader.read(&dir, id) {
-                visit(&dir, manifest)?;
+            // Start from the original root each time, even after a failed read.
+            path.clear();
+            path.push(&self.root);
+            path.push(id);
+            path.push(MANIFEST_FILE_NAME);
+            if let Ok(manifest) = reader.read(&path, id) {
+                path.pop();
+                visit(&path, manifest)?;
             }
         }
         Ok(())

@@ -127,13 +127,62 @@ fn scans_handle_mixed_manifest_sizes_and_recheck_changes() {
 }
 
 #[test]
+fn manifest_strings_borrow_plain_text_and_decode_escapes() {
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    let source = fixture.source();
+    let escaped = ShareSource::new(source.path().to_owned(), "a \"画面\".png", "image/png; name=\"a\"").unwrap();
+    let mut expected = Vec::new();
+    for (index, export) in [&source, &escaped].into_iter().enumerate() {
+        let link = store.publish_at(export, PRIVATE, index as u64).unwrap();
+        let bytes = fs::read(store.share_dir(&link.id).join(MANIFEST_FILE_NAME)).unwrap();
+        let manifest: ShareManifest = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(manifest.file_name, export.file_name());
+        assert_eq!(manifest.content_type, export.content_type());
+        assert_eq!(matches!(manifest.file_name, Cow::Borrowed(_)), index == 0);
+        assert_eq!(matches!(manifest.content_type, Cow::Borrowed(_)), index == 0);
+        store.validate_at(&link, 10).unwrap();
+        expected.push(LocalShare { link, file_name: export.file_name().to_owned() });
+    }
+    expected.reverse();
+    assert_eq!(store.list().unwrap(), expected);
+    assert_eq!(store.purge_and_next(60).unwrap(), (1, Some(61)));
+    assert_eq!(store.list().unwrap(), expected[..1]);
+}
+
+#[test]
+fn sweep_skips_invalid_names_and_media_types_even_after_decoding() {
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    let source = fixture.source();
+    for field in ["file_name", "content_type"] {
+        let link = store.publish_at(&source, PRIVATE, 1).unwrap();
+        let dir = store.share_dir(&link.id);
+        let path = dir.join(MANIFEST_FILE_NAME);
+        let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        json[field] = serde_json::Value::String(" \t\n".into());
+        fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        assert!(store.validate_at(&link, 10).is_err());
+        assert!(store.revoke(&link).is_err());
+        assert!(dir.join(PAYLOAD_FILE_NAME).is_file());
+    }
+    let expired = store.publish_at(&source, PRIVATE, 2).unwrap();
+    let live = store.publish_at(&source, PRIVATE, 3).unwrap();
+    assert_eq!(store.purge_and_next(62).unwrap(), (1, Some(63)));
+    assert!(!store.share_dir(&expired.id).exists());
+    assert_eq!(store.list().unwrap(), [LocalShare { link: live, file_name: source.file_name().into() }]);
+    assert_eq!(fs::read_dir(store.root()).unwrap().count(), 3);
+}
+
+#[test]
 fn persisted_url_must_match_both_root_and_object_key() {
     let fixture = Fixture::new();
     let store = fixture.adapter();
     let link = store.publish_at(&fixture.source(), PRIVATE, 1).unwrap();
     let dir = store.share_dir(&link.id);
     let path = dir.join(MANIFEST_FILE_NAME);
-    let mut manifest: ShareManifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let mut manifest: ShareManifest = serde_json::from_slice(&bytes).unwrap();
     for url in [link.url.replace("%23", "#"), format!("{}x", link.url)] {
         manifest.link.url = url;
         fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();

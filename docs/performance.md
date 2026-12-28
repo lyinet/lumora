@@ -1550,6 +1550,35 @@ cargo test --locked -j 1 -p lumora-core --lib -- export:: history:: i18n:: --tes
 
 **繁體中文** · Unix 路徑已使用 `O_NOFOLLOW | O_NONBLOCK` 開啟來源檔案，並檢查已開啟控制代碼的中繼資料。現在 Unix 路徑略過前置的 `symlink_metadata` 呼叫。非 Unix 保留路徑預檢查。複製後的路徑與 inode 檢查維持不變。三次短測各交替三組配對，每組每種版本暖身一次，每種模式取樣五次。表中取九個配對 P50 的中位數。`×` 為修改前除以修改後。較快計數比較每個配對中修改後的 P50 是否低於修改前。選取列用於回歸核對。複製列包含排入、複製、同步和防覆寫發佈，輸出檢查在計時外完成。本機完整工作區缺少 `toml`，因此新舊原始碼對比使用隔離最佳化建置。資料不能證明 macOS 或端對端匯出耗時改善。
 
+## Share links, fourth pass · 分享链接第四轮 · 分享連結第四輪
+
+**AY4** · [Timing data · 计时数据 · 計時資料](performance-share-links-4.tsv) · [Rust](../crates/lumora-core/benches/share_links.rs) · `959232c` → AY4 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+mkdir -p target/perf-tmp
+TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-core --bench share_links -- --manage
+cargo test --locked -j 1 -p lumora-core --lib -- share:: i18n:: --test-threads=1
+```
+
+| Method · 方法 · 方法 | Allocations · 分配次数 · 配置次數 | P50 µs | P95 µs | P50 × | Faster P50 · 更快 · 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `validate` | 16 → 8 | 26.6005 → 26.4050 | 48.7835 → 26.8605 | 1.01× | 3/4 |
+| `list` | 275 → 155 | 368.5685 → 360.7165 | 476.6555 → 472.2385 | 1.02× | 3/4 |
+| `sweep` | 271 → 127 | 364.1915 → 357.0610 | 528.3930 → 553.5310 | 1.02× | 3/4 |
+| `revoke` | 18 → 12 | 77.6815 → 75.1980 | 131.7375 → 128.3225 | 1.03× | 3/4 |
+
+**English** · Each scan reuses a path and rereads every manifest. Unescaped names and media types borrow the JSON buffer. The list keeps its own names. On 24 links, allocations fell 43.6% for listing and 53.1% for expiry scans. P50 fell 0.7–3.2% across methods. Scan P95 rose 4.8%. The short run does not establish a tail latency improvement.
+
+Both builds used the third pass `--manage` workload with a warm cache. Each sample validates one private link, lists 24 links, checks the next expiry without deleting, or revokes one link. Four sequential pairs alternate build order. The table shows medians of per-run P50 and P95 with 3 warmups and 21 samples per method. A separate System allocator wrapper counted allocation and reallocation calls per operation (median of 21). Publishing, UI and network time are excluded. The workspace lacked offline `toml`, so both builds used the same isolated core with cached `itoa` 1.0.18 and `syn` 3.0.9.
+
+**简体中文** · 每次扫描复用路径，仍逐份重读清单。无需转义的文件名和媒体类型直接借用 JSON 缓冲区，列表保留自己的文件名。24 条链接下，列表分配次数减少 43.6%，到期扫描减少 53.1%。四项 P50 下降 0.7% 至 3.2%，扫描 P95 上升 4.8%。短测无法证明尾延迟改善。
+
+两版沿用第三轮的热缓存 `--manage` 负载。每个样本校验一条私密链接、列出 24 条链接、查询最近到期时间（不删除），或撤销一条链接。串行跑四组，交替新旧版顺序。每版每项预热 3 次、采样 21 次，表中分别取四组 P50 和 P95 的中位数。另用独立的 System 分配器包装统计每次操作的分配与重分配调用，取 21 次中位数。不计发布、界面和网络时间。工作区离线缺少 `toml`，两版均隔离构建核心模块，使用缓存的 `itoa` 1.0.18 和 `syn` 3.0.9。
+
+**繁體中文** · 每次掃描重用路徑，仍逐份重讀清單。無需跳脫的檔名和媒體類型直接借用 JSON 緩衝區，清單保留自己的檔名。24 條連結下，列出連結的記憶體配置次數減少 43.6%，到期掃描減少 53.1%。四項 P50 下降 0.7% 至 3.2%，掃描 P95 上升 4.8%。短測無法證明尾端延遲改善。
+
+兩版沿用第三輪的熱快取 `--manage` 負載。每個樣本驗證一條私密連結、列出 24 條連結、查詢最近到期時間（不刪除），或撤銷一條連結。依序跑四組，交替新舊版順序。每版每項暖機 3 次、取樣 21 次，表中分別取四組 P50 和 P95 的中位數。另以獨立的 System 配置器包裝統計每次操作的配置與重新配置呼叫，取 21 次中位數。不計發佈、介面和網路時間。工作區離線缺少 `toml`，兩版均隔離建置核心模組，使用快取的 `itoa` 1.0.18 和 `syn` 3.0.9。
+
 ## Share links, third pass · 分享链接第三轮 · 分享連結第三輪
 
 **AY** · [Raw data · 原始数据 · 原始資料](performance-share-links-3.tsv) · [Rust](../crates/lumora-core/benches/share_links.rs) · `3a73996` → AY · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · µs

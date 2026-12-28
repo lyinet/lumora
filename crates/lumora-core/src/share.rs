@@ -9,6 +9,7 @@
 //! and Cloudflare R2 implementations. This crate ships a [`LocalFileShareAdapter`]
 //! for local copies. No cloud client or network request is included.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::fs;
 #[cfg(unix)]
@@ -466,14 +467,14 @@ impl LocalFileShareAdapter {
             expires_at,
         };
         let manifest = ShareManifest {
-            link: link.clone(),
-            file_name: source.file_name().to_string(),
-            content_type: source.content_type().to_string(),
+            link,
+            file_name: Cow::Borrowed(source.file_name()),
+            content_type: Cow::Borrowed(source.content_type()),
         };
         crate::lumora_doc::write_atomic(&dir.join(MANIFEST_FILE_NAME), &serde_json::to_vec_pretty(&manifest)?)?;
         set_file_mode(&dir.join(MANIFEST_FILE_NAME), SharePrivacy::Private)?;
         set_directory_mode(dir, options.privacy)?;
-        Ok(link)
+        Ok(manifest.link)
     }
 
     fn share_dir(&self, id: &ShareId) -> PathBuf {
@@ -496,10 +497,14 @@ impl ShareAdapter for LocalFileShareAdapter {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct ShareManifest {
+struct ShareManifest<'a> {
     link: ShareLink,
-    file_name: String,
-    content_type: String,
+    // Most names and media types borrow the JSON buffer until the next read.
+    // Escaped strings still need owned storage for the decoded text.
+    #[serde(borrow)]
+    file_name: Cow<'a, str>,
+    #[serde(borrow)]
+    content_type: Cow<'a, str>,
 }
 
 fn content_type_for_path(path: &Path) -> &'static str {
