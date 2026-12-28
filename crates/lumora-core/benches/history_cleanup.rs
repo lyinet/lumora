@@ -2,6 +2,7 @@
 //! Pass `--single` to compare one-path requests with the second pass.
 //! Pass `--batch` on both revisions to time the public multi-path operations.
 //! `--batch-5` also covers larger batches, aliases and repeated requests.
+//! `--batch-6` is a short run for shared filename endings and controls.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -187,23 +188,24 @@ fn batch(index: &HistoryIndex, case: &str, paths: &[PathBuf]) {
     });
 }
 
+fn reverse_batch(index: &HistoryIndex, case: &str, rows: &[HistoryItem]) {
+    let paths: Vec<_> = rows.iter().rev().map(|row| row.path.clone()).collect();
+    batch(index, case, &paths);
+}
+
 fn batch_cases(extended: bool) {
     println!("metric\trows\tcount\trepeats\tsamples\tp50_ns");
-    let run = |index: &HistoryIndex, case: &str, rows: &[HistoryItem]| {
-        let paths: Vec<_> = rows.iter().rev().map(|row| row.path.clone()).collect();
-        batch(index, case, &paths);
-    };
     let small = fixture(120);
-    run(&small, "last", &small.items[116..]);
+    reverse_batch(&small, "last", &small.items[116..]);
     let mut index = fixture(1024);
     let rows = &index.items;
-    run(&index, "first", &rows[..4]);
+    reverse_batch(&index, "first", &rows[..4]);
     for count in [2, 4, 16, 32, 64, 65] {
-        run(&index, "last", &rows[rows.len() - count..]);
+        reverse_batch(&index, "last", &rows[rows.len() - count..]);
     }
     if extended {
         for count in [128, 256, 257, 512] {
-            run(&index, "last", &rows[rows.len() - count..]);
+            reverse_batch(&index, "last", &rows[rows.len() - count..]);
         }
         let mut mixed: Vec<_> = rows.iter().rev().take(65).map(|row| row.path.clone()).collect();
         mixed.push(mixed[0].clone());
@@ -219,7 +221,7 @@ fn batch_cases(extended: bool) {
     }
     let missing: Vec<_> = (9000..9004).map(|i| format!("Captures/Screen-{i}.png").into()).collect();
     batch(&index, "missing", &missing);
-    run(&index, "all", rows);
+    reverse_batch(&index, "all", rows);
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path = format!("Captures/Lumora 2026-11-15 at 04.{:02}.{:02}.png", i / 60, i % 60).into();
     }
@@ -228,11 +230,46 @@ fn batch_cases(extended: bool) {
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path = format!("Captures/{i:04}/Screen.png").into();
     }
-    run(&index, "same_name", &index.items[1020..]);
+    reverse_batch(&index, "same_name", &index.items[1020..]);
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path = format!("Captures/{i:04}").into();
     }
-    run(&index, "short", &index.items[1020..]);
+    reverse_batch(&index, "short", &index.items[1020..]);
+}
+
+fn shared_endings() {
+    println!("metric\trows\tcount\trepeats\tsamples\tp50_ns");
+    let mut index = fixture(1024);
+    reverse_batch(&index, "first", &index.items[..4]);
+    reverse_batch(&index, "last", &index.items[1020..]);
+    reverse_batch(&index, "last", &index.items[960..]);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        // Same time each day, with 28 days per synthetic month.
+        let (year, month, day) = (2024 + i / 336, i / 28 % 12 + 1, i % 28 + 1);
+        row.path = format!("Captures/Lumora {year}-{month:02}-{day:02} at 12.00.00.png").into();
+    }
+    for count in [4, 64, 256] {
+        reverse_batch(&index, "daily", &index.items[1024 - count..]);
+    }
+    let mut paths: Vec<_> = index.items.iter().step_by(16).map(|row| row.path.join(".")).collect();
+    paths.push(paths[0].clone());
+    paths.push("Captures/Lumora 2020-01-01 at 12.00.00.png".into());
+    for row in index.items.iter_mut().step_by(5) {
+        row.path.push("");
+    }
+    batch(&index, "daily_alias", &paths);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}-Screenshot.png").into();
+    }
+    reverse_batch(&index, "template", &index.items[960..]);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}/Screen.png").into();
+    }
+    reverse_batch(&index, "same_name", &index.items[1020..]);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}/Shared/Screen.png").into();
+    }
+    reverse_batch(&index, "fallback", &index.items[960..]);
 }
 
 // Keep the old age predicate here too, independent of the current cutoff.
@@ -264,6 +301,9 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--batch-6") {
+        return shared_endings();
+    }
     let extended = std::env::args().any(|arg| arg == "--batch-5");
     if extended || std::env::args().any(|arg| arg == "--batch") {
         return batch_cases(extended);
