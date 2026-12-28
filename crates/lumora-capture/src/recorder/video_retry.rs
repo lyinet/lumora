@@ -23,18 +23,35 @@ enum Timer {
     Replaced(Instant),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Retry<T> {
+    Empty,
+    Defer(Duration),
+    Probe { sample: T, replacement_due: Option<Instant> },
+}
+
+// A short miss can follow an overdue replacement. Remember that detail
+// across the same single direct write and expiry window as the miss.
+#[derive(Clone, Copy)]
+enum MissPattern {
+    Ordinary,
+    AfterOverdue,
+}
+
 /// Feedback for a run of busy frames between direct writes.
 enum Burst {
     // Startup, a successful short retry or a failed long one.
     Uncertain,
-    Learning,
+    Learning(MissPattern),
     // The last short retry missed, then exactly one frame wrote directly.
-    Confirming,
+    Confirming(MissPattern),
     Resumed,
 }
 
 enum Hint {
-    ShortMiss,
+    // Only the next busy frame can connect an overdue probe to a short miss.
+    Overdue,
+    ShortMiss(MissPattern),
     Extend(Duration),
 }
 
@@ -58,6 +75,7 @@ pub(crate) struct VideoRetry<T> {
     burst: Burst,
     hint: Option<(Instant, Hint)>,
     trial_after: Option<Instant>,
+    last_overdue_pattern: Option<Instant>,
 }
 
 impl<T> VideoRetry<T> {
@@ -77,6 +95,7 @@ impl<T> VideoRetry<T> {
             burst: Burst::Uncertain,
             hint: None,
             trial_after: None,
+            last_overdue_pattern: None,
         }
     }
 
@@ -97,7 +116,7 @@ impl<T> VideoRetry<T> {
                 self.hint = None;
             }
             self.cadence = Cadence::Alternating(0);
-            self.burst = Burst::Learning;
+            self.burst = Burst::Learning(MissPattern::Ordinary);
             if !matches!(self.timer, Timer::Idle) {
                 self.timer = Timer::Armed;
             }
@@ -132,7 +151,8 @@ impl<T> VideoRetry<T> {
             return;
         }
         match hint {
-            Hint::ShortMiss => self.burst = Burst::Confirming,
+            Hint::Overdue => self.burst = Burst::Learning(MissPattern::AfterOverdue),
+            Hint::ShortMiss(pattern) => self.burst = Burst::Confirming(pattern),
             Hint::Extend(delay) => {
                 self.extended = Some(delay);
                 self.burst = Burst::Resumed;
@@ -153,6 +173,7 @@ impl<T> VideoRetry<T> {
             self.burst = Burst::Uncertain;
             return;
         };
+        self.last_overdue_pattern = None;
         self.cadence = match self.cadence {
             Cadence::Shifted | Cadence::Recovered => Cadence::Recovered,
             Cadence::Alternating(_) => Cadence::Alternating(0),
@@ -163,17 +184,25 @@ impl<T> VideoRetry<T> {
         }
     }
 
-    /// An armed timer can run just after a newer frame arrived. Wait
-    /// out that frame's remaining delay once, without probing it too early.
-    /// The replacement timer cannot defer again, even in a continuous burst.
-    pub(crate) fn defer_replacement(&mut self, now: Instant) -> Option<Duration> {
-        let Timer::Replaced(due) = self.timer else { return None };
-        self.timer = Timer::Deferred;
-        (due > now).then(|| due - now)
+    /// Defer at most once. If the callback already crossed the replacement's
+    /// deadline, return that deadline with the sample for busy feedback.
+    pub(crate) fn poll_retry(&mut self, now: Instant) -> Retry<T> {
+        let replacement_due = match self.timer {
+            Timer::Replaced(due) if due > now => {
+                self.timer = Timer::Deferred;
+                return Retry::Defer(due - now);
+            }
+            Timer::Replaced(due) => Some(due),
+            _ => None,
+        };
+        match self.take() {
+            Some(sample) => Retry::Probe { sample, replacement_due },
+            None => Retry::Empty,
+        }
     }
 
     /// Change which frames get the longer wait without adding a timer.
-    pub(crate) fn on_retry_busy(&mut self, now: Instant, due: Instant) {
+    pub(crate) fn on_retry_busy(&mut self, now: Instant, due: Instant, replacement_due: Option<Instant>) {
         const MISSED_LONG_PROBES: u8 = 5;
         if self.extended.is_some() {
             match self.cadence {
@@ -198,28 +227,57 @@ impl<T> VideoRetry<T> {
                 }
             }
         }
-        self.backoff_after_miss(now, due);
+        self.backoff_after_miss(now, due, replacement_due);
+    }
+
+    /// Only discount the superseded frame's wait when the previous burst
+    /// also had an overdue replacement followed by a missed short probe.
+    fn short_probe_deadline(&mut self, now: Instant, due: Instant, overdue: Option<Instant>) -> Instant {
+        let Some(latest) = overdue else { return due };
+        if !matches!(self.burst, Burst::Confirming(MissPattern::AfterOverdue))
+            || now.saturating_duration_since(latest) >= self.late_delay - VIDEO_RETRY_DELAY
+        {
+            return due;
+        }
+        // A direct write can overtake the trial if the writer suddenly
+        // recovers. Wait for a second without this pattern or a successful
+        // long probe before trying again.
+        let last = self.last_overdue_pattern.replace(now);
+        if last.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(1)) {
+            due
+        } else {
+            latest
+        }
     }
 
     /// Alternating busy and direct frames never get to use the normal
     /// backoff. Require two short misses across single direct writes before
     /// borrowing the adjusted delay. A single miss is often just jitter.
-    pub(crate) fn backoff_after_miss(&mut self, now: Instant, due: Instant) {
-        self.backoff(now.saturating_duration_since(due));
+    pub(crate) fn backoff_after_miss(&mut self, now: Instant, due: Instant, replacement_due: Option<Instant>) {
+        let overdue = replacement_due.filter(|&latest| latest > due);
+        let deadline = self.short_probe_deadline(now, due, overdue);
+        self.backoff(now.saturating_duration_since(deadline));
         let Some(delay) = self.extended else {
             // Dispatch already supplied the whole wait. Do not count a
             // subsequent busy frame in this burst as another isolated miss.
-            if matches!(self.burst, Burst::Confirming) {
-                self.burst = Burst::Learning;
+            if matches!(self.burst, Burst::Learning(_) | Burst::Confirming(_)) {
+                self.burst = Burst::Learning(MissPattern::Ordinary);
+                if overdue.is_some() {
+                    self.hint = Some((now + self.recovery_ttl, Hint::Overdue));
+                }
             }
             return;
         };
+        // The trial itself is not evidence for borrowing another long wait.
+        if deadline != due {
+            return;
+        }
         if self.trial_after.is_some_and(|until| now < until) {
             return;
         }
         let hint = match self.burst {
-            Burst::Learning => Hint::ShortMiss,
-            Burst::Confirming => Hint::Extend(delay),
+            Burst::Learning(pattern) => Hint::ShortMiss(pattern),
+            Burst::Confirming(_) => Hint::Extend(delay),
             Burst::Uncertain | Burst::Resumed => return,
         };
         // An 8 ms probe can fire much earlier than an extended one. Allow

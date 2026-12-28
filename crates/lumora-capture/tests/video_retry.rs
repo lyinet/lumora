@@ -2,7 +2,7 @@
 mod video_retry;
 
 use std::time::{Duration, Instant};
-use video_retry::{capture_queue_depth, VideoRetry, VIDEO_RETRY_DELAY};
+use video_retry::{capture_queue_depth, Retry, VideoRetry, VIDEO_RETRY_DELAY};
 
 #[test]
 fn one_retry_fits_inside_a_60_fps_interval() {
@@ -44,8 +44,11 @@ fn a_new_busy_frame_moves_an_armed_retry_deadline() {
 
     let newer = start + Duration::from_millis(5);
     assert_eq!(queue.on_frame(true, || newer, || 2), None);
-    assert_eq!(queue.defer_replacement(start + VIDEO_RETRY_DELAY), Some(Duration::from_millis(5)));
-    assert_eq!(queue.take(), Some(2));
+    let scheduled = start + VIDEO_RETRY_DELAY;
+    assert_eq!(queue.poll_retry(scheduled), Retry::Defer(Duration::from_millis(5)));
+    let due = newer + VIDEO_RETRY_DELAY;
+    assert_eq!(queue.poll_retry(due), Retry::Probe { sample: 2, replacement_due: None });
+    assert_eq!(queue.take(), None);
 }
 
 #[test]
@@ -97,7 +100,7 @@ fn late_recovery_keeps_the_delay_until_a_direct_write() {
         assert_eq!(queue.on_frame(true, Instant::now, || 1), Some(VIDEO_RETRY_DELAY));
         assert_eq!(queue.take(), Some(1));
         let due = Instant::now();
-        queue.on_retry_busy(due, due);
+        queue.on_retry_busy(due, due, None);
         assert_eq!(queue.take(), None);
         assert_eq!(queue.on_frame(true, Instant::now, || 2), Some(late));
         assert_eq!(queue.on_frame(true, Instant::now, || 3), None);
@@ -131,7 +134,7 @@ fn prolonged_stalls_extend_only_one_short_wait_per_five_failed_pairs() {
             assert_eq!(delay.as_micros(), if id % 2 == 1 || trial { late } else { 8_000 });
             assert_eq!(queue.take(), Some(id));
             let due = Instant::now();
-            queue.on_retry_busy(due, due);
+            queue.on_retry_busy(due, due, None);
         }
     }
 }
@@ -149,16 +152,18 @@ fn teardown_releases_a_pending_frame_without_waiting() {
 fn a_late_extended_timer_can_defer_only_once_for_its_replacement() {
     let mut queue = VideoRetry::new(60);
     let now = Instant::now();
-    queue.on_retry_busy(now, now);
+    queue.on_retry_busy(now, now, None);
     let late = Duration::from_micros(12_500);
     assert_eq!(queue.on_frame(true, || now, || 1), Some(late));
     assert_eq!(queue.on_frame(true, || now, || 2), None);
     let newer = now + Duration::from_millis(1);
     assert_eq!(queue.on_frame(true, || newer, || 3), None);
-    assert_eq!(queue.defer_replacement(newer + Duration::from_millis(2)), Some(Duration::from_micros(10_500)));
-    assert_eq!(queue.on_frame(true, || newer + Duration::from_millis(2), || 4), None);
-    assert_eq!(queue.defer_replacement(newer), None);
-    assert_eq!(queue.take(), Some(4));
+    let first = newer + Duration::from_millis(2);
+    assert_eq!(queue.poll_retry(first), Retry::Defer(Duration::from_micros(10_500)));
+    assert_eq!(queue.on_frame(true, || first, || 4), None);
+    let due = newer + late;
+    assert_eq!(queue.poll_retry(due), Retry::Probe { sample: 4, replacement_due: None });
+    assert_eq!(queue.take(), None);
 }
 
 #[test]
@@ -166,16 +171,136 @@ fn expired_or_superseded_replacements_cannot_extend_the_timer() {
     for direct in [false, true] {
         let mut queue = VideoRetry::new(30);
         let now = Instant::now();
-        queue.on_retry_busy(now, now);
+        queue.on_retry_busy(now, now, None);
         let delay = queue.on_frame(true, || now, || 1).unwrap();
         assert_eq!(queue.on_frame(true, || now, || 2), None);
         if direct {
             assert_eq!(queue.on_frame(false, || unreachable!(), || unreachable!()), None);
-            assert_eq!(queue.defer_replacement(now), None);
+            assert_eq!(queue.poll_retry(now + delay), Retry::Empty);
         } else {
-            assert_eq!(queue.defer_replacement(now + delay), None);
+            let due = now + delay;
+            assert_eq!(queue.poll_retry(due), Retry::Probe { sample: 2, replacement_due: Some(due) });
         }
-        assert_eq!(queue.take(), (!direct).then_some(2));
+        assert_eq!(queue.take(), None);
+    }
+}
+
+// The original timer and both replacements share one callback. Only the
+// last replacement's deadline can explain how late its probe actually was.
+fn overdue_miss(slot: &mut VideoRetry<()>, start: Instant, period: Duration, lag: Duration) {
+    let scheduled = start + VIDEO_RETRY_DELAY;
+    assert_eq!(slot.on_frame(true, || start, || ()), Some(VIDEO_RETRY_DELAY));
+    for elapsed in [period / 2, period] {
+        assert_eq!(slot.on_frame(true, || start + elapsed, || ()), None);
+    }
+    let latest_due = scheduled + period;
+    let now = latest_due + lag;
+    let Retry::Probe { replacement_due, .. } = slot.poll_retry(now) else {
+        panic!("expected the latest frame without another timer");
+    };
+    assert_eq!(replacement_due, Some(latest_due));
+    slot.on_retry_busy(now, scheduled, replacement_due);
+    assert_eq!(slot.poll_retry(now), Retry::Empty);
+}
+
+#[test]
+fn repeated_overdue_replacement_charges_only_its_own_dispatch_lag() {
+    for fps in [30, 60] {
+        let period = Duration::from_secs(1) / fps;
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        let cutoff = long - VIDEO_RETRY_DELAY;
+        let ns = Duration::from_nanos(1);
+        for lag in [Duration::ZERO, Duration::from_millis(1), cutoff - ns, cutoff, cutoff + ns] {
+            let mut slot = VideoRetry::new(fps);
+            let start = Instant::now();
+            direct(&mut slot);
+            overdue_miss(&mut slot, start, period, Duration::ZERO);
+            short_miss(&mut slot, start + period * 2, Duration::ZERO);
+            direct(&mut slot);
+            overdue_miss(&mut slot, start + period * 4, period, lag);
+            assert_eq!(busy(&mut slot, start + period * 6), (long - lag).max(VIDEO_RETRY_DELAY));
+        }
+    }
+}
+
+#[test]
+fn isolated_overdue_probes_require_a_recent_matching_miss() {
+    for fps in [30, 60] {
+        let period = Duration::from_secs(1) / fps;
+        for case in ["ordinary", "recovered", "two_direct", "expired", "stale_overdue", "startup"] {
+            let mut slot = VideoRetry::new(fps);
+            let start = Instant::now();
+            if case != "startup" {
+                direct(&mut slot);
+            }
+            if case != "ordinary" {
+                overdue_miss(&mut slot, start, period, Duration::ZERO);
+            }
+            let at = start + period * if case == "stale_overdue" { 4 } else { 2 };
+            if case == "recovered" {
+                assert_eq!(busy(&mut slot, at), VIDEO_RETRY_DELAY);
+                slot.on_retry_written(at + VIDEO_RETRY_DELAY);
+            } else {
+                short_miss(&mut slot, at, Duration::ZERO);
+            }
+            direct(&mut slot);
+            if case == "two_direct" {
+                direct(&mut slot);
+            }
+            let next = at + period * if case == "expired" { 3 } else { 2 };
+            overdue_miss(&mut slot, next, period, Duration::ZERO);
+            assert_eq!(busy(&mut slot, next + period * 2), VIDEO_RETRY_DELAY, "{case} {fps}");
+        }
+    }
+}
+
+#[test]
+fn an_overtaken_adjustment_waits_for_a_quiet_second_or_a_successful_long_probe() {
+    let period = Duration::from_secs(1) / 60;
+    let long = Duration::from_micros(12_500);
+    let start = Instant::now();
+    let mut slot = VideoRetry::new(60);
+    // Repeated overruns keep the cooldown alive. At exactly one second
+    // the trial is available again, and a long success clears it early.
+    for (offset, expected) in
+        [(0, long), (700, VIDEO_RETRY_DELAY), (1400, VIDEO_RETRY_DELAY), (2400, long), (2700, long)]
+    {
+        let at = start + Duration::from_millis(offset);
+        direct(&mut slot);
+        overdue_miss(&mut slot, at, period, Duration::ZERO);
+        short_miss(&mut slot, at + period * 2, Duration::ZERO);
+        direct(&mut slot);
+        overdue_miss(&mut slot, at + period * 4, period, Duration::ZERO);
+        let next = at + period * 6;
+        assert_eq!(slot.on_frame(true, || next, || ()), Some(expected), "{offset}");
+        if offset == 0 {
+            direct(&mut slot);
+            assert_eq!(slot.poll_retry(next + period), Retry::Empty);
+        } else {
+            assert_eq!(slot.take(), Some(()));
+            slot.on_retry_written(next + expected);
+        }
+    }
+}
+
+#[test]
+fn ordinary_and_deferred_probes_use_the_actual_timer_deadline() {
+    for replace in [false, true] {
+        let mut queue = VideoRetry::new(60);
+        let start = Instant::now();
+        let mut scheduled = start + queue.on_frame(true, || start, || 1).unwrap();
+        if replace {
+            let newer = start + Duration::from_millis(5);
+            assert_eq!(queue.on_frame(true, || newer, || 2), None);
+            let Retry::Defer(wait) = queue.poll_retry(scheduled) else { panic!("expected deferral") };
+            // Scheduling itself took one millisecond on the serial queue.
+            scheduled += wait + Duration::from_millis(1);
+        }
+        let now = scheduled + Duration::from_millis(2);
+        let expected = if replace { 2 } else { 1 };
+        assert_eq!(queue.poll_retry(now), Retry::Probe { sample: expected, replacement_due: None });
+        queue.on_retry_busy(now, scheduled, None);
+        assert_eq!(queue.on_frame(true, || now, || 3), Some(Duration::from_micros(10_500)));
     }
 }
 
@@ -193,7 +318,7 @@ fn busy(slot: &mut VideoRetry<()>, at: Instant) -> Duration {
 fn recover(slot: &mut VideoRetry<()>, at: Instant, lag: Duration) -> Duration {
     assert_eq!(busy(slot, at), VIDEO_RETRY_DELAY);
     let due = at + VIDEO_RETRY_DELAY;
-    slot.on_retry_busy(due + lag, due);
+    slot.on_retry_busy(due + lag, due, None);
     let long = busy(slot, at + Duration::from_millis(16));
     slot.on_retry_written(at + Duration::from_millis(16) + long);
     long
@@ -272,7 +397,7 @@ fn a_failed_borrowed_probe_preserves_normal_backoff_but_cannot_prime_again() {
     direct(&mut slot);
     assert_eq!(busy(&mut slot, start + Duration::from_millis(50)), long);
     let due = start + Duration::from_millis(50) + long;
-    slot.on_retry_busy(due + Duration::from_millis(2), due);
+    slot.on_retry_busy(due + Duration::from_millis(2), due, None);
     assert_eq!(busy(&mut slot, start + Duration::from_millis(67)), Duration::from_micros(10_500));
     slot.on_retry_written(start + Duration::from_millis(78));
     direct(&mut slot);
@@ -282,7 +407,7 @@ fn a_failed_borrowed_probe_preserves_normal_backoff_but_cannot_prime_again() {
 fn short_miss(slot: &mut VideoRetry<()>, at: Instant, lag: Duration) {
     assert_eq!(busy(slot, at), VIDEO_RETRY_DELAY);
     let due = at + VIDEO_RETRY_DELAY;
-    slot.on_retry_busy(due + lag, due);
+    slot.on_retry_busy(due + lag, due, None);
 }
 
 #[test]
@@ -384,7 +509,7 @@ fn failed_or_overtaken_trials_require_fresh_misses_after_one_second() {
             assert_eq!(slot.take(), None);
         } else {
             assert_eq!(slot.take(), Some(()));
-            slot.on_retry_busy(at + delay, at + delay);
+            slot.on_retry_busy(at + delay, at + delay, None);
             direct(&mut slot);
         }
         let boundary = at + Duration::from_secs(1) - VIDEO_RETRY_DELAY;
@@ -410,7 +535,7 @@ fn trial_cooldown_does_not_block_normal_backoff_or_proven_recovery() {
     direct(&mut slot);
     let at = start + step * 2;
     let delay = busy(&mut slot, at);
-    slot.on_retry_busy(at + delay, at + delay);
+    slot.on_retry_busy(at + delay, at + delay, None);
     direct(&mut slot);
     assert_eq!(recover(&mut slot, at + step, Duration::ZERO), delay);
     direct(&mut slot);
@@ -420,7 +545,7 @@ fn trial_cooldown_does_not_block_normal_backoff_or_proven_recovery() {
 fn missed_probe(slot: &mut VideoRetry<()>, at: Instant, lag: Duration) -> Duration {
     let delay = busy(slot, at);
     let due = at + delay;
-    slot.on_retry_busy(due + lag, due);
+    slot.on_retry_busy(due + lag, due, None);
     delay
 }
 
@@ -466,7 +591,7 @@ fn alternating_stalls_recover_in_either_phase_with_dispatch_lag() {
                 if ready {
                     slot.on_retry_written(due + lag);
                 } else {
-                    slot.on_retry_busy(due + lag, due);
+                    slot.on_retry_busy(due + lag, due, None);
                 }
             }
         }

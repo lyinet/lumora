@@ -53,7 +53,7 @@ use objc2_screen_capture_kit::{
     SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 
-use self::video_retry::{capture_queue_depth, VideoRetry};
+use self::video_retry::{capture_queue_depth, Retry, VideoRetry};
 use crate::content::{ns_error, rect_from_cg, rect_to_cg, ShareableContent};
 use crate::{CaptureError, SendBox};
 
@@ -327,12 +327,15 @@ impl Shared {
             return;
         }
         let now = Instant::now();
-        if let Some(remaining) = st.retry.defer_replacement(now) {
-            drop(st);
-            self.schedule_retry(remaining);
-            return;
-        }
-        let Some(sample) = st.retry.take() else { return };
+        let (sample, replacement_due) = match st.retry.poll_retry(now) {
+            Retry::Empty => return,
+            Retry::Defer(remaining) => {
+                drop(st);
+                self.schedule_retry(remaining);
+                return;
+            }
+            Retry::Probe { sample, replacement_due } => (sample, replacement_due),
+        };
         // SAFETY: still on the sample queue with an owned buffer. It was
         // complete when captured, but may have been invalidated since.
         if !unsafe { sample.is_valid() } {
@@ -340,7 +343,7 @@ impl Shared {
         }
         let result = st.append(&sample, SCStreamOutputType::Screen);
         match &result {
-            Ok(Append::Busy) => st.retry.on_retry_busy(now, due),
+            Ok(Append::Busy) => st.retry.on_retry_busy(now, due, replacement_due),
             Ok(Append::Done(_)) => st.retry.on_retry_written(now),
             Err(_) => {}
         }

@@ -9,13 +9,15 @@
 //! Use `-- --encoding-3` for a short three-round hot replay (AW).
 //! Use `-- --encoding-4` for four rounds including blocked input, optionally with `--reverse`.
 //! Use `-- --frames-4` for a short four-round frame-drop replay.
+//! Use `-- --frames-5` for five rounds with overdue replacements, or
+//! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use video_retry::{capture_queue_depth, VideoRetry, VIDEO_RETRY_DELAY};
+use video_retry::{capture_queue_depth, Retry, VideoRetry, VIDEO_RETRY_DELAY};
 
 const FRAMES: usize = 4_096;
 
@@ -29,6 +31,8 @@ fn main() {
             "--frames-2-mixed" => return mixed([Policy::Recovery, Policy::Intermittent]),
             "--frames-3" => return timer_lag(),
             "--frames-4" => return frame_drop_round4(),
+            "--frames-5" => return frame_drop_round5(),
+            "--frames-5-mixed" => return mixed([Policy::Shifted, Policy::Latest]),
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
@@ -133,6 +137,72 @@ fn frame_drop_round4() {
     }
 }
 
+// AS5 keeps the full busy and success feedback in both arms. Alternate
+// their order and check each frame ID outside the measured interval.
+fn frame_drop_round5() {
+    println!("round\tcase\tpolicy\tfps\tframes\telapsed_us\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us");
+    let mut policies = [(Policy::Shifted, "d8acb38"), (Policy::Latest, "latest")];
+    let twice = |[a, b, c, d]: [u64; 4]| [a, b, c, d, a, b, c, d];
+    for round in 1..=5 {
+        for (fps, busy, late, extra) in [(30, 24, 34, 10), (60, 12, 17, 5)] {
+            let slow = [busy, busy, busy, 0];
+            let late_first = twice([late, 0, 0, 0]);
+            for (case, stalls, lag) in [
+                ("ready", [0; 8], [0; 8]),
+                ("burst", twice([2, 6, busy, 0]), [0; 8]),
+                ("sustained", twice(slow), [0; 8]),
+                ("blocked", [40; 8], [0; 8]),
+                ("defer", twice([8, 8, 8, 0]), twice([late - 5, 0, 0, 0])),
+                ("overdue", twice(slow), late_first),
+                ("overrun", twice([busy, busy, 2, 0]), twice([late, 0, extra, 0])),
+                ("blocked_lag", [40; 8], late_first),
+                ("switch", [busy, busy, busy, 0, busy, busy, 2, 0], [late, 0, 0, 0, late, 0, extra, 0]),
+            ] {
+                let lag = lag.map(Duration::from_millis);
+                for (mode, policy) in policies {
+                    let start = Instant::now();
+                    let (ids, probes, deferred, peak, held) = replay(mode, fps, stalls, lag, FRAMES);
+                    let elapsed_us = start.elapsed().as_micros();
+                    let latest = mode == Policy::Latest;
+                    let expected = (0..FRAMES as u32).filter(|&id| match case {
+                        "ready" => true,
+                        "burst" => id % 4 != 2,
+                        "sustained" => id >= 8 || id % 4 != 0,
+                        "blocked" | "blocked_lag" => false,
+                        "defer" => id % 4 != 0,
+                        // Two groups establish the pattern. The first corrected
+                        // probe writes frame 10, then recovery bridges each direct write.
+                        "overdue" => id % 4 == 3 || (latest && id >= 10 && id % 4 != 0),
+                        "overrun" => id % 4 >= 2,
+                        // The first speculative long wait is overtaken. Repeated
+                        // phase changes must not keep losing the fast frame.
+                        "switch" => id % 4 == 3 || (id % 8 == 6 && (!latest || id != 14)),
+                        _ => unreachable!(),
+                    });
+                    assert!(ids.iter().copied().eq(expected), "{case} {fps} {policy}");
+                    assert_eq!(peak, usize::from(case != "ready"));
+                    assert_eq!(deferred, if case == "defer" { 1024 } else { 0 });
+                    let expected_probes = match case {
+                        "ready" => 0,
+                        "blocked" => 4096,
+                        "burst" | "sustained" | "blocked_lag" => 3072,
+                        "switch" if latest => 2047,
+                        _ => 2048,
+                    };
+                    assert_eq!(probes, expected_probes, "{case} {fps} {policy}");
+                    let count = ids.len();
+                    println!(
+                        "{round}\t{case}\t{policy}\t{fps}\t{FRAMES}\t{elapsed_us}\t{probes}\t{deferred}\t{count}\t{}\t{peak}\t{}",
+                        FRAMES - count,
+                        held.as_micros()
+                    );
+                }
+            }
+        }
+        policies.reverse();
+    }
+}
+
 // S, AH, AS and AV drive the actual slot with a virtual clock, including timers that
 // arrive after a newer frame. A handle models one explicit retry retain.
 struct Frame {
@@ -148,6 +218,7 @@ enum Policy {
     Recovery,
     Intermittent,
     Shifted,
+    Latest,
 }
 
 fn frames(encoding: bool) {
@@ -360,11 +431,12 @@ fn mixed(policies: [Policy; 2]) {
 
 fn clips(policies: [Policy; 2], dense: bool) {
     const LEN: usize = 128;
-    const CLIPS: usize = 4096;
+    let spikes = policies.contains(&Policy::Latest);
+    let clips = if spikes { 256 } else { 4096 };
     let mut seed = 42u32;
     let mut next = |n: usize| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        if dense {
+        if dense || spikes {
             // Scale the full word. Using the low bits with eight levels
             // would repeat a handful of clips across the entire run.
             ((u64::from(seed) * n as u64) >> 32) as usize
@@ -381,9 +453,12 @@ fn clips(policies: [Policy; 2], dense: bool) {
         };
         let (mut better, mut worse) = (0, 0);
         let (mut writes, mut probes, mut held) = ([0; 2], [0; 2], [0; 2]);
-        for _ in 0..CLIPS {
+        for _ in 0..clips {
             let stalls: [_; LEN] = std::array::from_fn(|_| levels[next(levels.len())]);
-            let lag = std::array::from_fn(|_| Duration::from_millis([0, 0, 0, 0, 1, 2, 5, 12][next(8)]));
+            let lag = std::array::from_fn(|_| {
+                let ms = if spikes && next(4) == 0 { next(41) as u64 } else { [0, 0, 0, 0, 1, 2, 5, 12][next(8)] };
+                Duration::from_millis(ms)
+            });
             let mut counts = [0; 2];
             for (i, mode) in policies.into_iter().enumerate() {
                 let (ids, attempts, _, _, duration) = replay(mode, fps, stalls, lag, LEN);
@@ -395,11 +470,11 @@ fn clips(policies: [Policy; 2], dense: bool) {
             better += usize::from(counts[1] > counts[0]);
             worse += usize::from(counts[1] < counts[0]);
         }
-        let equal = CLIPS - better - worse;
+        let equal = clips - better - worse;
         let [old, new] = writes;
         let [p0, p1] = probes;
         let [h0, h1] = held;
-        println!("{fps}\t{CLIPS}\t{LEN}\t{better}\t{equal}\t{worse}\t{old}\t{new}\t{p0}\t{p1}\t{h0}\t{h1}");
+        println!("{fps}\t{clips}\t{LEN}\t{better}\t{equal}\t{worse}\t{old}\t{new}\t{p0}\t{p1}\t{h0}\t{h1}");
     }
 }
 
@@ -426,32 +501,39 @@ fn replay<const N: usize>(
         // Drain the last timer even if the screen becomes static.
         while let Some((at, lateness)) = due.filter(|&(at, _)| at <= now || id == frames as u32) {
             due = None;
-            if adaptive {
-                if let Some(remaining) = slot.defer_replacement(start + at) {
-                    let extra = lag[(id - 1) as usize % N];
-                    due = Some((at + remaining + extra, extra));
-                    deferred += 1;
-                    continue;
-                }
-            }
-            if let Some(frame) = if adaptive { slot.take() } else { fixed.take() } {
-                probes += 1;
-                held += at - period * frame.id;
-                if at >= frame.ready {
-                    written.push(frame.id);
-                    // 980ed80 only fed back busy probes.
-                    if matches!(mode, Policy::Recovery | Policy::Intermittent | Policy::Shifted) {
-                        slot.on_retry_written(start + at);
+            let (frame, replacement_due) = if adaptive {
+                match slot.poll_retry(start + at) {
+                    Retry::Empty => continue,
+                    Retry::Defer(remaining) => {
+                        let extra = lag[(id - 1) as usize % N];
+                        due = Some((at + remaining + extra, extra));
+                        deferred += 1;
+                        continue;
                     }
-                } else if mode == Policy::Shifted {
-                    slot.on_retry_busy(start + at, start + (at - lateness));
-                } else if mode == Policy::Intermittent {
-                    // 4c52b1d had isolated-miss feedback but no phase shift.
-                    slot.backoff_after_miss(start + at, start + (at - lateness));
-                } else if adaptive {
-                    // S and AH applied backoff without tracking isolated misses.
-                    slot.backoff(lateness);
+                    Retry::Probe { sample, replacement_due } => (sample, replacement_due),
                 }
+            } else {
+                let Some(frame) = fixed.take() else { continue };
+                (frame, None)
+            };
+            probes += 1;
+            held += at - period * frame.id;
+            if at >= frame.ready {
+                written.push(frame.id);
+                // 980ed80 only fed back busy probes.
+                if matches!(mode, Policy::Recovery | Policy::Intermittent | Policy::Shifted | Policy::Latest) {
+                    slot.on_retry_written(start + at);
+                }
+            } else if matches!(mode, Policy::Shifted | Policy::Latest) {
+                // d8acb38 charged every replacement for the original timer's lag.
+                let latest = if mode == Policy::Latest { replacement_due } else { None };
+                slot.on_retry_busy(start + at, start + (at - lateness), latest);
+            } else if mode == Policy::Intermittent {
+                // 4c52b1d had isolated-miss feedback but no phase shift.
+                slot.backoff_after_miss(start + at, start + (at - lateness), None);
+            } else if adaptive {
+                // S and AH applied backoff without tracking isolated misses.
+                slot.backoff(lateness);
             }
         }
         if id == frames as u32 {
