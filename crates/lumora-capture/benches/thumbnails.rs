@@ -1,4 +1,5 @@
 //! cargo bench --locked -j 1 -p lumora-capture --bench thumbnails [-- --baseline]
+//! Use --cache for the short in-memory comparison across revisions.
 //! Synthetic data only. Keep setup, file removal and verification out of the clock.
 use std::collections::HashMap;
 use std::hint::black_box;
@@ -16,6 +17,7 @@ mod fast_png;
 const WIDTH: usize = history::THUMB_MAX_PX as usize;
 const HEIGHT: usize = WIDTH * 9 / 16;
 const BATCH: usize = 16;
+const PAGE: usize = 120;
 const SAMPLES: usize = 9;
 
 fn report(name: &str, times: &mut [Duration]) {
@@ -24,51 +26,105 @@ fn report(name: &str, times: &mut [Duration]) {
     println!("{name}\t{SAMPLES}\t{:.6}\t{:.6}", ms(SAMPLES / 2), ms((SAMPLES * 95).div_ceil(100) - 1));
 }
 
+enum Grid {
+    First,
+    Repeat,
+    Filtered,
+}
+
 // A grid rebuild with decoded images already resident. Include key lookup
 // and the map preserving displayed images, but no AppKit buttons.
-fn memory(baseline: bool, warm: bool) {
+fn memory(baseline: bool, grid: Grid) {
+    let (metric, stride, query) = match grid {
+        Grid::First => ("memory_first_120", 1, ""),
+        Grid::Repeat => ("memory_repeat_120", 1, ""),
+        Grid::Filtered => ("memory_filtered_120", 5, "截图"),
+    };
     let meta = FileMeta { len: 35612, created: 4, modified: 5 };
     let items = Rc::new(
-        (0..120)
+        (0..PAGE * stride)
             .map(|i| {
-                let path = format!("Pictures/Lumora/History/Capture 2026-12-01 12-00-{i:03}.png");
+                let name = if stride > 1 && i % stride == 0 { query } else { "Capture" };
+                let path = format!("Pictures/Lumora/History/{name} 2026-12-01 12-00-{i:03}.png");
                 HistoryItem::new(path.into(), ItemKind::Screenshot, meta)
             })
             .collect::<Vec<_>>(),
     );
     let mut cache = ThumbnailCache::default();
-    for (i, item) in items.iter().enumerate() {
-        cache.insert(item.thumb_key(), i);
-    }
     let mut samples = Vec::new();
-    let mut search = HistorySearch::new(items.clone(), Filter::All, "");
+    let mut search = HistorySearch::new(items.clone(), Filter::All, query);
     for n in 0..=SAMPLES {
-        if !warm {
-            search = HistorySearch::new(items.clone(), Filter::All, "");
+        // Restore original recency before each non-contiguous hit sequence.
+        if n == 0 || matches!(grid, Grid::Filtered) {
+            cache = ThumbnailCache::default();
+            for (i, item) in items.iter().enumerate() {
+                cache.insert(item.thumb_key(), i);
+            }
         }
+        if !matches!(grid, Grid::Repeat) {
+            search = HistorySearch::new(items.clone(), Filter::All, query);
+        }
+        assert_eq!(search.len(), PAGE);
         let start = Instant::now();
-        let mut displayed = HashMap::with_capacity(items.len());
+        let mut displayed = HashMap::with_capacity(PAGE);
         if baseline {
             for item in search.iter() {
                 let key = item.thumb_key();
                 displayed.insert(key.clone(), *cache.get(&key).unwrap());
             }
         } else {
-            for (_, key) in search.thumbnail_rows(items.len()) {
+            for (_, key) in search.thumbnail_rows(PAGE) {
                 let image = *cache.get(&key).unwrap();
                 displayed.insert(key, image);
             }
         }
         let elapsed = start.elapsed();
-        assert_eq!(displayed.len(), items.len());
-        for (i, item) in items.iter().enumerate() {
+        assert_eq!(displayed.len(), PAGE);
+        for (i, item) in items.iter().enumerate().step_by(stride) {
             assert_eq!(displayed[&item.thumb_key()], i);
         }
         if n > 0 {
             samples.push(elapsed);
         }
     }
-    report(if warm { "memory_repeat_120" } else { "memory_first_120" }, &mut samples);
+    report(metric, &mut samples);
+}
+
+// One page of arriving images. Include ownership of each key as in
+// HistoryWindow::set_thumbnail, but exclude decoding and native controls.
+fn arrivals() {
+    let cap = ThumbnailCache::<usize>::CAPACITY;
+    let keys: Vec<_> = (0..cap + PAGE).map(|i| format!("{i:016x}")).collect();
+    for (metric, resident, first) in
+        [("memory_fill_120", 0, 0), ("memory_replace_120", cap, 0), ("memory_evict_120", cap, cap)]
+    {
+        let mut times = Vec::new();
+        for n in 0..=SAMPLES {
+            let mut cache = ThumbnailCache::default();
+            for (i, key) in keys[..resident].iter().enumerate() {
+                cache.insert(key.clone(), i);
+            }
+            let start = Instant::now();
+            for (i, key) in keys[first..first + PAGE].iter().enumerate() {
+                cache.insert(key.clone(), cap + i);
+            }
+            let elapsed = start.elapsed();
+            for (i, key) in keys.iter().enumerate() {
+                let expected = if (first..first + PAGE).contains(&i) {
+                    Some(cap + i - first)
+                } else if i < resident && (first != cap || i >= PAGE) {
+                    Some(i)
+                } else {
+                    None
+                };
+                assert_eq!(cache.get(key).copied(), expected);
+            }
+            if n > 0 {
+                times.push(elapsed);
+            }
+        }
+        report(metric, &mut times);
+    }
 }
 
 struct Fixture(PathBuf);
@@ -210,8 +266,15 @@ fn native(dir: &Path, baseline: bool) {
 fn main() {
     let baseline = std::env::args().any(|arg| arg == "--baseline");
     println!("metric\tsamples\tp50_ms\tp95_ms");
-    memory(baseline, false);
-    memory(baseline, true);
+    let cache_only = std::env::args().any(|arg| arg == "--cache");
+    assert!(!(baseline && cache_only), "--baseline / --cache · choose one · 二选一 · 二選一");
+    memory(baseline, Grid::First);
+    memory(baseline, Grid::Repeat);
+    if cache_only {
+        memory(false, Grid::Filtered);
+        arrivals();
+        return;
+    }
     let dir = Fixture::new();
     let pixels = raster(WIDTH, HEIGHT);
     let generate = || fast_png::encode(WIDTH, HEIGHT, black_box(pixels.clone()), 1.0).unwrap();

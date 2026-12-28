@@ -7,6 +7,36 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## History thumbnails, third pass · 历史缩略图第三轮 · 歷史縮圖第三輪
+
+**AI** · [Raw data · 原始数据 · 原始資料](performance-thumbnail-cache.tsv) · `b370353` → `0.7.0` · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- history:: --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench thumbnails -- --cache
+```
+
+| 120 images · 120 张 · 120 張 | Before · 优化前 · 最佳化前 (ms) | After · 优化后 · 最佳化後 (ms) | Faster pairs · 更快组数 · 較快組數 |
+|---|---:|---:|---:|
+| First display · 首次显示 · 首次顯示 | 0.049024 | 0.038888 | 5/5 |
+| Repeat display · 重复显示 · 重複顯示 | 0.012559 | 0.012519 | 3/5 |
+| Filtered display · 筛选显示 · 篩選顯示 | 0.047131 | 0.041833 | 5/5 |
+| Fill empty cache · 空缓存填充 · 空快取填入 | 0.018838 | 0.018919 | 3/5 |
+| Replace existing · 原位替换 · 原位替換 | 0.007592 | 0.007551 | 4/5 |
+| Evict oldest · 满载淘汰 · 滿載淘汰 | 0.200882 | 0.017457 | 5/5 |
+
+**English** · In a full 600-image cache, tracking recency with a circular list made insertion of 120 new images 11.51× faster. Each slot keeps an extra copy of its key and two links. First display improved 1.26× and filtered display 1.13×. Repeat display, initial fill and replacement stayed within 1% of baseline. Display includes key generation or reuse, cache hits and the displayed-image map. Filtering selects every fifth image by Chinese filename before timing. Disk I/O, decoding and AppKit are excluded.
+
+Use the same benchmark file on both revisions (`--baseline` belongs to R). The table shows the median of five run medians, alternating order, one warm-up and nine timed samples per run. Each sample checks the results after timing. Both builds used an isolated manifest with local `syn 3.0.9` and `itoa 1.0.18` because locked dependencies were unavailable. Native Mac timings remain open.
+
+**简体中文** · 缓存满 600 张后，环形链表记录访问顺序，插入 120 张新图的速度提升至原来的 11.51 倍。每个槽位多保留一份键和两个链接。首次显示和筛选显示分别达到原来的 1.26 倍和 1.13 倍。重复显示、空缓存填充和原位替换的变化均在 1% 以内。显示耗时包含键生成或复用、缓存命中和当前图片映射。筛选场景在计时前按中文文件名每五张选一张。不计磁盘读写、解码和 AppKit。
+
+两版使用同一份基准文件（`--baseline` 属于 R 组）。五对交替顺序运行，每次预热一次、计时九次，表中取五次 P50 的中位数。每个样本计时后核对结果。因锁定依赖不全，两版共用隔离清单和本地 `syn 3.0.9`、`itoa 1.0.18`。Mac 原生耗时待验证。
+
+**繁體中文** · 快取滿 600 張後，以環形鏈結串列記錄存取順序，插入 120 張新圖的速度提升至原來的 11.51 倍。每個槽位多保留一份鍵和兩個連結。首次顯示和篩選顯示分別達到原來的 1.26 倍和 1.13 倍。重複顯示、空快取填入和原位替換的變化均在 1% 以內。顯示耗時包含鍵的產生或重用、快取命中和目前圖片對照表。篩選情境在計時前依中文檔名每五張選一張。不計磁碟讀寫、解碼和 AppKit。
+
+兩版使用同一份基準檔案（`--baseline` 屬於 R 組）。五對交替順序執行，每次暖機一次、計時九次，表中取五次 P50 的中位數。每個樣本計時後核對結果。因鎖定相依套件不齊，兩版共用隔離清單與本機 `syn 3.0.9`、`itoa 1.0.18`。Mac 原生耗時待驗證。
+
 ## Recording encoder backpressure, second pass · 录屏编码背压第二轮 · 錄影編碼背壓第二輪
 
 **AH** · [Periodic TSV · 周期 · 週期](performance-recording-encoding.tsv) · [Mixed TSV · 混合 · 混合](performance-recording-encoding-mixed.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · Lumora 0.7.0 · 980ed80 → AH · Linux x86_64 · CPU 1 · rustc 1.99.1

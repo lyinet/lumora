@@ -191,13 +191,22 @@ fn same_cell(a: &HistoryItem, b: &HistoryItem) -> bool {
 /// Decoded thumbnails shared across window opens. A miss at capacity
 /// evicts one least-recently-used image, preserving the rest of the page.
 pub struct ThumbnailCache<T> {
-    images: HashMap<String, (T, u64)>,
-    clock: u64,
+    by_key: HashMap<String, usize>,
+    // A circular list in LRU order. Indices stay valid when the Vec grows.
+    slots: Vec<Slot<T>>,
+    oldest: usize,
+}
+
+struct Slot<T> {
+    key: String,
+    image: T,
+    prev: usize,
+    next: usize,
 }
 
 impl<T> Default for ThumbnailCache<T> {
     fn default() -> Self {
-        Self { images: HashMap::new(), clock: 0 }
+        Self { by_key: HashMap::new(), slots: Vec::new(), oldest: 0 }
     }
 }
 
@@ -205,22 +214,58 @@ impl<T> ThumbnailCache<T> {
     pub const CAPACITY: usize = 600;
 
     pub fn get(&mut self, key: &str) -> Option<&T> {
-        let (image, used) = self.images.get_mut(key)?;
-        self.clock += 1;
-        *used = self.clock;
-        Some(image)
+        let &i = self.by_key.get(key)?;
+        self.touch(i);
+        Some(&self.slots[i].image)
+    }
+
+    // Move a hit to the back, immediately before the oldest entry.
+    fn touch(&mut self, i: usize) {
+        let next = self.slots[i].next;
+        if i == self.oldest {
+            self.oldest = next;
+        } else if next != self.oldest {
+            let prev = self.slots[i].prev;
+            self.slots[prev].next = next;
+            self.slots[next].prev = prev;
+            self.append(i);
+        }
+    }
+
+    fn append(&mut self, i: usize) {
+        let last = self.slots[self.oldest].prev;
+        self.slots[last].next = i;
+        self.slots[i].prev = last;
+        self.slots[i].next = self.oldest;
+        self.slots[self.oldest].prev = i;
     }
 
     pub fn insert(&mut self, key: String, image: T) {
-        self.clock += 1;
-        self.images.insert(key, (image, self.clock));
-        // Scan only on overflow, off the hit path. The bound is small
-        // compared to decoding even one missing thumbnail.
-        if self.images.len() > Self::CAPACITY {
-            if let Some((oldest, _)) = self.images.iter().min_by_key(|(_, (_, used))| *used) {
-                let oldest = oldest.clone();
-                self.images.remove(&oldest);
+        if let Some(&i) = self.by_key.get(&key) {
+            self.slots[i].image = image;
+            self.touch(i);
+        } else if self.slots.len() == Self::CAPACITY {
+            // Reuse the front slot and its key buffer. Rotating the head
+            // makes it the newest entry without relinking any neighbours.
+            let slot = &mut self.slots[self.oldest];
+            self.by_key.remove(&slot.key);
+            slot.key.clone_from(&key);
+            slot.image = image;
+            self.by_key.insert(key, self.oldest);
+            self.oldest = slot.next;
+        } else {
+            let i = self.slots.len();
+            // Grow by one history page without doubling past the cache limit.
+            if i == self.slots.capacity() {
+                let page = 120.min(Self::CAPACITY - i);
+                self.slots.reserve_exact(page);
+                self.by_key.reserve(page);
             }
+            self.slots.push(Slot { key: key.clone(), image, prev: i, next: i });
+            if i != 0 {
+                self.append(i);
+            }
+            self.by_key.insert(key, i);
         }
     }
 }
@@ -414,6 +459,66 @@ mod tests {
     }
 
     #[test]
+    fn recency_matches_a_queue_across_hits_misses_and_replacements() {
+        use std::collections::VecDeque;
+
+        let mut cache = ThumbnailCache::default();
+        let cap = ThumbnailCache::<usize>::CAPACITY;
+        let mut expected = VecDeque::new();
+        let keys: Vec<_> = (0..cap * 2).map(|i| format!("{i:016x}")).collect();
+        let mut state = 42_u32;
+        for step in 0..cap * 12 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let i = if step < cap { step } else { (state >> 8) as usize % keys.len() };
+            let old = expected.iter().position(|&(id, _)| id == i).and_then(|pos| expected.remove(pos));
+            if step >= cap && step % 3 == 0 {
+                assert_eq!(cache.get(&keys[i]), old.as_ref().map(|(_, image)| image));
+                if let Some(hit) = old {
+                    expected.push_back(hit);
+                }
+            } else {
+                cache.insert(keys[i].clone(), step);
+                expected.push_back((i, step));
+                if expected.len() > cap {
+                    expected.pop_front();
+                }
+            }
+            assert_eq!(cache.by_key.len(), expected.len());
+            assert_eq!(cache.slots.len(), expected.len());
+            if step % 97 == 0 || step + 1 == cap * 12 {
+                let mut slot = cache.oldest;
+                for &(id, image) in &expected {
+                    let entry = &cache.slots[slot];
+                    assert_eq!(entry.key, keys[id]);
+                    assert_eq!(cache.by_key[&entry.key], slot);
+                    assert_eq!(entry.image, image);
+                    assert_eq!(cache.slots[entry.next].prev, slot);
+                    slot = entry.next;
+                }
+                assert_eq!(slot, cache.oldest);
+            }
+        }
+    }
+
+    #[test]
+    fn replacing_and_evicting_release_only_the_displaced_image() {
+        let mut cache = ThumbnailCache::default();
+        let old = Rc::new(0);
+        let replacement = Rc::new(1);
+        cache.insert("first".into(), old.clone());
+        assert_eq!(cache.get("first"), Some(&old));
+        cache.insert("first".into(), replacement.clone());
+        assert_eq!(Rc::strong_count(&old), 1);
+        for i in 1..ThumbnailCache::<Rc<usize>>::CAPACITY {
+            cache.insert(i.to_string(), Rc::new(i));
+        }
+        assert_eq!(Rc::strong_count(&replacement), 2);
+        cache.insert("new".into(), Rc::new(2));
+        assert_eq!(Rc::strong_count(&replacement), 1);
+        assert_eq!(cache.get("first"), None);
+    }
+
+    #[test]
     fn overflow_preserves_the_revisited_page_and_evicts_only_the_oldest() {
         let mut cache = ThumbnailCache::default();
         let cap = ThumbnailCache::<usize>::CAPACITY;
@@ -426,12 +531,12 @@ mod tests {
         for i in cap..cap + 120 {
             cache.insert(i.to_string(), i);
         }
-        assert_eq!(cache.images.len(), cap);
+        assert_eq!(cache.by_key.len(), cap);
         for i in 0..cap + 120 {
             assert_eq!(cache.get(&i.to_string()), (!(120..240).contains(&i)).then_some(&i));
         }
         cache.insert("0".to_owned(), cap);
         assert_eq!(cache.get("0"), Some(&cap));
-        assert_eq!(cache.images.len(), cap);
+        assert_eq!(cache.by_key.len(), cap);
     }
 }

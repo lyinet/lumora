@@ -308,11 +308,24 @@ pub fn thumb_key(path: &Path, len: u64, modified: u64) -> String {
             h = h.wrapping_mul(0x0100_0000_01b3);
         }
     };
-    feed(path.to_string_lossy().as_bytes());
+    // ASCII is already UTF-8. Keep the original lossy conversion for
+    // everything else, including paths with invalid native bytes.
+    let bytes = path.as_os_str().as_encoded_bytes();
+    if bytes.is_ascii() {
+        feed(bytes);
+    } else {
+        feed(path.to_string_lossy().as_bytes());
+    }
     feed(&[0]);
     feed(&len.to_le_bytes());
     feed(&modified.to_le_bytes());
-    format!("{h:016x}")
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut key = String::with_capacity(16);
+    for byte in h.to_be_bytes() {
+        key.push(HEX[(byte >> 4) as usize] as char);
+        key.push(HEX[(byte & 15) as usize] as char);
+    }
+    key
 }
 
 /// Delete cached thumbnails (`<key>.png` in `dir`) whose key is not in
@@ -1643,6 +1656,29 @@ mod tests {
         assert_eq!(idx.items.len(), 1);
         assert_eq!(idx.items[0].ocr_text.as_deref(), Some("t"));
         assert_eq!(idx.items[0].created_at, 10);
+    }
+
+    #[test]
+    fn thumbnail_stems_match_the_original_disk_format() {
+        let paths = [
+            PathBuf::new(),
+            "Pictures/Capture 01.png".into(),
+            "截圖/历史 📷.lumora".into(),
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                std::ffi::OsStr::from_bytes(b"bad-\xff.png").into()
+            },
+        ];
+        for path in paths {
+            for (len, modified) in [(0_u64, 0_u64), (42, 123), (u64::MAX, u64::MAX - 1)] {
+                let bytes = path.to_string_lossy();
+                let input = bytes.bytes().chain([0]).chain(len.to_le_bytes()).chain(modified.to_le_bytes());
+                let hash =
+                    input.fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+                assert_eq!(thumb_key(&path, len, modified), format!("{hash:016x}"));
+            }
+        }
     }
 
     #[test]
