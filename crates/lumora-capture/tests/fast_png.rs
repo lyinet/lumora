@@ -26,6 +26,40 @@ fn odd_rows_preserve_rgb_order_srgb_and_retina_density() {
 }
 
 #[test]
+fn repeated_rows_and_last_pixel_changes_survive_block_boundaries() {
+    for w in [1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65] {
+        let mut pixels = Vec::new();
+        for last in [0, 0, 0, 1, 2, 2, 3, 0, 0] {
+            for x in 0..w {
+                pixels.extend_from_slice(&[x as u8, 255 - x as u8, if x + 1 == w { last } else { 99 }, 255]);
+            }
+        }
+        let expected: Vec<_> = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        let bytes = fast_png::encode(w, 9, pixels, 2.0).unwrap();
+        let mut decoder = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+        let mut actual = vec![0; expected.len()];
+        decoder.next_frame(&mut actual).unwrap();
+        assert_eq!(actual, expected, "width {w}");
+    }
+}
+
+#[test]
+fn alpha_only_changes_in_repeated_rows_always_decline() {
+    // Two whole blocks and one trailing pixel. Exercise every alpha byte
+    // before, inside and after a run of otherwise identical rows.
+    let (w, h) = (33, 5);
+    for index in 0..w * h {
+        for alpha in [0, 127, 254] {
+            let mut pixels = [0, 0, 0, 255].repeat(w * h);
+            pixels[index * 4 + 3] = alpha;
+            assert!(fast_png::encode(w, h, pixels, 1.0).is_none(), "index {index}, alpha {alpha}");
+        }
+    }
+    let transparent = [0, 0, 0, 254].repeat(w * h);
+    assert!(fast_png::encode(w, h, transparent, 1.0).is_none());
+}
+
+#[test]
 fn alpha_at_any_position_requests_image_io() {
     for index in [0, 4, 8] {
         for alpha in [0, 1, 128, 254] {

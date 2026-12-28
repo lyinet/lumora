@@ -1,4 +1,5 @@
 //! cargo bench --locked -j 1 -p lumora-capture --bench encode
+//! Append `-- --fast` for portable fast PNG only, including near-identical rows.
 //! Synthetic inputs only. Measure encoding, including pixel conversion,
 //! separately from fixture generation, validation and file I/O.
 
@@ -141,18 +142,38 @@ fn native(scene: &str, input: &[u8]) {
     );
 }
 
+fn fast(scene: &str, input: &[u8]) {
+    measure(
+        &format!("{scene}_png_fast"),
+        || fast_png::encode(W, H, black_box(input).to_vec(), SCALE).unwrap(),
+        |bytes| check_png(bytes, input),
+    );
+}
+
 fn main() {
+    let fast_only = std::env::args().any(|arg| arg == "--fast");
     println!("metric\tsamples\tp50_ms\tp95_ms\tbytes");
     for (scene, detail) in [("ui", false), ("detail", true)] {
         let pixels = fixture(detail);
-        let check = |bytes: &[u8]| check_png(bytes, &pixels);
-        measure(&format!("{scene}_png_balanced"), || balanced(black_box(&pixels)), check);
-        measure(
-            &format!("{scene}_png_fast"),
-            || fast_png::encode(W, H, black_box(&pixels).clone(), SCALE).unwrap(),
-            check,
-        );
+        if !fast_only {
+            measure(
+                &format!("{scene}_png_balanced"),
+                || balanced(black_box(&pixels)),
+                |bytes| check_png(bytes, &pixels),
+            );
+        }
+        fast(scene, &pixels);
         #[cfg(target_os = "macos")]
-        native(scene, &pixels);
+        if !fast_only {
+            native(scene, &pixels);
+        }
+    }
+    if fast_only {
+        // Force a full comparison on otherwise identical adjacent rows.
+        let mut pixels = fixture(false);
+        for (y, row) in pixels.chunks_exact_mut(W * 4).enumerate() {
+            row[W * 4 - 2] = y as u8;
+        }
+        fast("near", &pixels);
     }
 }

@@ -7,6 +7,35 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Export encoding, second pass · 导出编码第二轮 · 匯出編碼第二輪
+
+**AO** · [Raw data · 原始数据 · 原始資料](performance-encode-2.tsv) · [PNG](../crates/lumora-capture/src/image/fast_png.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/encode.rs)
+
+```sh
+cargo test --locked -j 1 -p lumora-capture --test fast_png -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench encode -- --fast
+```
+
+Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · thin LTO · 1 codegen unit · `399053a` → AO · 960 × 540 · 144 DPI
+
+| Scene · 场景 · 場景 | P50 ms | P95 ms | P50 × | Faster pairs · 更快组数 · 較快組數 | PNG bytes · 字节 · 位元組 |
+|---|---:|---:|---:|---:|---:|
+| UI · 界面 · 介面 | 2.007483 → 1.630317 | 2.667704 → 2.299211 | 1.231 | 3/3 | 10,746 |
+| Detail · 细节 · 細節 | 17.476199 → 17.675438 | 19.645414 → 18.865995 | 0.989 | 1/3 | 655,802 |
+| Near · 行尾变化 · 列尾變化 | 1.993372 → 1.982956 | 2.062836 → 2.115325 | 1.005 | 2/3 | 11,745 |
+
+**EN** — Packing 16 pixels at a time and reusing consecutive identical BGRA rows cut UI median time by 18.79%. Detail took 1.14% longer. Near changes the red channel of the last pixel of each UI row, forcing a full comparison on otherwise equal rows. Its 0.52% drop was small and P95 rose. Sizes stayed the same with Up and DEFLATE level 1. A separate comparison found byte-identical PNGs for 264 synthetic images.
+
+Both builds use the current driver with `--fast` and the same isolated Linux manifest with locked PNG dependencies. Only `fast_png.rs` changes. Three pairs alternate order, with one warm-up and nine timed encodes per case. Values are medians of the three P50s and P95s. Each P95 is the maximum of nine. Timing includes BGRA copying, packing and PNG encoding. Generation, decoding, validation and disk I/O are excluded. macOS ImageIO and JPEG remain unmeasured here.
+
+**简体** — 每次打包 16 个像素，并复用连续相同的 BGRA 行，界面图耗时中位数下降 18.79%。细节图慢了 1.14%。行尾变化图修改界面图每行最后一个像素的红色通道，让原本相同的相邻行比较到末尾。其耗时中位数仅下降 0.52%，P95 上升。保留 Up 滤波与一级 DEFLATE，三项大小均不变。另测 264 张合成图，两版 PNG 逐字节一致。
+
+两版共用当前基准的 `--fast` 模式和锁定 PNG 依赖的 Linux 隔离清单，仅替换 `fast_png.rs`。三组配对交替顺序，每组每版每项预热一次、计时九次。表中分别取三组 P50、P95 的中位数，每组 P95 为九次最大值。计入 BGRA 复制、打包和 PNG 编码，排除输入生成、解码、校验和磁盘读写。本组未测 macOS ImageIO 与 JPEG。
+
+**繁體** — 每次打包 16 個像素，並重用連續相同的 BGRA 列，介面圖耗時中位數降低 18.79%。細節圖慢了 1.14%。列尾變化圖修改介面圖每列最後一個像素的紅色通道，讓原本相同的相鄰列比較到末尾。其耗時中位數僅降低 0.52%，P95 上升。保留 Up 濾波與一級 DEFLATE，三項大小均不變。另測 264 張合成圖，兩版 PNG 逐位元組一致。
+
+兩版共用目前基準的 `--fast` 模式及鎖定 PNG 相依套件的 Linux 隔離清單，僅替換 `fast_png.rs`。三組配對交替順序，每組每版每項預熱一次、計時九次。表中分別取三組 P50、P95 的中位數，每組 P95 為九次最大值。計入 BGRA 複製、打包與 PNG 編碼，排除輸入產生、解碼、驗證與磁碟讀寫。本組未測 macOS ImageIO 與 JPEG。
+
 ## History search, third pass · 历史搜索第三轮 · 歷史搜尋第三輪
 
 **AN** · [Raw data · 原始数据 · 原始資料](performance-history-search-3.tsv) · [Search · 搜索 · 搜尋](../crates/lumora-core/src/history.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/history.rs)
