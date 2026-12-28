@@ -75,6 +75,48 @@ fn selection_is_ordered_unique_and_never_exports_sidecars_or_documents() {
 }
 
 #[test]
+fn selection_preserves_first_row_spelling_and_eligibility() {
+    let row = |path: &str, kind, len| HistoryItem::new(path.into(), kind, FileMeta { len, modified: 2, created: 1 });
+    let items = [
+        row("a//./b.PNG", ItemKind::Screenshot, 1),
+        row("a/b.PNG", ItemKind::Screenshot, 2),
+        row("c.png", ItemKind::Recording, 3),
+        row("c.png", ItemKind::Screenshot, 4),
+    ];
+    for batch in [false, true] {
+        let select = |name: &str| {
+            let mut paths = HashSet::from([PathBuf::from(name)]);
+            if batch {
+                paths.insert("missing.png".into());
+            }
+            selected_sources(&items, paths)
+        };
+        let sources = select("a/b.PNG");
+        assert_eq!(sources, [ExportSource::from_item(&items[0]).unwrap()]);
+        assert_eq!(sources[0].path().as_os_str(), items[0].path.as_os_str());
+        assert!(select("c.png").is_empty());
+        assert!(select("missing.mov").is_empty());
+    }
+}
+
+#[test]
+fn selection_moves_exact_paths_into_the_snapshot() {
+    let rows = ["one.png", "two.M4v"].map(|name| {
+        let kind = if name == "one.png" { ItemKind::Screenshot } else { ItemKind::Recording };
+        HistoryItem::new(name.into(), kind, FileMeta { len: 7, modified: 2, created: 1 })
+    });
+    for count in 1..=rows.len() {
+        let paths: Vec<_> = rows[..count].iter().map(|item| item.path.clone()).collect();
+        let storage: Vec<_> = paths.iter().map(|p| p.as_os_str().as_encoded_bytes().as_ptr()).collect();
+        let sources = selected_sources(&rows, paths.into_iter().collect());
+        assert_eq!(sources.len(), count);
+        for (source, ptr) in sources.iter().zip(storage) {
+            assert_eq!(source.path().as_os_str().as_encoded_bytes().as_ptr(), ptr);
+        }
+    }
+}
+
+#[test]
 fn fifo_one_worker_at_a_time_across_folders_and_window_lifetimes() {
     let d = Scratch::new();
     let a = d.source("a.png", b"one");

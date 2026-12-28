@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -2305,6 +2305,41 @@ cargo test --locked -j 1 -p lumora-core --lib -- export:: history:: i18n:: --tes
 **简体中文** · Unix 路径已经使用 `O_NOFOLLOW | O_NONBLOCK` 打开源文件，并检查打开句柄的元数据。现在 Unix 路径跳过前置的 `symlink_metadata` 调用。非 Unix 保留路径预检查。复制后的路径和 inode 检查保持不变。三次短测各交替三组配对，每组每种版本预热一次，每种模式采样五次。表中取九个配对 P50 的中位数。`×` 为修改前除以修改后。更快计数比较每个配对中修改后的 P50 是否低于修改前。选择行用于回归核对。复制行包含入队、复制、同步和防覆盖发布，输出检查在计时外完成。本机完整工作区缺少 `toml`，因此新旧源码对比使用隔离优化构建。数据不能证明 macOS 或端到端导出耗时改善。
 
 **繁體中文** · Unix 路徑已使用 `O_NOFOLLOW | O_NONBLOCK` 開啟來源檔案，並檢查已開啟控制代碼的中繼資料。現在 Unix 路徑略過前置的 `symlink_metadata` 呼叫。非 Unix 保留路徑預檢查。複製後的路徑與 inode 檢查維持不變。三次短測各交替三組配對，每組每種版本暖身一次，每種模式取樣五次。表中取九個配對 P50 的中位數。`×` 為修改前除以修改後。較快計數比較每個配對中修改後的 P50 是否低於修改前。選取列用於回歸核對。複製列包含排入、複製、同步和防覆寫發佈，輸出檢查在計時外完成。本機完整工作區缺少 `toml`，因此新舊原始碼對比使用隔離最佳化建置。資料不能證明 macOS 或端對端匯出耗時改善。
+
+## Export queue, fourth pass · 导出队列第四轮 · 匯出佇列第四輪
+
+**BF4** · [TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-core/benches/export_queue.rs) · `9951859` → working tree · Linux x86_64 · CPU 1 · rustc 1.99.1 · µs
+
+```sh
+mkdir -p target/perf-tmp
+TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-core --bench export_queue -- --queue-4
+cargo test --locked -j 1 -p lumora-core --lib export:: -- --test-threads=1
+cargo test --locked -j 1 -p lumora-core --lib history:: -- --test-threads=1
+```
+
+| Metric · 指标 · 指標 | P50 µs · before → after | P95 µs · before → after | P50 × | Faster P50 · 更快 · 較快 |
+| --- | ---: | ---: | ---: | ---: |
+| `first` | 0.250 → 0.110 | 0.256 → 0.121 | 2.27× | 4/4 |
+| `last` | 52.028 → 3.425 | 62.043 → 10.501 | 15.19× | 4/4 |
+| `mixed_last` | 74.942 → 27.001 | 86.325 → 41.738 | 2.78× | 4/4 |
+| `sparse` | 63.611 → 75.573 | 74.512 → 88.939 | 0.84× | 0/4 |
+| `partial` | 86.079 → 91.212 | 103.310 → 103.255 | 0.94× | 0/4 |
+| `all` | 196.355 → 135.108 | 239.965 → 172.319 | 1.45× | 4/4 |
+| `unique_last` | 40.285 → 3.425 | 54.787 → 10.346 | 11.76× | 4/4 |
+| `unique_partial` | 77.596 → 83.029 | 133.385 → 96.641 | 0.93× | 0/4 |
+| `unique_all` | 191.572 → 130.366 | 274.052 → 145.634 | 1.47× | 4/4 |
+
+**English** · BF4 resolves a one-item selection through `find_primary` and moves an exact selected path into the multi-selection snapshot. On Unix, compact path spellings compare their raw bytes first. Longer candidates use `Path` equality only when separator or dot aliases can still match. `classify` borrows the final search name and compares known extensions without creating a lowercase string. The isolated optimized run measured 2.27× to 15.19× faster single selections and 1.45× to 1.47× faster dense selection. Sparse and partial selections were slower in this pinned short run. A second forward and reverse repeat with 16 process-level P50 rows per variant made every case faster by median, so those three cells are inconclusive. This benchmark covers history selection and snapshot creation only. It excludes copying, synchronization, UI work and native recording.
+
+Each variant used the same Rust benchmark and four rounds with three warm-ups and 21 samples per case. The nine cases contain 1, 16, 128 or 1,024 selected rows across repeated, varying-directory and unique-name histories. Selection setup and full output checks were outside the timer. `before` is the `9951859` source and `after` is the working tree. Since the offline Cargo cache lacks `toml`, both variants used an isolated `rustc -O` build with only the toml-dependent test removed. The TSV contains all 72 timed summary rows. P50 and P95 are medians of the four rounds.
+
+**简体中文** · BF4 让单项选择通过 `find_primary` 解析，并把多项选择中的精确路径直接移入快照。在 Unix 上，简洁路径先比较原始字节。只有分隔符或点号别名仍可能匹配时，较长候选才使用 `Path` 相等判断。`classify` 借用搜索用的末段文件名，并在比较已知扩展名时不创建小写字符串。隔离优化短测中，单项选择快了 2.27 倍至 15.19 倍，密集选择快了 1.45 倍至 1.47 倍。稀疏和部分选择在这次固定 CPU 的短测中变慢。第二次正反序重复测量为每个版本提供 16 个进程级 P50，九个场景的中位数都更快，因此这三项不能据此判定回归。本基准只覆盖历史选择和快照创建，不包含复制、同步、界面工作或原生录屏。
+
+两版使用同一个 Rust 基准，每个场景运行四轮，每轮预热 3 次并采样 21 次。九个场景在重复路径、不同目录长度和唯一文件名历史中选择 1、16、128 或 1,024 行。选择准备和完整输出核对均在计时外完成。`before` 是 `9951859` 源码，`after` 是工作区源码。由于离线 Cargo 缓存缺少 `toml`，两版均使用 `rustc -O` 隔离构建，只移除了依赖 `toml` 的测试。TSV 包含全部 72 行计时摘要，P50 和 P95 取四轮中位数。
+
+**繁體中文** · BF4 讓單項選取透過 `find_primary` 解析，並將多項選取中的精確路徑直接移入快照。在 Unix 上，簡潔路徑先比較原始位元組。只有分隔符號或點號別名仍可能相符時，較長候選才使用 `Path` 相等判斷。`classify` 借用搜尋用的末段檔名，並在比較已知副檔名時不建立小寫字串。隔離最佳化短測中，單項選取快了 2.27 倍至 15.19 倍，密集選取快了 1.45 倍至 1.47 倍。稀疏和部分選取在這次固定 CPU 的短測中變慢。第二次正反序重複測量為每個版本提供 16 個行程級 P50，九種情境的中位數都較快，因此這三項不能據此判定回歸。本基準只涵蓋歷史選取和快照建立，不包含複製、同步、介面工作或原生錄影。
+
+兩版使用同一個 Rust 基準，每種情境執行四輪，每輪暖身 3 次並取樣 21 次。九種情境在重複路徑、不同資料夾長度和唯一檔名歷史中選取 1、16、128 或 1,024 筆。選取準備和完整輸出核對均在計時外完成。`before` 是 `9951859` 原始碼，`after` 是工作區原始碼。由於離線 Cargo 快取缺少 `toml`，兩版均使用 `rustc -O` 隔離建置，只移除依賴 `toml` 的測試。TSV 包含全部 72 筆計時摘要，P50 和 P95 取四輪中位數。
 
 ## Share links, fourth pass · 分享链接第四轮 · 分享連結第四輪
 

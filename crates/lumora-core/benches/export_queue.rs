@@ -1,4 +1,5 @@
 //! Short, paired comparison within this build. No real captures are read.
+//! Use --queue-4 on both revisions for batch selection only, optionally with --reverse.
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
@@ -33,13 +34,21 @@ fn measure(metric: &str, mut run: impl FnMut(bool) -> u128) {
     }
 }
 
-fn selection(count: usize) {
-    let items: Vec<_> = (0..ROWS)
+fn history(unique: bool) -> Vec<HistoryItem> {
+    (0..ROWS)
         .map(|i| {
-            let path = PathBuf::from(format!("Captures/{i:05}/Screenshot.png"));
+            let path = if unique {
+                PathBuf::from(format!("Captures/截圖 {i:05}.PNG"))
+            } else {
+                PathBuf::from(format!("Captures/{i:05}/Screenshot.png"))
+            };
             HistoryItem::new(path, ItemKind::Screenshot, FileMeta { len: 8192, modified: 2, created: 1 })
         })
-        .collect();
+        .collect()
+}
+
+fn selection(count: usize) {
+    let items = history(false);
     let paths: Vec<_> = items.iter().skip(ROWS / count - 1).step_by(ROWS / count).map(|i| i.path.clone()).collect();
     let expected: Vec<_> =
         items.iter().skip(ROWS / count - 1).step_by(ROWS / count).filter_map(ExportSource::from_item).collect();
@@ -60,6 +69,57 @@ fn selection(count: usize) {
         assert_eq!(actual, expected);
         ns
     });
+}
+
+// Time the History action directly. The view already owns its selection.
+// Keep setup and full snapshot comparisons outside the timed interval.
+fn queue_four(reverse: bool) {
+    const N: usize = 21;
+    let repeated = history(false);
+    let unique = history(true);
+    // Same file name, but most directories are longer than the selected one.
+    let mut mixed = repeated.clone();
+    for (i, item) in mixed.iter_mut().enumerate() {
+        item.path = format!("Captures/{i:0width$}/Screenshot.png", width = 5 + i % 11).into();
+    }
+    let mut cases = [
+        ("first", &repeated, 1, 1),
+        ("last", &repeated, ROWS, 1),
+        ("mixed_last", &mixed, ROWS, 1),
+        ("sparse", &repeated, ROWS, 16),
+        ("partial", &repeated, ROWS, 128),
+        ("all", &repeated, ROWS, ROWS),
+        ("unique_last", &unique, ROWS, 1),
+        ("unique_partial", &unique, ROWS, 128),
+        ("unique_all", &unique, ROWS, ROWS),
+    ];
+    if reverse {
+        cases.reverse();
+    }
+    println!("round\tmetric\tselected\tsamples\tp50_us\tp95_us");
+    for round in 1..=4 {
+        for (metric, items, end, count) in cases {
+            let stride = end / count;
+            let expected: Vec<_> =
+                items[..end].iter().skip(stride - 1).step_by(stride).filter_map(ExportSource::from_item).collect();
+            assert_eq!(expected.len(), count);
+            let sample = || {
+                let selected = expected.iter().map(|s| s.path().to_owned()).collect();
+                let start = Instant::now();
+                let actual = selected_sources(black_box(items), black_box(selected));
+                let ns = start.elapsed().as_nanos();
+                assert_eq!(actual, expected);
+                ns
+            };
+            for _ in 0..3 {
+                sample();
+            }
+            let mut times: [_; N] = std::array::from_fn(|_| sample());
+            times.sort_unstable();
+            let us = |i: usize| times[i] as f64 / 1000.0;
+            println!("{round}\t{metric}\t{count}\t{N}\t{:.3}\t{:.3}", us(N / 2), us((N * 95).div_ceil(100) - 1));
+        }
+    }
 }
 
 fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
@@ -105,6 +165,9 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--queue-4") {
+        return queue_four(std::env::args().any(|arg| arg == "--reverse"));
+    }
     let root = std::env::temp_dir().join(format!("lumora-export-bench-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     println!("pair\tmode\tmetric\tsamples\tp50_us\tmax_us");

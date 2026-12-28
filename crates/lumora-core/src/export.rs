@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use crate::history::{classify, FileClass, HistoryItem, ItemKind};
+use crate::history::{classify, find_primary, FileClass, HistoryItem, ItemKind};
 
 mod copy;
 #[cfg(test)]
@@ -22,9 +22,18 @@ pub struct ExportSource {
 
 impl ExportSource {
     pub fn from_item(item: &HistoryItem) -> Option<Self> {
+        Self::snapshot(item, None)
+    }
+
+    fn snapshot(item: &HistoryItem, selected: Option<PathBuf>) -> Option<Self> {
         match (item.kind, classify(&item.path)?) {
             (ItemKind::Screenshot, FileClass::Image) | (ItemKind::Recording, FileClass::Movie) => {
-                Some(Self { path: item.path.clone(), size: item.size_bytes, modified: item.modified_at })
+                // Path equality ignores some separators and dot components.
+                // Preserve the exact spelling from the first history row.
+                let path = selected
+                    .filter(|path| path.as_os_str() == item.path.as_os_str())
+                    .unwrap_or_else(|| item.path.clone());
+                Some(Self { path, size: item.size_bytes, modified: item.modified_at })
             }
             _ => None,
         }
@@ -39,12 +48,21 @@ impl ExportSource {
 /// first page. Removing matches handles duplicate index rows as well.
 pub fn selected_sources(items: &[HistoryItem], mut selected: HashSet<PathBuf>) -> Vec<ExportSource> {
     let mut sources = Vec::with_capacity(selected.len().min(items.len()));
+    // A single selection needs only the first matching row, even when
+    // that row is ineligible. Avoid hashing every path in the history.
+    if selected.len() == 1 {
+        let path = selected.into_iter().next().unwrap();
+        if let Some(item) = find_primary(items, &path) {
+            sources.extend(ExportSource::snapshot(item, Some(path)));
+        }
+        return sources;
+    }
     for item in items {
         if selected.is_empty() {
             break;
         }
-        if selected.remove(&item.path) {
-            if let Some(source) = ExportSource::from_item(item) {
+        if let Some(path) = selected.take(&item.path) {
+            if let Some(source) = ExportSource::snapshot(item, Some(path)) {
                 sources.push(source);
             }
         }

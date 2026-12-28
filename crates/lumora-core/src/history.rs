@@ -539,15 +539,31 @@ pub fn expired(items: &[HistoryItem], now: u64, retention: Retention) -> Vec<&Hi
 
 // Most captures have distinct names in the same directory. On Unix a
 // different suffix rules out a match unless a trailing slash or '/.' hides
-// the final component. Always let Path decide equality for candidates.
+// the final component.
 fn primary_matcher(path: &Path) -> impl Fn(&HistoryItem) -> bool + '_ {
+    // On Unix, equal paths may differ by redundant separators and "."
+    // components. A plain spelling already has the minimum possible length.
     #[cfg(unix)]
-    let name = path.file_name().unwrap_or_default().as_encoded_bytes();
+    fn plain(bytes: &[u8]) -> bool {
+        bytes.split(|&b| b == b'/').skip(1).all(|part| !matches!(part, b"" | b"."))
+    }
+    #[cfg(unix)]
+    let (name, raw, compact) = {
+        let raw = path.as_os_str().as_encoded_bytes();
+        (path.file_name().unwrap_or_default().as_encoded_bytes(), raw, plain(raw))
+    };
     move |item| {
         #[cfg(unix)]
         {
             let bytes = item.path.as_os_str().as_encoded_bytes();
+            if compact && bytes.len() <= raw.len() {
+                return bytes == raw;
+            }
             if !bytes.ends_with(name) && !matches!(bytes.last(), Some(b'/' | b'.')) {
+                return false;
+            }
+            // A longer candidate needs Path comparison only if it has aliases.
+            if compact && plain(bytes) {
                 return false;
             }
         }
@@ -988,16 +1004,19 @@ pub enum FileClass {
 }
 
 pub fn classify(path: &Path) -> Option<FileClass> {
-    let name = path.file_name()?.to_str()?;
+    let name = search_file_name(path).to_str()?;
     if name.starts_with('.') {
         return None;
     }
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
-        "png" => Some(FileClass::Image),
-        "mp4" | "mov" | "m4v" => Some(FileClass::Movie),
-        e if e == crate::lumora_doc::EXTENSION => Some(FileClass::Document),
-        _ => None,
+    let (_, ext) = name.rsplit_once('.')?;
+    if ext.eq_ignore_ascii_case("png") {
+        Some(FileClass::Image)
+    } else if ["mp4", "mov", "m4v"].iter().any(|suffix| ext.eq_ignore_ascii_case(suffix)) {
+        Some(FileClass::Movie)
+    } else if ext.eq_ignore_ascii_case(crate::lumora_doc::EXTENSION) {
+        Some(FileClass::Document)
+    } else {
+        None
     }
 }
 
@@ -1335,6 +1354,11 @@ mod tests {
         assert_eq!(classify(Path::new("/a/x.mov")), Some(FileClass::Movie));
         assert_eq!(classify(Path::new("/a/x.mp4")), Some(FileClass::Movie));
         assert_eq!(classify(Path::new("/a/x.lumora")), Some(FileClass::Document));
+        assert_eq!(classify(Path::new("a//b.c.M4v/.")), Some(FileClass::Movie));
+        assert_eq!(classify(Path::new("a/截圖.PnG/")), Some(FileClass::Image));
+        assert_eq!(classify(Path::new("a/x.LuMoRa")), Some(FileClass::Document));
+        assert_eq!(classify(Path::new("a/x.png.")), None);
+        assert_eq!(classify(Path::new("a/x.png/..")), None);
         assert_eq!(classify(Path::new("/a/.x.lumora.123.tmp")), None);
         assert_eq!(classify(Path::new("/a/.hidden.png")), None);
         assert_eq!(classify(Path::new("/a/x.jpg")), None);
@@ -1750,7 +1774,7 @@ mod tests {
 
     #[test]
     fn single_cleanup_matches_path_equality_for_first_hit_and_all_removals() {
-        let aliases = ["a/./b.png", "a//b.png/", "a/b.png/.", "a/b.png"];
+        let aliases = ["a/./b.png", "a//b.png/", "a/b.png/.", "a/b.png", "a//b.png", "a/././b.png"];
         let similar = ["a/long-b.png", "b.png", "/a/b.png", "a/b.lumora", "other/b.png", "a/B.png"];
         let special =
             ["", ".", "..", "/", "a", "./a", "a/", "a/.", "a/..", "a/图.png", "a/.hidden", "a/end.", "a/.../"];
