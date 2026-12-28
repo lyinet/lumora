@@ -558,35 +558,31 @@ struct Sig {
     data: Vec<u8>,
 }
 
-const BLOCK_PIXELS: usize = 256;
+// Keep the sum of *all* RGB channels in 16 bits, even for solid white.
+const BLOCK_PIXELS: usize = u16::MAX as usize / (3 * u8::MAX as usize);
 
-/// Sum RGB or BGR, skipping alpha. A block of at most 256 pixels
-/// keeps each lane below 2^16 (128 pairs × 2 × 255).
-#[inline]
+/// Sum RGB or BGR, skipping alpha.
+#[inline(always)]
 fn colour_block(cell: &[u8]) -> u32 {
     debug_assert!(cell.len() <= BLOCK_PIXELS * 4);
-    let mut pairs = cell.chunks_exact(8);
+    let pair_bytes = std::mem::size_of::<u64>();
+    let pair_count = cell.len() / pair_bytes;
     // Each word holds two pixels. Add green separately so the two
     // accumulations are independent until the final reduction.
     let (mut outer, mut green) = (0u64, 0u64);
-    for pair in &mut pairs {
+    for pair in cell[..pair_count * pair_bytes].chunks(pair_bytes) {
         let word = u64::from_le_bytes(pair.try_into().unwrap());
         outer += word & 0x00ff_00ff_00ff_00ff;
         green += word & 0x0000_ff00_0000_ff00;
     }
     let lanes = outer + (green >> 8);
-    let mut sum = ((lanes & 0xffff) + ((lanes >> 16) & 0xffff) + ((lanes >> 32) & 0xffff) + (lanes >> 48)) as u32;
-    if let [a, b, c, _] = pairs.remainder() {
+    // Multiplication by four base-2^16 ones puts the sum in the top
+    // lane. No partial sum can carry into its neighbour.
+    let mut sum = (lanes.wrapping_mul(0x0001_0001_0001_0001) >> 48) as u32;
+    if let [a, b, c, _] = &cell[pair_count * pair_bytes..] {
         sum += u32::from(*a) + u32::from(*b) + u32::from(*c);
     }
     sum
-}
-
-fn colour_sum(cell: &[u8]) -> u64 {
-    if cell.len() <= BLOCK_PIXELS * 4 {
-        return u64::from(colour_block(cell));
-    }
-    cell.chunks(BLOCK_PIXELS * 4).map(|block| u64::from(colour_block(block))).sum()
 }
 
 impl Sig {
@@ -600,22 +596,35 @@ impl Sig {
             let data = f.data.chunks_exact(pixels * 4).map(|cell| ((colour_block(cell) + n / 2) / n) as u8).collect();
             return Sig { height: f.height, cells, data };
         }
-        // Leave alpha out of 4-byte pixels (it is constant on screen).
-        let channels = if f.bpp == 4 { 3 } else { f.bpp };
-        let bounds: Vec<_> = (0..cells)
-            .map(|c| {
-                let (x0, x1) = (c * f.width / cells, (c + 1) * f.width / cells);
-                (x0 * f.bpp, x1 * f.bpp, ((x1 - x0) * channels) as u64)
-            })
-            .collect();
+        let mut bounds = [(0, 0, 0); CELLS];
+        let bounds = &mut bounds[..cells];
+        for (c, bound) in bounds.iter_mut().enumerate() {
+            let (x0, x1) = (c * f.width / cells, (c + 1) * f.width / cells);
+            *bound = (x0 * f.bpp, x1 * f.bpp, (x1 - x0) * f.bpp.min(3));
+        }
         let mut data = Vec::with_capacity(f.height * cells);
-        for row in f.data.chunks_exact(f.row_bytes()) {
-            for &(start, end, n) in &bounds {
-                let cell = &row[start..end];
-                // Constant stride for the capture path. All other formats
-                // use every byte, so they need no pixel-by-pixel slicing.
-                let sum = if f.bpp == 4 { colour_sum(cell) } else { cell.iter().map(|&v| u64::from(v)).sum() };
-                data.push(((sum + n / 2) / n) as u8);
+        let rows = f.data.chunks_exact(f.row_bytes());
+        // Uneven cells differ by at most one pixel. Check the widest once
+        // so ordinary capture widths also use the single-block mean.
+        if f.bpp == 4 && f.width <= cells * BLOCK_PIXELS {
+            for row in rows {
+                for &(start, end, n) in bounds.iter() {
+                    let n = n as u32;
+                    data.push(((colour_block(&row[start..end]) + n / 2) / n) as u8);
+                }
+            }
+        } else {
+            for row in rows {
+                for &(start, end, n) in bounds.iter() {
+                    let cell = &row[start..end];
+                    let sum: u64 = if f.bpp == 4 {
+                        cell.chunks(BLOCK_PIXELS * 4).map(|block| u64::from(colour_block(block))).sum()
+                    } else {
+                        cell.iter().map(|&v| u64::from(v)).sum()
+                    };
+                    let n = n as u64;
+                    data.push(((sum + n / 2) / n) as u8);
+                }
             }
         }
         Sig { height: f.height, cells, data }
@@ -803,7 +812,9 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
         plain_b: (0..h).map(|y| plain(b.row(y), &cols)).collect(),
         cols: &cols,
     };
-    let still_band = cmp.score((top..bottom).map(|y| (y, y)), 1.0).unwrap_or_default().ratio();
+    // A rejected hint may need this again during the full search.
+    let still_band =
+        std::cell::LazyCell::new(|| cmp.score((top..bottom).map(|y| (y, y)), 1.0).unwrap_or_default().ratio());
 
     // The best shift among `shifts`: (ratio, info rows, |dy|, dy).
     const TIE_EPSILON: f64 = 1e-9;
@@ -856,18 +867,20 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     // lines up where the new rows join, and the new rows really moved.
     let holds = |ratio: f64, dy: isize| -> bool {
         let d = dy.unsigned_abs();
-        // Clearly better than not moving at all.
-        if ratio > still_band * 0.5 {
-            return false;
-        }
-        // Still lines up next to where the new rows join (a frame torn
-        // mid-redraw lines up at the far end only).
-        let n = band - d;
-        let k = (n / 8).max(16).min(n);
-        let pair = move |i: usize| if dy > 0 { (top + i + d, top + i) } else { (top + i, top + i + d) };
-        let edge = if dy > 0 { cmp.score((n - k..n).map(pair), 1.0) } else { cmp.score((0..k).map(pair), 1.0) };
-        if !matches!(edge, Some(e) if e.ratio() <= MATCH_TOLERANCE) {
-            return false;
+        // A perfect overlap already passes the non-negative still threshold,
+        // and its edge is a subset with no bad cells. Fresh rows lie outside
+        // that overlap and must always be checked for a torn frame.
+        if ratio > 0.0 {
+            if ratio > *still_band * 0.5 {
+                return false;
+            }
+            let n = band - d;
+            let k = (n / 8).max(16).min(n);
+            let pair = move |i: usize| if dy > 0 { (top + i + d, top + i) } else { (top + i, top + i + d) };
+            let edge = if dy > 0 { cmp.score((n - k..n).map(pair), 1.0) } else { cmp.score((0..k).map(pair), 1.0) };
+            if !matches!(edge, Some(e) if e.ratio() <= MATCH_TOLERANCE) {
+                return false;
+            }
         }
         // The rows that would be added must have moved: rows that are where
         // they were in the last frame are a stale part of a torn frame.
@@ -1989,7 +2002,10 @@ mod tests {
 
     #[test]
     fn signatures_match_scalar_means_for_all_formats_and_cell_boundaries() {
-        for width in [1, 7, 63, 64, 65, 127, 129, 192, 1280, 1281, 1366, 16320, 16383, 16384, 16385, 32769] {
+        // 5440 is exactly 85 pixels per BGRA cell, the vector block limit.
+        // The next width takes the chunked fallback path.
+        for width in [1, 7, 63, 64, 65, 127, 129, 192, 1280, 1281, 1366, 5440, 5441, 16320, 16383, 16384, 16385, 32769]
+        {
             for bpp in 1..=4 {
                 let row = width * bpp;
                 let mut data = vec![255; row * 3];
