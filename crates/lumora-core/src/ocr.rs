@@ -143,13 +143,21 @@ fn separate_lines(sorted: &[(&TextBox, f64)]) -> bool {
     })
 }
 
-/// Visit one line at a time, borrowing complete runs directly on pages
-/// that need no grouping. Keep the same reading order as `assemble`.
+/// Visit one line at a time in the same reading order as `assemble`.
 pub(crate) fn for_each_line(boxes: &[TextBox], mut visit: impl FnMut(&[&TextBox])) {
     let sorted = sorted_runs(boxes);
     if separate_lines(&sorted) {
         for (b, _) in sorted {
             visit(std::slice::from_ref(&b));
+        }
+    } else if let Some(rows) = contiguous_rows(&sorted) {
+        // Only the current row needs storage. Preserve input order at equal x.
+        let mut runs = Vec::new();
+        for row in rows {
+            runs.clear();
+            runs.extend(sorted[row.runs].iter().map(|(b, _)| *b));
+            runs.sort_by(|a, b| a.rect.min_x().total_cmp(&b.rect.min_x()));
+            visit(&runs);
         }
     } else {
         for line in group_lines(sorted) {
@@ -465,6 +473,9 @@ mod tests {
                     let grouped = lines(&boxes);
                     let expected = join_lines(grouped.iter().map(|line| (&line.rect, line.boxes.iter().copied())), 0);
                     assert_eq!(assemble(&boxes), expected, "top={top} height={height} shift={shift}");
+                    let mut visits = grouped.iter();
+                    for_each_line(&boxes, |runs| assert_eq!(runs, visits.next().unwrap().boxes));
+                    assert!(visits.next().is_none());
                     boxes.rotate_left(1);
                 }
             }

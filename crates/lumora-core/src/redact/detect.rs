@@ -54,31 +54,41 @@ impl Detector {
         let Self { chars, hits } = self;
         chars.clear();
         hits.clear();
-        let (mut digits, mut dots) = (0usize, 0usize);
+        let (mut digits, mut most_digits, mut dots) = (0usize, 0usize, 0usize);
         let (mut at, mut query) = (false, false);
         let (mut run, mut longest) = (0usize, 0usize);
-        for c in text.chars() {
+        chars.extend(text.chars().inspect(|&c| {
             // A token (including any trailing padding) cannot cross an
             // ASCII space, an at sign or a non-ASCII character.
             run = if c.is_ascii() && c != ' ' && c != '@' { run + 1 } else { 0 };
             longest = longest.max(run);
+            // Count digits that could belong to one number or IPv4 address.
+            // Keep the union of the separators accepted by both parsers.
             match c {
-                '0'..='9' => digits += 1,
+                '0'..='9' => {
+                    digits += 1;
+                    most_digits = most_digits.max(digits);
+                }
                 '.' => dots += 1,
-                '@' => at = true,
-                '?' => query = true,
-                _ => {}
+                ' ' | '-' => {}
+                _ => {
+                    digits = 0;
+                    if c == '@' {
+                        at = true;
+                    } else if c == '?' {
+                        query = true;
+                    }
+                }
             }
-            chars.push(c);
-        }
+        }));
         if at && enabled(Category::Email) {
             emails(chars, hits);
         }
         // The shortest accepted number is an international phone number.
-        if digits >= 8 && (enabled(Category::Phone) || enabled(Category::IdCard) || enabled(Category::BankCard)) {
+        if most_digits >= 8 && (enabled(Category::Phone) || enabled(Category::IdCard) || enabled(Category::BankCard)) {
             numbers(chars, hits);
         }
-        if dots >= 3 && digits >= 4 && enabled(Category::IpAddress) {
+        if dots >= 3 && most_digits >= 4 && enabled(Category::IpAddress) {
             ipv4(chars, hits);
         }
         if query && enabled(Category::UrlToken) {

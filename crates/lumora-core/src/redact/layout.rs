@@ -174,7 +174,13 @@ fn segment_rects(segments: &[Segment], chars: &[char], range: Range<usize>, pad:
                 return None;
             }
             let text = chars[seg.chars.clone()].iter().copied();
-            let r = weighted_rect(text, seg.rect, s - seg.chars.start..e - seg.chars.start);
+            let r = if s == seg.chars.start && e == seg.chars.end {
+                // Keep the same floating-point rounding as a partial hit.
+                let total = text.map(char_weight).sum();
+                measured_rect(seg.rect, total, -0.0, total)
+            } else {
+                weighted_rect(text, seg.rect, s - seg.chars.start..e - seg.chars.start)
+            };
             let p = seg.rect.height() * pad;
             Some(r.inset(-p, -p * 0.8))
         })
@@ -227,6 +233,17 @@ mod tests {
                 assert_eq!(part.min_x().to_bits(), x.to_bits());
                 assert_eq!(part.width().to_bits(), w.to_bits());
             }
+        }
+    }
+
+    #[test]
+    fn whole_segment_keeps_scalar_rounding_and_padding() {
+        for width in [0.1, 31.7, 129.0, 510.25] {
+            let line = ocr_lines(&[tb("前", 0.0, 0.0, 10.0), tb("Wi文", 20.0, 0.0, width)]).remove(0);
+            let seg = &line.segments[1];
+            let expected = sub_rect("Wi文", seg.rect, 0..3).inset(-2.0, -1.6);
+            let pad = 2.0 / seg.rect.height();
+            assert_eq!(hit_rects(&line, seg.chars.clone(), pad), [expected]);
         }
     }
 

@@ -261,7 +261,12 @@ pub fn auto_redaction_rects(findings: &[Finding], scale: f64, canvas: Rect) -> O
     if !scale.is_finite() || scale <= 0.0 {
         return None;
     }
-    mapped_rects(findings, scale, canvas).collect::<Option<Vec<_>>>().map(remove_contained)
+    // Most findings cover one box. A split match can still grow this buffer.
+    let mut rects = Vec::with_capacity(findings.len());
+    for rect in mapped_rects(findings, scale, canvas) {
+        rects.push(rect?);
+    }
+    Some(remove_contained(rects))
 }
 
 fn mapped_rects(findings: &[Finding], scale: f64, canvas: Rect) -> impl Iterator<Item = Option<Rect>> + '_ {
@@ -367,6 +372,28 @@ mod tests {
         input.extend([Rect::new(100.0, -0.0, 10.0, 20.0), tall, tall.inset(1.0, 400.0)]);
         expected.insert(0, tall);
         assert_eq!(remove_contained(input), expected);
+    }
+
+    #[test]
+    fn numeric_candidates_keep_separators_and_unicode_offsets() {
+        let boxes = [
+            tb("0.0.0.0", 260.0, 0.0, 100.0),
+            tb("行+0", 0.0, 0.0, 40.0),
+            tb("000-0000 文", 60.0, 0.0, 160.0),
+            tb("1a2b3c4d5e6f7g8", 0.0, 40.0, 240.0),
+        ];
+        let lines = ocr_lines(&boxes);
+        assert_eq!(lines[0].text, "行+0 000-0000 文 0.0.0.0");
+        let hits = detect::detect(&lines[0].text, |_| true);
+        assert_eq!(hits.len(), 2);
+        assert_eq!((hits[0].category, hits[0].range.clone()), (Category::Phone, 1..12));
+        assert_eq!((hits[1].category, hits[1].range.clone()), (Category::IpAddress, 15..22));
+        let settings = RedactSettings::default();
+        let findings = find_in_text(&boxes, &settings);
+        assert_eq!(findings, find_in_lines(&lines, &settings));
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].rects.len(), 2);
+        assert_eq!(findings[1].rects.len(), 1);
     }
 
     #[test]

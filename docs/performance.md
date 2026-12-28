@@ -7,6 +7,34 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Batch redaction, second pass · 批量打码第二轮 · 批次遮罩第二輪
+
+**AP** · [Raw data · 原始数据 · 原始資料](performance-redact-batch-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · `37f7997` → AP · `run=AP`
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --redact-batch
+```
+
+Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 5 × (3 + 41) · ms / 12 pages · 毫秒 / 12 页 · 毫秒 / 12 頁
+
+| Metric · 场景 · 情境 | P50 base | P50 AP | P95 base | P95 AP | P50 × | Faster · 更快 · 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `redact_batch_clean` | 0.078788 | 0.071858 | 0.136705 | 0.125358 | 1.10× | 4/5 |
+| `redact_batch_mixed` | 0.565058 | 0.516194 | 0.738298 | 0.756715 | 1.09× | 4/5 |
+| `redact_batch_dense` | 0.856385 | 0.678628 | 1.027251 | 0.880732 | 1.26× | 4/5 |
+
+**EN** — For 12 sequential pages, median time fell 8.80% on clean pages, 8.65% on mixed pages and 20.76% on dense pages. Mixed P95 rose 2.49%. Detection now counts digits across possible separators while decoding characters. Disjoint rows reuse a buffer, whole-box matches sum glyph widths once, and automatic mapping reserves one rectangle per finding while allowing split matches.
+
+The timer covers grouping synthetic OCR boxes, detection, geometry and automatic clipping and deduplication. Recognition and drawing are excluded. Five pairs alternate order. Each run warms up three times and measures 41 batches. The table shows medians of per-run percentiles and the number of pairs with lower P50. Both isolated Linux builds use the same driver and dependency set (syn 3.0.9 and itoa 1.0.18, versus 3.0.10 and 1.0.19 in the workspace lock). For a locked workspace comparison use the Bash block below with `run=AP`. The earlier Z comparison now ends at `aaf8fbf`.
+
+**简体** — 每批串行处理 12 页，无命中、混合、密集三组的耗时中位数分别下降 8.80%、8.65%、20.76%。混合组 P95 上升 2.49%。解码字符时按可能的分隔符统计数字，互不重叠的行复用缓冲区，整框命中只累加一次字宽。自动映射按每条命中一个矩形预留空间，跨框时可扩容。
+
+计时覆盖合成 OCR 框分行、检测、坐标映射、自动裁剪与去重，不含文字识别和绘制。五组配对交替顺序，每版每组预热 3 次、计时 41 批。表中分别取各组 P50 和 P95 的中位数，末列为 P50 更低的组数。Linux 隔离构建共用同一驱动和依赖，syn 3.0.9、itoa 1.0.18 对应工作区锁定的 3.0.10、1.0.19。用下方 Bash 脚本设置 `run=AP` 可按锁定版本复测。历史 Z 组的优化版已固定到 `aaf8fbf`。
+
+**繁體** — 每批依序處理 12 頁，無命中、混合、密集三組的耗時中位數分別下降 8.80%、8.65%、20.76%。混合組 P95 上升 2.49%。解碼字元時依可能的分隔符號統計數字，互不重疊的文字列重用緩衝區，整框命中只累加一次字寬。自動映射按每筆命中一個矩形預留空間，跨框時可擴充。
+
+計時涵蓋合成 OCR 框分列、偵測、座標映射、自動裁切與去重，不含文字辨識和繪製。五組配對交替順序，每版每組預熱 3 次、計時 41 批。表中分別取各組 P50 和 P95 的中位數，末欄為 P50 較低的組數。Linux 隔離建置共用相同的驅動程式和相依套件，syn 3.0.9、itoa 1.0.18 對應工作區鎖定的 3.0.10、1.0.19。使用下方 Bash 指令碼設定 `run=AP` 可按鎖定版本複測。歷史 Z 組的最佳化版已固定到 `aaf8fbf`。
+
 ## Export encoding, second pass · 导出编码第二轮 · 匯出編碼第二輪
 
 **AO** · [Raw data · 原始数据 · 原始資料](performance-encode-2.tsv) · [PNG](../crates/lumora-capture/src/image/fast_png.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/encode.rs)
@@ -1337,6 +1365,7 @@ ref=4ae0fee
 if [[ $run == P ]]; then ref=ff72ebc; pkg=crates/lumora-ui; bench=editor; fi
 if [[ $run == O ]]; then ref=0602d62; fi
 if [[ $run == Z ]]; then ref=5b7128e; fi
+if [[ $run == AP ]]; then ref=37f7997; fi
 if [[ $run == N ]]; then ref=3b2043d; fi
 if [[ $run == K ]]; then ref=e993fb0; bench=history; fi
 if [[ $run == J ]]; then ref=7cdbd7b; pkg=crates/lumora-ui; bench=preview; fi
@@ -1354,10 +1383,14 @@ case "$run" in
             git show "5399b50:$file" > "$work/after/$file"
         done
         ;;
-    Z)
+    Z|AP)
         git archive "$ref" | tar -x -C "$work/base"
         for file in crates/lumora-core/src/{ocr.rs,redact/{mod,detect,layout}.rs}; do
-            cp "$file" "$work/after/$file"
+            if [[ $run == Z ]]; then
+                git show "aaf8fbf:$file" > "$work/after/$file"
+            else
+                cp "$file" "$work/after/$file"
+            fi
         done
         ;;
     O|G)
@@ -1504,7 +1537,7 @@ run_bench() {
         local -x LUMORA_BENCH_EDITOR_PIXELS="$work/tmp/$pair-$1.bgra"
     fi
     if [[ $run == P && $# == 1 ]]; then set -- "$1" -- --undo-redo; fi
-    if [[ $run == O && $# == 1 ]]; then set -- "$1" -- --redact-batch; fi
+    if [[ ( $run == O || $run == AP ) && $# == 1 ]]; then set -- "$1" -- --redact-batch; fi
     if [[ $run == N && $# == 1 ]]; then set -- "$1" -- --ocr-batch; fi
     if [[ $run == H && $# == 1 ]]; then set -- "$1" -- --recording-only; fi
     if [[ ${run:-} == G && $# == 1 ]]; then set -- "$1" -- --ocr-only; fi
@@ -1518,7 +1551,7 @@ metrics="scroll_bgra ocr_assemble history_query export_atomic"
 if [[ $run == P ]]; then
     metrics="undo_nudge_32 redo_nudge_32 undo_nudge_1024 redo_nudge_1024"
     metrics+=" undo_masks_512 redo_masks_512 undo_clear_1024 redo_clear_1024"
-elif [[ $run == O ]]; then
+elif [[ $run == O || $run == AP ]]; then
     metrics="redact_batch_clean redact_batch_mixed redact_batch_dense"
 elif [[ $run == N ]]; then
     metrics="ocr_batch_lines ocr_batch_runs ocr_batch_history"
@@ -1545,7 +1578,7 @@ elif [[ $(uname -s) == Darwin ]]; then
 fi
 printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$work/results.tmp"
 pairs=9
-if [[ $run == Z ]]; then pairs=5; fi
+if [[ $run == Z || $run == AP ]]; then pairs=5; fi
 for ((pair=1; pair<=pairs; pair++)); do
     order=(base after)
     if (( pair % 2 == 0 )); then order=(after base); fi
