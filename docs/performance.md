@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -2147,9 +2147,138 @@ cargo bench --locked -j 1 -p lumora-core --bench onboarding
 
 **繁** · 使用快取相依套件隔離建置，同一最佳化版本跑兩次。比較每次格式化兩則提示與僅在顯示內容變更時格式化。每輪三組交替順序，各策略每組預熱一次、計時七次。每個樣本從空狀態重播 256 次合成更新，表中為三組單次更新 P50 的中位數，TSV 中 P95 為七個樣本中的最大值。每次都換語言時無穩定收益。只測 Rust 文案格式化，排除 AppKit、系統授權與啟動耗時。
 
+## First launch guide, fifth pass · 首次引导第五轮 · 首次引導第五輪
+
+**BD5** · [Raw data · 原始数据 · 原始資料](performance-onboarding-5.tsv) · [Rust](../crates/lumora-core/benches/onboarding_refresh.rs) · [Guide · 引导 · 引導](onboarding.md) · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+| BD5 | Language · 语言 · 語言 | P50 ns · A → B | P95 ns · A → B | P50 A/B | B faster · B 更快 · B 較快 |
+|---|---|---:|---:|---:|---:|
+| intro | en | 17.3180 → 6.8850 | 17.3700 → 6.8850 | 2.52× | 10/10 |
+| intro | zh-Hans | 17.3180 → 6.8850 | 17.3700 → 6.9380 | 2.52× | 10/10 |
+| intro | zh-Hant | 17.3180 → 6.8850 | 17.3700 → 6.9380 | 2.52× | 10/10 |
+| ready | en | 35.3120 → 6.8850 | 35.6275 → 6.9380 | 5.13× | 10/10 |
+| ready | zh-Hans | 35.2080 → 6.8850 | 35.3415 → 6.9380 | 5.11× | 10/10 |
+| ready | zh-Hant | 35.2080 → 6.8850 | 35.4975 → 6.9380 | 5.11× | 10/10 |
+| custom | en | 35.3120 → 32.3180 | 35.4740 → 32.5495 | 1.09× | 10/10 |
+| custom | zh-Hans | 35.2860 → 32.3905 | 35.4430 → 32.5260 | 1.09× | 10/10 |
+| custom | zh-Hant | 35.3125 → 32.4190 | 35.5235 → 32.6795 | 1.09× | 10/10 |
+| unbound | en | 17.3700 → 5.8960 | 17.4220 → 5.9480 | 2.95× | 10/10 |
+| unbound | zh-Hans | 17.3180 → 5.8960 | 17.3700 → 5.9740 | 2.94× | 10/10 |
+| unbound | zh-Hant | 17.3700 → 5.8960 | 17.4220 → 5.9480 | 2.95× | 10/10 |
+| access | en | 17.7340 → 5.5310 | 17.7400 → 5.5830 | 3.21× | 10/10 |
+| access | zh-Hans | 17.7340 → 5.5310 | 17.7860 → 5.5830 | 3.21× | 10/10 |
+| access | zh-Hant | 17.7080 → 5.5310 | 17.8675 → 5.5805 | 3.20× | 10/10 |
+| shortcut | en | 27.9060 → 15.6510 | 28.0625 → 15.7500 | 1.78× | 10/10 |
+| shortcut | zh-Hans | 27.8540 → 15.8305 | 27.9840 → 15.9085 | 1.76× | 10/10 |
+| shortcut | zh-Hant | 27.8540 → 15.7030 | 28.1930 → 15.7550 | 1.77× | 10/10 |
+| steady | en | 7.9295 → 6.9900 | 8.0075 → 7.0420 | 1.13× | 10/10 |
+| steady | zh-Hans | 7.9270 → 6.9900 | 7.9320 → 7.0420 | 1.13× | 10/10 |
+| steady | zh-Hant | 7.8775 → 6.9900 | 7.9320 → 7.0420 | 1.13× | 9/10 |
+| switch | all | 35.6015 → 7.5620 | 35.8360 → 7.6175 | 4.71× | 10/10 |
+
+**EN** · A uses the fourth pass from `6347ccc`. B skips the comparison on first open and refreshes all controls and borrows a prebuilt hint when the registered shortcut displays as ⌥⇧4. Other bindings need only the modifiers and key label for formatting. Both implementations check the two hints against the general formatter for all 4,224 events before timing each case. The six per-language cases from BD4 and the language cycle are unchanged. `custom` opens a fresh guide with access and ⇧⌘8.
+
+In five rounds each order (AB and BA) warms up for 3 pairs and measures 21 pairs of 192 events. Each column reports the median of ten batch percentiles in ns per event. Divide the two P50 medians for the ratio. B won 219/220 paired P50s. In round 5 BA, traditional Chinese `steady` rose from 8.708 to 11.005 ns at P50 and 14.552 to 91.542 ns at P95. Round 2 BA also had higher `custom` P95s in English and traditional Chinese. The TSV retains all batch percentiles. Timing stops before NSString conversion. It excludes AppKit, permission checks and application startup.
+
+**简体中文** · A 取自 `6347ccc` 的第四轮实现。B 首次打开时跳过比较，直接更新全部控件。已注册快捷键显示为 ⌥⇧4 时借用预生成提示，其他组合只传修饰键和按键标签来拼接。每个场景计时前，两版都用通用格式化器核对两条提示，共覆盖 4,224 个事件。沿用第四轮每种语言的六个场景和三语轮换，新增 `custom`，每次以已授权且绑定 ⇧⌘8 的状态打开。
+
+五轮各跑 AB 和 BA。每种顺序预热 3 对、采样 21 对，每次 192 个事件。P50 和 P95 各取十组批次百分位数的中位数，单位为纳秒每事件。倍数为两个 P50 中位数之比。B 的 P50 在 219/220 组中更低。第五轮 BA 繁中 `steady` 的 P50 从 8.708 升至 11.005 纳秒，P95 从 14.552 升至 91.542 纳秒。第二轮 BA 英文和繁中 `custom` 的 P95 也有上升。全部批次保留。只计 NSString 转换前的 Rust 引导提示处理，不含 AppKit、权限检查或应用启动。
+
+**繁體中文** · A 取自 `6347ccc` 的第四輪實作。B 初次開啟時跳過比較，直接更新所有控制項。已註冊的快速鍵顯示為 ⌥⇧4 時借用預先產生的提示，其他組合只傳修飾鍵和按鍵標籤來組合文字。每個情境計時前，兩版都用通用格式化器核對兩則提示，共涵蓋 4,224 個事件。沿用第四輪每種語言的六個情境和三語輪替，新增 `custom`，每次以已授權且綁定 ⇧⌘8 的狀態開啟。
+
+五輪各跑 AB 和 BA。每種順序暖身 3 對、取樣 21 對，每次 192 個事件。P50 和 P95 各取十組批次百分位數的中位數，單位為奈秒每事件。倍數為兩個 P50 中位數之比。B 的 P50 在 219/220 組中較低。第五輪 BA 繁中 `steady` 的 P50 從 8.708 升至 11.005 奈秒，P95 從 14.552 升至 91.542 奈秒。第二輪 BA 英文和繁中 `custom` 的 P95 也有上升。保留全部批次。只計 NSString 轉換前的 Rust 引導提示處理，不含 AppKit、權限檢查或應用程式啟動。
+
+<a id="onboarding-replay"></a>
+<details>
+<summary>Reproduce BD5 or BD4 offline · 离线复现 BD5 或 BD4 · 離線重現 BD5 或 BD4</summary>
+
+Use Bash at the repository root with cached dependencies and local Git revision `6347ccc`. Set `pass=5` to compile BD4 and BD5 together (440 rows) or `pass=4` to replay the earlier BD3–BD4 comparison (304 rows). The isolated build skips the two TOML serialization tests. Running `--fifth` directly in the workspace uses the third-pass formatter as A.
+
+在仓库根目录用 Bash 运行，需本机缓存依赖和 Git 版本 `6347ccc`。`pass=5` 将 BD4 和 BD5 编入同一程序（440 行），`pass=4` 复现原 BD3 与 BD4 对比（304 行）。隔离构建跳过两项 TOML 序列化测试。在工作区直接跑 `--fifth` 的 A 是第三轮格式化器。
+
+在儲存庫根目錄用 Bash 執行，需本機快取相依套件和 Git 版本 `6347ccc`。`pass=5` 將 BD4 和 BD5 編入同一程式（440 列），`pass=4` 重現原 BD3 與 BD4 比較（304 列）。隔離建置略過兩項 TOML 序列化測試。在工作區直接跑 `--fifth` 的 A 是第三輪格式化器。
+
+```bash
+set -euo pipefail
+pass=5
+case "$pass" in
+  5) flag=--fifth ;;
+  4) flag=--fourth ;;
+  *) exit 2 ;;
+esac
+mkdir -p target
+d=$(mktemp -d "$PWD/target/onboarding-bd$pass.XXXXXX")
+export TMPDIR="$d" CARGO_TARGET_DIR="$d/target" CARGO_NET_OFFLINE=true
+export CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 RAYON_NUM_THREADS=1
+mkdir "$d"/{src,benches}
+python3 - "$d" "$pass" <<'PY'
+from pathlib import Path
+from subprocess import check_output
+import sys
+out, mode = Path(sys.argv[1]), sys.argv[2]
+core = Path('crates/lumora-core')
+def old(path):
+    return check_output(['git', 'show', f'6347ccc:{core}/{path}'], text=True)
+def source(path):
+    return (core / path).read_text() if mode == '5' else old(path)
+names = ['action', 'geometry', 'hotkey', 'i18n', 'onboarding']
+for name in names:
+    path = f'src/{name}.rs'
+    (out / path).write_text(source(path))
+bench = 'benches/onboarding_refresh.rs'
+driver = source(bench)
+if mode == '5':
+    prior = old('src/onboarding.rs').split('#[cfg(test)]')[0]
+    shared = prior[prior.index('#[derive'):prior.index('/// All inputs')]
+    assert shared in source('src/onboarding.rs')
+    (out / 'src/bd4.rs').write_text(prior.replace(shared, 'use crate::onboarding::Step;\n'))
+    names.append('bd4')
+    loop = driver[driver.index('fn replay<'):driver.index('fn elapsed<')]
+    assert loop in old(bench) and loop.count('Presentation::new') == 1
+    a = loop.replace('fn replay<', 'fn replay_bd4<').replace('Presentation::new', 'lumora_core::bd4::Presentation::new')
+    start = '    let mut rendered = None;'
+    assert loop.count(start) == 1
+    b = loop.replace(start, '    if PASS == THIRD { return replay_bd4::<FOURTH>(events, emit); }\n' + start)
+    driver = driver.replace(loop, a + b)
+(out / bench).write_text(driver)
+(out / 'src/lib.rs').write_text(''.join(f'pub mod {m};\n' for m in names) + 'pub use action::Action;\n')
+PY
+sed -i '/^    fn pref_serde_uses_tags(/i\    #[cfg(any())]' "$d/src/i18n.rs"
+sed -i '/^    fn serde_round_trip(/i\    #[cfg(any())]' "$d/src/hotkey.rs"
+cat > "$d/Cargo.toml" <<'TOML'
+[workspace]
+[package]
+name = "lumora-core"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.80"
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+thiserror = "=2.0.21"
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+[profile.dev]
+codegen-units = 1
+[[bench]]
+name = "onboarding_refresh"
+harness = false
+TOML
+args=(--manifest-path "$d/Cargo.toml" --offline -j 1)
+taskset -c 1 cargo test "${args[@]}" --lib -- --test-threads=1 --quiet
+taskset -c 1 cargo bench "${args[@]}" --locked --bench onboarding_refresh -- "$flag" > "$d/results.tsv"
+wc -l "$d/results.tsv"
+```
+
+</details>
+
 ## First launch guide, fourth pass · 首次引导第四轮 · 首次引導第四輪
 
 **BD4** · [Raw data · 原始数据 · 原始資料](performance-onboarding-4.tsv) · [Rust](../crates/lumora-core/benches/onboarding_refresh.rs) · [Guide · 引导 · 引導](onboarding.md) · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+[Replay · 复现 · 重現](#onboarding-replay) · `pass=4` · Git `6347ccc`
 
 ```sh
 cargo test --locked -j 1 -p lumora-core --lib -- onboarding:: hotkey:: i18n:: --test-threads=1
@@ -2195,56 +2324,6 @@ Isolated release build, four rounds of AB and BA. Each order warms up for 3 pair
 `intro`、`ready`、`unbound` 每次重新開啟引導，依序對應未授權、已授權且綁定 ⌥⇧4、已授權且未綁定。`access` 循環開啟、請求、拒絕、複查、授權、撤銷。`shortcut` 輪換預設、自訂和無快速鍵。`steady` 開啟後重複相同狀態。`switch` 輪換三種語言。
 
 採用隔離最佳化建置，四輪各跑 AB 和 BA。每種順序暖身 3 對、取樣 21 對，每次取 192 個事件的平均耗時。P50、P95 分別取八組對應百分位數的中位數，單位為奈秒每事件。倍數為兩版 P50 中位數之比，末欄統計 B 的 P50 較低的組數。`steady` 的微小差距在重跑波動範圍內。只計兩則提示的處理時間，不含 NSString 轉換、AppKit 和權限檢查。
-
-<details>
-<summary>Offline Linux cross-check · Linux 离线复核 · Linux 離線複核</summary>
-
-Run in Bash at the repository root with cached dependencies. The isolated copy skips two TOML serialization tests and writes 304 rows plus a header under `target/`.
-
-在仓库根目录用 Bash 运行，需本机缓存依赖。隔离副本跳过两项 TOML 序列化测试，在 `target/` 下写入 304 行数据及一行表头。
-
-在儲存庫根目錄用 Bash 執行，需本機快取相依套件。隔離副本略過兩項 TOML 序列化測試，在 `target/` 下寫入 304 列資料及一列表頭。
-
-```bash
-set -euo pipefail
-mkdir -p target
-d=$(mktemp -d target/onboarding-bd4.XXXXXX)
-export TMPDIR="$PWD/$d" CARGO_NET_OFFLINE=true
-mkdir "$d"/{src,benches}
-cp crates/lumora-core/src/{action,geometry,hotkey,i18n,onboarding}.rs "$d/src/"
-cp crates/lumora-core/benches/onboarding_refresh.rs "$d/benches/"
-printf 'pub mod %s;\n' action geometry hotkey i18n onboarding > "$d/src/lib.rs"
-echo 'pub use action::Action;' >> "$d/src/lib.rs"
-sed -i '/^    fn pref_serde_uses_tags(/i\    #[cfg(any())]' "$d/src/i18n.rs"
-sed -i '/^    fn serde_round_trip(/i\    #[cfg(any())]' "$d/src/hotkey.rs"
-cat > "$d/Cargo.toml" <<'TOML'
-[workspace]
-[package]
-name = "lumora-core"
-version = "0.7.0"
-edition = "2021"
-rust-version = "1.80"
-[dependencies]
-serde = { version = "=1.0.229", features = ["derive"] }
-thiserror = "=2.0.21"
-[profile.release]
-lto = "thin"
-codegen-units = 1
-strip = "symbols"
-panic = "abort"
-[profile.dev]
-codegen-units = 1
-[[bench]]
-name = "onboarding_refresh"
-harness = false
-TOML
-args=(--manifest-path "$d/Cargo.toml" --offline -j 1)
-taskset -c 1 cargo test "${args[@]}" --lib -- --test-threads=1 --quiet
-taskset -c 1 cargo bench "${args[@]}" --locked --bench onboarding_refresh -- --fourth > "$d/results.tsv"
-wc -l "$d/results.tsv"
-```
-
-</details>
 
 ## First launch guide, third pass · 首次引导第三轮 · 首次引導第三輪
 

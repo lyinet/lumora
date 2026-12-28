@@ -1,5 +1,6 @@
 //! cargo bench --locked -j 1 -p lumora-core --bench onboarding_refresh
-//! Append -- --fourth for BD4 (third pass vs current). The default benchmark keeps BD.
+//! --fourth and --fifth compare the third pass with the working tree in four
+//! or five rounds. See docs/performance.md for the paired BD4 vs BD5 run.
 //! Compare the two guide hints before NSString conversion, without AppKit or TCC.
 use std::borrow::Cow;
 use std::fmt::Write;
@@ -33,7 +34,7 @@ fn old_hints(event: Event) -> (String, String) {
     (menu, hint)
 }
 
-// Frozen third-pass formatter (958e305). Both BD4 sides skip identical
+// Frozen third-pass formatter (958e305). Both refresh paths skip identical
 // presentations and update only the affected groups.
 fn capture_hint(lang: Language, shortcut: Option<Hotkey>) -> String {
     let msg = if shortcut.is_some() { Msg::OnboardingShortcut } else { Msg::OnboardingNoShortcut };
@@ -69,6 +70,7 @@ fn hint(template: &str, label: &str, shortcut: Option<Hotkey>) -> String {
 const ORIGINAL: u8 = 2;
 const THIRD: u8 = 3;
 const FOURTH: u8 = 4;
+const FIFTH: u8 = 5;
 
 fn replay<const PASS: u8>(events: &[Event], mut emit: impl FnMut(&str, &str)) {
     let mut rendered = None;
@@ -135,6 +137,7 @@ fn measure<const A: u8, const B: u8>(case: &str, lang: &str, events: &[Event], b
     let (rounds, warmups, samples) = match (bench, B) {
         (false, _) => (1, 0, 1),
         (true, FOURTH) => (4, 3, 21),
+        (true, FIFTH) => (5, 3, 21),
         (true, _) => (3, 3, 21),
     };
     for round in 1..=rounds {
@@ -168,7 +171,9 @@ fn measure<const A: u8, const B: u8>(case: &str, lang: &str, events: &[Event], b
 fn main() {
     let bench = std::env::args().any(|arg| arg == "--bench");
     // Exercise the current UI path during cargo test --all-targets too.
-    if !bench || std::env::args().any(|arg| arg == "--fourth") {
+    if !bench || std::env::args().any(|arg| arg == "--fifth") {
+        run::<THIRD, FIFTH>(bench);
+    } else if std::env::args().any(|arg| arg == "--fourth") {
         run::<THIRD, FOURTH>(bench);
     } else {
         run::<ORIGINAL, THIRD>(bench);
@@ -186,7 +191,10 @@ fn run<const A: u8, const B: u8>(bench: bool) {
         let refresh = Event { open: false, ..ready };
         measure::<A, B>("intro", lang.tag(), &[intro; N], bench);
         measure::<A, B>("ready", lang.tag(), &[ready; N], bench);
-        if B == FOURTH {
+        if B == FIFTH {
+            measure::<A, B>("custom", lang.tag(), &[Event { key: custom, ..ready }; N], bench);
+        }
+        if B >= FOURTH {
             measure::<A, B>("unbound", lang.tag(), &[Event { key: None, ..ready }; N], bench);
         }
 

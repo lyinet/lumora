@@ -2,7 +2,7 @@
 //! window lifetime. Opening the guide never requests permission.
 use std::borrow::Cow;
 
-use crate::hotkey::Hotkey;
+use crate::hotkey::{Hotkey, Modifiers};
 use crate::i18n::{Language, Msg};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +99,7 @@ pub struct Changes {
 }
 
 impl Presentation {
+    #[inline]
     pub fn new(step: Step, language: Language, shortcut: Option<Hotkey>) -> Self {
         Self { step, language, shortcut: shortcut.filter(|_| step.allowed()) }
     }
@@ -109,14 +110,24 @@ impl Presentation {
 
     /// A shortcut edit affects only the capture hint. Moving between two
     /// denied steps keeps the Finder hint, even though the buttons change.
+    #[inline]
     pub fn changes_from(self, previous: Option<Self>) -> Changes {
-        let language = previous.map(|p| p.language) != Some(self.language);
-        let step = previous.map(|p| p.step) != Some(self.step);
-        let access = previous.map(|p| p.step.allowed()) != Some(self.step.allowed());
+        let Some(previous) = previous else {
+            return Changes {
+                fixed_text: true,
+                status_text: true,
+                action_hint: true,
+                dismiss_title: true,
+                controls: true,
+            };
+        };
+        let language = previous.language != self.language;
+        let step = previous.step != self.step;
+        let access = previous.step.allowed() != self.step.allowed();
         Changes {
             fixed_text: language,
             status_text: language || step,
-            action_hint: language || access || previous.and_then(|p| p.shortcut) != self.shortcut,
+            action_hint: language || access || previous.shortcut != self.shortcut,
             dismiss_title: language || access,
             controls: step,
         }
@@ -135,7 +146,8 @@ impl Presentation {
         hints(self.language).menu
     }
 
-    /// Only a successfully registered shortcut needs runtime interpolation.
+    /// Borrow the common binding too, but only if it was actually registered.
+    #[inline]
     pub fn action_hint_text(self) -> Cow<'static, str> {
         if !self.step.allowed() {
             return Cow::Borrowed(Msg::OnboardingFinder.text(self.language));
@@ -143,7 +155,10 @@ impl Presentation {
         let text = hints(self.language);
         match self.shortcut {
             None => Cow::Borrowed(text.unbound),
-            Some(key) => Cow::Owned(with_shortcut(text.shortcut, key)),
+            Some(key) if key.modifiers == Modifiers::OPTION.union(Modifiers::SHIFT) && key.key.label == "4" => {
+                Cow::Borrowed(text.option_shift_4)
+            }
+            Some(key) => Cow::Owned(with_shortcut(text.shortcut, key.modifiers, key.key.label)),
         }
     }
 }
@@ -151,6 +166,7 @@ impl Presentation {
 struct Hints {
     menu: &'static str,
     unbound: &'static str,
+    option_shift_4: &'static str,
     shortcut: (&'static str, &'static str),
 }
 
@@ -177,9 +193,8 @@ const fn split_hint(text: &str, digit: u8) -> (&str, &str) {
     panic!("missing onboarding placeholder")
 }
 
-// Only the menu label is fixed. Leave {1} intact for the shortcut split.
-const fn insert_label<const N: usize>(template: &str, label: &str) -> [u8; N] {
-    let (before, after) = split_hint(template, b'0');
+const fn insert_arg<const N: usize>(template: &str, digit: u8, label: &str) -> [u8; N] {
+    let (before, after) = split_hint(template, digit);
     let mut bytes = [0; N];
     let mut i = 0;
     let parts = [before, label, after];
@@ -197,21 +212,24 @@ const fn insert_label<const N: usize>(template: &str, label: &str) -> [u8; N] {
 }
 
 fn hints(language: Language) -> &'static Hints {
-    macro_rules! labeled {
-        ($lang:expr, $template:ident, $label:ident) => {{
-            const TEMPLATE: &str = Msg::$template.text($lang);
-            const LABEL: &str = Msg::$label.text($lang);
+    macro_rules! filled {
+        ($template:expr, $digit:expr, $label:expr) => {{
+            const TEMPLATE: &str = $template;
+            const LABEL: &str = $label;
             const LEN: usize = TEMPLATE.len() - "{0}".len() + LABEL.len();
-            const BYTES: [u8; LEN] = insert_label(TEMPLATE, LABEL);
+            const BYTES: [u8; LEN] = insert_arg(TEMPLATE, $digit, LABEL);
             utf8(&BYTES)
         }};
     }
     macro_rules! localized {
         ($lang:expr) => {{
+            const AREA: &str = Msg::CaptureArea.text($lang);
+            const SHORTCUT: &str = filled!(Msg::OnboardingShortcut.text($lang), b'0', AREA);
             const HINTS: Hints = Hints {
-                menu: labeled!($lang, OnboardingMenu, PermissionMenu),
-                unbound: labeled!($lang, OnboardingNoShortcut, CaptureArea),
-                shortcut: split_hint(labeled!($lang, OnboardingShortcut, CaptureArea), b'1'),
+                menu: filled!(Msg::OnboardingMenu.text($lang), b'0', Msg::PermissionMenu.text($lang)),
+                unbound: filled!(Msg::OnboardingNoShortcut.text($lang), b'0', AREA),
+                option_shift_4: filled!(SHORTCUT, b'1', "⌥⇧4"),
+                shortcut: split_hint(SHORTCUT, b'1'),
             };
             &HINTS
         }};
@@ -223,11 +241,11 @@ fn hints(language: Language) -> &'static Hints {
     }
 }
 
-fn with_shortcut((prefix, suffix): (&str, &str), key: Hotkey) -> String {
-    let mut text = String::with_capacity(prefix.len() + "⌃⌥⇧⌘".len() + key.key.label.len() + suffix.len());
+fn with_shortcut((prefix, suffix): (&str, &str), modifiers: Modifiers, label: &str) -> String {
+    let mut text = String::with_capacity(prefix.len() + "⌃⌥⇧⌘".len() + label.len() + suffix.len());
     text.push_str(prefix);
-    key.modifiers.push_symbols(&mut text);
-    text.push_str(key.key.label);
+    modifiers.push_symbols(&mut text);
+    text.push_str(label);
     text.push_str(suffix);
     text
 }
@@ -352,21 +370,48 @@ mod tests {
     fn reversed_placeholders_preserve_utf8() {
         const TEXT: &str = "{1} → {0}。";
         const LABEL: &str = "擷取區域";
-        const BYTES: [u8; TEXT.len() - "{0}".len() + LABEL.len()] = insert_label(TEXT, LABEL);
-        let key = "cmd+shift+8".parse().unwrap();
-        assert_eq!(with_shortcut(split_hint(utf8(&BYTES), b'1'), key), format!("{key} → {LABEL}。"));
+        const BYTES: [u8; TEXT.len() - "{0}".len() + LABEL.len()] = insert_arg(TEXT, b'0', LABEL);
+        const BOUND: [u8; BYTES.len() - "{1}".len() + "⌥⇧4".len()] = insert_arg(utf8(&BYTES), b'1', "⌥⇧4");
+        assert_eq!(utf8(&BOUND), format!("⌥⇧4 → {LABEL}。"));
+        let key: Hotkey = "cmd+shift+8".parse().unwrap();
+        assert_eq!(
+            with_shortcut(split_hint(utf8(&BYTES), b'1'), key.modifiers, key.key.label),
+            format!("{key} → {LABEL}。")
+        );
     }
 
     #[test]
-    fn only_visible_shortcuts_need_owned_text() {
+    fn only_visible_custom_shortcuts_need_owned_text() {
         let key = Some("cmd+shift+8".parse().unwrap());
+        let default = Some(crate::Action::CaptureArea.default_shortcut().parse().unwrap());
         for lang in Language::ALL {
             for step in [Step::Intro, Step::Requesting, Step::Settings, Step::Granted, Step::Ready] {
                 let guide = Presentation::new(step, lang, key);
                 assert_eq!(guide.menu_hint_text(), guide.menu_hint());
                 assert_eq!(matches!(guide.action_hint_text(), Cow::Owned(_)), step.allowed());
                 assert!(matches!(Presentation::new(step, lang, None).action_hint_text(), Cow::Borrowed(_)));
+                let bound = Presentation::new(step, lang, default).action_hint_text();
+                assert!(matches!(bound, Cow::Borrowed(_)));
+                if !step.allowed() {
+                    assert_eq!(bound, Msg::OnboardingFinder.text(lang));
+                }
             }
+        }
+    }
+
+    #[test]
+    fn shortcut_hint_matches_the_displayed_binding() {
+        for lang in Language::ALL {
+            for binding in ["alt+shift+4", "cmd+shift+4", "option+shift+3", "ctrl+alt+shift+4"] {
+                let hotkey: Hotkey = binding.parse().unwrap();
+                let hint = capture_hint(lang, Some(hotkey));
+                assert_eq!(matches!(hint, Cow::Borrowed(_)), binding == "alt+shift+4");
+                assert!(hint.contains(&hotkey.to_string()));
+            }
+            // A public Key can carry a different display label for the same physical code.
+            let mut key: Hotkey = "option+shift+4".parse().unwrap();
+            key.key.label = "四";
+            assert!(capture_hint(lang, Some(key)).contains("⌥⇧四"));
         }
     }
 
