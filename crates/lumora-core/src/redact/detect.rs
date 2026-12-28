@@ -43,6 +43,11 @@ pub(super) struct Detector {
 
 impl Detector {
     pub(super) fn scan(&mut self, text: &str, settings: &RedactSettings) -> (&[char], &[Hit]) {
+        if !may_contain_candidate(text, settings) {
+            self.chars.clear();
+            self.hits.clear();
+            return (&self.chars, &self.hits);
+        }
         self.candidates(text, |c| settings.enabled(c));
         if self.hits.is_empty() {
             return (&self.chars, &self.hits);
@@ -101,6 +106,50 @@ impl Detector {
             secrets(text, chars, hits);
         }
     }
+}
+
+fn may_contain_candidate(text: &str, settings: &RedactSettings) -> bool {
+    let mut digits = 0usize;
+    let mut most_digits = 0usize;
+    let mut dots = 0usize;
+    let mut longest = 0usize;
+    let mut run = 0usize;
+
+    for &b in text.as_bytes() {
+        run = if b.is_ascii() && b != b' ' && b != b'@' { run + 1 } else { 0 };
+        longest = longest.max(run);
+        match b {
+            b'0'..=b'9' => {
+                digits += 1;
+                most_digits = most_digits.max(digits);
+                if most_digits >= 8 && (settings.phone || settings.id_card || settings.bank_card) {
+                    return true;
+                }
+            }
+            b'.' => {
+                dots += 1;
+                if dots >= 3 && most_digits >= 4 && settings.ip_address {
+                    return true;
+                }
+            }
+            b' ' | b'-' => {}
+            _ => {
+                digits = 0;
+                if b == b'@' {
+                    if settings.email {
+                        return true;
+                    }
+                } else if b == b'?' && settings.url_token {
+                    return true;
+                }
+            }
+        }
+        if longest >= MIN_SECRET_LEN && settings.secret {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn resolve_overlaps(hits: &mut Vec<Hit>, enabled: impl Fn(Category) -> bool) {

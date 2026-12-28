@@ -149,12 +149,17 @@ pub fn find_in_text(boxes: &[TextBox], settings: &RedactSettings) -> Vec<Finding
     crate::ocr::for_each_line(boxes, |runs| {
         if let [b] = runs {
             let (chars, hits) = detector.scan(b.text.trim(), settings);
+            if hits.is_empty() {
+                return;
+            }
             let segment = layout::Segment { chars: 0..chars.len(), rect: b.rect };
             layout::append_findings(&mut findings, &[segment], chars, hits);
         } else {
             layout::join_runs(runs, &mut text, &mut segments);
             let (chars, hits) = detector.scan(&text, settings);
-            layout::append_findings(&mut findings, &segments, chars, hits);
+            if !hits.is_empty() {
+                layout::append_findings(&mut findings, &segments, chars, hits);
+            }
         }
     });
     findings

@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -603,6 +603,34 @@ Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 3
 計時涵蓋合成 OCR 框分列、偵測、座標映射、自動裁切與去重，不含文字辨識和繪製。三組配對交替順序，每版每組預熱 3 次、計時 41 批。表中取三組 P50 與 P95 的中位數，末欄為 P50 較低的配對數。Linux 隔離建置重用相同驅動程式和鎖定相依套件替身；原始工作區的離線檢查仍受缺少 `toml` 快取限制。
 
 計時涵蓋合成 OCR 框分列、偵測、座標映射、自動裁切與去重，不含文字辨識和繪製。三組配對交替順序，每版每組預熱 3 次、計時 41 批。表中取三組 P50 與 P95 的中位數，末欄為 P50 較低的配對數。Linux 隔離建置重用相同驅動程式和鎖定相依套件替身；原始工作區的離線檢查仍受缺少 `toml` 快取限制。
+
+## Batch redaction, fourth pass · 批量打码第四轮 · 批次遮罩第四輪
+
+**AP4** · [Raw data · 原始数据 · 原始資料](performance-redact-batch-4.tsv) · [Rust](../crates/lumora-core/src/redact/detect.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/performance.rs) · `0daa8be` → AP4 · short run
+
+```sh
+taskset -c 1 cargo bench --locked -j 1 -p lumora-capture --bench performance -- --redact-batch
+```
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 5 × (3 + 41) · ms / 12 pages · 毫秒 / 12 页 · 毫秒 / 12 頁
+
+| Metric · 场景 · 情境 | P50 base | P50 AP4 | P95 base | P95 AP4 | P50 × | Faster · 更快 · 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `redact_batch_clean` | 0.058298 | 0.053941 | 0.071717 | 0.064887 | 1.08× | 5/5 |
+| `redact_batch_mixed` | 0.483845 | 0.415813 | 0.519459 | 0.445999 | 1.16× | 5/5 |
+| `redact_batch_dense` | 0.530645 | 0.536174 | 0.551266 | 0.578136 | 0.99× | 0/5 |
+
+**EN** — The five-pair short run lowers P50 by 7.5% on clean pages and 14.1% on mixed pages. `Detector::scan` now rejects lines with no possible enabled candidate using a byte-level precheck. `find_in_text` skips segment construction and rectangle mapping when a line has no findings. Dense pages remain effectively flat within this short run, with P50 1.0% higher, so this slice does not claim a broad speedup.
+
+**简体** — 五组配对短测中，无命中页面的 P50 下降 7.5%，混合页面下降 14.1%。`Detector::scan` 现在用字节级预检拒绝不可能包含已启用候选项的文本行。`find_in_text` 在某行没有命中时跳过分段构造和矩形映射。密集页面在本次短测中基本持平，P50 高 1.0%，因此本切片不宣称整体提速。
+
+**繁體** — 五組配對短測中，無命中頁面的 P50 下降 7.5%，混合頁面下降 14.1%。`Detector::scan` 現在用位元組級預檢拒絕不可能包含已啟用候選項的文字列。`find_in_text` 在某列沒有命中時略過分段建立和矩形映射。密集頁面在本次短測中大致持平，P50 高 1.0%，因此本切片不宣稱整體加速。
+
+Timing covers synthetic OCR line grouping, detection, coordinate mapping, automatic clipping and deduplication. It excludes recognition, Vision, drawing and I/O. Each process warms up 3 times and collects 41 samples. Five process pairs alternate base and after order. The workspace build was unavailable offline because `toml` was not cached, so both versions used the isolated harness with the same cached dependency set.
+
+计时包括合成 OCR 分行、检测、坐标映射、自动裁剪和去重，不包括识别、Vision、绘制和读写。每个进程预热 3 次并采样 41 次，5 组进程配对交替 base 与 after 的先后顺序。工作区离线构建因未缓存 `toml` 无法运行，因此两版使用相同缓存依赖的隔离基准。
+
+計時包括合成 OCR 分列、偵測、座標映射、自動裁切和去重，不包括辨識、Vision、繪製和讀寫。每個行程預熱 3 次並取樣 41 次，5 組行程配對交替 base 與 after 的先後順序。工作區離線建置因未快取 `toml` 無法執行，因此兩版使用相同快取相依套件的隔離基準。
 
 ## Export encoding, second pass · 导出编码第二轮 · 匯出編碼第二輪
 
