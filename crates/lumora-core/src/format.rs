@@ -27,10 +27,33 @@ pub fn file_size(bytes: u64) -> String {
     format!("{v:.1} {unit}")
 }
 
+/// Append an unsigned integer in decimal. Most HUD values (frame count,
+/// dimensions and the whole part of a scaled file size) fit in four digits.
+#[inline]
+pub fn append_u64(out: &mut String, n: u64) {
+    if n >= 10_000 {
+        write!(out, "{n}").unwrap();
+        return;
+    }
+    let n = n as u32;
+    let digit = |value: u32| char::from(b'0' + (value % 10) as u8);
+    if n >= 1_000 {
+        out.push(digit(n / 1_000));
+    }
+    if n >= 100 {
+        out.push(digit(n / 100));
+    }
+    if n >= 10 {
+        out.push(digit(n / 10));
+    }
+    out.push(digit(n));
+}
+
 /// Append the same size as [`file_size`] without allocating a temporary label.
 pub fn append_file_size(out: &mut String, bytes: u64) {
     if bytes < 1000 {
-        write!(out, "{bytes} B").unwrap();
+        append_u64(out, bytes);
+        out.push_str(" B");
         return;
     }
     let (v, unit) = scaled_size(bytes);
@@ -41,7 +64,8 @@ pub fn append_file_size(out: &mut String, bytes: u64) {
     if scaled == f64::from(tenths) - 0.5 {
         write!(out, "{v:.1} {unit}").unwrap();
     } else {
-        write!(out, "{}.", tenths / 10).unwrap();
+        append_u64(out, u64::from(tenths / 10));
+        out.push('.');
         out.push(char::from(b'0' + (tenths % 10) as u8));
         out.push(' ');
         out.push_str(unit);
@@ -82,6 +106,16 @@ mod tests {
         assert_eq!(file_size(999), "999 B");
         assert_eq!(file_size(1_234_567), "1.2 MB");
         assert_eq!(file_size(5_000_000_000), "5.0 GB");
+    }
+
+    #[test]
+    fn appended_integers_match_display_across_the_fast_path_and_fallback() {
+        let mut text = String::from("≈ ");
+        for n in (0..=10_000).chain([10_001, 12_345, u64::from(u32::MAX), u64::MAX]) {
+            text.truncate("≈ ".len());
+            append_u64(&mut text, n);
+            assert_eq!(text, format!("≈ {n}"));
+        }
     }
 
     #[test]

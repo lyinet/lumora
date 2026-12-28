@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [V · TSV](performance-gif.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -3163,6 +3163,35 @@ The standalone Rust replay repeats each four-frame pattern over 4,096 frames at 
 
 M · Git blobs · `recording_backpressure.rs` de71cdde2b3f · `video_retry.rs` ed3ebc52a0c6 · `recorder.rs` bd3f54ee9b6f
 
+## GIF estimates, fifth pass · GIF 估算第五轮 · GIF 估算第五輪
+
+**BB5** · [Raw data · 原始数据 · 原始資料](performance-gif-estimate-5.tsv) · [Formatter](../crates/lumora-core/src/format.rs) · [UI](../crates/lumora-ui/src/trim_estimate.rs) · [Benchmark](../crates/lumora-ui/benches/gif_estimate.rs) · [Reproduce · 复现 · 重現](#gif-estimate-repro) · `b8d8803` → BB5 · 0.7.0 · 2026-12-28 UTC · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib format:: -- --test-threads=1
+cargo test --locked -j 1 -p lumora-ui --lib trim_estimate:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench gif_estimate
+```
+
+| Metric · 指标 · 指標 | P50 µs | P95 µs | P50 × | Faster pairs · 更快组数 · 較快組數 |
+|---|---:|---:|---:|---:|
+| `gif_estimate` | 0.5810 → 0.5810 | 0.5860 → 0.5910 | 1.00× | 0/10 |
+| `gif_drag` | 2.5040 → 1.7630 | 2.5440 → 1.7830 | 1.42× | 10/10 |
+| `gif_capped` | 0.8965 → 0.8465 | 0.9165 → 0.8815 | 1.06× | 10/10 |
+| `gif_changed` | 20.9465 → 12.6090 | 21.2015 → 12.7095 | 1.66× | 9/10 |
+
+**English** · BB5 writes up to four digits directly into the label for frame counts, dimensions and the integer part of the size. Larger values and possible rounding ties still use Rust formatting. Both versions skip unchanged labels. At 640 × 360 and 15 fps, 128 estimates produce 11 writes during fine dragging, 1 above the cap and 128 when every label changes. The mixed-rate arithmetic control tied in nine pairs and had the same median P50.
+
+Each of five rounds ran AB and BA in fresh processes (A = `b8d8803`, B = BB5). Each process ran 3 warmups and 41 timed batches per metric in English. The table takes the median of ten process percentiles per version. Speedups use unrounded P50 medians. The slower BA pair in round 4 stays in the data (`gif_changed` P50, 20.821 → 35.623 µs). Export plan and label checks run outside timing. AppKit, decoding, encoding and file I/O are excluded.
+
+**简体中文** · BB5 将帧数、尺寸和文件大小整数部分中不超过四位的数字直接写入标签。更大的数和可能处于舍入中点的值仍由 Rust 格式化。两版都跳过未变化的标签。640 × 360、15 fps 下，每批估算 128 次，细拖、持续超限、逐次变化分别写入 11、1、128 次。混合帧率纯计算有九对持平，P50 中位数相同。
+
+共五轮，每轮用独立进程按 AB、BA 各跑一对（A 为 `b8d8803`，B 为 BB5）。每进程使用英文，每项预热 3 批、计时 41 批。每版取十个进程对应分位数的中位数，倍数按未舍入的 P50 中位数计算。保留第 4 轮 BA 中变慢的一对（`gif_changed` P50 为 20.821 → 35.623 µs）。在计时外核对导出计划和标签。计时不含 AppKit、解码、编码及文件读写。
+
+**繁體中文** · BB5 將畫格數、尺寸與檔案大小整數部分中不超過四位的數字直接寫入標籤。更大的數與可能位於捨入中點的值仍由 Rust 格式化。兩版都略過未變動的標籤。640 × 360、15 fps 下，每批估算 128 次，微調、持續超限、逐次變動分別寫入 11、1、128 次。混合畫格率純計算有九對持平，P50 中位數相同。
+
+共五輪，每輪用獨立行程按 AB、BA 各跑一對（A 為 `b8d8803`，B 為 BB5）。每個行程使用英文，每項暖機 3 批、計時 41 批。每版取十個行程對應百分位數的中位數，倍數按未捨入的 P50 中位數計算。保留第 4 輪 BA 中變慢的一對（`gif_changed` P50 為 20.821 → 35.623 µs）。在計時外核對匯出計畫與標籤。計時不含 AppKit、解碼、編碼及檔案讀寫。
+
 ## GIF estimates, fourth pass · GIF 估算第四轮 · GIF 估算第四輪
 
 **BB4** · [Raw data · 原始数据 · 原始資料](performance-gif-estimate-4.tsv) · [Formatter](../crates/lumora-core/src/format.rs) · [UI](../crates/lumora-ui/src/trim_estimate.rs) · [Benchmark](../crates/lumora-ui/benches/gif_estimate.rs) · `c6ada0f` → BB4 · 0.7.0 · 2026-12-28 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
@@ -3186,8 +3215,11 @@ Each of four rounds ran AB and BA in fresh processes. A used the previous cached
 
 共四輪，每輪以獨立行程按 AB、BA 各跑一對。A 使用已有快取的舊版（`before`），B 使用 BB4（`current`）。下方第三輪的 `--baseline` 會逐次產生文字。每個行程每項暖機 3 次、取樣 41 次。表中取每版八個行程對應百分位數的中位數，倍數用未捨入的 P50 中位數計算。匯出計畫和參考文字在計時外核對。計時範圍僅含 Rust 路徑，排除 AppKit、解碼、編碼及檔案讀寫。
 
+<a id="gif-estimate-repro"></a>
 <details>
-<summary>Reproduce on Linux · Linux 复现 · Linux 重現</summary>
+<summary>BB5 / BB4 · Reproduce on Linux · Linux 复现 · Linux 重現</summary>
+
+Use `pass=5` for BB5 or `pass=4` for BB4. · 复现第五轮用 `pass=5`，第四轮用 `pass=4`。 · 重現第五輪用 `pass=5`，第四輪用 `pass=4`。
 
 Run in Bash from the repository root with the listed dependencies cached. The isolated build copies the relevant modules and chapter types into a fresh directory under `target/`. The workspace lacked cached `toml`, so the copy disables the language preference serialization test. Standard output is TSV in milliseconds.
 
@@ -3198,17 +3230,29 @@ Run in Bash from the repository root with the listed dependencies cached. The is
 ```bash
 set -euo pipefail
 mkdir -p target
-d=$(mktemp -d "$PWD/target/gif-estimate-4.XXXXXX")
+pass=5
+case "$pass" in
+  5) base=b8d8803; current= ;;
+  4) base=c6ada0f; current=2ec330d ;;
+  *) exit 2 ;;
+esac
+d=$(mktemp -d "$PWD/target/gif-estimate-$pass.XXXXXX")
+export CARGO_BUILD_JOBS=1 RAYON_NUM_THREADS=1 RUST_TEST_THREADS=1
 export CARGO_TARGET_DIR="$d/target" TMPDIR="$d" CARGO_NET_OFFLINE=true
 core=crates/lumora-core/src
 ui=crates/lumora-ui
 mkdir -p "$d/src/transcript" "$d/benches"
-cp "$core"/{geometry,filename,click_log,clip}.rs "$d/src/"
-cp "$core"/transcript/{mod,burn,srt,preview}.rs "$d/src/transcript/"
-sed -n '/^use serde::{/p; /^\/\/\/ One chapter:/,/^\/\/ ---/p' \
-  "$core/transcript/chapters.rs" > "$d/src/transcript/chapters.rs"
-sed '/^    fn pref_serde_uses_tags()/i\    #[cfg(any())]' "$core/i18n.rs" > "$d/src/i18n.rs"
-cp "$ui/benches/gif_estimate.rs" "$d/benches/"
+source_file() {
+  if [[ -n $current ]]; then git show "$current:$1"; else cat "$1"; fi
+}
+for file in geometry filename click_log clip transcript/{mod,burn,srt,preview}; do
+  source_file "$core/$file.rs" > "$d/src/$file.rs"
+done
+source_file "$core/transcript/chapters.rs" |
+  sed -n '/^use serde::{/p; /^\/\/\/ One chapter:/,/^\/\/ ---/p' > "$d/src/transcript/chapters.rs"
+source_file "$core/i18n.rs" |
+  sed '/^    fn pref_serde_uses_tags()/i\    #[cfg(any())]' > "$d/src/i18n.rs"
+source_file "$ui/benches/gif_estimate.rs" > "$d/benches/gif_estimate.rs"
 printf 'pub mod %s;\n' geometry format filename click_log clip transcript i18n > "$d/src/lib.rs"
 cat >> "$d/src/lib.rs" <<'RS'
 #[cfg(test)]
@@ -3242,17 +3286,18 @@ opts=(--manifest-path "$d/Cargo.toml" --locked -j 1)
 cargo generate-lockfile --manifest-path "$d/Cargo.toml"
 for mode in before current; do
   if [[ $mode == before ]]; then
-    git show "c6ada0f:$core/format.rs" > "$d/src/format.rs"
-    git show "c6ada0f:$ui/src/trim_estimate.rs" > "$d/src/trim_estimate.rs"
+    git show "$base:$core/format.rs" > "$d/src/format.rs"
+    git show "$base:$ui/src/trim_estimate.rs" > "$d/src/trim_estimate.rs"
   else
-    cp "$core/format.rs" "$ui/src/trim_estimate.rs" "$d/src/"
+    source_file "$core/format.rs" > "$d/src/format.rs"
+    source_file "$ui/src/trim_estimate.rs" > "$d/src/trim_estimate.rs"
   fi
   taskset -c 1 cargo bench "${opts[@]}" --bench gif_estimate --no-run
   cp "$(find "$CARGO_TARGET_DIR/release/deps" -name 'gif_estimate-*' -type f -executable)" "$d/$mode"
 done
 taskset -c 1 cargo test "${opts[@]}" --lib -- --test-threads=1 >&2
 printf 'round\tpair\tmode\tmetric\tsamples\tp50_ms\tp95_ms\n'
-for round in 1 2 3 4; do
+for ((round=1; round<=pass; round++)); do
   for pair in AB BA; do
     for pos in 0 1; do
       mode=before

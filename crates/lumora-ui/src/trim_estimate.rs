@@ -1,10 +1,9 @@
 //! The GIF label only changes at frame boundaries or when its presentation changes.
 
 use std::cell::Cell;
-use std::fmt::Write;
 
 use lumora_core::clip::GifEstimate;
-use lumora_core::format::append_file_size;
+use lumora_core::format::{append_file_size, append_u64};
 use lumora_core::i18n::{Language, Msg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,8 +58,12 @@ fn append_fields(out: &mut String, mut template: &str, fields: &[Field]) {
         if let Some(&value) = field {
             match value {
                 Field::Bytes(n) => append_file_size(out, n),
-                Field::Frames(n) => write!(out, "{n}").unwrap(),
-                Field::Dimensions((w, h)) => write!(out, "{w} × {h}").unwrap(),
+                Field::Frames(n) => append_u64(out, n as u64),
+                Field::Dimensions((w, h)) => {
+                    append_u64(out, u64::from(w));
+                    out.push_str(" × ");
+                    append_u64(out, u64::from(h));
+                }
             }
             template = &tail[2..];
         } else {
@@ -102,8 +105,16 @@ mod tests {
     #[test]
     fn language_changes_match_the_standard_formatter_with_and_without_a_cap() {
         let last = Cell::new(None);
-        for (seconds, size) in [(0.0, (1, 1)), (1.0, (640, 360)), (100.0, (640, 360)), (100.0, (u32::MAX, u32::MAX))] {
-            let e = GifEstimate::new(TrimRange::full(seconds), 15, size);
+        for (seconds, fps, size) in [
+            (0.0, 15, (1, 1)),
+            (1.0, 15, (640, 360)),
+            (999.0, 1, (999, 1_000)),
+            (1_000.0, 1, (9_999, 10_000)),
+            (80.0, 15, (640, 360)),
+            (100.0, 15, (640, 360)),
+            (100.0, 15, (u32::MAX, u32::MAX)),
+        ] {
+            let e = GifEstimate::new(TrimRange::full(seconds), fps, size);
             for language in Language::ALL {
                 let label = EstimateLabel::new(e, size, language);
                 let mut expected = format_args_into(
