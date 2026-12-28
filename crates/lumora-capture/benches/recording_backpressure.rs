@@ -6,6 +6,7 @@
 //! Add `-- --frames-2` or `-- --frames-2-mixed` for intermittent stalls (AS).
 //! Add `-- --encoding-2` or `-- --encoding-2-mixed` for prolonged stalls (AV).
 //! Use `-- --encoding-2-dense` for sustained backpressure with jitter (AV).
+//! Use `-- --encoding-3` for a short three-round hot replay (AW).
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
@@ -28,6 +29,7 @@ fn main() {
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
+            "--encoding-3" => return encoding_round3(),
             _ => {}
         }
     }
@@ -239,6 +241,42 @@ fn encoding_pressure() {
         let mask = if id % 64 < 8 { 0xd5 } else { 0xf5 };
         mask & (1 << (id % 8)) != 0
     });
+}
+
+// AW3 keeps the benchmark short enough for a local edit loop while exercising
+// the repeated miss, phase-shift and dispatch-lag paths three times.
+fn encoding_round3() {
+    const CLIPS: usize = 1_024;
+    const FRAMES: usize = 128;
+    println!("round\tcase\tpolicy\tfps\tclips\tframes\telapsed_us\twritten\tprobes\theld_us");
+    for (case, stalls, lag) in
+        [("steady", [12, 12], [0, 0]), ("alternating", [12, 40], [0, 0]), ("jitter", [12, 10], [0, 5])]
+    {
+        for round in 1..=3 {
+            for mode in [Policy::Intermittent, Policy::Shifted] {
+                let start = Instant::now();
+                let mut written = 0usize;
+                let mut probes = 0u64;
+                let mut held_us = 0u128;
+                for _ in 0..CLIPS {
+                    let (ids, attempts, _, _, held) = replay(mode, 60, stalls, lag.map(Duration::from_millis), FRAMES);
+                    written += ids.len();
+                    probes += u64::from(attempts);
+                    held_us += held.as_micros();
+                }
+                let elapsed_us = start.elapsed().as_micros();
+                std::hint::black_box((written, probes, held_us, elapsed_us));
+                let policy = match mode {
+                    Policy::Intermittent => "4c52b1d",
+                    Policy::Shifted => "shifted",
+                    _ => unreachable!(),
+                };
+                println!(
+                    "{round}\t{case}\t{policy}\t60\t{CLIPS}\t{FRAMES}\t{elapsed_us}\t{written}\t{probes}\t{held_us}"
+                );
+            }
+        }
+    }
 }
 
 fn pressure_pair<const N: usize>(

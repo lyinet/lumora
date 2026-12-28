@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -81,6 +81,38 @@ Each profile replays 4,096 clips of 128 frames per rate. Mixed repeats AS and ga
 **繁體中文** · 60 fps 下交替阻塞 12 和 40 毫秒（30 fps 下為 24 和 40 毫秒）時，原本的長重試總是遇到較慢的畫格。連續五次長重試失敗且期間沒有寫入，下一格沿用長等待。若成功，下次失敗後仍可再試一次。若嘗試失敗，依最新排程延遲正常退避。直接寫入會將計數歸零。佇列仍最多保留一格和一個計時工作。
 
 每種負載、每個影格率各重播 4,096 段，每段 128 格。混合重播沿用 AS，共多寫一格。密集重播中每格首次寫入都受阻，並模擬排程抖動。總寫入增加 7.42%，累計持格時間增加 3.44%，其中 617 段寫入減少。`late_trial` 中計時器在 30 fps 下延遲 12 毫秒或在 60 fps 下延遲 5 毫秒，下一格直接寫入導致上一格遺失。以上為虛擬時鐘計數，編碼吞吐量和記憶體仍需在 macOS 實測。
+
+## Recording encoder backpressure, third pass · 录屏编码背压第三轮 · 錄影編碼背壓第三輪
+
+**AW3** · [Raw data · 原始数据 · 原始資料](performance-recording-encoding-3.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · `AV` → AW3 · 0.7.0
+
+```sh
+cargo test --locked -j 1 -p lumora-capture --test video_retry -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --encoding-3
+```
+
+Linux x86_64 · CPU 1 · rustc 1.99.1 · 3 process runs · 3 rounds per run · 1,024 clips × 128 frames · 60 fps
+
+| Case · 场景 · 情境 | Policy · 策略 · 策略 | Base P50 µs | After P50 µs | P50 × | After written / probes · 写入 / 检查 · 寫入 / 檢查 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| steady | shifted | 5,297 | 5,093 | 1.04× | 130,048 / 131,072 |
+| alternating | shifted | 5,222 | 5,088 | 1.03× | 60,416 / 131,072 |
+| jitter | shifted | 4,027 | 4,125 | 0.98× | 65,536 / 66,560 |
+| steady | 4c52b1d control | 5,370 | 5,152 | 1.04× | 130,048 / 131,072 |
+| alternating | 4c52b1d control | 6,355 | 6,157 | 1.03× | 0 / 131,072 |
+| jitter | 4c52b1d control | 4,258 | 4,145 | 1.03× | 65,536 / 66,560 |
+
+**English** · AW3 precomputes the two windows derived from `late_delay` when `VideoRetry` is created. `on_retry_written` and `backoff_after_miss` reuse those `Duration` values, removing repeated multiplication and division from feedback events. The shifted path keeps the same written IDs, probe counts and retention totals. Its short-run P50 is 1.04× in `steady`, 1.03× in `alternating` and 0.98× in `jitter`. The jitter result is within short-run variation. This supports a small hot-path improvement and says nothing about native encoder throughput, capture scheduling, memory RSS or end-to-end latency.
+
+**简体中文** · AW3 在创建 `VideoRetry` 时预先计算由 `late_delay` 派生的两个时间窗口。`on_retry_written` 和 `backoff_after_miss` 复用这些 `Duration` 值，减少反馈事件中的重复乘除计算。`shifted` 路径保持相同的写入编号、检查次数和持帧累计值。短测 P50 在 `steady` 为 1.04 倍，在 `alternating` 为 1.03 倍，在 `jitter` 为 0.98 倍。`jitter` 结果处于短测波动范围内。该结果只支持热点路径的小幅改善，不代表原生编码吞吐、采集调度、RSS 或端到端延迟。
+
+**繁體中文** · AW3 在建立 `VideoRetry` 時預先計算由 `late_delay` 衍生的兩個時間視窗。`on_retry_written` 和 `backoff_after_miss` 重用這些 `Duration` 值，減少回饋事件中的重複乘除計算。`shifted` 路徑維持相同的寫入編號、檢查次數和持格累計值。短測 P50 在 `steady` 為 1.04 倍，在 `alternating` 為 1.03 倍，在 `jitter` 為 0.98 倍。`jitter` 結果處於短測波動範圍內。這項結果只支持熱點路徑的小幅改善，不代表原生編碼吞吐量、擷取排程、RSS 或端到端延遲。
+
+**English** · Each source version ran the same three cases in one executable, with three internal rounds and three sequential process runs. The raw file records all 108 timed rows. `steady` uses two 12 ms stalls, `alternating` uses 12/40 ms stalls and `jitter` uses 12/10 ms stalls with 5 ms dispatch lag on every second frame. Every replay checks increasing frame IDs and at most one retained frame. The workspace locked build still lacks `toml`, so this short check used a direct `rustc -O` build of the benchmark and standalone `video_retry` test.
+
+**简体中文** · 两个版本使用同一个可执行程序依次运行三个场景，每次含三轮，外层连续运行三次。原始文件记录 108 行计时结果。`steady` 使用两个 12 毫秒阻塞，`alternating` 使用 12/40 毫秒交替阻塞，`jitter` 使用 12/10 毫秒阻塞并让每隔一帧迟到 5 毫秒。每次回放都检查帧编号递增，持有帧最多一张。工作区锁定构建仍缺少 `toml`，因此本短测使用基准和独立 `video_retry` 测试的直接 `rustc -O` 构建。
+
+**繁體中文** · 兩個版本使用同一個可執行程式依序執行三種情境，每次含三輪，外層連續執行三次。原始檔案記錄 108 行計時結果。`steady` 使用兩個 12 毫秒阻塞，`alternating` 使用 12/40 毫秒交替阻塞，`jitter` 使用 12/10 毫秒阻塞並讓每隔一格延遲 5 毫秒。每次重播都檢查畫格編號遞增，保留畫格最多一張。工作區鎖定建置仍缺少 `toml`，因此本短測使用基準和獨立 `video_retry` 測試的直接 `rustc -O` 建置。
 
 ## Scrolling capture memory, third pass · 滚动截图内存第三轮 · 捲動截圖記憶體第三輪
 

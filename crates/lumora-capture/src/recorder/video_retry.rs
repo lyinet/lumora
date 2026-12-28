@@ -52,6 +52,8 @@ pub(crate) struct VideoRetry<T> {
     timer: Timer,
     delay: Duration,
     late_delay: Duration,
+    hint_window: Duration,
+    recovery_ttl: Duration,
     cadence: Cadence,
     burst: Burst,
     hint: Option<(Instant, Hint)>,
@@ -62,11 +64,15 @@ impl<T> VideoRetry<T> {
     pub(crate) fn new(fps: u32) -> Self {
         // Leave a quarter of the frame interval for dispatch jitter at 30/60 fps.
         let late_delay = Duration::from_micros(750_000 / u64::from(fps.clamp(30, 60)));
+        let hint_window = late_delay * 8 / 3;
+        let recovery_ttl = late_delay * 2;
         Self {
             latest: None,
             timer: Timer::Idle,
             delay: VIDEO_RETRY_DELAY,
             late_delay,
+            hint_window,
+            recovery_ttl,
             cadence: Cadence::Alternating(0),
             burst: Burst::Uncertain,
             hint: None,
@@ -155,7 +161,7 @@ impl<T> VideoRetry<T> {
             self.burst = Burst::Uncertain;
         } else if !matches!(self.burst, Burst::Uncertain) {
             self.trial_after = None;
-            self.hint = Some((now + self.late_delay * 2, Hint::Extend(self.delay)));
+            self.hint = Some((now + self.recovery_ttl, Hint::Extend(self.delay)));
         }
     }
 
@@ -216,7 +222,7 @@ impl<T> VideoRetry<T> {
         };
         // An 8 ms probe can fire much earlier than an extended one. Allow
         // two frame intervals from this miss for the next busy callback.
-        self.hint = Some((now + self.late_delay * 8 / 3, hint));
+        self.hint = Some((now + self.hint_window, hint));
     }
 
     /// A busy probe drops its sample. If even the longer probe missed,
