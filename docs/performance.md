@@ -307,6 +307,32 @@ The timer covers grouping synthetic OCR boxes, detection, geometry and automatic
 
 計時涵蓋合成 OCR 框分列、偵測、座標映射、自動裁切與去重，不含文字辨識和繪製。五組配對交替順序，每版每組預熱 3 次、計時 41 批。表中分別取各組 P50 和 P95 的中位數，末欄為 P50 較低的組數。Linux 隔離建置共用相同的驅動程式和相依套件，syn 3.0.9、itoa 1.0.18 對應工作區鎖定的 3.0.10、1.0.19。使用下方 Bash 指令碼設定 `run=AP` 可按鎖定版本複測。歷史 Z 組的最佳化版已固定到 `aaf8fbf`。
 
+## Batch redaction, third pass · 批量打码第三轮 · 批次遮罩第三輪
+
+**AP3** · [Raw data · 原始数据 · 原始資料](performance-redact-batch-3.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs) · `425796c` → AP3 · short run
+
+```sh
+cargo bench --locked -j 1 -p lumora-capture --bench performance -- --redact-batch
+```
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · 3 × (3 + 41) · ms / 12 pages · 毫秒 / 12 页 · 毫秒 / 12 頁
+
+| Metric · 场景 · 情境 | P50 base | P50 AP3 | P95 base | P95 AP3 | P50 × | Faster · 更快 · 較快 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `redact_batch_clean` | 0.060881 | 0.060782 | 0.074902 | 0.085839 | 1.00× | 2/3 |
+| `redact_batch_mixed` | 0.404566 | 0.404576 | 0.469624 | 0.486089 | 1.00× | 1/3 |
+| `redact_batch_dense` | 0.571927 | 0.547170 | 0.648723 | 0.646149 | 1.05× | 3/3 |
+
+**EN** — For 12 sequential pages, the short three-pair run keeps clean and mixed median time effectively flat and lowers dense median time by 4.33%. Empty or single-hit scans now return before overlap processing. Disjoint row masks skip the containment sweep after retaining the existing largest-first ordering. The clean and mixed P95 values are noisy in this short run, so this slice does not claim a broad speedup.
+
+**简体** — 每批串行处理 12 页，三对短测中无命中和混合组的中位数基本持平，密集组中位数下降 4.33%。空命中或单命中扫描在重叠处理前直接返回；互不包含的逐行遮罩在保持原有面积优先顺序后跳过包含关系扫描。本次短测的无命中和混合组 P95 受噪声影响，因此不宣称整体提速。
+
+**繁體** — 每批依序處理 12 頁，三對短測中無命中和混合組的中位數基本持平，密集組中位數下降 4.33%。空命中或單命中掃描在重疊處理前直接返回；互不包含的逐行遮罩在保留原有面積優先順序後跳過包含關係掃描。本次短測的無命中和混合組 P95 受雜訊影響，因此不宣稱整體提速。
+
+計時涵蓋合成 OCR 框分列、偵測、座標映射、自動裁切與去重，不含文字辨識和繪製。三組配對交替順序，每版每組預熱 3 次、計時 41 批。表中取三組 P50 與 P95 的中位數，末欄為 P50 較低的配對數。Linux 隔離建置重用相同驅動程式和鎖定相依套件替身；原始工作區的離線檢查仍受缺少 `toml` 快取限制。
+
+計時涵蓋合成 OCR 框分列、偵測、座標映射、自動裁切與去重，不含文字辨識和繪製。三組配對交替順序，每版每組預熱 3 次、計時 41 批。表中取三組 P50 與 P95 的中位數，末欄為 P50 較低的配對數。Linux 隔離建置重用相同驅動程式和鎖定相依套件替身；原始工作區的離線檢查仍受缺少 `toml` 快取限制。
+
 ## Export encoding, second pass · 导出编码第二轮 · 匯出編碼第二輪
 
 **AO** · [Raw data · 原始数据 · 原始資料](performance-encode-2.tsv) · [PNG](../crates/lumora-capture/src/image/fast_png.rs) · [Benchmark · 基准 · 基準](../crates/lumora-capture/benches/encode.rs)

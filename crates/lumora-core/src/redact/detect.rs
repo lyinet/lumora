@@ -44,6 +44,9 @@ pub(super) struct Detector {
 impl Detector {
     pub(super) fn scan(&mut self, text: &str, settings: &RedactSettings) -> (&[char], &[Hit]) {
         self.candidates(text, |c| settings.enabled(c));
+        if self.hits.is_empty() {
+            return (&self.chars, &self.hits);
+        }
         // The three number categories share a classifier. Apply individual
         // switches to its result before any hit can suppress another.
         resolve_overlaps(&mut self.hits, |c| settings.enabled(c));
@@ -102,6 +105,9 @@ impl Detector {
 
 fn resolve_overlaps(hits: &mut Vec<Hit>, enabled: impl Fn(Category) -> bool) {
     hits.retain(|h| enabled(h.category) && !h.range.is_empty());
+    if hits.len() <= 1 {
+        return;
+    }
     if hits.windows(2).all(|pair| pair[0].range.end <= pair[1].range.start) {
         return;
     }

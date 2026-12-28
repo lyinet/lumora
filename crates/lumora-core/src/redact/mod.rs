@@ -282,14 +282,17 @@ fn mapped_rects(findings: &[Finding], scale: f64, canvas: Rect) -> impl Iterator
 }
 
 fn remove_contained(mut all: Vec<Rect>) -> Vec<Rect> {
+    let ordered = all.windows(2).all(|pair| {
+        let (left, right) = (&pair[0], &pair[1]);
+        left.max_y() <= right.min_y()
+            || (left.min_y() == right.min_y()
+                && left.max_y() == right.max_y()
+                && left.min_x() < right.min_x()
+                && left.max_x() < right.max_x())
+    });
     // Preserve largest-first output and input order for equal areas.
     all.sort_by(|a, b| b.area().total_cmp(&a.area()));
-    // For disjoint rows of left-to-right masks, no containment is
-    // possible. Equal vertical extents within a row make this transitive.
-    if all.windows(2).all(|pair| {
-        let (a, b) = (&pair[0], &pair[1]);
-        a.max_y() <= b.min_y() || (a.min_y() == b.min_y() && a.max_y() == b.max_y() && a.max_x() <= b.min_x())
-    }) {
+    if ordered {
         return all;
     }
     if all.len() < 32 {
