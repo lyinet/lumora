@@ -16,7 +16,7 @@ use lumora_capture::image::StitchPart;
 use lumora_capture::screenshot::{self, Shot, ShotOptions, ShotTarget};
 use lumora_capture::CaptureError;
 use lumora_core::annotate::{Document, Shape, Style};
-use lumora_core::filename::{render, unique_path, CaptureKind};
+use lumora_core::filename::unique_screenshot_path;
 use lumora_core::geometry::{Rect, Size};
 use lumora_core::selection::Target;
 use lumora_core::snap::WindowList;
@@ -321,7 +321,7 @@ impl App {
         // Snapshot just the export options. Avoid cloning unrelated settings
         // (including custom redaction rules) before presenting the card.
         let s = self.settings.borrow();
-        let stem = render(&s.general.filename_template, &system::now_parts(), CaptureKind::Screenshot);
+        let now = system::now_parts();
         let temp = !s.general.save_to_disk;
         let dir = if temp { system::temp_dir() } else { s.save_folder(&self.home) };
         let play_sounds = s.general.play_sounds;
@@ -329,12 +329,8 @@ impl App {
         let show_card = s.general.show_quick_access && !edit_now;
         let copy = s.general.copy_to_clipboard;
         let style = s.beautify.clone();
+        let file = unique_screenshot_path(&dir, &s.general.filename_template, &now, std::path::Path::exists);
         drop(s);
-        // Skip names whose `.lumora` sibling exists too (an orphaned document
-        // must not be overwritten).
-        let file = unique_path(&dir, &stem, CaptureKind::Screenshot.extension(), |p| {
-            lumora_core::lumora_doc::pair_taken(p, |q| q.exists())
-        });
 
         if play_sounds {
             system::play_shutter();

@@ -52,36 +52,41 @@ impl CaptureKind {
     }
 }
 
+const DEFAULT_STEM_LEN: usize = "Lumora 0000-00-00 at 00.00.00".len();
+
 /// The default name has fixed separators and seven pairs of decimal digits.
 /// Keep the usual formatting rules for wider fields and signed years.
-fn default_stem(t: &DateTimeParts) -> String {
+fn push_default_stem(out: &mut String, t: &DateTimeParts) {
+    use std::fmt::Write;
+
     fn push_pair(out: &mut String, n: u32) {
         out.push(char::from(b'0' + (n / 10) as u8));
         out.push(char::from(b'0' + (n % 10) as u8));
     }
 
     if !(0..=9999).contains(&t.year) || [t.month, t.day, t.hour, t.minute, t.second].iter().any(|&n| n > 99) {
-        return format!(
+        write!(
+            out,
             "Lumora {:04}-{:02}-{:02} at {:02}.{:02}.{:02}",
             t.year, t.month, t.day, t.hour, t.minute, t.second
-        );
+        )
+        .expect("writing to a String");
+        return;
     }
     let year = t.year as u32;
-    let mut out = String::with_capacity("Lumora 0000-00-00 at 00.00.00".len());
     out.push_str("Lumora ");
-    push_pair(&mut out, year / 100);
-    push_pair(&mut out, year % 100);
+    push_pair(out, year / 100);
+    push_pair(out, year % 100);
     out.push('-');
-    push_pair(&mut out, t.month);
+    push_pair(out, t.month);
     out.push('-');
-    push_pair(&mut out, t.day);
+    push_pair(out, t.day);
     out.push_str(" at ");
-    push_pair(&mut out, t.hour);
+    push_pair(out, t.hour);
     out.push('.');
-    push_pair(&mut out, t.minute);
+    push_pair(out, t.minute);
     out.push('.');
-    push_pair(&mut out, t.second);
-    out
+    push_pair(out, t.second);
 }
 
 /// Expand `template` into a file stem (no extension). The result is
@@ -89,7 +94,9 @@ fn default_stem(t: &DateTimeParts) -> String {
 /// dropped, and leading dots are removed so files are never hidden.
 pub fn render(template: &str, t: &DateTimeParts, kind: CaptureKind) -> String {
     if template == DEFAULT_TEMPLATE {
-        return default_stem(t);
+        let mut stem = String::with_capacity(DEFAULT_STEM_LEN);
+        push_default_stem(&mut stem, t);
+        return stem;
     }
     let date = format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
     let time = format!("{:02}.{:02}.{:02}", t.hour, t.minute, t.second);
@@ -132,7 +139,59 @@ pub fn unique_path(dir: &Path, stem: &str, ext: &str, exists: impl Fn(&Path) -> 
     if !exists(&first) {
         return first;
     }
-    (2..10_000).map(|n| dir.join(format!("{stem} ({n}).{ext}"))).find(|p| !exists(p)).unwrap_or(first)
+    numbered_path(dir, stem, ext, exists).unwrap_or(first)
+}
+
+fn numbered_path(dir: &Path, stem: &str, ext: &str, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    (2..10_000).map(|n| dir.join(format!("{stem} ({n}).{ext}"))).find(|p| !exists(p))
+}
+
+/// Check both the screenshot and its matching document for name conflicts.
+/// Like [`unique_path`], return the original candidate if all numbers are taken.
+pub fn unique_screenshot_path(
+    dir: &Path,
+    template: &str,
+    t: &DateTimeParts,
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    use crate::lumora_doc::{pair_taken, EXTENSION};
+
+    let png = CaptureKind::Screenshot.extension();
+    let taken = |p: &Path| pair_taken(p, &exists);
+    let general = || {
+        let stem = render(template, t, CaptureKind::Screenshot);
+        unique_path(dir, &stem, png, taken)
+    };
+    if template != DEFAULT_TEMPLATE {
+        return general();
+    }
+
+    // Pushing an empty component adds a separator only where needed.
+    // Reuse its storage for the default stem, both probes and the result.
+    let mut prefix = PathBuf::with_capacity(dir.as_os_str().len() + DEFAULT_STEM_LEN + EXTENSION.len() + 2);
+    prefix.push(dir);
+    prefix.push("");
+    let Ok(mut file) = prefix.into_os_string().into_string() else {
+        return general(); // Preserve non-UTF-8 directory names verbatim.
+    };
+    let stem_start = file.len();
+    push_default_stem(&mut file, t);
+    let stem_end = file.len();
+    file.push('.');
+    let ext_start = file.len();
+    let mut probe = |ext: &str| {
+        file.truncate(ext_start);
+        file.push_str(ext);
+        exists(Path::new(&file))
+    };
+    if probe(png) || probe(EXTENSION) {
+        if let Some(path) = numbered_path(dir, &file[stem_start..stem_end], png, taken) {
+            return path;
+        }
+    }
+    file.truncate(ext_start);
+    file.push_str(png);
+    file.into()
 }
 
 #[cfg(test)]
@@ -202,5 +261,65 @@ mod tests {
                 assert_eq!(actual.as_os_str(), expected.as_os_str());
             }
         }
+    }
+
+    #[test]
+    fn screenshot_name_matches_render_and_join() {
+        for dir in ["", ".", "/", "caps", "/截图/相片//", "/folder.with.dots"] {
+            let dir = Path::new(dir);
+            for template in [DEFAULT_TEMPLATE, "{kind} {hh}:{mm}.{ss}", "图.像", "..."] {
+                for t in [T, DateTimeParts { year: -1, ..T }, DateTimeParts { year: 10_000, day: u32::MAX, ..T }] {
+                    let stem = render(template, &t, CaptureKind::Screenshot);
+                    let expected = dir.join(format!("{stem}.png"));
+                    let actual = unique_screenshot_path(dir, template, &t, |_| false);
+                    assert_eq!(actual.as_os_str(), expected.as_os_str());
+
+                    let doc = crate::lumora_doc::doc_path_for(&expected);
+                    let next = unique_screenshot_path(dir, template, &t, |p| p == doc);
+                    assert_eq!(next.as_os_str(), dir.join(format!("{stem} (2).png")).as_os_str());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn screenshot_checks_the_document_only_when_the_png_is_free() {
+        use std::cell::RefCell;
+
+        let dir = Path::new("shots");
+        let seen = RefCell::new(Vec::new());
+        let name = |suffix: &str| dir.join(format!("Lumora 2026-11-15 at 04.30.12{suffix}"));
+        for (taken, probes) in [
+            ([".png", " (2).lumora"], [".png", " (2).png", " (2).lumora", " (3).png", " (3).lumora"]),
+            ([".lumora", " (2).png"], [".png", ".lumora", " (2).png", " (3).png", " (3).lumora"]),
+        ] {
+            let taken = taken.map(name);
+            let path = unique_screenshot_path(dir, DEFAULT_TEMPLATE, &T, |p| {
+                seen.borrow_mut().push(p.to_path_buf());
+                taken.iter().any(|q| q == p)
+            });
+            assert_eq!(path, name(" (3).png"));
+            assert_eq!(seen.take(), probes.map(name));
+        }
+    }
+
+    #[test]
+    fn exhausted_screenshot_numbers_return_the_first_png() {
+        let path = unique_screenshot_path(Path::new(""), DEFAULT_TEMPLATE, &T, |p| {
+            p.extension().unwrap() == crate::lumora_doc::EXTENSION
+        });
+        assert_eq!(path, Path::new("Lumora 2026-11-15 at 04.30.12.png"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn screenshot_preserves_non_utf8_directories() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = Path::new(OsStr::from_bytes(b"/shots/\xff"));
+        let doc = dir.join("Lumora 2026-11-15 at 04.30.12.lumora");
+        let path = unique_screenshot_path(dir, DEFAULT_TEMPLATE, &T, |p| p == doc);
+        assert_eq!(path, dir.join("Lumora 2026-11-15 at 04.30.12 (2).png"));
     }
 }

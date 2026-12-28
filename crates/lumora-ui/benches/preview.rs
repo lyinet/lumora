@@ -9,10 +9,9 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use lumora_core::filename::{render, unique_path, CaptureKind, DateTimeParts, DEFAULT_TEMPLATE};
+use lumora_core::filename::{unique_screenshot_path, DateTimeParts, DEFAULT_TEMPLATE};
 use lumora_core::geometry::appkit_rect_to_local_top_down;
 use lumora_core::layout::{card_size, first_card_frame, fly_transform, offscreen_left, stack_slots, FlyTransform};
-use lumora_core::lumora_doc::pair_taken;
 use lumora_core::spring::Spring;
 use lumora_core::{Rect, Size};
 use lumora_ui::tokens::{motion, size};
@@ -48,8 +47,7 @@ fn screenshot_path(dir: &Path) -> PathBuf {
 }
 
 fn screenshot_path_with(dir: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
-    let stem = render(black_box(DEFAULT_TEMPLATE), black_box(&DATE), CaptureKind::Screenshot);
-    unique_path(dir, &stem, CaptureKind::Screenshot.extension(), |p| pair_taken(p, &exists))
+    unique_screenshot_path(dir, black_box(DEFAULT_TEMPLATE), black_box(&DATE), exists)
 }
 
 // Isolate naming from filesystem latency. Keep both the image and sidecar
