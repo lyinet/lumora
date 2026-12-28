@@ -47,6 +47,9 @@ fn open_source(source: &ExportSource) -> io::Result<(File, Metadata)> {
         // Do not follow a replacement symlink or block on a named pipe.
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
+    // Unix opens already reject symlinks and the handle metadata check below
+    // rejects non-regular files, so a second path metadata call is redundant.
+    #[cfg(not(unix))]
     if !fs::symlink_metadata(&source.path)?.is_file() {
         return Err(io::ErrorKind::InvalidInput.into());
     }

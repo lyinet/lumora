@@ -1416,6 +1416,31 @@ cargo test --locked -j 1 -p lumora-core --lib -- export:: history:: i18n:: --tes
 
 **繁體中文** · 本輪讓連續批次重用一個 `Copier` 工作區。複製緩衝區只在來源檔案需要時增長，目標資料夾變更時清除同名後綴快取。兩次短測使用同一個隔離最佳化建置。每次交替執行三組配對，每種方法每組暖身一次並取樣五次。表格取六個 P50 的中位數。選取列用來核對未變更的選取基準。複製列計入排入、檔案複製、同步和防覆寫發布，檔名與位元組在計時外核對。八個 8 KiB 檔案沒有穩定收益。三十二個 256 位元組檔案整體為 1.06 倍，六組配對中批次方式有三組較快。資料是同一建置的 Linux 結果，不能推斷 macOS 或端對端匯出耗時。
 
+## Export queue, third pass · 导出队列第三轮 · 匯出佇列第三輪
+
+**BE** · [TSV](performance-export-queue-3.tsv) · [Rust](../crates/lumora-core/benches/export_queue.rs) · `d1a057f` → working tree · Linux x86_64 · CPU 1 · rustc 1.99.1 · µs
+
+```sh
+mkdir -p target/perf-tmp
+TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-core --bench export_queue
+cargo test --locked -j 1 -p lumora-core --lib -- export:: history:: i18n:: --test-threads=1
+```
+
+| Metric · 指标 · 指標 | single P50 µs | batch P50 µs | Faster P50 · 更快 · 較快 |
+| --- | ---: | ---: | ---: |
+| `select_1_of_1024` | 134.131 → 128.583 (1.04×) | 52.468 → 52.319 (1.00×) | 9/9 · 9/9 |
+| `select_128_of_1024` | 8274.022 → 8343.436 (0.99×) | 97.357 → 103.335 (0.94×) | 7/9 · 2/9 |
+| `select_1024_of_1024` | 66534.620 → 66292.447 (1.00×) | 311.218 → 314.162 (0.99×) | 8/9 · 2/9 |
+| `copy_8_unique` | 266.270 → 247.281 (1.08×) | 263.696 → 250.756 (1.05×) | 7/9 · 7/9 |
+| `copy_8_same_name` | 395.303 → 382.114 (1.03×) | 373.230 → 353.110 (1.06×) | 8/9 · 9/9 |
+| `copy_32_tiny` | 1010.006 → 941.743 (1.07×) | 1000.412 → 942.205 (1.06×) | 8/9 · 9/9 |
+
+**English** · On Unix, `open_source` already opens with `O_NOFOLLOW | O_NONBLOCK` and checks the opened handle's metadata. The Unix path now skips the earlier `symlink_metadata` call. Non-Unix keeps its path precheck. Post-copy path and inode checks remain. Three short runs alternated three pairs. Each pair warmed each variant once and collected five samples per mode. The table reports the median of nine paired P50s. `×` is before divided by after. Faster counts compare each after P50 with its paired before P50. Selection rows are regression context. Copy rows include enqueue, copying, sync and no-clobber publication, with output checks outside the timer. The full workspace lacked `toml`, so the dual-source comparison used an isolated optimized build. These figures do not establish a macOS or end-to-end export improvement.
+
+**简体中文** · Unix 路径已经使用 `O_NOFOLLOW | O_NONBLOCK` 打开源文件，并检查打开句柄的元数据。现在 Unix 路径跳过前置的 `symlink_metadata` 调用。非 Unix 保留路径预检查。复制后的路径和 inode 检查保持不变。三次短测各交替三组配对，每组每种版本预热一次，每种模式采样五次。表中取九个配对 P50 的中位数。`×` 为修改前除以修改后。更快计数比较每个配对中修改后的 P50 是否低于修改前。选择行用于回归核对。复制行包含入队、复制、同步和防覆盖发布，输出检查在计时外完成。本机完整工作区缺少 `toml`，因此新旧源码对比使用隔离优化构建。数据不能证明 macOS 或端到端导出耗时改善。
+
+**繁體中文** · Unix 路徑已使用 `O_NOFOLLOW | O_NONBLOCK` 開啟來源檔案，並檢查已開啟控制代碼的中繼資料。現在 Unix 路徑略過前置的 `symlink_metadata` 呼叫。非 Unix 保留路徑預檢查。複製後的路徑與 inode 檢查維持不變。三次短測各交替三組配對，每組每種版本暖身一次，每種模式取樣五次。表中取九個配對 P50 的中位數。`×` 為修改前除以修改後。較快計數比較每個配對中修改後的 P50 是否低於修改前。選取列用於回歸核對。複製列包含排入、複製、同步和防覆寫發佈，輸出檢查在計時外完成。本機完整工作區缺少 `toml`，因此新舊原始碼對比使用隔離最佳化建置。資料不能證明 macOS 或端對端匯出耗時改善。
+
 ## Share links, third pass · 分享链接第三轮 · 分享連結第三輪
 
 **AY** · [Raw data · 原始数据 · 原始資料](performance-share-links-3.tsv) · [Rust](../crates/lumora-core/benches/share_links.rs) · `3a73996` → AY · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · µs
