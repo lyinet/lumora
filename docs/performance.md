@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [N · TSV](performance-ocr-batch.tsv) · [O · TSV](performance-redact-batch.tsv) · [P · TSV](performance-editor-undo.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [S · TSV](performance-recording-frames.tsv) · [T · TSV](performance-share-upload.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [V · TSV](performance-gif.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [X · TSV](performance-editor-layers.tsv) · [Y · TSV](performance-history-search.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -710,6 +710,58 @@ Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · thin LTO · 1 codegen 
 - **简体中文** · 沿用 Y 组六个场景和 5,000 条合成记录，增加 OCR 全部命中（`sCreenShot`）与同为 `ot` 结尾的无命中（`snapshot`）。计时包含已有快照上的查询更新和每步最多 120 个缩略图键。计时外核对数量、显示键和最终顺序。排除加载、识别、解码与 AppKit。
 - **繁體中文** · 沿用 Y 組六個情境與 5,000 筆合成記錄，增加 OCR 全部命中（`sCreenShot`）與同為 `ot` 結尾的無命中（`snapshot`）。計時包含既有快照的查詢更新與每步最多 120 個縮圖鍵。計時外核對數量、顯示鍵與最終順序。排除載入、辨識、解碼與 AppKit。
 
+## Screenshot preview, fourth pass · 捕获首帧第四轮 · 擷取首幀第四輪
+
+**W4** · [Raw data · 原始数据 · 原始資料](performance-first-frame-r4.tsv) · [Motion](../crates/lumora-ui/src/tokens.rs) · [Benchmark](../crates/lumora-ui/benches/preview.rs) · `00d0efa` → W4 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+| Metric · 指标 · 指標 | P50 µs | P95 µs | P50 × | Faster pairs · 更快组数 · 較快組數 |
+|---|---:|---:|---:|---:|
+| `preview_prepare_first` | 15.554 → 7.446 | 34.176 → 10.456 | 2.09× | 35/36 |
+| `preview_prepare` | 4.682 → 5.584 | 4.872 → 6.290 | 0.84× | 16/36 |
+| `preview_fly_3x64` | 1.082 → 1.392 | 1.117 → 1.538 | 0.78× | 18/36 |
+| `preview_path` | 4.512 → 4.602 | 5.648 → 5.828 | 0.98× | 16/36 |
+| `preview_tick_128` | 26.170 → 26.174 | 26.335 → 26.560 | 1.00× | 15/36 |
+| `preview_initial_128` | 0.836 → 1.257 | 0.856 → 1.327 | 0.67× | 12/36 |
+
+**English** · The fixed flight spring now uses the exact duration at tick 542, checked bit for bit against the solver. The previous version solved it on first use (`--lazy-flight`). Custom springs still use the solver. First preparation sped up 1.88×, 2.22×, 2.15× and 2.12× across four rounds. Warm preparation and the 64 groups of three duration lookups slowed down. The unchanged initial placement control also slowed down, so this run cannot isolate the cause.
+
+Each round alternated the order of nine fresh process pairs using one binary. The first preparation ran once per process after warming path lookup. It includes naming, two file checks, geometry, flight durations and card placement. The round P50 and P95 are the median and maximum of nine first uses. Other rows use one warmup and nine samples per process, then the round median of each percentile. The table shows medians across rounds and counts lower paired P50s. The TSV uses milliseconds. Timings exclude screen capture, AppKit, rendering and display latency.
+
+**简体中文** · 固定的飞入弹簧直接使用第 542 个采样点的时长，测试逐位比对求解器结果。旧版在首次使用时求解（`--lazy-flight`）。自定义弹簧仍按参数求解。首次准备在四轮中分别加速 1.88、2.22、2.15 和 2.12 倍。后续准备和 64 组三项时长查询均变慢。未改动的初始定位对照项也变慢，本次短测无法单独判定原因。
+
+每轮用同一程序启动九对新进程，交替先后顺序。路径查询预热后，每个进程测一次首次准备，包含命名、两次文件检查、几何变换、飞入时长和卡片定位。每轮的 P50 和 P95 取九次首次准备的中位数和最大值。其余项目在各进程预热一次、采样九次，每轮分别取各进程 P50 和 P95 的中位数。表中列出四轮中位数和新版 P50 更低的配对数。TSV 以毫秒记录。计时不含屏幕采集、AppKit、绘制和显示延迟。
+
+**繁體中文** · 固定的飛入彈簧直接使用第 542 個取樣點的時長，測試逐位元比對求解器結果。舊版在首次使用時求解（`--lazy-flight`）。自訂彈簧仍依參數求解。首次準備在四輪中分別加速 1.88、2.22、2.15 和 2.12 倍。後續準備和 64 組三項時長查詢均變慢。未變動的初始定位對照項也變慢，本次短測無法單獨判定原因。
+
+每輪用同一程式啟動九對新行程，交替先後順序。路徑查詢暖機後，每個行程量一次首次準備，包含命名、兩次檔案檢查、幾何轉換、飛入時長和卡片定位。每輪的 P50 和 P95 取九次首次準備的中位數和最大值。其餘項目在各行程暖機一次、取樣九次，每輪分別取各行程 P50 和 P95 的中位數。表中列出四輪中位數和新版 P50 較低的配對數。TSV 以毫秒記錄。計時不含螢幕擷取、AppKit、繪製和顯示延遲。
+
+<details>
+<summary>Reproduce on Linux · Linux 复现 · Linux 重現</summary>
+
+Build with the BA steps below through `-o "$bench"`, then run this loop.
+
+按下方 BA 步骤编译到 `-o "$bench"`，再运行以下循环。
+
+依下方 BA 步驟編譯至 `-o "$bench"`，再執行以下迴圈。
+
+```bash
+printf 'round\tpair\tmode\tmetric\tsamples\tp50_ms\tp95_ms\n'
+for round in 1 2 3 4; do
+    for pair in {1..9}; do
+        order=(lazy precomputed)
+        if (( (round + pair) % 2 )); then order=(precomputed lazy); fi
+        for mode in "${order[@]}"; do
+            args=(--bench --first-frame)
+            if [[ $mode == lazy ]]; then args+=(--lazy-flight); fi
+            taskset -c 1 "$bench" "${args[@]}" |
+                awk -v r="$round" -v p="$pair" -v m="$mode" 'NR>1 {print r "\t" p "\t" m "\t" $0}'
+        done
+    done
+done
+```
+
+</details>
+
 ## Screenshot shutter timing · 捕获首帧快门时长 · 擷取首幀快門時長
 
 **BA** · [Raw data · 原始数据 · 原始資料](performance-first-frame-ba.tsv) · [Motion](../crates/lumora-ui/src/tokens.rs) · [Core Animation](../crates/lumora-ui/src/util.rs) · [Benchmark](../crates/lumora-ui/benches/preview.rs) · `4a7eb14` → BA · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
@@ -717,7 +769,7 @@ Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · thin LTO · 1 codegen 
 ```sh
 cargo test --locked -j 1 -p lumora-ui --lib tokens::tests -- --test-threads=1
 cargo bench --locked -j 1 -p lumora-ui --bench preview -- --first-frame --uncached
-cargo bench --locked -j 1 -p lumora-ui --bench preview -- --first-frame
+cargo bench --locked -j 1 -p lumora-ui --bench preview -- --first-frame --lazy-flight
 ```
 
 | Metric · 指标 · 指標 | P50 µs | P95 µs | P50 × · 1 / 2 / 3 | Faster · 更快 · 較快 |
@@ -773,7 +825,7 @@ for round in 1 2 3; do
         if (( (round + pair) % 2 )); then order=(cached uncached); fi
         for mode in "${order[@]}"; do
             args=(--bench --first-frame)
-            if [[ $mode == uncached ]]; then args+=(--uncached); fi
+            if [[ $mode == uncached ]]; then args+=(--uncached); else args+=(--lazy-flight); fi
             taskset -c 1 "$bench" "${args[@]}" |
                 awk -v r="$round" -v p="$pair" -v m="$mode" 'NR>1 {print r "\t" p "\t" m "\t" $0}'
         done

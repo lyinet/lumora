@@ -161,8 +161,6 @@ pub mod typography {
 
 /// Motion: durations (seconds) and springs.
 pub mod motion {
-    use std::sync::OnceLock;
-
     use super::Spring;
 
     /// Overlay dim fade-in.
@@ -195,6 +193,10 @@ pub mod motion {
     pub const REFLOW: Spring = Spring::SMOOTH;
     /// Shutter thumbnail flight into the card.
     pub const FLY: Spring = Spring::new(1.0, 260.0, 24.0);
+    // FLY.settling_time(SETTLE_EPSILON) on the solver's 1 ms grid.
+    // Adding 0.001 542 times differs from 0.542. The test below checks
+    // the exact bits so retuning the preset or threshold requires a review.
+    const FLY_DURATION: f64 = 0.542_000_000_000_000_4;
     /// Countdown digit pop and handle appearance.
     pub const POP: Spring = Spring::BOUNCY;
     /// A new annotation settling in (k = 380, c = 24: a hint of overshoot).
@@ -215,12 +217,11 @@ pub mod motion {
     pub const SETTLE_EPSILON: f64 = 1e-3;
 
     /// The shutter uses the same spring for x, y and scale on every flight.
-    /// Only this fixed preset shares a duration. Custom springs still use
+    /// Only this fixed preset has a precomputed duration. Custom springs use
     /// their exact parameters, including initial velocity.
     pub fn animation_duration(spring: Spring) -> f64 {
         if spring == FLY {
-            static FLIGHT: OnceLock<f64> = OnceLock::new();
-            *FLIGHT.get_or_init(|| FLY.settling_time(SETTLE_EPSILON))
+            FLY_DURATION
         } else {
             spring.settling_time(SETTLE_EPSILON)
         }
@@ -240,7 +241,15 @@ mod tests {
     }
 
     #[test]
-    fn flight_duration_is_exact_and_does_not_leak_to_other_springs() {
+    fn flight_duration_matches_the_solver_grid_exactly() {
+        let solved = motion::FLY.settling_time(motion::SETTLE_EPSILON);
+        let grid = (0..542).fold(0.0_f64, |t, _| t + 0.001);
+        assert_eq!(solved.to_bits(), grid.to_bits());
+        assert_eq!(motion::animation_duration(motion::FLY).to_bits(), solved.to_bits());
+    }
+
+    #[test]
+    fn flight_duration_does_not_leak_to_other_springs() {
         let fly = motion::FLY;
         let expected = fly.settling_time(motion::SETTLE_EPSILON);
         for spring in [
@@ -253,10 +262,8 @@ mod tests {
         ] {
             let other = spring.settling_time(motion::SETTLE_EPSILON);
             assert_ne!(other, expected);
-            assert_eq!(motion::animation_duration(fly), expected);
             assert_eq!(motion::animation_duration(spring), other);
         }
-        assert_eq!(motion::animation_duration(fly), expected);
     }
 
     #[test]

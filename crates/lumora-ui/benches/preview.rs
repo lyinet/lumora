@@ -1,5 +1,6 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench preview
 //! Add -- --first-frame for a short path, shutter timing and card entry check.
+//! Add --lazy-flight to compare the previous once-per-process flight solve.
 //! Add --uncached to --first-frame for the original three independent solves.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
 //! The native endpoint is AppKit window geometry, not display scanout.
@@ -47,6 +48,18 @@ fn screenshot_path(dir: &Path) -> PathBuf {
     unique_path(dir, &stem, CaptureKind::Screenshot.extension(), |p| pair_taken(p, Path::exists))
 }
 
+// Baseline from 00d0efa. Start each cold measurement in a fresh process.
+fn lazy_flight_duration(spring: Spring) -> f64 {
+    use std::sync::OnceLock;
+
+    if spring == motion::FLY {
+        static FLIGHT: OnceLock<f64> = OnceLock::new();
+        *FLIGHT.get_or_init(|| motion::FLY.settling_time(motion::SETTLE_EPSILON))
+    } else {
+        spring.settling_time(motion::SETTLE_EPSILON)
+    }
+}
+
 // shutter::play installs separate x, y and scale animations before the card
 // is ordered front. Each crosses spring_animation's runtime parameter boundary.
 fn shutter_prep(dir: &Path, expected_path: &Path, duration: impl Fn(Spring) -> f64) {
@@ -80,8 +93,8 @@ fn shutter_prep(dir: &Path, expected_path: &Path, duration: impl Fn(Spring) -> f
         assert_eq!(frame, expected_frame);
         elapsed
     };
-    // This must precede every call to animation_duration in the process.
-    // Path lookup is already warm. Only the flight duration starts cold.
+    // Path lookup is warm. Keep the first flight lookup inside this sample
+    // so --lazy-flight pays for its initial solve.
     sample("preview_prepare_first", 0, 1, prepare);
     measure("preview_prepare", prepare);
 
@@ -242,6 +255,8 @@ fn main() {
     if short {
         if std::env::args().any(|s| s == "--uncached") {
             shutter_prep(&dir, &expected, |s| s.settling_time(motion::SETTLE_EPSILON));
+        } else if std::env::args().any(|s| s == "--lazy-flight") {
+            shutter_prep(&dir, &expected, lazy_flight_duration);
         } else {
             shutter_prep(&dir, &expected, motion::animation_duration);
         }
