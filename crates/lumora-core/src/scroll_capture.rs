@@ -1142,11 +1142,6 @@ struct StripGrowth {
 }
 
 impl StripGrowth {
-    fn reserve(&mut self, data: &mut Vec<u8>, extra: usize, limit: usize, both_ends: bool, first: bool) {
-        let capacity = self.capacity(data.len() + extra, extra, limit, both_ends, first);
-        data.reserve_exact(capacity - data.len());
-    }
-
     fn capacity(&mut self, required: usize, extra: usize, limit: usize, both_ends: bool, first: bool) -> usize {
         debug_assert!(extra > 0 && required <= limit);
         // The other end may have grown since either boundary was set.
@@ -1485,9 +1480,89 @@ impl ScrollStitcher {
         self.apply(frame, sig, off)
     }
 
+    /// Replace the footer with the new rows and the lowest view's footer.
+    fn append_strip(&mut self, mut frame: Frame, new: usize, take: usize, footer: usize, limit: usize) {
+        let rb = frame.row_bytes();
+        let from = frame.height - footer - new;
+        let required = self.down.len() + take * rb;
+        self.down.truncate(self.down.len() - footer * rb);
+        if required <= self.down.capacity() {
+            self.down.extend_from_slice(frame.rows(from, from + take));
+            self.down.extend_from_slice(frame.rows(frame.height - footer, frame.height));
+            return;
+        }
+
+        let capacity = self.down_growth.capacity(
+            required,
+            take * rb,
+            limit - self.up.len(),
+            !self.up.is_empty(),
+            self.frames == 1,
+        );
+        let packed = take + footer;
+        let overlap = frame.height - packed;
+        if required - self.down.capacity() > overlap * rb {
+            // Growing all at once would use more than the released overlap.
+            // Close any gap left by the height cap, then move the last
+            // `overlap` rows over the discarded prefix. The packed input is
+            // now [tail, first], so releasing `first` needs no second move.
+            if take < new {
+                frame.data.copy_within(from * rb..(from + take) * rb, overlap * rb);
+            }
+            frame.data.copy_within(packed * rb.., 0);
+            frame.retain_strip(0, packed, 0);
+            self.down.reserve_exact((packed - overlap) * rb);
+            self.down.extend_from_slice(frame.rows(overlap, packed));
+            frame.retain_strip(0, overlap, 0);
+        } else {
+            frame.retain_strip(from, take, footer);
+        }
+        self.down.reserve_exact(capacity - self.down.len());
+        self.down.extend_from_slice(&frame.data);
+    }
+
+    /// Keep the highest header and store new rows nearest first.
+    fn prepend_strip(&mut self, mut frame: Frame, new: usize, take: usize, header: usize, limit: usize) {
+        let rb = frame.row_bytes();
+        self.down[..header * rb].copy_from_slice(frame.rows(0, header));
+        let mut end = header + new;
+        let start = end - take;
+        let required = self.up.len() + take * rb;
+        if required > self.up.capacity() {
+            let split = required - self.up.capacity() > (frame.height - end) * rb;
+            if split && self.up.is_empty() {
+                // Reverse through the nearest row first. The header and any
+                // rows beyond the cap land at the tail, so reusing this buffer
+                // requires no shift of the kept pixels.
+                reverse_rows(&mut frame.data[..end * rb], rb);
+                frame.retain_strip(0, take, 0);
+                self.up = frame.data;
+                return;
+            }
+            let both_ends = self.down.len() > frame.height * rb;
+            let capacity = self.up_growth.capacity(required, take * rb, limit - self.down.len(), both_ends, false);
+            frame.retain_strip(0, end, 0);
+            if split {
+                // Release the nearest rows before reserving the rest. The
+                // higher rows stay in place, even with a partial last strip.
+                let first = take / 2;
+                self.up.reserve_exact(first * rb);
+                for row in frame.rows(end - first, end).rchunks_exact(rb) {
+                    self.up.extend_from_slice(row);
+                }
+                end -= first;
+                frame.retain_strip(0, end, 0);
+            }
+            self.up.reserve_exact(capacity - self.up.len());
+        }
+        for row in frame.rows(start, end).rchunks_exact(rb) {
+            self.up.extend_from_slice(row);
+        }
+    }
+
     /// Fit `frame`, shifted by `off.dy` from the last kept frame, into the
     /// stitch.
-    fn apply(&mut self, mut frame: Frame, sig: Sig, off: Offset) -> Push {
+    fn apply(&mut self, frame: Frame, sig: Sig, off: Offset) -> Push {
         let h = frame.height;
         let rb = frame.row_bytes();
         let (hd, ft) = *self.bands.get_or_insert((off.header, off.footer));
@@ -1505,23 +1580,7 @@ impl ScrollStitcher {
             if !self.fits_rows(rows + take) {
                 return Push::TooLarge;
             }
-            let mut from = hd + (down_rows - new_view) as usize;
-            // Replacing the footer needs no extra space. When the strip
-            // already fits, copy straight from the unmodified input.
-            if self.down.len() + take * rb > self.down.capacity() {
-                frame.retain_strip(from, take, ft);
-                from = 0;
-                self.down_growth.reserve(
-                    &mut self.down,
-                    take * rb,
-                    limit - self.up.len(),
-                    !self.up.is_empty(),
-                    self.frames == 1,
-                );
-            }
-            self.down.truncate(self.down.len() - ft * rb);
-            self.down.extend_from_slice(frame.rows(from, from + take));
-            self.down.extend_from_slice(frame.rows(frame.height - ft, frame.height));
+            self.append_strip(frame, new, take, ft, limit);
             self.summary.appended += 1;
             self.frames += 1;
             if take < new || take == room {
@@ -1536,17 +1595,7 @@ impl ScrollStitcher {
             if !self.fits_rows(rows + take) {
                 return Push::TooLarge;
             }
-            let end = hd + new;
-            if self.up.len() + take * rb > self.up.capacity() {
-                // The header and new rows are already a contiguous prefix.
-                frame.retain_strip(0, end, 0);
-                let both_ends = self.down.len() > h * rb;
-                self.up_growth.reserve(&mut self.up, take * rb, limit - self.down.len(), both_ends, false);
-            }
-            for row in frame.rows(end - take, end).rchunks_exact(rb) {
-                self.up.extend_from_slice(row);
-            }
-            self.down[..hd * rb].copy_from_slice(frame.rows(0, hd));
+            self.prepend_strip(frame, new, take, hd, limit);
             self.summary.prepended += 1;
             self.frames += 1;
             if take < new || take == room {
@@ -2055,6 +2104,45 @@ mod tests {
         assert_eq!(s.push(view(&p, 205, 100, 8, 9)), Push::Appended(15));
         assert_eq!(s.down.capacity(), 205 * 32);
         assert_eq!(s.into_image_checked().unwrap(), (32, 220, expected(&p, 85, 205, 100, 8, 9)));
+    }
+
+    #[test]
+    fn large_append_keeps_the_lowest_footer_across_the_split_threshold() {
+        let p = page(320, 37);
+        // With a five-row footer, 58 new rows leave exactly 58 rows to release.
+        for take in [57, 58, 59, 65, 77] {
+            let mut s = ScrollStitcher::new(121 + take);
+            let mut first = view(&p, 0, 121, 7, 5);
+            first.data = first.data.into_boxed_slice().into_vec();
+            assert_eq!(s.push(first), Push::Started);
+            let mut next = view(&p, 77, 121, 7, 5);
+            *next.data.last_mut().unwrap() += 2;
+            assert_eq!(s.push(next), Push::Capped(take));
+            let mut want = expected(&p, 0, take, 121, 7, 5);
+            *want.last_mut().unwrap() += 2;
+            assert_eq!(s.image(), want);
+            assert_eq!(s.into_image_checked().unwrap(), (37, 121 + take, want));
+        }
+    }
+
+    #[test]
+    fn large_prepends_keep_the_nearest_rows_and_highest_header_when_capped() {
+        let p = page(320, 37);
+        for (jumps, take) in [(1, 65), (2, 65), (2, 77)] {
+            let added = 77 * (jumps - 1) + take;
+            let mut s = ScrollStitcher::new(121 + added);
+            assert_eq!(s.push(view(&p, 154, 121, 7, 5)), Push::Started);
+            if jumps == 2 {
+                assert_eq!(s.push(view(&p, 77, 121, 7, 5)), Push::Prepended(77));
+            }
+            let mut next = view(&p, 154 - 77 * jumps, 121, 7, 5);
+            next.data[0] += 2;
+            assert_eq!(s.push(next), Push::Capped(take));
+            let mut want = expected(&p, 154 - added, 154, 121, 7, 5);
+            want[0] += 2;
+            assert_eq!(s.image(), want);
+            assert_eq!(s.into_image_checked().unwrap(), (37, 121 + added, want));
+        }
     }
 
     #[test]

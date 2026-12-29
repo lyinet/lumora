@@ -13,6 +13,8 @@
 //! `-- --memory-4` keeps those cases for the two-part export comparison.
 //! `-- --memory-5` adds fine steps and a variable-step reversal, using
 //! five measured samples per case.
+//! `-- --memory-6` also covers large jumps in both directions and
+//! crossing the starting point after a large jump.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -203,11 +205,12 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
 }
 
 fn main() {
-    let sixth = std::env::args().any(|arg| arg == "--stitch-6");
-    let fifth = std::env::args().any(|arg| arg == "--memory-5");
+    let sidebar = std::env::args().any(|arg| arg == "--stitch-6");
+    let large_jumps = std::env::args().any(|arg| arg == "--memory-6");
+    let fine_steps = large_jumps || std::env::args().any(|arg| arg == "--memory-5");
     let memory =
-        fifth || std::env::args().any(|arg| matches!(arg.as_str(), "--memory-2" | "--memory-3" | "--memory-4"));
-    let timed = memory || sixth || std::env::args().any(|arg| arg == "--stitch");
+        fine_steps || std::env::args().any(|arg| matches!(arg.as_str(), "--memory-2" | "--memory-3" | "--memory-4"));
+    let timed = memory || sidebar || std::env::args().any(|arg| arg == "--stitch");
     let (width, height, header, footer, step) = if timed { (1280, 800, 32, 16, 240) } else { (256, 120, 0, 0, 37) };
     let down = Case { width, height, header, footer, sidebar: 0, step, positions: &[0, 1, 2, 3, 4, 5, 6, 7] };
     let up = Case { positions: &[7, 6, 5, 4, 3, 2, 1, 0], ..down };
@@ -228,7 +231,7 @@ fn main() {
             ("mixed", mixed),
             ("uneven", uneven),
         ];
-        if fifth {
+        if fine_steps {
             let extra = [
                 ("fine_down", Case { step: 32, positions: &[0, 1, 2, 3], ..down }),
                 (
@@ -241,7 +244,15 @@ fn main() {
                 ),
                 ("varied", Case { step: 16, positions: &[2, 3, 5, 8, 6, 4, 2, 0], ..down }),
             ];
-            report_cases::<5>(cases.into_iter().chain(extra));
+            let jumps = [
+                ("jump_down", Case { step: 520, positions: &[0, 1], ..down }),
+                ("jump_up", Case { step: 520, positions: &[1, 0], ..down }),
+                ("long_down", Case { step: 480, positions: &[0, 1, 2, 3, 4], ..down }),
+                ("long_up", Case { step: 480, positions: &[4, 3, 2, 1, 0], ..down }),
+                ("jump_both", Case { step: 544, positions: &[1, 0, 1, 2], ..down }),
+            ];
+            let count = if large_jumps { jumps.len() } else { 0 };
+            report_cases::<5>(cases.into_iter().chain(extra).chain(jumps.into_iter().take(count)));
         } else {
             report_cases::<DEFAULT_SAMPLES>(cases.into_iter());
         }
@@ -253,7 +264,7 @@ fn main() {
         mixed.report::<DEFAULT_SAMPLES>("mixed", true);
         uneven.report::<DEFAULT_SAMPLES>("uneven", true);
     }
-    if sixth {
+    if sidebar {
         Case { sidebar: width / 4, ..up }.report::<DEFAULT_SAMPLES>("sidebar", true);
     }
 }
