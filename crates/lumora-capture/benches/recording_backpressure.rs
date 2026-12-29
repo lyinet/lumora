@@ -13,6 +13,7 @@
 //! Use `-- --encoding-7` for seven short rounds including paired stalls.
 //! Use `-- --encoding-8` for eight short rounds of the same cases, optionally with `--reverse`.
 //! Use `-- --encoding-9` for nine short rounds including direct writes, optionally with `--reverse`.
+//! Use `-- --encoding-10` for ten short rounds including delay cutoffs, replacements and recovery.
 //! Use `-- --frames-4` for a short four-round frame-drop replay.
 //! Use `-- --frames-5` for five rounds with overdue replacements, or
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
@@ -59,6 +60,7 @@ fn main() {
             "--encoding-7" => return encoding_rounds(7),
             "--encoding-8" => return encoding_rounds(8),
             "--encoding-9" => return encoding_rounds(9),
+            "--encoding-10" => return encoding_rounds(10),
             _ => {}
         }
     }
@@ -559,8 +561,18 @@ fn encoding_rounds(rounds: u8) {
         // Three writable frames after a miss, or before the delayed callback drains.
         ("resume", [12, 0, 0, 0], [0; 4]),
         ("drain", [12, 0, 0, 0], [45, 0, 0, 0]),
+        // At 60 fps, 4 ms of lag leaves an 8.5 ms wait, 5 ms leaves just the short wait.
+        ("cutoff", [40; 4], [4, 4, 5, 5]),
+        // Three replacements before the first callback, then one deferral per group.
+        ("burst", [40; 4], [45, 0, 0, 0]),
+        // Two isolated short misses prime a compensated wait across direct writes.
+        ("recovery", [0, 10, 0, 10], [0, 1, 0, 1]),
     ];
-    let extra = if rounds >= 9 { &mut extra[..] } else { &mut extra[..2] };
+    let extra = match rounds {
+        10.. => &mut extra[..],
+        9 => &mut extra[..5],
+        _ => &mut extra[..2],
+    };
     let mut pairs = [("pair", [12, 12, 0], [17, 0, 0]), ("blocked_pair", [12, 40, 0], [17, 0, 0])];
     let mut policies = if rounds >= 5 {
         [(Policy::Shifted, "shifted"), (Policy::Latest, "latest")]
@@ -608,10 +620,11 @@ fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N]
             let expected = (0..FRAMES as u32).filter(|&id| match case {
                 "direct" => true,
                 "resume" | "drain" => id % 4 != 0,
+                "recovery" => id % 2 == 0 || id >= 5,
                 "steady" => id > 0,
                 "alternating" => mode != Policy::Intermittent && id >= 10 && id % 2 == 0,
                 "jitter" => (id > 0 && id % 2 == 0) || id == FRAMES as u32 - 1,
-                "blocked" | "blocked_lag" => false,
+                "blocked" | "blocked_lag" | "cutoff" | "burst" => false,
                 "overdue" => id % 4 == 3 || (mode == Policy::Latest && id >= 10 && id % 4 != 0),
                 "pair" => id % 3 == 2 || (mode == Policy::Latest && id >= 10 && id % 3 == 1),
                 "blocked_pair" => id % 3 == 2,
@@ -621,6 +634,8 @@ fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N]
             let counts = match case {
                 "direct" | "drain" => (0, 0),
                 "resume" => (32, 0),
+                "burst" => (32, 32),
+                "recovery" => (64, 0),
                 "jitter" => (65, 63),
                 "overdue" => (64, 0),
                 // The final two frames share a timer that fires after capture stops.

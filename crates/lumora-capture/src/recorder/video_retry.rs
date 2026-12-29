@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 /// First probe after a directly writable frame.
 pub(crate) const VIDEO_RETRY_DELAY: Duration = Duration::from_millis(8);
 
+const SHORT_NS: u32 = VIDEO_RETRY_DELAY.subsec_nanos();
+
 /// Target 96 MiB of tightly packed BGRA across the capture queue. Keep at
 /// least three surfaces even when that exceeds the target. A retained sample
 /// references a capture surface, so don't count it as an extra pixel copy.
@@ -61,7 +63,7 @@ enum Hint {
     Overdue(Option<PairHistory>),
     Pair(PairHistory),
     ShortMiss(MissPattern),
-    Extend(Duration),
+    Extend(u32), // compensated long wait in nanoseconds
 }
 
 // Alternating short and long delays can put every long probe on the
@@ -78,12 +80,12 @@ pub(crate) struct VideoRetry<T> {
     // another busy frame, only a pending hint can need a second reset.
     direct_ready: bool,
     timer: Timer,
-    // None uses the short wait. Some holds the compensated long wait.
-    extended: Option<Duration>,
-    late_delay: Duration,
+    // The actual wait is in [8, 25] ms. Exactly 8 ms is always a short
+    // probe, even after dispatch compensation. Keep full nanosecond precision.
+    delay_ns: u32,
+    late_delay_ns: u32,
     pair_lag_limit_ns: u32,
-    hint_window: Duration,
-    recovery_ttl: Duration,
+    hint_window_ns: u32,
     cadence: Cadence,
     burst: Burst,
     hint: Option<(Instant, Hint)>,
@@ -94,25 +96,31 @@ pub(crate) struct VideoRetry<T> {
 impl<T> VideoRetry<T> {
     pub(crate) fn new(fps: u32) -> Self {
         // Leave a quarter of the frame interval for dispatch jitter at 30/60 fps.
-        let late_delay = Duration::from_micros(750_000 / u64::from(fps.clamp(30, 60)));
-        let hint_window = late_delay * 8 / 3;
-        let recovery_ttl = late_delay * 2;
+        // Truncate to whole microseconds before deriving the windows.
+        // Even the intermediate product (25 ms * 8) fits in u32 nanoseconds.
+        let late_delay_ns = (750_000 / fps.clamp(30, 60)) * 1_000;
         Self {
             latest: None,
             direct_ready: false,
             timer: Timer::Idle,
-            extended: None,
-            late_delay,
-            // The clamped delay is at most 25 ms. Divide once per recording.
-            pair_lag_limit_ns: late_delay.subsec_nanos() / 6,
-            hint_window,
-            recovery_ttl,
+            delay_ns: SHORT_NS,
+            late_delay_ns,
+            pair_lag_limit_ns: late_delay_ns / 6,
+            hint_window_ns: late_delay_ns * 8 / 3,
             cadence: Cadence::Alternating(0),
             burst: Burst::Uncertain,
             hint: None,
             trial_after: None,
             last_overdue_pattern: None,
         }
+    }
+
+    fn recovery_ttl_ns(&self) -> u32 {
+        self.late_delay_ns * 2
+    }
+
+    fn delay(&self) -> Duration {
+        Duration::new(0, self.delay_ns)
     }
 
     /// Called after each complete video frame's first write attempt.
@@ -135,11 +143,12 @@ impl<T> VideoRetry<T> {
             }
             // A direct write can separate two busy pairs. A second direct
             // write clears the hint, even when callbacks arrive in a burst.
-            if self.extended.take().is_none() && self.hint.is_some() {
+            if std::mem::replace(&mut self.delay_ns, SHORT_NS) == SHORT_NS && self.hint.is_some() {
                 self.hint = match self.hint.take() {
                     Some((until, Hint::Overdue(Some(next)))) => {
                         // Allow two frame intervals from the miss, not from this write.
-                        Some((until + (self.hint_window - self.recovery_ttl), Hint::Pair(next)))
+                        let extra_ns = self.hint_window_ns - self.recovery_ttl_ns();
+                        Some((until + Duration::new(0, extra_ns), Hint::Pair(next)))
                     }
                     _ => None,
                 };
@@ -162,13 +171,13 @@ impl<T> VideoRetry<T> {
                     self.apply_hint(now);
                 }
                 self.timer = Timer::Armed;
-                Some(self.extended.unwrap_or(VIDEO_RETRY_DELAY))
+                Some(self.delay())
             }
             Timer::Armed | Timer::Replaced(_) => {
                 // A delayed callback may still be queued when a newer busy
                 // frame arrives. Let that frame get its full wait
                 // instead of probing it at the older frame's deadline.
-                self.timer = Timer::Replaced(now() + self.extended.unwrap_or(VIDEO_RETRY_DELAY));
+                self.timer = Timer::Replaced(now() + self.delay());
                 None
             }
             Timer::Deferred => None,
@@ -178,7 +187,7 @@ impl<T> VideoRetry<T> {
     fn apply_hint(&mut self, now: impl FnOnce() -> Instant) {
         let Some((until, hint)) = self.hint.take() else { return };
         // Without an intervening direct write, normal backoff takes priority.
-        if self.extended.is_some() {
+        if self.delay_ns != SHORT_NS {
             return;
         }
         let now = now();
@@ -189,12 +198,12 @@ impl<T> VideoRetry<T> {
             Hint::Overdue(_) => self.burst = Burst::Learning(MissPattern::AfterOverdue),
             Hint::Pair(pair) => self.burst = Burst::Learning(MissPattern::Pair(pair)),
             Hint::ShortMiss(pattern) => self.burst = Burst::Confirming(pattern),
-            Hint::Extend(delay) => self.borrow_wait(now, delay),
+            Hint::Extend(delay_ns) => self.borrow_wait(now, delay_ns),
         }
     }
 
-    fn borrow_wait(&mut self, now: Instant, delay: Duration) {
-        self.extended = Some(delay);
+    fn borrow_wait(&mut self, now: Instant, delay_ns: u32) {
+        self.delay_ns = delay_ns;
         self.burst = Burst::Resumed;
         // A borrowed timer may be overtaken before it even probes.
         // Limit further trials for one second unless a write proves
@@ -206,7 +215,7 @@ impl<T> VideoRetry<T> {
     /// after 1.5 frame intervals so a static screen cannot carry the hint
     /// into a later burst. Keep any dispatch compensation already applied.
     pub(crate) fn on_retry_written(&mut self, now: Instant) {
-        let Some(delay) = self.extended else {
+        if self.delay_ns == SHORT_NS {
             self.cadence = Cadence::Alternating(0);
             self.burst = Burst::Uncertain;
             return;
@@ -218,7 +227,7 @@ impl<T> VideoRetry<T> {
         };
         if !matches!(self.burst, Burst::Uncertain) {
             self.trial_after = None;
-            self.hint = Some((now + self.recovery_ttl, Hint::Extend(delay)));
+            self.hint = Some((now + Duration::new(0, self.recovery_ttl_ns()), Hint::Extend(self.delay_ns)));
         }
     }
 
@@ -246,7 +255,7 @@ impl<T> VideoRetry<T> {
     /// Change which frames get the longer wait without adding a timer.
     pub(crate) fn on_retry_busy(&mut self, now: Instant, due: Instant, replacement_due: Option<Instant>) {
         const MISSED_LONG_PROBES: u8 = 5;
-        if self.extended.is_some() {
+        if self.delay_ns != SHORT_NS {
             match self.cadence {
                 Cadence::Alternating(n) if n + 1 < MISSED_LONG_PROBES => {
                     self.cadence = Cadence::Alternating(n + 1);
@@ -265,7 +274,7 @@ impl<T> VideoRetry<T> {
                     // This trial replaced a short wait. Apply the usual
                     // backoff from that wait with the latest dispatch lag.
                     self.cadence = Cadence::Alternating(0);
-                    self.extended = None;
+                    self.delay_ns = SHORT_NS;
                 }
             }
         }
@@ -277,7 +286,7 @@ impl<T> VideoRetry<T> {
     fn short_probe_deadline(&mut self, now: Instant, due: Instant, overdue: Option<Instant>) -> Instant {
         let Some(latest) = overdue else { return due };
         if !matches!(self.burst, Burst::Confirming(MissPattern::AfterOverdue))
-            || now.saturating_duration_since(latest) >= self.late_delay - VIDEO_RETRY_DELAY
+            || now.saturating_duration_since(latest) >= Duration::new(0, self.late_delay_ns - SHORT_NS)
         {
             return due;
         }
@@ -313,7 +322,8 @@ impl<T> VideoRetry<T> {
 
         // A lone short miss can leave the same burst on regular long backoff.
         // Only a replacement of a short timer has any wait left to borrow.
-        if self.extended.is_some() || !matches!(self.burst, Burst::Learning(MissPattern::Pair(PairHistory::Repeated))) {
+        if self.delay_ns != SHORT_NS || !matches!(self.burst, Burst::Learning(MissPattern::Pair(PairHistory::Repeated)))
+        {
             return None;
         }
         self.try_pair_wait(now, due)
@@ -329,10 +339,12 @@ impl<T> VideoRetry<T> {
         {
             return None;
         }
-        let delay = self.late_delay - (now - due);
+        // pair_lag_fits limits this lag to at most one sixth of the long
+        // wait, so it fits in a second and the result still exceeds 8 ms.
+        let delay_ns = self.late_delay_ns - (now - due).subsec_nanos();
         // Remember the full wait for recovery. Only the remaining part needs a timer.
-        self.borrow_wait(now, delay);
-        Some(delay - VIDEO_RETRY_DELAY)
+        self.borrow_wait(now, delay_ns);
+        Some(Duration::new(0, delay_ns - SHORT_NS))
     }
 
     fn overdue_hint(&self, now: Instant, latest: Instant) -> Hint {
@@ -366,12 +378,12 @@ impl<T> VideoRetry<T> {
         let overdue = replacement_due.filter(|&latest| latest > due);
         let deadline = self.short_probe_deadline(now, due, overdue);
         self.backoff(now.saturating_duration_since(deadline));
-        let Some(delay) = self.extended else {
+        if self.delay_ns == SHORT_NS {
             // Dispatch already supplied the whole wait. Do not count a
             // subsequent busy frame in this burst as another isolated miss.
             if matches!(self.burst, Burst::Learning(_) | Burst::Confirming(_)) {
                 if let Some(latest) = overdue {
-                    self.hint = Some((now + self.recovery_ttl, self.overdue_hint(now, latest)));
+                    self.hint = Some((now + Duration::new(0, self.recovery_ttl_ns()), self.overdue_hint(now, latest)));
                 }
                 self.burst = Burst::Learning(MissPattern::Ordinary);
             }
@@ -386,19 +398,19 @@ impl<T> VideoRetry<T> {
         }
         let hint = match self.burst {
             Burst::Learning(pattern) => Hint::ShortMiss(pattern),
-            Burst::Confirming(_) => Hint::Extend(delay),
+            Burst::Confirming(_) => Hint::Extend(self.delay_ns),
             Burst::Uncertain | Burst::Resumed => return,
         };
         // An 8 ms probe can fire much earlier than an extended one. Allow
         // two frame intervals from this miss for the next busy callback.
-        self.hint = Some((now + self.hint_window, hint));
+        self.hint = Some((now + Duration::new(0, self.hint_window_ns), hint));
     }
 
     /// Return true when the next wait is short. After a borrowed probe,
     /// the next frame still needs the normal, lag-adjusted attempt.
     fn finish_long_miss(&mut self) -> bool {
         let borrowed = matches!(self.burst, Burst::Resumed);
-        self.extended = None;
+        self.delay_ns = SHORT_NS;
         self.burst = Burst::Uncertain;
         !borrowed
     }
@@ -406,14 +418,13 @@ impl<T> VideoRetry<T> {
     /// A busy probe drops its sample. If even the longer probe missed,
     /// release the next frame earlier during prolonged stalls.
     pub(crate) fn backoff(&mut self, lateness: Duration) {
-        if self.extended.is_some() && self.finish_long_miss() {
+        if self.delay_ns != SHORT_NS && self.finish_long_miss() {
             return;
         }
         // Both waits are at most 25 ms. Any whole second of dispatch lag
         // consumes the entire extension, regardless of its fractional part.
-        let remaining_ns = self.late_delay.subsec_nanos().saturating_sub(lateness.subsec_nanos());
-        self.extended = (lateness.as_secs() == 0 && remaining_ns > VIDEO_RETRY_DELAY.subsec_nanos())
-            .then_some(Duration::new(0, remaining_ns));
+        let remaining_ns = self.late_delay_ns.saturating_sub(lateness.subsec_nanos());
+        self.delay_ns = if lateness.as_secs() == 0 { remaining_ns.max(SHORT_NS) } else { SHORT_NS };
     }
 
     /// Consume the timer even if the input is still busy. Only a new

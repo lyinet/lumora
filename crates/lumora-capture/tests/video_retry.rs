@@ -717,6 +717,29 @@ fn two_isolated_misses_try_the_adjusted_delay_then_learn_from_the_write() {
 }
 
 #[test]
+fn recovery_preserves_the_last_nanosecond_of_an_extension() {
+    let start = Instant::now();
+    let ns = Duration::from_nanos(1);
+    for fps in 30..=60 {
+        let mut slot = VideoRetry::new(fps);
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        let step = long * 2;
+        direct(&mut slot);
+        short_miss(&mut slot, start, Duration::ZERO);
+        direct(&mut slot);
+        short_miss(&mut slot, start + step, long - VIDEO_RETRY_DELAY - ns);
+        direct(&mut slot);
+        let trial = start + step * 2;
+        let delay = busy(&mut slot, trial);
+        assert_eq!(delay, VIDEO_RETRY_DELAY + ns);
+        slot.on_retry_written(trial + delay);
+        direct(&mut slot);
+        // Exactly at the recovery deadline, the successful delay still applies.
+        assert_eq!(busy(&mut slot, trial + delay + step), delay);
+    }
+}
+
+#[test]
 fn a_gap_or_second_direct_write_breaks_either_step_of_confirmation() {
     for (fps, ttl_ns) in [(30, 66_666_666), (60, 33_333_333)] {
         for prior_misses in [1, 2] {
