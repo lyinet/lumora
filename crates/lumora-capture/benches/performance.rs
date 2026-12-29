@@ -7,6 +7,7 @@
 //! Append `-- --ocr-batch-5` for short split-run assembly and history measurements.
 //! Append `-- --ocr-batch-6` for short uneven-row assembly and history measurements.
 //! Append `-- --ocr-batch-7` to include wider rows and locally reordered columns.
+//! Append `-- --ocr-batch-8` for single-character runs and Unicode whitespace.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -143,6 +144,10 @@ struct OcrPages {
 }
 
 fn ocr_pages() -> OcrPages {
+    ocr_pages_with_runs(&["截图", "擷取", "Lumora"], "截图擷取 Lumora")
+}
+
+fn ocr_pages_with_runs(words: &[&str], suffix: &str) -> OcrPages {
     const PAGES: usize = 12;
     const ROWS: usize = 128;
     let mut whole = Vec::new();
@@ -155,10 +160,10 @@ fn ocr_pages() -> OcrPages {
         for row in 0..ROWS {
             let y = (row * 24) as f64;
             let label = format!("Page {page} row {row}");
-            let line = format!("{label} 截图擷取 Lumora");
-            lines.push(TextBox::new(&line, Rect::new(0.0, y, 560.0, 18.0)));
+            let line = format!("{label} {suffix}");
+            lines.push(TextBox::new(&line, Rect::new(0.0, y, (words.len() + 1) as f64 * 140.0, 18.0)));
             text.push(line);
-            for (col, word) in [label.as_str(), "截图", "擷取", "Lumora"].into_iter().enumerate() {
+            for (col, word) in std::iter::once(label.as_str()).chain(words.iter().copied()).enumerate() {
                 runs.push(TextBox::new(word, Rect::new(col as f64 * 140.0, y, 130.0, 18.0)));
             }
         }
@@ -320,7 +325,7 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
         }
         shuffle_runs(&mut split);
         measure("shuffled", &split, &pages.expected);
-        if pass == 7 {
+        if pass >= 7 {
             // Two copies of each line give eight runs per row. Keep the
             // page direction, then disturb only the order within rows.
             let mut wide = Vec::with_capacity(pages.split.len());
@@ -347,6 +352,18 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
                 row.rotate_left(3);
             }
             measure("columns", &wide, &expected);
+        }
+        if pass >= 8 {
+            // The comma attaches to a preceding CJK character, but stays
+            // separate after Latin text. Padding must preserve the output.
+            let ascii = ocr_pages_with_runs(&["s", "n", "a", "p", ",", "A", "1"], "s n a p , A 1");
+            measure("ascii", &ascii.split, &ascii.expected);
+            let mut glyphs = ocr_pages_with_runs(&["截", "图", "擷", "取", ",", "A", "1"], "截图擷取, A 1");
+            measure("glyphs", &glyphs.split, &glyphs.expected);
+            for b in glyphs.split.iter_mut().flatten() {
+                b.text = format!("\u{3000}{}\u{a0}", b.text);
+            }
+            measure("padded", &glyphs.split, &glyphs.expected);
         }
         return;
     }
@@ -945,6 +962,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-8") {
+        ocr_batch_refresh(8);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-7") {

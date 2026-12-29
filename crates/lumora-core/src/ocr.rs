@@ -41,11 +41,18 @@ pub fn is_cjk(c: char) -> bool {
 }
 
 pub(crate) fn joiner(left: &str, right: &str) -> &'static str {
-    if left.ends_with(is_cjk) && right.starts_with(|c: char| c.is_ascii_punctuation() || is_cjk(c)) {
+    if joins_without_space(left, right) {
         ""
     } else {
         " "
     }
+}
+
+fn joins_without_space(left: &str, right: &str) -> bool {
+    // An ASCII final byte rules out CJK without decoding either boundary.
+    left.as_bytes().last().is_some_and(|b| !b.is_ascii())
+        && left.ends_with(is_cjk)
+        && right.starts_with(|c: char| c.is_ascii_punctuation() || is_cjk(c))
 }
 
 /// Vertical overlap of two boxes as a fraction of the shorter one.
@@ -372,11 +379,11 @@ fn join_lines<'a, I: Iterator<Item = &'a TextBox>>(
             // Avoid decoding both ends of an already trimmed ASCII-bounded
             // run. Other edges still use Unicode whitespace rules.
             let t = match b.text.as_bytes() {
-                [b'!'..=b'~', .., b'!'..=b'~'] => b.text.as_str(),
+                [b'!'..=b'~'] | [b'!'..=b'~', .., b'!'..=b'~'] => b.text.as_str(),
                 _ => b.text.trim(),
             };
-            if i != 0 {
-                out.push_str(joiner(&out, t));
+            if i != 0 && !joins_without_space(&out, t) {
+                out.push(' ');
             }
             out.push_str(t);
         }
@@ -615,6 +622,35 @@ mod tests {
         assert_eq!(assemble(&boxes), "你好世界 OK");
         let jp = vec![tb("こんにちは", 0.0, 0.1, 0.2), tb("、世界", 0.3, 0.1, 0.1)];
         assert_eq!(assemble(&jp), "こんにちは、世界");
+    }
+
+    #[test]
+    fn single_glyphs_keep_spacing_after_trimming_in_both_directions() {
+        let words = ["A", "1", ",", "截", "图", "擷", "取", "!", "。", "é", "한", "?", "🦀", "~"];
+        let expected = "A 1 , 截图擷取! 。 é 한? 🦀 ~";
+        for padding in ["", " ", "\u{3000}", "\u{a0}"] {
+            let mut boxes: Vec<_> = words
+                .iter()
+                .enumerate()
+                .map(|(i, w)| tb(&format!("{padding}{w}{padding}"), i as f64, 0.0, 1.0))
+                .collect();
+            assert_eq!(assemble(&boxes), expected);
+            boxes.reverse();
+            assert_eq!(assemble(&boxes), expected);
+        }
+    }
+
+    #[test]
+    fn joiner_preserves_ascii_and_unicode_boundaries() {
+        for left in ["", "A", "文", "は", "한", "é", "🦀", "a。", "文!"] {
+            for byte in 0..=127u8 {
+                let right = char::from(byte).to_string();
+                let attach = left.ends_with(is_cjk) && byte.is_ascii_punctuation();
+                assert_eq!(joiner(left, &right), if attach { "" } else { " " });
+            }
+            assert_eq!(joiner(left, ""), " ");
+            assert_eq!(joiner(left, "字"), if left.ends_with(is_cjk) { "" } else { " " });
+        }
     }
 
     #[test]
