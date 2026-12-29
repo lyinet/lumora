@@ -5,6 +5,7 @@
 //! `--batch-6` is a short run for shared filename endings and controls.
 //! `--batch-7` adds cross-month dates, folder aliases and a deeper fallback.
 //! `--batch-8` adds shared directory endings, aliases and a collision control.
+//! `--batch-9` adds repeated subfolders under distinct and colliding ancestors.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -292,28 +293,31 @@ fn shared_endings(pass: u8) {
         reverse_batch(&index, "deep", &index.items[960..]);
     }
     if pass >= 8 {
-        folder_endings(index);
+        folder_endings(&mut index);
+    }
+    if pass >= 9 {
+        grouped_folders(index);
     }
 }
 
-fn folder_endings(mut index: HistoryIndex) {
+fn folder_endings(index: &mut HistoryIndex) {
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path = format!("Captures/{i:04}-processed/Screen.png").into();
     }
     for count in [4, 64] {
-        reverse_batch(&index, "processed", &index.items[1024 - count..]);
+        reverse_batch(index, "processed", &index.items[1024 - count..]);
     }
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path = format!("Captures/{i:04}-processed/Shared/Images/Screen.png").into();
     }
-    reverse_batch(&index, "deep_processed", &index.items[960..]);
+    reverse_batch(index, "deep_processed", &index.items[960..]);
     let mut paths: Vec<_> = index.items.iter().rev().step_by(16).map(|row| row.path.clone()).collect();
     paths.push(paths[0].join("."));
     paths.push("Captures/9999-processed/Shared/Images/Screen.png".into());
     for (i, row) in index.items.iter_mut().enumerate().step_by(5) {
         row.path = format!("Captures/{i:04}-processed//Shared/./Images//Screen.png/.").into();
     }
-    batch(&index, "processed_alias", &paths);
+    batch(index, "processed_alias", &paths);
 
     // The first two directories share the same day, the others do not.
     for (i, row) in index.items.iter_mut().enumerate() {
@@ -322,13 +326,45 @@ fn folder_endings(mut index: HistoryIndex) {
     }
     let mut dates: Vec<_> = index.items[960..].iter().map(|row| row.path.clone()).collect();
     dates.swap(1, 28);
-    batch(&index, "folder_month", &dates);
+    batch(index, "folder_month", &dates);
 
-    // Sixteen distinct requests per key must still fall back safely.
+    // Sixteen distinct requests per key share a folder but have distinct ancestors.
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path = format!("Captures/{i:04}/{:02}-processed/Shared/Screen.png", i % 4).into();
     }
-    reverse_batch(&index, "folder_collision", &index.items[960..]);
+    reverse_batch(index, "folder_collision", &index.items[960..]);
+}
+
+fn grouped_folders(mut index: HistoryIndex) {
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}/set-{:02}/Screen.png", i % 4).into();
+    }
+    for count in [64, 256] {
+        reverse_batch(&index, "grouped", &index.items[1024 - count..]);
+    }
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}-processed/Archive/{:02}-export/Shared/Images/Screen.png", i % 4).into();
+    }
+    reverse_batch(&index, "grouped_deep", &index.items[960..]);
+    let mut paths: Vec<_> = index.items.iter().rev().step_by(17).map(|row| row.path.clone()).collect();
+    paths.push(paths[0].join("."));
+    paths.push("Captures/9999-processed/Archive/03-export/Shared/Images/Screen.png".into());
+    for (i, row) in index.items.iter_mut().enumerate().step_by(5) {
+        row.path =
+            format!("Captures/{i:04}-processed//Archive/./{:02}-export//Shared/Images/./Screen.png/.", i % 4).into();
+    }
+    batch(&index, "grouped_alias", &paths);
+
+    // Unequal group widths and a second crowded layer exercise the limits.
+    for (i, row) in index.items.iter_mut().enumerate() {
+        let group = ["East", "West", "North", "South"][i % 4];
+        row.path = format!("Captures/{i:04}/{group}/Screen.png").into();
+    }
+    reverse_batch(&index, "grouped_mixed", &index.items[960..]);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}/set-{:02}/day-{:02}/Screen.png", i / 4 % 4, i % 4).into();
+    }
+    reverse_batch(&index, "grouped_collision", &index.items[960..]);
 }
 
 // Keep the old age predicate here too, independent of the current cutoff.
@@ -360,7 +396,7 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
-    for pass in [8, 7, 6] {
+    for pass in [9, 8, 7, 6] {
         let flag = format!("--batch-{pass}");
         if std::env::args().any(|arg| arg == flag) {
             return shared_endings(pass);
