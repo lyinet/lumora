@@ -38,19 +38,64 @@ pub fn complete_prefix(input: &mut (impl Read + Seek)) -> io::Result<u64> {
 const INITIAL: usize = 192;
 const WINDOW: usize = 2048;
 
+// Count consecutive compact header groups between wider ones. Two equal
+// runs let us trim the next few reads without lowering the normal span.
+#[derive(Default)]
+struct CompactRuns {
+    current: u8,
+    previous: u8,
+    predicted: u8,
+    missed: bool,
+}
+
+impl CompactRuns {
+    #[inline]
+    fn limit(&mut self, needed: u64, refilled: bool, ahead: usize) -> usize {
+        if self.missed {
+            return ahead;
+        }
+        if needed <= INITIAL as u64 {
+            self.current = self.current.saturating_add(1);
+        } else {
+            if self.current < self.predicted {
+                // A wide group arrived early. Avoid repeated speculative misses.
+                self.missed = true;
+                return ahead;
+            }
+            // Saturated counts can represent unequal runs.
+            // After a refill, let the next read use the newly grown span.
+            let repeated = self.current == self.previous && self.current < u8::MAX;
+            self.predicted = if repeated && !refilled { self.current } else { 0 };
+            self.previous = std::mem::take(&mut self.current);
+        }
+        if self.current < self.predicted {
+            ahead.min(INITIAL)
+        } else {
+            ahead
+        }
+    }
+}
+
 #[derive(Default)]
 struct HeaderSpan {
     bytes: usize,
     last_shrunk: usize,
     small_groups: usize,
     peak: usize,
+    compact: CompactRuns,
 }
 
 impl HeaderSpan {
+    #[inline]
+    fn predict(&mut self, needed: u64, refilled: bool) -> usize {
+        let ahead = self.update_span(needed, refilled);
+        self.compact.limit(needed, refilled, ahead)
+    }
+
     // A group contains all header words between two large jumps. Retain
     // the high-water mark through brief dips and alternating header sizes.
     #[inline]
-    fn predict(&mut self, needed: u64, refilled: bool) -> usize {
+    fn update_span(&mut self, needed: u64, refilled: bool) -> usize {
         const STEP: usize = 32;
         const SHRINK_AFTER: usize = 8;
         if needed > self.bytes as u64 {
@@ -554,7 +599,9 @@ mod tests {
             let at = append_fragment(&mut bytes, moof);
             let count = match i {
                 0 => 1600,
-                16 => 544,
+                // Every other read is capped after two compact runs.
+                // The underlying span still shrinks to 544 at i = 16.
+                4..=16 if i % 2 == 0 => INITIAL,
                 _ => 1568,
             };
             expected.push((at, count));
@@ -579,6 +626,75 @@ mod tests {
         assert_eq!(reads[10..12], [(starts[9], 160), (starts[9] + 1536, WINDOW)]);
         assert_eq!(reads[20], (starts[18], 1568));
         assert_eq!(reads[29], (starts[27], 1568));
+    }
+
+    #[test]
+    fn compact_runs_trim_only_the_predicted_groups() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        let mut starts = vec![];
+        for moof in [512, 128, 184, 512, 128, 184, 512, 128, 184, 512] {
+            starts.push(append_fragment(&mut bytes, moof));
+        }
+        let reads = complete_reads(&bytes);
+        assert_eq!(reads.len(), starts.len() + 1);
+        // The 184-byte moof plus mdat header fits the compact window exactly.
+        assert_eq!(reads[5..7], [(starts[4], 544), (starts[5], 544)]);
+        assert_eq!(reads[8..], [(starts[7], INITIAL), (starts[8], INITIAL), (starts[9], 544)]);
+    }
+
+    #[test]
+    fn early_wide_group_refills_once_and_disables_run_prediction() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        let mut starts = vec![];
+        for moof in [512, 128, 128, 512, 128, 128, 512, 128, 185, 128, 128, 512, 128, 128, 512, 128] {
+            starts.push(append_fragment(&mut bytes, moof));
+        }
+        let reads = complete_reads(&bytes);
+        let header = starts[8] + 185;
+        assert_eq!(reads.len(), starts.len() + 2);
+        assert_eq!(reads[9..11], [(starts[8], INITIAL), (header, WINDOW)]);
+        assert_eq!(reads.last(), Some(&(starts[15], 544)));
+        for cut in header..=header + 8 {
+            assert_eq!(positional(&bytes[..cut]).unwrap(), starts[8] as u64);
+        }
+        let result = complete_prefix_at(bytes.len() as u64, |buf, at| {
+            if at == header as u64 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            let start = at as usize;
+            buf.copy_from_slice(&bytes[start..start + buf.len()]);
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn longer_compact_runs_restore_the_normal_span_then_relearn() {
+        let mut runs = CompactRuns::default();
+        for expected in [544, INITIAL] {
+            assert_eq!(runs.limit(136, false, 544), 544);
+            assert_eq!(runs.limit(520, false, 544), expected);
+        }
+        // A late wide group sees the normal span. Two longer runs
+        // confirm the new spacing without limiting the wide group.
+        for expected in [544, INITIAL] {
+            assert_eq!(runs.limit(136, false, 544), 544);
+            assert_eq!(runs.limit(136, false, 544), 544);
+            assert_eq!(runs.limit(520, false, 544), expected);
+        }
+        assert_eq!(runs.limit(136, false, 544), INITIAL);
+        assert_eq!(runs.limit(136, false, 544), 544);
+    }
+
+    #[test]
+    fn saturated_compact_runs_never_trigger_a_prediction() {
+        let mut runs = CompactRuns::default();
+        for length in [255, 256, 512] {
+            for _ in 0..length {
+                assert_eq!(runs.limit(20, false, 544), 544);
+            }
+            assert_eq!(runs.limit(520, false, 544), 544);
+        }
     }
 
     #[test]
