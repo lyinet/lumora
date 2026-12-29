@@ -85,6 +85,43 @@ pub(super) fn put(
     result
 }
 
+// Offer the whole first part to read(2) at once. A bounded read_to_end
+// can start with a smaller read even when the vector has enough capacity.
+#[cfg(unix)]
+fn read_first_part(file: &mut File, buffer: &mut Vec<u8>, len: usize) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let mut rest = &mut buffer.spare_capacity_mut()[..len];
+    while !rest.is_empty() {
+        // SAFETY: The file stays open and rest is exclusively writable for
+        // the requested count. read(2) accepts uninitialized output storage.
+        let n = unsafe { libc::read(file.as_raw_fd(), rest.as_mut_ptr().cast(), rest.len()) };
+        if n < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if n == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        rest = &mut rest[n as usize..];
+    }
+    // SAFETY: Each successful read initialized its prefix of rest. Together
+    // they filled exactly len spare bytes following the alignment padding.
+    unsafe { buffer.set_len(buffer.len() + len) };
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn read_first_part(file: &mut File, buffer: &mut Vec<u8>, len: usize) -> std::io::Result<()> {
+    if file.take(len as u64).read_to_end(buffer)? != len {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(())
+}
+
 fn send_parts(
     store: &dyn S3CompatibleStore,
     upload: &mut dyn MultipartUpload,
@@ -101,10 +138,7 @@ fn send_parts(
     while remaining > 0 {
         let len = remaining.min(PART_BYTES as u64);
         if number == 1 {
-            // Initialize the first full part without zeroing the payload.
-            if file.take(len).read_to_end(&mut buffer)? as u64 != len {
-                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
-            }
+            read_first_part(file, &mut buffer, len as usize)?;
         } else {
             // Later parts fit in the initialized slice. Trim the tail before
             // reading so neither a short read nor file growth can leak bytes.
@@ -120,6 +154,32 @@ fn send_parts(
         return Err(ShareError::InvalidSource("file length changed during upload".into()));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn first_part_joins_short_reads_and_only_exposes_a_complete_part() {
+    use std::io::ErrorKind;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixDatagram;
+
+    // Packet boundaries force short reads without a timing-dependent writer.
+    let (sender, receiver) = UnixDatagram::pair().unwrap();
+    receiver.set_nonblocking(true).unwrap();
+    let mut file = File::from(OwnedFd::from(receiver));
+    let mut buffer = Vec::with_capacity(16);
+    buffer.push(99);
+    sender.send(&[1, 2]).unwrap();
+    sender.send(&[3]).unwrap();
+    sender.send(&[4, 5]).unwrap();
+    read_first_part(&mut file, &mut buffer, 3).unwrap();
+    assert_eq!(buffer, [99, 1, 2, 3]);
+    read_first_part(&mut file, &mut buffer, 2).unwrap();
+    assert_eq!(buffer, [99, 1, 2, 3, 4, 5]);
+
+    sender.send(&[6]).unwrap();
+    assert_eq!(read_first_part(&mut file, &mut buffer, 2).unwrap_err().kind(), ErrorKind::WouldBlock);
+    assert_eq!(buffer, [99, 1, 2, 3, 4, 5]);
 }
 
 #[test]

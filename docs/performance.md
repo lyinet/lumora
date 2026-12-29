@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [AF8 · TSV](performance-history-cleanup-8.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [AU7-scroll · TSV](performance-scroll-memory-7.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [AX7 · TSV](performance-recording-recovery-7.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [AT7 · TSV](performance-ocr-batch-7.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU9 · TSV](performance-editor-undo-9.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [R8 · TSV](performance-thumbnail-r8.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [AS7 · TSV](performance-recording-frames-7.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY8 · TSV](performance-share-links-8.tsv) · [AY7-FU · TSV](performance-share-links-7-followup.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [AJ7 · TSV](performance-scroll-stitch-7.tsv) · [AJ8 · TSV](performance-scroll-stitch-8.tsv) · [V · TSV](performance-gif.tsv) · [BB8 · TSV](performance-gif-estimate-8.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [W8 · TSV](performance-first-frame-r8.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7R · TSV](performance-editor-stroke-review-7.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [X8R · TSV](performance-editor-stroke-review-8.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [AF8 · TSV](performance-history-cleanup-8.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [AU7-scroll · TSV](performance-scroll-memory-7.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [AX7 · TSV](performance-recording-recovery-7.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [AT7 · TSV](performance-ocr-batch-7.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU9 · TSV](performance-editor-undo-9.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [R8 · TSV](performance-thumbnail-r8.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [AS7 · TSV](performance-recording-frames-7.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ8 · TSV](performance-share-upload-8.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY8 · TSV](performance-share-links-8.tsv) · [AY7-FU · TSV](performance-share-links-7-followup.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [AJ7 · TSV](performance-scroll-stitch-7.tsv) · [AJ8 · TSV](performance-scroll-stitch-8.tsv) · [V · TSV](performance-gif.tsv) · [BB8 · TSV](performance-gif-estimate-8.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [W8 · TSV](performance-first-frame-r8.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7R · TSV](performance-editor-stroke-review-7.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [X8R · TSV](performance-editor-stroke-review-8.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1844,15 +1844,154 @@ Lumora 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin L
 
 **English** · The first part fills reserved capacity directly through a bounded read. Later parts overwrite the same buffer. Just above the cutoff (8 MiB + 1 byte), median time fell in all nine pairs. For 32 MiB + 64 KiB, results varied by run order. Clean P95 rose from 4.83 to 5.99 ms in the first series. In the same-process check all 18 multipart P50 pairs improved, with a 1.03–1.06× speedup for large files. The 64 KiB single PUT is a control. These local timings exclude HTTP, signing and backoff.
 
-Use the paired script below with `run=AR` for the separate builds (`measured`, then `repeat`). Both use this driver and differ only in `share/upload.rs`. The supplemental `same` check compiled both `send_parts` bodies into one local binary and switched before each timed publish, alternating which ran first on the same file. Each column shows the median of three group percentiles per build, with three warmups and 41 timed calls per group. The driver checks sent bytes, requests, completion and abort counts for clean uploads, one middle retry, one or two tail retries and three failed tail attempts. The isolated build omitted settings and TOML tests and used cached itoa 1.0.18 and syn 3.0.9. Omit `--parts` to run T.
+Use the paired script below with `run=AR` for the separate builds (`measured`, then `repeat`). Both use the driver from `1e7b988` and differ only in `share/upload.rs`. The supplemental `same` check compiled both `send_parts` bodies into one local binary and switched before each timed publish, alternating which ran first on the same file. Each column shows the median of three group percentiles per build, with three warmups and 41 timed calls per group. The driver checks sent bytes, requests, completion and abort counts for clean uploads, one middle retry, one or two tail retries and three failed tail attempts. The isolated build omitted settings and TOML tests and used cached itoa 1.0.18 and syn 3.0.9. Omit `--parts` to run T.
 
 **简体中文** · 首片限长读取，直接填入预留空间，后续各片覆盖同一缓冲区。刚过阈值（8 MiB 加 1 字节）时，九对中位耗时均下降。32 MiB 加 64 KiB 的结果受运行顺序影响，首轮无故障 P95 从 4.83 升到 5.99 毫秒。同进程对照的 18 对分片 P50 均下降，大文件加速 1.03–1.06 倍。64 KiB 单次 PUT 为对照。本地计时不含 HTTP、签名和退避等待。
 
-下方配对脚本设置 `run=AR`，分别构建两版，运行两轮（`measured`、`repeat`）。两版驱动相同，仅 `share/upload.rs` 不同。补充对照 `same` 将两版 `send_parts` 函数体编入同一本地程序，每次计时发布前切换版本，使用同一文件并交替先后顺序。每版每组预热 3 次、计时 41 次，表中各分位数取三组中位数。驱动核对无故障、中段重试一次、尾片重试一或两次、尾片失败三次的发送量、请求数、合并及中止次数。隔离构建省略设置模块和 TOML 测试，使用缓存的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可运行 T 组。
+下方配对脚本设置 `run=AR`，分别构建两版，运行两轮（`measured`、`repeat`）。两版共用 `1e7b988` 的驱动，仅 `share/upload.rs` 不同。补充对照 `same` 将两版 `send_parts` 函数体编入同一本地程序，每次计时发布前切换版本，使用同一文件并交替先后顺序。每版每组预热 3 次、计时 41 次，表中各分位数取三组中位数。驱动核对无故障、中段重试一次、尾片重试一或两次、尾片失败三次的发送量、请求数、合并及中止次数。隔离构建省略设置模块和 TOML 测试，使用缓存的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可运行 T 组。
 
 **繁體中文** · 首段限制讀取長度，直接填入預留空間，後續各段覆寫同一緩衝區。剛過門檻（8 MiB 加 1 位元組）時，九對耗時中位數均下降。32 MiB 加 64 KiB 的結果受執行順序影響，首輪無故障 P95 從 4.83 升至 5.99 毫秒。同一行程對照的 18 對分段 P50 均下降，大檔案加速 1.03–1.06 倍。64 KiB 單次 PUT 為對照。本機計時不含 HTTP、簽章及退避等待。
 
-下方配對指令碼設定 `run=AR`，分別建置兩版，執行兩輪（`measured`、`repeat`）。兩版使用相同的測試程式，僅 `share/upload.rs` 不同。補充對照 `same` 將兩版 `send_parts` 函式本體編入同一本機程式，每次計時發佈前切換版本，使用同一檔案並交替先後順序。每版每組預熱 3 次、計時 41 次，表中各百分位數取三組中位數。測試核對無故障、中段重試一次、尾段重試一或兩次、尾段失敗三次的傳送量、請求數、合併及中止次數。隔離建置省略設定模組與 TOML 測試，使用快取的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可執行 T 組。
+下方配對指令碼設定 `run=AR`，分別建置兩版，執行兩輪（`measured`、`repeat`）。兩版共用 `1e7b988` 的測試程式，僅 `share/upload.rs` 不同。補充對照 `same` 將兩版 `send_parts` 函式本體編入同一本機程式，每次計時發佈前切換版本，使用同一檔案並交替先後順序。每版每組預熱 3 次、計時 41 次，表中各百分位數取三組中位數。測試核對無故障、中段重試一次、尾段重試一或兩次、尾段失敗三次的傳送量、請求數、合併及中止次數。隔離建置省略設定模組與 TOML 測試，使用快取的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可執行 T 組。
+
+## Multipart uploads, eighth pass · 分享分片第八轮 · 分享分段第八輪
+
+**AZ8** · [Timings · 耗时 · 耗時](performance-share-upload-8.tsv) · [Read counts · 读取次数 · 讀取次數](performance-share-upload-8-reads.tsv) · [Rust](../crates/lumora-core/benches/share_upload.rs) · [Core · 核心](../crates/lumora-core/src/share/upload.rs) · `dca3d0d` → `full` · Lumora 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+**English** · One fewer read per multipart upload in every probe sample. The five 32 MiB + 64 KiB cases went from 7 to 6 reads, the 8 MiB + 1 byte case from 4 to 3. The 64 KiB single PUT held at 2. Across the five large cases, `full` was faster in 41/80 P50 pairs and 35/80 P95 pairs. Clean P50 changed by +0.02%, two retries by −1.24% and exhausted retries by +2.17%. This short run shows no consistent latency improvement.
+
+**简体中文** · 每次分片上传在全部探针样本中都少读一次。32 MiB 加 64 KiB 的五个场景从 7 次降至 6 次，8 MiB 加 1 字节从 4 次降至 3 次。64 KiB 单次 PUT 仍为 2 次。五个大文件场景中，`full` 的 P50 在 80 对中快了 41 对，P95 快了 35 对。无重试、重试两次、重试耗尽的 P50 分别变化 +0.02%、−1.24%、+2.17%。短测未显示稳定的延迟改善。
+
+**繁體中文** · 每次分段上傳在全部探針樣本中都少讀一次。32 MiB 加 64 KiB 的五個情境從 7 次降至 6 次，8 MiB 加 1 位元組從 4 次降至 3 次。64 KiB 單次 PUT 仍為 2 次。五個大檔案情境中，`full` 的 P50 在 80 對中快了 41 對，P95 快了 35 對。無重試、重試兩次、重試耗盡的 P50 分別變化 +0.02%、−1.24%、+2.17%。短測未顯示穩定的延遲改善。
+
+| Metric · 指标 · 指標 | syscr | P50 (ms) | ΔP50 | P95 (ms) | ΔP95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `upload_clean` | 7 → 6 | 4.31133 → 4.31209 | +0.02% (9/16) | 4.84615 → 4.79487 | -1.06% (9/16) |
+| `upload_middle` | 7 → 6 | 4.26718 → 4.25550 | -0.27% (8/16) | 4.56821 → 4.60353 | +0.77% (5/16) |
+| `upload_tail` | 7 → 6 | 4.23866 → 4.18002 | -1.38% (6/16) | 4.52631 → 4.59479 | +1.51% (7/16) |
+| `upload_twice` | 7 → 6 | 4.23898 → 4.18638 | -1.24% (11/16) | 4.69294 → 4.55726 | -2.89% (8/16) |
+| `upload_exhausted` | 7 → 6 | 4.20556 → 4.29685 | +2.17% (7/16) | 4.67222 → 4.90749 | +5.04% (6/16) |
+| `upload_boundary` | 4 → 3 | 0.64749 → 0.65757 | +1.56% (5/16) | 0.98937 → 1.05943 | +7.08% (8/16) |
+| `upload_small` | 2 → 2 | 0.01867 → 0.01880 | +0.70% (6/16) | 0.01960 → 0.02049 | +4.57% (8/16) |
+
+**English** · On Unix, the first `read(2)` requests the entire 8 MiB part in the aligned buffer. Short reads fill the remaining space. An interruption retries the read. The vector length advances only after the part is complete. Other platforms retain the bounded `read_to_end`. Later parts and upload retries reuse the buffer.
+
+Eight rounds each ran AB then BA in fresh processes (A = `base`, B = `full`). Each case had one warmup and nine samples, so P95 is the maximum. The table shows medians of 16 process percentiles per version. Changes use unrounded medians (`full / base − 1`). Parentheses count faster pairs. A separate probe took nine `/proc/self/io` process read counts (`syscr`) per case and version, subtracting the probe’s own read. The local sink checks bytes sent, retries, completion and abort counts. Timings exclude HTTP, signing and backoff.
+
+**简体中文** · Unix 首次调用 `read(2)` 时请求将整片 8 MiB 数据读入对齐的缓冲区。短读后只补读余下部分，中断时重试，整片读完才更新向量长度。其他平台沿用限长的 `read_to_end`。后续分片和上传重试复用缓冲区。
+
+八轮各按 AB、BA 顺序启动新进程（A 为 `base`，B 为 `full`）。每项预热一次、采样九次，P95 即最大值。表格取每版 16 个进程分位数的中位数，变化按未舍入的中位数计算（`full / base − 1`），括号内为新版更快的配对数。每版每项另用探针在 `/proc/self/io` 测九次进程读取调用数（`syscr`），扣除探针自身读取。本地接收端核对发送字节数、重试、完成及中止次数。计时不含 HTTP、签名和退避等待。
+
+**繁體中文** · Unix 首次呼叫 `read(2)` 時要求將整段 8 MiB 資料讀入對齊的緩衝區。短讀後只補讀剩餘部分，中斷時重試，整段讀完才更新向量長度。其他平台沿用限制長度的 `read_to_end`。後續分段和上傳重試重用緩衝區。
+
+八輪各按 AB、BA 順序啟動新行程（A 為 `base`，B 為 `full`）。每項預熱一次、取樣九次，P95 即最大值。表格取每版 16 個行程百分位數的中位數，變化按未四捨五入的中位數計算（`full / base − 1`），括號內為新版較快的配對數。每版每項另用探針在 `/proc/self/io` 測九次行程讀取呼叫數（`syscr`），扣除探針自身讀取。本機接收端核對傳送位元組數、重試、完成及中止次數。計時不含 HTTP、簽章和退避等待。
+
+<details>
+<summary>AZ8 · Reproduce on Linux · Linux 复现 · Linux 重現</summary>
+
+**English** · Run from the AZ8 repository root with cached dependencies. The isolated build includes upload tests, local store tests and language checks. It omits the policy and general share tests and the TOML part of the language test. The script prints a new directory for `results.tsv` and `reads.tsv`.
+
+**简体中文** · 在 AZ8 项目根目录用缓存的依赖运行。隔离构建包含上传测试、本地存储测试和语言检查，省略分享策略、通用分享测试及语言测试中的 TOML 部分。脚本输出存放 `results.tsv` 和 `reads.tsv` 的新目录。
+
+**繁體中文** · 在 AZ8 專案根目錄使用快取的相依套件執行。隔離建置包含上傳測試、本機儲存測試和語言檢查，省略分享策略、一般分享測試及語言測試中的 TOML 部分。指令碼輸出存放 `results.tsv` 和 `reads.tsv` 的新目錄。
+
+Bash · SHA-256 · `upload.rs ce5ccde0e7d0 → 5da9e8d90dbf` · `share_upload.rs 4b023879ab8c`
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d target/share-az8.XXXXXX)
+echo "$d"
+pkg=crates/lumora-core
+mkdir -p "$d"/{benches,bin,src/share,tmp}
+git show "dca3d0d:$pkg/src/share/upload.rs" > "$d/base.rs"
+cp "$pkg/src/share/upload.rs" "$d/full.rs"
+git show "dca3d0d:$pkg/benches/share_upload.rs" > "$d/benches/share_upload.rs"
+cp "$pkg"/src/share/{local,upload_tests}.rs "$d/src/share/"
+sed -n '1,26p;29,637p;637q' "$pkg/src/share.rs" > "$d/src/share.rs"
+sed -n '28p;679,736p;736q' "$pkg/src/lumora_doc.rs" > "$d/src/lumora_doc.rs"
+sed '907,916c\    fn language_labels_and_default() {' "$pkg/src/i18n.rs" > "$d/src/i18n.rs"
+cd "$d"
+printf 'pub mod share;\nmod lumora_doc;\npub mod i18n;\n' > src/lib.rs
+export TMPDIR="$PWD/tmp" CARGO_TARGET_DIR="$PWD/target"
+export CARGO_BUILD_JOBS=1 RAYON_NUM_THREADS=1 RUST_TEST_THREADS=1
+cat > Cargo.toml <<'TOML'
+[workspace]
+[package]
+name = "lumora-core"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.80"
+[dependencies]
+serde = {version="=1.0.229", features=["derive"]}
+serde_json = {version="=1.0.154", features=["float_roundtrip"]}
+thiserror = "=2.0.21"
+libc = "=0.2.191"
+[profile.release]
+lto="thin"
+codegen-units=1
+strip="symbols"
+panic="abort"
+[profile.dev]
+codegen-units=1
+[[bench]]
+name = "share_upload"
+harness = false
+TOML
+taskset -c 1 cargo generate-lockfile --offline
+driver=benches/share_upload.rs
+{
+  sed '/^    fn run_parts/,$d' "$driver"
+  cat <<'RS'
+    fn run_parts<const SAMPLES: usize>(self, source: &ShareSource, warmups: usize) {
+        fn syscr() -> usize {
+            let mut buf = [0; 512];
+            let n = File::open("/proc/self/io").unwrap().read(&mut buf).unwrap();
+            std::str::from_utf8(&buf[..n]).unwrap().lines()
+                .find_map(|s| s.strip_prefix("syscr: ")).unwrap().parse().unwrap()
+        }
+        for _ in 0..warmups { self.measure(source, true); }
+        let before = syscr();
+        let overhead = syscr() - before;
+        for _ in 0..SAMPLES {
+            let start = syscr();
+            self.measure(source, true);
+            println!("upload_{}\t{}", self.name, syscr() - start - overhead);
+        }
+    }
+RS
+  sed -n '/^    fn run(self/,$p' "$driver" | sed 's/metric.*p95_ms/metric\\tsyscr/'
+} > probe.rs
+printf 'version\tmetric\tsample\tsyscr\n' > reads.tsv
+for v in base full; do
+  cp "$v.rs" src/share/upload.rs
+  taskset -c 1 cargo bench --frozen -j 1 --bench share_upload --no-run 2>"$v.log"
+  cp "$(sed -n 's/^.*Executable .* (\(.*\))$/\1/p' "$v.log" | tail -1)" "bin/$v"
+  taskset -c 1 rustc --edition 2021 -C opt-level=3 -C panic=abort -C codegen-units=1 \
+    -L dependency=target/release/deps --extern lumora_core="$(echo target/release/deps/liblumora_core-*.rlib)" \
+    probe.rs -o "bin/probe-$v"
+  taskset -c 1 "bin/probe-$v" --parts-short > "$v-reads.tsv"
+  awk -v v="$v" 'BEGIN{OFS="\t"} NR>1{print v,$1,++sample[$1],$2} END{if(NR!=64)exit 1}' \
+    "$v-reads.tsv" >> reads.tsv
+done
+
+printf 'round\tpair\torder\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > results.tsv
+for round in {1..8}; do
+  for pair in AB BA; do
+    versions=(base full)
+    if [[ $pair == BA ]]; then versions=(full base); fi
+    for i in 0 1; do
+      v=${versions[i]}
+      log=$round-$pair-$v.tsv
+      taskset -c 1 "bin/$v" --parts-short > "$log"
+      awk -v r="$round" -v p="$pair" -v o="$((i+1))" -v v="$v" \
+        'BEGIN{OFS="\t"} NR>1{print r,p,o,v,$0} END{if(NR!=8)exit 1}' "$log" >> results.tsv
+    done
+  done
+done
+```
+
+</details>
 
 ## Multipart uploads, sixth pass · 分享分片第六轮 · 分享分段第六輪
 
@@ -1905,8 +2044,8 @@ git archive c166c74:crates/lumora-core benches/share_upload.rs \
   src/{color,geometry,selection,snap,share,lumora_doc,filename,i18n,beautify}.rs \
   src/share/{local,policy_tests,upload}.rs \
   src/annotate/{document,editor,mod,path,render,shape,style}.rs | tar -x -C "$d"
-cp crates/lumora-core/src/share/upload.rs "$d/reuse.rs"
-cp crates/lumora-core/src/share/upload_tests.rs "$d/src/share/"
+git show ec01877:crates/lumora-core/src/share/upload.rs > "$d/reuse.rs"
+git show ec01877:crates/lumora-core/src/share/upload_tests.rs > "$d/src/share/upload_tests.rs"
 cd "$d"
 sed -i '907,916c\    fn language_labels_and_default() {' src/i18n.rs
 sed -i '977,1004d' src/beautify.rs
@@ -2052,11 +2191,11 @@ cargo bench --locked -j 1 -p lumora-core --bench share_upload -- --parts-short
 
 Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU · `publish_at` · 2 × 6 × (1 + 9)
 
-**English** · Use the same driver for all three builds. The isolated setup follows AZ4 below with current sources, replacing only `src/share/upload.rs` for the controls. Run the six permutations of (base, clear, work), then repeat in reverse order. Each run warms up once and times nine calls per case. The table takes the median of 12 per-run percentiles. P95 is the maximum of nine. All 36 default-driver rows matched across builds outside timing. The local sink excludes HTTP, signing and backoff.
+**English** · Use the same driver for all three builds. The isolated setup follows AZ4 below with sources from `d8acb38`, replacing only `src/share/upload.rs` for the controls. Run the six permutations of (base, clear, work), then repeat in reverse order. Each run warms up once and times nine calls per case. The table takes the median of 12 per-run percentiles. P95 is the maximum of nine. All 36 default-driver rows matched across builds outside timing. The local sink excludes HTTP, signing and backoff.
 
-**简体中文** · 三版共用同一驱动。沿用下方 AZ4 隔离配置，使用当前源码，两个对照版仅替换 `src/share/upload.rs`。依次跑完 (base, clear, work) 的六种排列，再以相反顺序复测。每次每项预热一次，计时九次。表中各分位数取 12 次运行对应分位数的中位数，P95 是九次采样的最大值。默认驱动的 36 行非计时字段在三版中逐行一致。本地接收端不含 HTTP、签名和退避等待。
+**简体中文** · 三版共用同一驱动。沿用下方 AZ4 隔离配置，使用 `d8acb38` 源码，两个对照版仅替换 `src/share/upload.rs`。依次跑完 (base, clear, work) 的六种排列，再以相反顺序复测。每次每项预热一次，计时九次。表中各分位数取 12 次运行对应分位数的中位数，P95 是九次采样的最大值。默认驱动的 36 行非计时字段在三版中逐行一致。本地接收端不含 HTTP、签名和退避等待。
 
-**繁體中文** · 三版共用同一驅動程式。沿用下方 AZ4 隔離設定，使用目前的原始碼，兩個對照版只替換 `src/share/upload.rs`。依序跑完 (base, clear, work) 的六種排列，再以相反順序複測。每次每項暖身一次，計時九次。表中各百分位數取 12 次執行對應百分位數的中位數，P95 是九次取樣的最大值。預設驅動程式的 36 列非計時欄位在三版中逐列一致。本機接收端不含 HTTP、簽章和退避等待。
+**繁體中文** · 三版共用同一驅動程式。沿用下方 AZ4 隔離設定，使用 `d8acb38` 的原始碼，兩個對照版只替換 `src/share/upload.rs`。依序跑完 (base, clear, work) 的六種排列，再以相反順序複測。每次每項暖身一次，計時九次。表中各百分位數取 12 次執行對應百分位數的中位數，P95 是九次取樣的最大值。預設驅動程式的 36 列非計時欄位在三版中逐列一致。本機接收端不含 HTTP、簽章和退避等待。
 
 ## Multipart uploads, fourth pass · 分享分片第四轮 · 分享分段第四輪
 
@@ -7141,9 +7280,9 @@ case "$run" in
     AR)
         git archive "$ref" | tar -x -C "$work/base"
         for tree in base after; do
-            cp "$pkg/benches/$bench.rs" "$work/$tree/$pkg/benches/"
+            git show "1e7b988:$pkg/benches/$bench.rs" > "$work/$tree/$pkg/benches/$bench.rs"
         done
-        cp "$pkg/src/share/upload.rs" "$work/after/$pkg/src/share/"
+        git show "1e7b988:$pkg/src/share/upload.rs" > "$work/after/$pkg/src/share/upload.rs"
         ;;
     AX|AQ)
         git archive "$ref" | tar -x -C "$work/base"
