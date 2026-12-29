@@ -957,7 +957,38 @@ impl<'a> SuffixIndex<'a> {
     }
 }
 
-/// Drain a sparse selection in history order. Leave the set intact if
+// At medium density, rebuilding a drained set after a collision can cost
+// more than a direct scan. Estimate key diversity on a few borrowed paths
+// before trying the full index. Sampling only chooses a scan strategy.
+#[cfg(unix)]
+pub(crate) fn export_sample_is_distinct(selected: &HashSet<PathBuf>) -> bool {
+    const SAMPLE: usize = 2 * SuffixIndex::MAX_DEPTH;
+    // On tiny selections the probe itself can outweigh the saved lookups.
+    if selected.len() < 2 * SAMPLE {
+        return false;
+    }
+    let mut paths = selected.iter();
+    let mut sample: [_; SAMPLE] = std::array::from_fn(|_| paths.next().unwrap().iter());
+    loop {
+        // Find the first varying component, starting at the filename.
+        let names = sample.each_mut().map(|path| path.next_back().unwrap_or_default().as_encoded_bytes());
+        if names.iter().any(|name| name.is_empty()) {
+            return false;
+        }
+        let Some((shortest, common)) = SuffixIndex::component_lengths(names[0], names[1..].iter().copied()) else {
+            continue;
+        };
+        let skip = SuffixIndex::ending_skip(shortest, common);
+        let width = shortest.min(8);
+        let keys = names.map(|name| {
+            let end = name.len() - skip;
+            &name[end - width..end]
+        });
+        return keys.iter().enumerate().all(|(i, key)| !keys[..i].contains(key));
+    }
+}
+
+/// Drain a selection in history order. Leave the set intact if
 /// the index cannot distinguish its paths, so the caller can scan directly.
 #[cfg(unix)]
 #[inline(never)] // Keep index construction out of the dense selection loop.

@@ -1,5 +1,5 @@
 //! Short, paired comparison within this build. No real captures are read.
-//! Use --queue-4 through --queue-7 on both revisions for selection only, optionally with --reverse.
+//! Use --queue-4 through --queue-8 on both revisions for selection only, optionally with --reverse.
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
@@ -114,6 +114,7 @@ fn selection_cases(rounds: usize, reverse: bool) {
     }
     let (mut daily, mut aliases, mut template, mut deep, mut varied);
     let (mut archive, mut deep_alias, mut short_folder, mut deep_mixed, mut deep_collision);
+    let (mut crowded, mut groups, mut masked, small, edge, medium);
     if rounds >= 6 {
         daily = repeated.clone();
         template = repeated.clone();
@@ -165,6 +166,41 @@ fn selection_cases(rounds: usize, reverse: bool) {
                 ("short_folder", &short_folder, ROWS, 128),
                 ("deep_collision", &deep_collision, ROWS, 128),
             ]);
+            if rounds >= 8 {
+                small = repeated[..16].to_vec();
+                edge = repeated[..32].to_vec();
+                medium = repeated[..64].to_vec();
+                crowded = repeated.clone();
+                groups = repeated.clone();
+                masked = repeated.clone();
+                // Every other row yields two or eight directory names. In
+                // masked_half the names differ, but their eight-byte tails repeat.
+                for (i, item) in crowded.iter_mut().enumerate() {
+                    item.path = format!("Captures/{i:05}/{:02}/Shared/Images/Screenshot.png", i % 4).into();
+                    masked[i].path = format!("Captures/{i:05}-station-{:02}/Screenshot.png", i % 8).into();
+                    groups[i].path = format!("Captures/{i:05}/{:02}/Screenshot.png", i % 16).into();
+                }
+                cases.extend([
+                    ("small_half", &small, 16, 8),
+                    ("edge_half", &edge, 32, 16),
+                    ("medium_half", &medium, 64, 32),
+                    ("above_quarter", &repeated, 3 * (ROWS / 4 + 1), ROWS / 4 + 1),
+                    ("third", &repeated, ROWS - 1, ROWS / 3),
+                    ("unique_half", &unique, ROWS, ROWS / 2),
+                    ("mixed_half", &mixed, ROWS, ROWS / 2),
+                    ("daily_half", &daily, ROWS, ROWS / 2),
+                    ("deep_half", &deep, ROWS, ROWS / 2),
+                    ("alias_half", &deep_alias, ROWS, ROWS / 2),
+                    ("shifted_half", &deep_collision, ROWS, ROWS / 2),
+                    ("masked_half", &masked, ROWS, ROWS / 2),
+                    ("groups_half", &groups, ROWS, ROWS / 2),
+                    ("crowded_half", &crowded, ROWS, ROWS / 2),
+                    ("prefix_half", &repeated, ROWS / 2, ROWS / 2),
+                    ("offset_half", &repeated, ROWS / 2 + 1, ROWS / 2),
+                    ("tail_half", &repeated, ROWS, ROWS / 2),
+                    ("above_half", &repeated, ROWS, ROWS / 2 + 1),
+                ]);
+            }
         }
     }
     if reverse {
@@ -173,14 +209,18 @@ fn selection_cases(rounds: usize, reverse: bool) {
     println!("round\tmetric\tselected\tsamples\tp50_us\tp95_us");
     for round in 1..=rounds {
         for &(metric, items, end, count) in &cases {
-            let stride = end / count;
+            let start = match metric {
+                "offset_half" | "tail_half" | "above_half" => end - count,
+                _ => 0,
+            };
+            let stride = (end - start) / count;
             let expected: Vec<_> =
-                items[..end].iter().skip(stride - 1).step_by(stride).filter_map(ExportSource::from_item).collect();
+                items[start..end].iter().skip(stride - 1).step_by(stride).filter_map(ExportSource::from_item).collect();
             assert_eq!(expected.len(), count);
             let requests: Vec<PathBuf> = expected
                 .iter()
                 .map(|s| match metric {
-                    "daily_alias" | "deep_alias" => s.path().components().collect(),
+                    "daily_alias" | "deep_alias" | "alias_half" => s.path().components().collect(),
                     _ => s.path().to_owned(),
                 })
                 .collect();
@@ -250,7 +290,7 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 }
 
 fn main() {
-    for (flag, rounds) in [("--queue-7", 7), ("--queue-6", 6), ("--queue-5", 5), ("--queue-4", 4)] {
+    for (flag, rounds) in [("--queue-8", 8), ("--queue-7", 7), ("--queue-6", 6), ("--queue-5", 5), ("--queue-4", 4)] {
         if std::env::args().any(|arg| arg == flag) {
             return selection_cases(rounds, std::env::args().any(|arg| arg == "--reverse"));
         }

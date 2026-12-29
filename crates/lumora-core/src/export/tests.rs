@@ -330,6 +330,64 @@ fn unusable_folder_window_leaves_selection_intact() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn export_probe_checks_shifted_keys_and_skips_small_or_crowded_sets() {
+    use crate::history::export_sample_is_distinct;
+    let unique =
+        |count| (0..count).map(|i| PathBuf::from(format!("shots/{i:04}-processed//Shared/./same.png/."))).collect();
+    assert!(!export_sample_is_distinct(&unique(31)));
+    assert!(export_sample_is_distinct(&unique(32)));
+    // Different whole directory names with only three distinct eight-byte tails.
+    let masked = (0..32).map(|i| PathBuf::from(format!("{i:04}-station-{:02}/same.png", i % 3))).collect();
+    assert!(!export_sample_is_distinct(&masked));
+    let groups = (0..64).map(|i| PathBuf::from(format!("{i}/{:02}/Shared/same.png", i % 8))).collect();
+    assert!(!export_sample_is_distinct(&groups));
+}
+
+#[cfg(unix)]
+#[test]
+fn half_selection_preserves_prefix_eligibility_spelling_and_ownership() {
+    use std::os::unix::ffi::OsStrExt;
+    let row = |path: &str, kind, len| HistoryItem::new(path.into(), kind, FileMeta { len, modified: len, created: 1 });
+    let mut rows = vec![row("first.mov", ItemKind::Recording, 1), row("skip.png", ItemKind::Screenshot, 2)];
+    let path = |i| PathBuf::from(format!("shots/{i:04}/Shared/same.png"));
+    let mut selected: HashSet<_> = (0..32).map(path).collect();
+    let storage = selected.get(&path(7)).unwrap().as_os_str().as_bytes().as_ptr();
+    selected.insert("first.mov".into());
+    // Leave request 31 stale. Index rows 30..0 twice with different metadata.
+    // A matching but ineligible first row must also consume the request.
+    for i in (0..31).rev() {
+        let kind = if i == 8 { ItemKind::Recording } else { ItemKind::Screenshot };
+        let sep = if i == 7 { "/" } else { "//./" };
+        rows.push(row(&format!("shots/{i:04}{sep}Shared/same.png"), kind, 100 + i));
+        rows.push(row(path(i).to_str().unwrap(), ItemKind::Screenshot, 200 + i));
+    }
+    let expected: Vec<_> = rows.iter().step_by(2).filter_map(ExportSource::from_item).collect();
+    rows.resize(selected.len() * 2, rows[1].clone());
+    assert_eq!(selected.len() * 2, rows.len());
+    let actual = selected_sources(&rows, selected);
+    assert_eq!(actual, expected);
+    for (a, b) in actual.iter().zip(&expected) {
+        assert_eq!(a.path().as_os_str(), b.path().as_os_str());
+    }
+    let exact = actual.iter().find(|source| source.path() == path(7)).unwrap();
+    assert_eq!(exact.path().as_os_str().as_bytes().as_ptr(), storage);
+}
+
+#[cfg(unix)]
+#[test]
+fn crowded_half_selection_scans_all_requests_in_history_order() {
+    let mut rows = Vec::new();
+    for i in 0..128 {
+        let path = format!("shots/{i:04}/{:02}/Shared/same.png", i % 4).into();
+        rows.push(HistoryItem::new(path, ItemKind::Screenshot, FileMeta { len: i, modified: i, created: 1 }));
+    }
+    let selected = rows.iter().rev().step_by(2).map(|row| row.path.clone()).collect();
+    let expected: Vec<_> = rows.iter().skip(1).step_by(2).filter_map(ExportSource::from_item).collect();
+    assert_eq!(selected_sources(&rows, selected), expected);
+}
+
 #[test]
 fn fifo_one_worker_at_a_time_across_folders_and_window_lifetimes() {
     let d = Scratch::new();
