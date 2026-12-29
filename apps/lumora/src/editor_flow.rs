@@ -44,7 +44,7 @@ impl App {
     pub fn on_editor(self: &Rc<Self>, id: u64, action: EditorAction) {
         match action {
             EditorAction::Copied(_) => self.notify(Notice::Success(Msg::ToastCopied), None),
-            EditorAction::Save(img) => self.write_annotated(id, img, true),
+            EditorAction::Save(img) => self.write_annotated(id, *img, true),
             EditorAction::AiWrite(req) => self.on_ai_write(id, *req),
             EditorAction::AiCancel(request) => self.on_ai_cancel(id, request),
             EditorAction::OpenAiSettings => self.open_ai_settings(),
@@ -52,7 +52,7 @@ impl App {
             EditorAction::Closed(img) => {
                 self.cancel_ai(id);
                 if let Some(img) = img {
-                    self.write_annotated(id, img, false);
+                    self.write_annotated(id, *img, false);
                 }
                 // Queued event: the window has finished closing by now.
                 let editor = self.editors.borrow_mut().remove(&id);
