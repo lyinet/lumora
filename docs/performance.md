@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [AF8 · TSV](performance-history-cleanup-8.tsv) · [AF9 · TSV](performance-history-cleanup-9.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [AU7-scroll · TSV](performance-scroll-memory-7.tsv) · [AU8-scroll · TSV](performance-scroll-memory-8.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AW7 · TSV](performance-recording-encoding-7.tsv) · [AW8 · TSV](performance-recording-encoding-8.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [AX7 · TSV](performance-recording-recovery-7.tsv) · [AX8 · TSV](performance-recording-recovery-8.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [AT7 · TSV](performance-ocr-batch-7.tsv) · [AT8 · TSV](performance-ocr-batch-8.tsv) · [AT9 · TSV](performance-ocr-batch-9.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU9 · TSV](performance-editor-undo-9.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [R8 · TSV](performance-thumbnail-r8.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [AS9 · TSV](performance-recording-frames-9.tsv) · [AS9 · A/B](performance-recording-frames-9-ab.tsv) · [AS8 · TSV](performance-recording-frames-8.tsv) · [AS7 · TSV](performance-recording-frames-7.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ9 · TSV](performance-share-upload-9.tsv) · [AZ8 · TSV](performance-share-upload-8.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY9 · TSV](performance-share-links-9.tsv) · [AY9-P · TSV](performance-share-links-9-paired.tsv) · [AY8 · TSV](performance-share-links-8.tsv) · [AY7-FU · TSV](performance-share-links-7-followup.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [AJ7 · TSV](performance-scroll-stitch-7.tsv) · [AJ8 · TSV](performance-scroll-stitch-8.tsv) · [V · TSV](performance-gif.tsv) · [BB9 · TSV](performance-gif-estimate-9.tsv) · [BB8 · TSV](performance-gif-estimate-8.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [W8 · TSV](performance-first-frame-r8.tsv) · [W9 · TSV](performance-first-frame-r9.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7R · TSV](performance-editor-stroke-review-7.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [X8R · TSV](performance-editor-stroke-review-8.tsv) · [X9R · TSV](performance-editor-stroke-review-9.tsv) · [X10 · TSV](performance-editor-reconcile-10.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [BF8 · TSV](performance-export-queue-8.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [AF8 · TSV](performance-history-cleanup-8.tsv) · [AF9 · TSV](performance-history-cleanup-9.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [AU7-scroll · TSV](performance-scroll-memory-7.tsv) · [AU8-scroll · TSV](performance-scroll-memory-8.tsv) · [AU9-scroll · TSV](performance-scroll-memory-9.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AW7 · TSV](performance-recording-encoding-7.tsv) · [AW8 · TSV](performance-recording-encoding-8.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [AX7 · TSV](performance-recording-recovery-7.tsv) · [AX8 · TSV](performance-recording-recovery-8.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [AT7 · TSV](performance-ocr-batch-7.tsv) · [AT8 · TSV](performance-ocr-batch-8.tsv) · [AT9 · TSV](performance-ocr-batch-9.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU9 · TSV](performance-editor-undo-9.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [R8 · TSV](performance-thumbnail-r8.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [AS9 · TSV](performance-recording-frames-9.tsv) · [AS9 · A/B](performance-recording-frames-9-ab.tsv) · [AS8 · TSV](performance-recording-frames-8.tsv) · [AS7 · TSV](performance-recording-frames-7.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ9 · TSV](performance-share-upload-9.tsv) · [AZ8 · TSV](performance-share-upload-8.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY9 · TSV](performance-share-links-9.tsv) · [AY9-P · TSV](performance-share-links-9-paired.tsv) · [AY8 · TSV](performance-share-links-8.tsv) · [AY7-FU · TSV](performance-share-links-7-followup.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [AJ7 · TSV](performance-scroll-stitch-7.tsv) · [AJ8 · TSV](performance-scroll-stitch-8.tsv) · [V · TSV](performance-gif.tsv) · [BB9 · TSV](performance-gif-estimate-9.tsv) · [BB8 · TSV](performance-gif-estimate-8.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [W8 · TSV](performance-first-frame-r8.tsv) · [W9 · TSV](performance-first-frame-r9.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7R · TSV](performance-editor-stroke-review-7.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [X8R · TSV](performance-editor-stroke-review-8.tsv) · [X9R · TSV](performance-editor-stroke-review-9.tsv) · [X10 · TSV](performance-editor-reconcile-10.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [BF8 · TSV](performance-export-queue-8.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1273,6 +1273,124 @@ for direction in forward reverse; do
   done
 done
 printf '%s\n' "$d"
+```
+
+## Scrolling capture memory, ninth pass · 滚动截图内存第九轮 · 捲動截圖記憶體第九輪
+
+**AU9-scroll** · [Raw data · 原始数据 · 原始資料](performance-scroll-memory-9.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · [StripGrowth](../crates/lumora-core/src/scroll_capture.rs) · `e5b7e46` → AU9-scroll · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+**English** · Peak live Rust heap allocations fell 0.49%–7.84% in nine of 33 timed cases. The other 24 cases and two controls held steady. `seven_down`, `ten_down` and `ten_up` each saved 1,228,800 bytes, one 240-row RGBA strip. Six cases from AU8 saved 80–160 KiB each. Both runs produced identical peaks.
+
+**简体中文** · 33 个计时场景中有 9 个的 Rust 活跃堆分配峰值下降 0.49%–7.84%，其余 24 个和两个对照持平。`seven_down`、`ten_down` 和 `ten_up` 各节省 1,228,800 字节，相当于一条 240 行的 RGBA 像素带。AU8 原有场景中有 6 个各节省 80–160 KiB。两次测量的峰值逐项一致。
+
+**繁體中文** · 33 個計時情境中有 9 個的 Rust 使用中堆積配置量峰值下降 0.49%–7.84%，其餘 24 個和兩個對照持平。`seven_down`、`ten_down` 和 `ten_up` 各節省 1,228,800 位元組，相當於一條 240 列的 RGBA 像素帶。AU8 原有情境中有 6 個各節省 80–160 KiB。兩次量測的峰值逐項一致。
+
+| Case · 场景 · 情境 | Peak B · 峰值字节 · 峰值位元組 | Saved · 降幅 · 降幅 | P50 ms F | P50 ms R | P95 ms F | P95 ms R | Faster P50 · 更快组数 · 較快組數 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `two_down` | 8,296,512 → 8,296,512 | 0.00% | 0.594 → 0.556 | 0.549 → 0.584 | 3.404 → 3.595 | 0.583 → 0.654 | 4/8 |
+| `two_up` | 8,296,512 → 8,296,512 | 0.00% | 0.552 → 0.510 | 0.715 → 0.600 | 0.582 → 0.569 | 0.797 → 0.667 | 6/8 |
+| `three_down` | 9,525,312 → 9,525,312 | 0.00% | 0.923 → 0.817 | 0.821 → 0.841 | 3.445 → 2.794 | 0.962 → 0.888 | 5/8 |
+| `six_down` | 13,211,712 → 13,211,712 | 0.00% | 1.670 → 1.623 | 1.658 → 1.745 | 3.665 → 3.686 | 1.828 → 15.363 | 4/8 |
+| `small_steps` | 10,262,592 → 10,262,592 | 0.00% | 1.598 → 1.544 | 1.510 → 1.576 | 1.657 → 1.827 | 1.741 → 1.710 | 5/8 |
+| `ten_small` | 11,245,632 → 11,245,632 | 0.00% | 1.930 → 1.891 | 1.933 → 1.990 | 2.082 → 2.099 | 2.070 → 2.274 | 3/8 |
+| `both_ends` | 16,898,112 → 16,898,112 | 0.00% | 15.706 → 14.470 | 4.215 → 4.389 | 31.386 → 39.942 | 5.512 → 41.175 | 3/8 |
+| `down` | 15,669,312 → 15,669,312 | 0.00% | 2.256 → 2.207 | 2.101 → 2.228 | 2.481 → 2.497 | 6.736 → 2.294 | 3/8 |
+| `up` | 15,669,312 → 15,669,312 | 0.00% | 9.582 → 9.798 | 2.798 → 2.857 | 23.733 → 22.720 | 3.098 → 2.989 | 4/8 |
+| `mixed` | 13,211,712 → 13,211,712 | 0.00% | 2.314 → 2.409 | 2.469 → 2.585 | 2.456 → 2.628 | 2.520 → 2.993 | 4/8 |
+| `uneven` | 16,715,072 → 16,715,072 | 0.00% | 8.049 → 8.249 | 2.845 → 3.521 | 21.828 → 8.886 | 16.923 → 4.245 | 1/8 |
+| `fine_down` | 8,788,032 → 8,624,192 | 1.86% | 0.735 → 0.812 | 0.764 → 1.112 | 0.765 → 0.860 | 0.789 → 24.988 | 0/8 |
+| `fine_up` | 10,917,952 → 10,917,952 | 0.00% | 3.437 → 3.553 | 3.536 → 5.439 | 3.557 → 4.400 | 4.363 → 48.633 | 1/8 |
+| `varied` | 8,869,952 → 8,788,032 | 0.92% | 1.495 → 1.477 | 1.500 → 2.058 | 1.595 → 1.536 | 1.634 → 2.697 | 3/8 |
+| `jump_down` | 8,296,512 → 8,296,512 | 0.00% | 0.589 → 0.590 | 0.609 → 0.772 | 0.744 → 0.620 | 0.665 → 0.849 | 4/8 |
+| `jump_up` | 8,296,512 → 8,296,512 | 0.00% | 0.967 → 0.998 | 1.024 → 1.160 | 1.265 → 1.048 | 30.312 → 22.683 | 5/8 |
+| `long_down` | 15,669,312 → 15,669,312 | 0.00% | 1.572 → 1.667 | 1.691 → 1.807 | 1.655 → 1.771 | 1.867 → 1.942 | 3/8 |
+| `long_up` | 15,669,312 → 15,669,312 | 0.00% | 2.287 → 2.697 | 2.426 → 2.767 | 2.459 → 2.874 | 2.882 → 2.913 | 2/8 |
+| `jump_both` | 11,081,792 → 11,081,792 | 0.00% | 1.764 → 1.981 | 1.966 → 1.961 | 14.227 → 2.235 | 44.901 → 2.338 | 4/8 |
+| `edge_down` | 11,163,712 → 11,163,712 | 0.00% | 1.148 → 1.099 | 1.124 → 1.094 | 1.370 → 1.241 | 1.296 → 1.336 | 5/8 |
+| `edge_up` | 11,163,712 → 11,163,712 | 0.00% | 1.597 → 1.712 | 1.664 → 1.772 | 1.724 → 2.185 | 16.538 → 2.015 | 1/8 |
+| `deep_down` | 25,499,712 → 25,499,712 | 0.00% | 42.351 → 37.808 | 5.917 → 6.790 | 53.939 → 52.173 | 51.693 → 50.046 | 5/8 |
+| `deep_up` | 23,042,112 → 23,042,112 | 0.00% | 5.524 → 5.613 | 48.694 → 23.777 | 5.764 → 16.985 | 70.380 → 60.836 | 7/8 |
+| `slow_down` | 9,115,712 → 9,033,792 | 0.90% | 1.960 → 1.948 | 2.288 → 1.951 | 3.476 → 15.313 | 2.453 → 2.263 | 5/8 |
+| `settle_down` | 13,498,432 → 13,375,552 | 0.91% | 1.723 → 1.771 | 1.802 → 1.702 | 14.862 → 1.887 | 2.144 → 2.146 | 3/8 |
+| `settle_up` | 13,375,552 → 13,293,632 | 0.61% | 2.081 → 2.321 | 1.921 → 1.918 | 2.641 → 2.554 | 2.005 → 2.071 | 4/8 |
+| `settle_both` | 16,652,352 → 16,570,432 | 0.49% | 3.096 → 3.495 | 3.374 → 3.292 | 5.058 → 18.394 | 11.935 → 4.174 | 3/8 |
+| `seven_down` | 15,669,312 → 14,440,512 | 7.84% | 1.812 → 2.102 | 2.038 → 1.804 | 1.875 → 2.720 | 2.814 → 1.830 | 5/8 |
+| `seven_up` | 14,440,512 → 14,440,512 | 0.00% | 2.600 → 2.690 | 2.642 → 2.339 | 2.660 → 3.036 | 18.781 → 19.343 | 4/8 |
+| `ten_down` | 19,355,712 → 18,126,912 | 6.35% | 2.740 → 2.861 | 2.703 → 2.630 | 11.762 → 3.018 | 3.030 → 17.383 | 5/8 |
+| `ten_up` | 19,355,712 → 18,126,912 | 6.35% | 3.729 → 3.846 | 3.420 → 3.551 | 10.687 → 4.566 | 29.291 → 7.524 | 1/8 |
+| `accelerate` | 10,836,032 → 10,836,032 | 0.00% | 1.601 → 1.594 | 2.038 → 1.471 | 1.636 → 1.637 | 3.915 → 1.565 | 5/8 |
+| `decelerate` | 12,556,352 → 12,556,352 | 0.00% | 1.446 → 1.604 | 1.635 → 1.626 | 1.475 → 1.763 | 6.702 → 6.022 | 2/8 |
+| `scroll_peak_down_bytes` | 489,200 → 489,200 | 0.00% | — | — | — | — | — |
+| `scroll_peak_up_bytes` | 489,200 → 489,200 | 0.00% | — | — | — | — | — |
+
+**English** · Each end remembers a midpoint within its current reservation. The first request takes a quarter of the spare strips, rounded down. Later requests can reach the midpoint and then cover the remainder in two steps, with a fresh budget check after a reversal. This can take up to four growth requests per reservation, up from two. The stitcher itself grew from 520 to 536 bytes on this build, outside the heap metric.
+
+**简体中文** · 两端各记住当前预留区间的中点。首次扩容只多留可用额外条数的四分之一，向下取整。后续按需补到中点，再分两步补齐余量，反向滚动后重新检查剩余额度。每个区间的扩容请求上限从两次增至四次。本次构建中拼接器自身从 520 增至 536 字节，这部分不计入堆峰值。
+
+**繁體中文** · 兩端各記住目前預留區間的中點。首次擴充只多留可用額外條數的四分之一，無條件捨去小數。後續依需要補到中點，再分兩步補齊餘量，反向捲動後重新檢查剩餘額度。每個區間的擴充請求上限從兩次增至四次。本次建置的拼接器本身從 520 增至 536 位元組，這部分不計入堆積峰值。
+
+**English** · Across 264 pairs, P50 improved in 119 pairs on the main run and 122 on repeat. Median after/base ratios were 1.0111 / 1.0061 for P50 and 1.0049 / 1.0052 for P95. Reverse-order `fine_up` P50 was 3.536 → 5.439 ms on the main run and 3.491 → 4.282 ms on repeat. The runs show a memory benefit with variable latency. The table and TSV report the main run.
+
+**简体中文** · 每次共 264 对，主测和复测分别有 119 对和 122 对的 P50 缩短。新版与基线的配对耗时比中位数，P50 为 1.0111 / 1.0061，P95 为 1.0049 / 1.0052。反序 `fine_up` 的 P50 两次分别为 3.536 → 5.439 ms 和 3.491 → 4.282 ms。内存收益稳定，耗时有波动。表格和 TSV 记录主测。
+
+**繁體中文** · 每次共 264 對，主測和複測分別有 119 對和 122 對的 P50 縮短。新版與基準的配對耗時比中位數，P50 為 1.0111 / 1.0061，P95 為 1.0049 / 1.0052。反序 `fine_up` 的 P50 兩次分別為 3.536 → 5.439 ms 和 3.491 → 4.282 ms。記憶體收益穩定，耗時有波動。表格和 TSV 記錄主測。
+
+**English** · AU9 keeps 27 AU8 cases and adds seven and ten frames in both directions at 240 px per step, plus 16, 32, 64, 128, 256 and 320 px steps in ascending and descending order. The six additions use 1280 × 800 RGBA frames, a 32 px header, a 16 px footer and hints starting at frame three. Peaks above the prepared page include one input frame and export. Timing covers pushes and checked export. Every sample checks push results, dimensions, all pixels and release of live bytes. Native capture and process RSS are outside the measurement.
+
+**简体中文** · 保留 AU8 的 27 项，新增上下两个方向各 7 帧和 10 帧、每步 240 像素的滚动，以及依次增大和减小的 16、32、64、128、256、320 像素步长。新增六项均用 1280 × 800 RGBA 帧，页眉 32 像素、页脚 16 像素，从第三帧起提供滚动提示。峰值扣除预制页面，包含一帧输入和导出。只计推帧与检查后导出的耗时。每个样本校验推帧结果、尺寸、全部像素和内存释放。范围不含原生采集和进程 RSS。
+
+**繁體中文** · 保留 AU8 的 27 項，新增上下兩個方向各 7 幀和 10 幀、每步 240 像素的捲動，以及依次增大和減小的 16、32、64、128、256、320 像素步長。新增六項均用 1280 × 800 RGBA 幀，頁首 32 像素、頁尾 16 像素，從第三幀起提供捲動提示。峰值扣除預製頁面，包含一幀輸入和匯出。只計推幀與檢查後匯出的耗時。每個樣本檢查推幀結果、尺寸、全部像素和記憶體釋放。範圍不含原生擷取和程序 RSS。
+
+**English** · A = base, B = after. Forward (F) runs AB / BA / AB / BA. Reverse (R) reverses case order and starts with BA. Each process warms up once per timed case and measures five samples. P95 is the slowest sample. Each timing column reports the median of four process percentiles. Untimed controls take nine samples. Peak P50 and P95 agree in every group.
+
+**简体中文** · A 为基线，B 为新版。正序 F 按 AB / BA / AB / BA 运行，反序 R 颠倒场景顺序并从 BA 开始。每个进程的每个计时场景预热一次、测五次，P95 即最慢一次。耗时列取四个进程对应百分位数的中位数。非计时对照各测九次。各组峰值 P50 和 P95 一致。
+
+**繁體中文** · A 為基準，B 為新版。正序 F 按 AB / BA / AB / BA 執行，反序 R 顛倒情境順序並從 BA 開始。每個行程的每個計時情境暖身一次、測五次，P95 即最慢一次。耗時欄取四個行程對應百分位數的中位數。非計時對照各測九次。各組峰值 P50 和 P95 一致。
+
+**Workspace commands with dependencies installed · 依赖齐备后的工作区命令 · 相依套件齊備後的工作區指令**
+
+```bash
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --memory-9
+cargo bench --locked -j 1 -p lumora-capture --bench scroll_memory -- --memory-9 --reverse
+```
+
+SHA-256 · `scroll_capture.rs 5126ab5b3546 → 3325675fe5c8` · `scroll_memory.rs fc822d03df48`
+
+**Linux reproduction · Linux 复测 · Linux 複測** · Bash · `$d/au9.tsv`
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d target/scroll-au9.XXXXXX)
+core=crates/lumora-core/src
+bench=crates/lumora-capture/benches/scroll_memory.rs
+git show "e5b7e46:$core/scroll_capture.rs" > "$d/base.rs"
+cp "$core/scroll_capture.rs" "$d/after.rs"
+flags=(--edition 2021 -D warnings -C codegen-units=1 -C opt-level=3)
+for v in base after; do
+  printf '#[path = "%s"] pub mod %s;\n' "../../$core/geometry.rs" geometry "../../$core/scroll_trigger.rs" scroll_trigger "$v.rs" scroll_capture > "$d/lib-$v.rs"
+  taskset -c 1 rustc "${flags[@]}" --crate-name lumora_core --crate-type rlib "$d/lib-$v.rs" -o "$d/lib$v.rlib"
+  taskset -c 1 rustc "${flags[@]}" --extern lumora_core="$d/lib$v.rlib" "$bench" -o "$d/$v"
+done
+out="$d/au9.tsv"
+printf 'order\tgroup\tversion\tcase\tsamples\tp50_bytes\tp95_bytes\tp50_ns\tp95_ns\n' > "$out"
+for order in forward reverse default; do
+  args=(--memory-9)
+  case $order in
+    reverse) args+=(--reverse) ;;
+    default) args=() ;;
+  esac
+  for g in 1 2 3 4; do
+    versions=(base after)
+    if (( g % 2 == 0 )); then versions=(after base); fi
+    if [[ $order == reverse ]]; then versions=("${versions[1]}" "${versions[0]}"); fi
+    for v in "${versions[@]}"; do
+      taskset -c 1 "$d/$v" "${args[@]}" > "$d/$order-$g-$v.tsv"
+      awk -v p="$order\t$g\t$v" '{print p "\t" $0 (NF == 4 ? "\tNA\tNA" : "")}' "$d/$order-$g-$v.tsv" >> "$out"
+    done
+  done
+done
+printf '%s\n' "$out"
 ```
 
 ## Scrolling capture memory, eighth pass · 滚动截图内存第八轮 · 捲動截圖記憶體第八輪
