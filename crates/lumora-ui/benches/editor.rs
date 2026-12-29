@@ -9,6 +9,7 @@
 //! Pass `-- --layer-finish` for gesture release and crop history with a warm cache.
 //! Pass `-- --layer-stroke` for live freehand samples and filtered pointer jitter.
 //! Pass `-- --layer-tail` for smart redaction batches and their undo / redo.
+//! Pass `-- --layer-replay` for empty canvases and the redaction reuse limit.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 // Native-only fields are passed to black_box with the whole update so the
@@ -490,8 +491,8 @@ fn tail_layers(count: usize, batch: usize) {
                 }
                 LayerUpdate::Unchanged => panic!("missed batch"),
                 _ => {
-                    // Appended children are in the cache, removed ones in the update.
-                    black_box((&cache.entries()[count..], &update));
+                    // A detached child may be retained by the cache or the update.
+                    black_box((&*cache, &cache.entries()[count..], &update));
                 }
             }
         };
@@ -740,6 +741,12 @@ fn native() {
 
 fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
+    if std::env::args().any(|s| s == "--layer-replay") {
+        for (count, batch) in [(0, 1), (0, 8), (0, 32), (32, 32), (32, 33), (1024, 32)] {
+            tail_layers(count, batch);
+        }
+        return;
+    }
     if std::env::args().any(|s| s == "--layer-tail") {
         for count in [32, 1024] {
             for batch in [1, 8] {

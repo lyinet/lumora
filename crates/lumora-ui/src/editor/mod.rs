@@ -1178,6 +1178,18 @@ impl State {
                             child.removeFromSuperlayer();
                         }
                     }
+                    LayerUpdate::DetachRedactions => {
+                        // Retry failed filters on redo and do not keep evicted images alive.
+                        let mut reusable = true;
+                        for entry in cache.detached() {
+                            entry.layer.removeFromSuperlayer();
+                            reusable &= matches!(entry.item.shape, Shape::Redact { rect, mode }
+                                if ctx.redactions.cached(rect, mode).is_some());
+                        }
+                        if !reusable {
+                            cache.discard_detached();
+                        }
+                    }
                     LayerUpdate::Insert { index } | LayerUpdate::Move { index } => {
                         let child = &*cache.entries()[index as usize].layer;
                         if matches!(update, LayerUpdate::Move { .. }) {

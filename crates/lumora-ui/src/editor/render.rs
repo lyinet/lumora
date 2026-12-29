@@ -113,7 +113,9 @@ impl std::fmt::Debug for RedactionCache {
 }
 
 impl RedactionCache {
-    const MAX: usize = 32;
+    pub fn cached(&self, rect: Rect, mode: RedactMode) -> Option<&CFRetained<CGImage>> {
+        self.entries.iter().find(|(r, m, _)| *r == rect && *m == mode).map(|(_, _, image)| image)
+    }
 
     pub fn get(
         &mut self,
@@ -123,11 +125,11 @@ impl RedactionCache {
         mode: RedactMode,
         amount: f64,
     ) -> Option<CFRetained<CGImage>> {
-        if let Some((_, _, img)) = self.entries.iter().find(|(r, m, _)| *r == rect && *m == mode) {
+        if let Some(img) = self.cached(rect, mode) {
             return Some(img.clone());
         }
         let img = redacted(base, scale, rect, mode, amount)?;
-        if self.entries.len() >= Self::MAX {
+        if self.entries.len() >= super::layers::MAX_REDACTIONS {
             self.entries.remove(0);
         }
         self.entries.push((rect, mode, img.clone()));

@@ -8,6 +8,8 @@ use lumora_core::annotate::{
     Annotation, AnnotationId, Document, Shape,
 };
 
+pub(super) const MAX_REDACTIONS: usize = 32;
+
 pub(super) struct Cached<L> {
     pub item: Annotation,
     pub step: Option<u32>,
@@ -27,6 +29,8 @@ pub(super) enum LayerUpdate<L> {
     RemoveTail {
         old: Vec<L>,
     },
+    /// Detach the children in Layers::detached, keeping them for a possible redo.
+    DetachRedactions,
     /// Keep the child alive until it is detached from its parent.
     Remove {
         old: L,
@@ -45,6 +49,8 @@ pub(super) enum LayerUpdate<L> {
 
 pub(super) struct Layers<L> {
     entries: Vec<Cached<L>>,
+    // Only the prefix is visible while a smart redaction undo awaits replay.
+    detached_from: Option<usize>,
     badge_count: u32,
     // Remains an upper bound after a removal. Restoring that same id or
     // adding a newer one cannot change any surviving badge's number.
@@ -60,6 +66,7 @@ impl<L> Layers<L> {
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
+            detached_from: None,
             badge_count: 0,
             badge_id_bound: 0,
             revision: None,
@@ -70,7 +77,23 @@ impl<L> Layers<L> {
     }
 
     pub fn entries(&self) -> &[Cached<L>] {
-        &self.entries
+        match self.detached_from {
+            Some(start) => &self.entries[..start],
+            None => &self.entries,
+        }
+    }
+
+    pub fn detached(&self) -> &[Cached<L>] {
+        match self.detached_from {
+            Some(start) => &self.entries[start..],
+            None => &[],
+        }
+    }
+
+    pub fn discard_detached(&mut self) {
+        if let Some(start) = self.detached_from.take() {
+            self.entries.truncate(start);
+        }
     }
 
     /// Called only when the cache and document already agree on paint order.
@@ -102,7 +125,7 @@ impl<L> Layers<L> {
 
     /// Smart redaction appends several ordinary layers in one undo step.
     /// A suffix containing badges can change numbers in the prefix on
-    /// replay. Leave it, and whole-document swaps, to reconciliation.
+    /// replay. Only take the empty-canvas shortcut for redactions.
     fn sync_tail(
         &mut self,
         doc: &Document,
@@ -111,12 +134,16 @@ impl<L> Layers<L> {
     ) -> Option<LayerUpdate<L>> {
         let start = doc.layer_tail_since(self.revision?)?;
         let len = doc.items().len();
-        if start != self.entries.len() || start == 0 || len == 0 {
+        if start != self.entries.len() || start == len {
             return None;
         }
         let update = if start < len {
             let tail = &doc.items()[start..];
-            if tail.iter().any(|a| matches!(a.shape, Shape::Step { .. })) {
+            if start == 0 {
+                if len > MAX_REDACTIONS || !tail.iter().all(|a| matches!(a.shape, Shape::Redact { .. })) {
+                    return None;
+                }
+            } else if tail.iter().any(|a| matches!(a.shape, Shape::Step { .. })) {
                 return None;
             }
             self.entries.extend(tail.iter().map(|item| {
@@ -127,8 +154,14 @@ impl<L> Layers<L> {
                 Cached { item: item.clone(), step: None, layer }
             }));
             LayerUpdate::Append { start }
+        } else if self.editing.is_none()
+            && start - len <= MAX_REDACTIONS
+            && self.entries[len..].iter().all(|c| matches!(c.item.shape, Shape::Redact { .. }))
+        {
+            self.detached_from = Some(len);
+            LayerUpdate::DetachRedactions
         } else {
-            if self.entries[len..].iter().any(|c| c.step.is_some()) {
+            if len == 0 || self.entries[len..].iter().any(|c| c.step.is_some()) {
                 return None;
             }
             LayerUpdate::RemoveTail { old: self.entries.drain(len..).map(|c| c.layer).collect() }
@@ -163,6 +196,14 @@ impl<L> Layers<L> {
         rank
     }
 
+    // A new command can append the same number of different items. Require
+    // both an unchanged prefix and an exact suffix match, including ids.
+    fn can_restore(&self, doc: &Document, start: usize) -> bool {
+        self.revision.and_then(|rev| doc.layer_tail_since(rev)) == Some(start)
+            && doc.items().len() == self.entries.len()
+            && self.entries[start..].iter().zip(&doc.items()[start..]).all(|(c, item)| c.item == *item)
+    }
+
     /// Apply an isolated edit. Renumbering multiple children still requires
     /// a new sublayer array, but no full reconciliation.
     pub fn sync(
@@ -183,6 +224,7 @@ impl<L> Layers<L> {
             self.revision = Some(doc.revision());
             // Opening or dismissing an unchanged field only affects visibility.
             if editing != self.editing {
+                self.discard_detached();
                 for id in [self.editing, editing].into_iter().flatten() {
                     if let Some(layer) = self.text_layer(doc, id) {
                         hide(layer, Some(id) == editing);
@@ -191,6 +233,15 @@ impl<L> Layers<L> {
                 self.editing = editing;
             }
             return LayerUpdate::Unchanged;
+        }
+
+        if let Some(start) = self.detached_from {
+            if self.text_scale == text_scale && editing.is_none() && self.can_restore(doc, start) {
+                self.detached_from = None;
+                self.revision = Some(doc.revision());
+                return LayerUpdate::Append { start };
+            }
+            self.discard_detached();
         }
 
         let index = match self.single_edit(doc, changes, editing) {
@@ -294,16 +345,18 @@ impl<L> Layers<L> {
         mut build: impl FnMut(&Annotation, Option<u32>) -> L,
         mut hide: impl FnMut(&L, bool),
     ) -> LayerUpdate<L> {
+        self.discard_detached();
         let mut changed = false;
         let rescaled = text_scale != self.text_scale;
         if self.revision != Some(doc.revision()) || rescaled {
             let mut moved = HashMap::new();
             let len = doc.items().len();
             changed = self.entries.len() != len;
-            // When loading a document, leave room for the first new annotation
-            // so a single append need not relocate the whole cache.
+            // Leave room for a first edit or a small batch on large documents.
+            // Cap the extra slots at one redaction batch.
             if len > self.entries.capacity() {
-                self.entries.reserve(len - self.entries.len() + 1);
+                let spare = len.div_ceil(32).min(MAX_REDACTIONS);
+                self.entries.reserve(len - self.entries.len() + spare);
             }
             self.badge_count = 0;
             self.badge_id_bound = 0;
@@ -362,9 +415,137 @@ impl<L> Layers<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lumora_core::annotate::Style;
+    use lumora_core::annotate::{RedactMode, Style};
     use lumora_core::{Point, Rect, Size};
     use std::cell::Cell;
+
+    fn redaction(i: usize) -> Shape {
+        let mode = if i % 2 == 0 { RedactMode::Pixelate } else { RedactMode::Blur };
+        Shape::Redact { rect: Rect::new(i as f64, 5.0, 20.0, 10.0), mode }
+    }
+
+    #[test]
+    fn redaction_replay_restores_the_same_children_in_paint_order() {
+        for prefix in [0, 1] {
+            for batch in [1, MAX_REDACTIONS] {
+                let mut doc = Document::new(Size::new(160.0, 90.0));
+                if prefix != 0 {
+                    doc.add(Shape::Step { center: Point::ZERO }, Style::default());
+                }
+                let mut cache = Layers::new();
+                let mut serial = 0;
+                let mut sync = |cache: &mut Layers<usize>, doc: &Document| {
+                    let update = cache.sync(
+                        doc,
+                        2.0,
+                        None,
+                        |_, _| {
+                            serial += 1;
+                            serial
+                        },
+                        |_, _| unreachable!(),
+                    );
+                    assert_eq!(cache.entries().len(), doc.items().len());
+                    for (i, (entry, (item, step))) in cache.entries().iter().zip(doc.items_with_steps()).enumerate() {
+                        assert_eq!((&entry.item, entry.step, entry.layer), (item, step, i + 1));
+                    }
+                    update
+                };
+                sync(&mut cache, &doc);
+                doc.add_many((0..batch).map(redaction).collect(), Style::default());
+                assert!(matches!(sync(&mut cache, &doc), LayerUpdate::Append { start } if start == prefix));
+                for _ in 0..3 {
+                    assert!(doc.undo());
+                    assert!(matches!(sync(&mut cache, &doc), LayerUpdate::DetachRedactions));
+                    assert!(matches!(sync(&mut cache, &doc), LayerUpdate::Unchanged));
+                    assert!(cache.detached().iter().map(|c| c.layer).eq(prefix + 1..=prefix + batch));
+                    assert!(doc.redo());
+                    assert!(matches!(sync(&mut cache, &doc), LayerUpdate::Append { start } if start == prefix));
+                    assert!(cache.detached().is_empty());
+                }
+                doc.add(Shape::Step { center: Point::ZERO }, Style::default());
+                assert!(matches!(sync(&mut cache, &doc), LayerUpdate::Insert { .. }));
+            }
+        }
+    }
+
+    #[test]
+    fn detached_redactions_are_discarded_when_replay_is_not_exact() {
+        for case in ["branch", "missed", "scale", "editing", "discard", "full", "insert"] {
+            let mut doc = Document::new(Size::new(160.0, 90.0));
+            let style = Style::default();
+            let id = doc.add(
+                Shape::Text { origin: Point::ZERO, text: "x".into(), size: Size::new(30.0, 20.0), background: false },
+                style,
+            );
+            let mut cache = Layers::new();
+            let mut serial = 0;
+            let mut build = |_: &Annotation, _: Option<u32>| {
+                serial += 1;
+                (serial, Cell::new(false))
+            };
+            let hide = |layer: &(usize, Cell<bool>), hidden| layer.1.set(hidden);
+            cache.sync(&doc, 1.0, None, &mut build, hide);
+            doc.add_many(vec![redaction(0), redaction(1)], style);
+            cache.sync(&doc, 1.0, None, &mut build, hide);
+            assert!(doc.undo());
+            assert!(matches!(cache.sync(&doc, 1.0, None, &mut build, hide), LayerUpdate::DetachRedactions));
+            match case {
+                "branch" => {
+                    doc.add_many(vec![redaction(0), redaction(1)], style);
+                }
+                "insert" => {
+                    doc.add(redaction(1), style);
+                }
+                _ => {
+                    if case == "discard" {
+                        cache.discard_detached();
+                    }
+                    assert!(doc.redo());
+                    if case == "missed" {
+                        assert!(doc.update(id, |a| a.style.opacity = 30));
+                    }
+                }
+            }
+            let editing = (case == "editing").then_some(id);
+            if case == "full" {
+                cache.sync_all(&doc, 1.0, editing, build, hide);
+            } else {
+                let scale = if case == "scale" { 2.0 } else { 1.0 };
+                cache.sync(&doc, scale, editing, build, hide);
+            }
+            assert!(cache.detached().is_empty());
+            assert_eq!(cache.entries().len(), doc.items().len());
+            for (entry, item) in cache.entries().iter().zip(doc.items()) {
+                assert_eq!(&entry.item, item, "{case}");
+                assert_eq!(entry.layer.1.get(), editing == Some(item.id));
+                assert!(item.id == id || entry.layer.0 > 3, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_and_oversized_tails_release_their_layers() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let mut cache = Layers::new();
+        let mut sync = |doc: &Document| cache.sync(doc, 1.0, None, |a, _| a.id, |_, _| unreachable!());
+        sync(&doc);
+        doc.add_many((0..=MAX_REDACTIONS).map(redaction).collect(), Style::default());
+        assert!(matches!(sync(&doc), LayerUpdate::Reload));
+        assert!(doc.undo());
+        assert!(matches!(sync(&doc), LayerUpdate::Reload));
+        doc.add(redaction(0), Style::default());
+        sync(&doc);
+        for shapes in [
+            (0..=MAX_REDACTIONS).map(redaction).collect(),
+            vec![redaction(0), Shape::Line { start: Point::ZERO, end: Point::new(4.0, 2.0) }],
+        ] {
+            let ids = doc.add_many(shapes, Style::default());
+            assert!(matches!(sync(&doc), LayerUpdate::Append { start: 1 }));
+            assert!(doc.undo());
+            assert!(matches!(sync(&doc), LayerUpdate::RemoveTail { old } if old == ids));
+        }
+    }
 
     #[test]
     fn tail_updates_retain_siblings_and_restore_hidden_children() {
@@ -462,6 +643,20 @@ mod tests {
         let update = cache.sync(&doc, 1.0, None, build, |_, _| unreachable!());
         assert!(matches!(update, LayerUpdate::Insert { index: 32 }));
         assert_eq!(cache.entries()[32].layer, id);
+        assert_eq!(cache.entries.capacity(), capacity);
+    }
+
+    #[test]
+    fn large_document_has_room_for_a_batch_without_reallocating() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        doc.add_many(vec![redaction(0); 1024], Style::default());
+        let mut cache = Layers::new();
+        let build = |item: &Annotation, _| item.id;
+        cache.sync(&doc, 1.0, None, build, |_, _| unreachable!());
+        let capacity = cache.entries.capacity();
+        doc.add_many((0..MAX_REDACTIONS).map(redaction).collect(), Style::default());
+        let update = cache.sync(&doc, 1.0, None, build, |_, _| unreachable!());
+        assert!(matches!(update, LayerUpdate::Append { start: 1024 }));
         assert_eq!(cache.entries.capacity(), capacity);
     }
 
