@@ -356,16 +356,19 @@ pub fn smooth(points: &[Point]) -> Path {
         _ => {}
     }
     path.move_to(points[0]);
-    let n = points.len();
-    for i in 0..n - 1 {
-        let p0 = points[i.saturating_sub(1)];
-        let p1 = points[i];
-        let p2 = points[i + 1];
-        let p3 = points[(i + 2).min(n - 1)];
-        let c1 = Point::new(p1.x + (p2.x - p0.x) / 6.0, p1.y + (p2.y - p0.y) / 6.0);
-        let c2 = Point::new(p2.x - (p3.x - p1.x) / 6.0, p2.y - (p3.y - p1.y) / 6.0);
-        path.cubic_to(c1, c2, p2);
-    }
+    // The two handles at a sample share one offset. Repeat the endpoint
+    // for the missing neighbour at either end of the stroke.
+    let offset = |a: Point, b: Point| Point::new((b.x - a.x) / 6.0, (b.y - a.y) / 6.0);
+    let mut outgoing = points[0] + offset(points[0], points[1]);
+    path.els.extend(points.windows(3).map(|w| {
+        let delta = offset(w[0], w[2]);
+        let segment = PathEl::CubicTo(outgoing, w[1] - delta, w[1]);
+        outgoing = w[1] + delta;
+        segment
+    }));
+    let end = points.len() - 1;
+    let last = points[end];
+    path.cubic_to(outgoing, last - offset(points[end - 1], last), last);
     path
 }
 
@@ -648,6 +651,25 @@ mod tests {
         assert_eq!(ends, pts.to_vec());
         assert_eq!(smooth(&[]).els.len(), 0);
         assert_eq!(smooth(&pts[..1]).els.len(), 2, "a dot is a zero-length line");
+    }
+
+    #[test]
+    fn smoothing_preserves_control_points_at_joins_and_endpoints() {
+        let pts = [p(-0.5, 3.0), p(2.0, 4.75), p(2.0, 4.75), p(0.25, -9.0), p(8.0, 7.5)];
+        assert_eq!(smooth(&pts[..2]).els, [PathEl::MoveTo(pts[0]), PathEl::LineTo(pts[1])]);
+        for n in 3..=pts.len() {
+            let path = smooth(&pts[..n]);
+            assert_eq!(path.els.len(), n);
+            assert_eq!(path.els[0], PathEl::MoveTo(pts[0]));
+            for i in 0..n - 1 {
+                let prev = pts[i.saturating_sub(1)];
+                let (a, b) = (pts[i], pts[i + 1]);
+                let next = pts[(i + 2).min(n - 1)];
+                let c1 = p(a.x + (b.x - prev.x) / 6.0, a.y + (b.y - prev.y) / 6.0);
+                let c2 = p(b.x - (next.x - a.x) / 6.0, b.y - (next.y - a.y) / 6.0);
+                assert_eq!(path.els[i + 1], PathEl::CubicTo(c1, c2, b));
+            }
+        }
     }
 
     #[test]
