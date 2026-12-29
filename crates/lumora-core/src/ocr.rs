@@ -29,11 +29,14 @@ impl TextBox {
 
 /// Whether `c` belongs to a script written without spaces between words.
 pub fn is_cjk(c: char) -> bool {
+    // Most non-ASCII boundaries in Chinese text are unified ideographs.
+    if ('\u{4E00}'..='\u{9FFF}').contains(&c) {
+        return true;
+    }
     matches!(c as u32,
         0x3000..=0x303F   // CJK punctuation
         | 0x3040..=0x30FF // Hiragana, Katakana
         | 0x3400..=0x4DBF // Extension A
-        | 0x4E00..=0x9FFF // Unified ideographs
         | 0xAC00..=0xD7AF // Hangul syllables
         | 0xF900..=0xFAFF // Compatibility ideographs
         | 0xFF00..=0xFFEF // Full-width forms
@@ -400,10 +403,14 @@ fn join_rows<'a, R>(
 fn append_runs<'a>(out: &mut String, runs: impl Iterator<Item = &'a TextBox>) {
     let start = out.len();
     for b in runs {
-        // Avoid decoding both ends of an already trimmed ASCII-bounded
-        // run. Other edges still use Unicode whitespace rules.
         let t = match b.text.as_bytes() {
             [b'!'..=b'~'] | [b'!'..=b'~', .., b'!'..=b'~'] => b.text.as_str(),
+            // A single three-byte scalar from U+3000 up is nonblank
+            // except for the ideographic space itself.
+            [0xe3..=0xef, _, _] if b.text != "\u{3000}" => b.text.as_str(),
+            // In valid UTF-8 these lead bytes put both edges at U+4000
+            // or above, beyond the last Unicode whitespace character.
+            [0xe4..=0xef, .., 0xe4..=0xef, _, _] => b.text.as_str(),
             _ => b.text.trim(),
         };
         // Aligned rows may contain blank runs, including at the left edge.
@@ -662,6 +669,32 @@ mod tests {
             assert_eq!(assemble(&boxes), expected);
             boxes.reverse();
             assert_eq!(assemble(&boxes), expected);
+        }
+    }
+
+    #[test]
+    fn run_edges_match_unicode_trim_and_spacing() {
+        let edges = [
+            "", " ", "\t", "\u{b}", "\u{85}", "\u{a0}", "\u{1680}", "\u{200a}", "\u{2028}", "\u{202f}", "\u{205f}",
+            "\u{2fff}", "\u{3000}", "、", "か", "\u{3fff}", "\u{4000}", "\u{4dff}", "一", "\u{9fff}", "\u{a000}", "한",
+            "\u{ffff}", "𠀀", "a", "!",
+        ];
+        for left in edges {
+            for right in edges {
+                for middle in ["", " ", "字", "🦀"] {
+                    let raw = format!("{left}{middle}{right}");
+                    let boxes = [tb("前", 0.0, 0.0, 1.0), tb(&raw, 1.0, 0.0, 1.0), tb("後", 2.0, 0.0, 1.0)];
+                    let t = raw.trim();
+                    let expected = if t.is_empty() {
+                        "前後".to_string()
+                    } else {
+                        format!("前{}{t}{}後", joiner("前", t), joiner(t, "後"))
+                    };
+                    let mut actual = String::new();
+                    append_runs(&mut actual, boxes.iter());
+                    assert_eq!(actual, expected, "{raw:?}");
+                }
+            }
         }
     }
 

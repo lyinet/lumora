@@ -9,6 +9,7 @@
 //! Append `-- --ocr-batch-7` to include wider rows and locally reordered columns.
 //! Append `-- --ocr-batch-8` for single-character runs and Unicode whitespace.
 //! Append `-- --ocr-batch-9` for aligned rows with changing column order.
+//! Append `-- --ocr-batch-10` for Han and kana runs, mixed edges and whitespace.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -394,6 +395,19 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
                 page.insert(1, blank);
             }
             measure("rotated_blank", &split, &pages.expected);
+        }
+        if pass >= 10 {
+            // Each row starts with its ASCII label. Vary both ends of the
+            // following runs without changing the number of observations.
+            for (case, words, suffix) in [
+                ("han", ["可", "编", "辑", "的", "文", "字", "。"], "可编辑的文字。"),
+                ("kana", ["ひ", "ら", "が", "な", "カ", "ナ", "。"], "ひらがなカナ。"),
+                ("mixed_edges", ["中文", "字A", "B字", "繁體", "!", "한글", "🦀"], "中文字A B字繁體! 한글 🦀"),
+                ("whitespace", ["　", "　前", "\u{a0}", "後\t", " ", "。", "\u{2003}A "], "前後。 A"),
+            ] {
+                let batch = ocr_pages_with_runs(&words, suffix);
+                measure(case, &batch.split, &batch.expected);
+            }
         }
         return;
     }
@@ -992,6 +1006,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-10") {
+        ocr_batch_refresh(10);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-9") {
