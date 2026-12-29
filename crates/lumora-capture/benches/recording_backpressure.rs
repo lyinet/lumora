@@ -18,6 +18,7 @@
 //! Use `-- --frames-6` for one short paired-stall pass or `-- --frames-6-mixed` for seeded clips.
 //! Use `-- --frames-7` for seven short paired-policy rounds.
 //! Use `-- --frames-8` for eight short paired-policy rounds.
+//! Use `-- --frames-9` for nine short rounds. Add `--reverse` to start with the latest policy.
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
@@ -42,8 +43,9 @@ fn main() {
             "--frames-5-mixed" => return mixed([Policy::Shifted, Policy::Latest]),
             "--frames-6" => return frame_drop_round6(false),
             "--frames-6-mixed" => return frame_drop_round6(true),
-            "--frames-7" => return frame_drop_round7(),
-            "--frames-8" => return frame_drop_round8(),
+            "--frames-7" => return frame_drop_rounds(7),
+            "--frames-8" => return frame_drop_rounds(8),
+            "--frames-9" => return frame_drop_rounds(9),
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
@@ -317,22 +319,15 @@ fn frame_drop_round6(mixed: bool) {
 // control with the current retry path. Each round reverses process order. The
 // exact frame sequence is checked before the timed clips so host timing cannot
 // hide a policy regression.
-fn frame_drop_round7() {
-    frame_drop_rounds(7);
-}
-
-fn frame_drop_round8() {
-    frame_drop_rounds(8);
-}
-
 fn frame_drop_rounds(rounds: usize) {
     const CLIPS: usize = 128;
     const FRAMES: usize = 255;
+    let reverse = rounds >= 9 && std::env::args().any(|arg| arg == "--reverse");
     println!(
         "round\tpolicy\tcase\tfps\tclips\tframes\telapsed_us\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us"
     );
     for round in 1..=rounds {
-        let policies = if round % 2 == 0 {
+        let policies = if (round % 2 == 0) != reverse {
             [(Policy::Latest, "latest"), (Policy::Fixed, "fixed")]
         } else {
             [(Policy::Fixed, "fixed"), (Policy::Latest, "latest")]
@@ -346,7 +341,7 @@ fn frame_drop_rounds(rounds: usize) {
             ] {
                 let lag = lag.map(Duration::from_millis);
                 for (mode, policy) in policies {
-                    let (ids, probes, deferred, peak, _held) = replay(mode, fps, stalls, lag, FRAMES);
+                    let (ids, probes, deferred, peak, held) = replay(mode, fps, stalls, lag, FRAMES);
                     let expected = (0..FRAMES as u32).filter(|&id| {
                         case == "ready"
                             || id % 3 == 2
@@ -371,19 +366,26 @@ fn frame_drop_rounds(rounds: usize) {
                     let start = Instant::now();
                     let mut written = 0usize;
                     let mut timed_probes = 0u64;
+                    let mut timed_deferred = 0u64;
+                    let mut timed_peak = 0usize;
                     let mut held_us = 0u128;
                     for _ in 0..CLIPS {
-                        let (ids, attempts, _, _, held) = replay(mode, fps, stalls, lag, FRAMES);
+                        let (ids, attempts, deferrals, retained, held) = replay(mode, fps, stalls, lag, FRAMES);
                         written += ids.len();
                         timed_probes += u64::from(attempts);
+                        timed_deferred += u64::from(deferrals);
+                        timed_peak = timed_peak.max(retained);
                         held_us += held.as_micros();
                     }
                     let elapsed_us = start.elapsed().as_micros();
-                    std::hint::black_box((written, timed_probes, held_us, elapsed_us));
+                    assert_eq!(written, ids.len() * CLIPS);
+                    assert_eq!(timed_probes, u64::from(probes) * CLIPS as u64);
+                    assert_eq!(timed_deferred, u64::from(deferred) * CLIPS as u64);
+                    assert_eq!(timed_peak, peak);
+                    assert_eq!(held_us, held.as_micros() * CLIPS as u128);
+                    let dropped = CLIPS * FRAMES - written;
                     println!(
-                        "{round}\t{policy}\t{case}\t{fps}\t{CLIPS}\t{FRAMES}\t{elapsed_us}\t{timed_probes}\t{}\t{written}\t{}\t{peak}\t{held_us}",
-                        u64::from(expected_deferred) * CLIPS as u64,
-                        CLIPS * (FRAMES - ids.len()),
+                        "{round}\t{policy}\t{case}\t{fps}\t{CLIPS}\t{FRAMES}\t{elapsed_us}\t{timed_probes}\t{timed_deferred}\t{written}\t{dropped}\t{timed_peak}\t{held_us}"
                     );
                 }
             }

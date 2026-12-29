@@ -13,8 +13,41 @@ fn one_retry_fits_inside_a_60_fps_interval() {
 #[test]
 fn writable_frames_never_retain() {
     let mut queue = VideoRetry::<u32>::new(60);
-    assert_eq!(queue.on_frame(false, Instant::now, || panic!("unexpected retain")), None);
+    for _ in 0..2 {
+        assert_eq!(queue.on_frame(false, || unreachable!(), || panic!("unexpected retain")), None);
+    }
     assert_eq!(queue.take(), None);
+}
+
+#[test]
+fn direct_writes_release_armed_replaced_and_deferred_samples_before_timer_reuse() {
+    use std::rc::Rc;
+
+    let start = Instant::now();
+    let step = VIDEO_RETRY_DELAY / 2;
+    for (replace, defer) in [(false, false), (true, false), (true, true)] {
+        let mut queue = VideoRetry::new(60);
+        let surface = Rc::new(1);
+        assert_eq!(queue.on_frame(true, || start, || surface.clone()), Some(VIDEO_RETRY_DELAY));
+        let mut due = start + VIDEO_RETRY_DELAY;
+        if replace {
+            assert_eq!(queue.on_frame(true, || start + step, || surface.clone()), None);
+        }
+        if defer {
+            assert_eq!(queue.poll_retry(due), Retry::Defer(step));
+            due += step;
+        }
+        assert_eq!(Rc::strong_count(&surface), 2);
+        for _ in 0..2 {
+            assert_eq!(queue.on_frame(false, || unreachable!(), || unreachable!()), None);
+            assert_eq!(Rc::strong_count(&surface), 1);
+        }
+        // The next busy frame reuses the callback with its own full wait.
+        assert_eq!(queue.on_frame(true, || due - step, || Rc::new(2)), None);
+        assert_eq!(queue.poll_retry(due), Retry::Defer(step));
+        assert_eq!(queue.poll_retry(due + step), Retry::Probe { sample: Rc::new(2), replacement_due: None });
+        assert_eq!(queue.poll_retry(due + step), Retry::Empty);
+    }
 }
 
 #[test]

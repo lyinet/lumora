@@ -119,15 +119,16 @@ impl<T> VideoRetry<T> {
         now: impl FnOnce() -> Instant,
         retain: impl FnOnce() -> T,
     ) -> Option<Duration> {
-        // A drained timer leaves the slot empty. Only clear a pending
-        // sample, always before retain() so the two surfaces never overlap.
-        if self.latest.is_some() {
-            self.latest = None;
-        }
         if !busy {
+            // An idle timer already has an empty slot. A queued callback
+            // can still be reused after releasing its superseded sample.
+            if !matches!(self.timer, Timer::Idle) {
+                self.latest = None;
+                self.timer = Timer::Armed;
+            }
             // A direct write can separate two busy pairs. A second direct
             // write clears the hint, even when callbacks arrive in a burst.
-            if self.extended.take().is_none() {
+            if self.extended.take().is_none() && self.hint.is_some() {
                 self.hint = match self.hint.take() {
                     Some((until, Hint::Overdue(Some(next)))) => {
                         // Allow two frame intervals from the miss, not from this write.
@@ -138,10 +139,11 @@ impl<T> VideoRetry<T> {
             }
             self.cadence = Cadence::Alternating(0);
             self.burst = Burst::Learning(MissPattern::Ordinary);
-            if !matches!(self.timer, Timer::Idle) {
-                self.timer = Timer::Armed;
-            }
             return None;
+        }
+        // Release before retain() so two surfaces never overlap.
+        if self.latest.is_some() {
+            self.latest = None;
         }
         self.latest = Some(retain());
         match self.timer {
