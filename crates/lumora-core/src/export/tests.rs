@@ -277,13 +277,38 @@ fn deep_selection_matches_short_and_non_utf8_folders_across_aliases() {
 #[test]
 fn deep_collision_limit_restores_every_request() {
     use crate::history::drain_indexed_primary;
-    // Nine distinct paths share one key. A second key avoids the
-    // single-bucket shortcut and exercises failure after draining.
-    let mut selected: HashSet<_> = (0..9).map(|i| PathBuf::from(format!("{i}/0012/x/y/same.png"))).collect();
-    selected.insert("0/0034/x/y/same.png".into());
-    let original = selected.clone();
-    assert!(drain_indexed_primary(&[], &mut selected).is_none());
-    assert_eq!(selected, original);
+    // An ordinary bucket overflows at nine distinct paths. A shifted
+    // directory key falls back on the first distinct collision.
+    for (count, suffix) in [(9, ""), (2, "-processed")] {
+        let mut selected: HashSet<_> =
+            (0..count).map(|i| PathBuf::from(format!("{i}/0012{suffix}/x/y/same.png"))).collect();
+        selected.insert(format!("0/0034{suffix}/x/y/same.png").into());
+        let original = selected.clone();
+        assert!(drain_indexed_primary(&[], &mut selected).is_none());
+        assert_eq!(selected, original);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn common_directory_ending_keeps_export_in_history_order() {
+    use crate::history::drain_indexed_primary;
+    for tail in ["Shared/same.png", "Shared/Images/same.png"] {
+        let mut selected: HashSet<_> = (0..10).map(|i| PathBuf::from(format!("shots/{i}-identical/{tail}"))).collect();
+        let rows = [7, 2, 7, 3].map(|i| {
+            let path = format!("shots/{i}-identical//./{tail}/.").into();
+            HistoryItem::new(path, ItemKind::Screenshot, FileMeta { len: i, modified: 1, created: 1 })
+        });
+        let hits = drain_indexed_primary(&rows, &mut selected).expect("distinct directory prefixes");
+        let sizes: Vec<_> = hits
+            .map(|(row, path)| {
+                assert_eq!(row.path, path);
+                row.size_bytes
+            })
+            .collect();
+        assert_eq!(sizes, [7, 2, 3]);
+        assert!(selected.is_empty());
+    }
 }
 
 #[cfg(unix)]
@@ -294,6 +319,10 @@ fn unusable_folder_window_leaves_selection_intact() {
         for suffix in ["", "-identical"] {
             let mut selected: HashSet<_> =
                 (0..10).map(|i| PathBuf::from(format!("shots/{i}{suffix}/{tail}"))).collect();
+            if !suffix.is_empty() {
+                // The whole shortest component is a suffix of every other one.
+                selected.insert(format!("shots/{suffix}/{tail}").into());
+            }
             let original = selected.clone();
             assert!(drain_indexed_primary(&[], &mut selected).is_none());
             assert_eq!(selected, original);

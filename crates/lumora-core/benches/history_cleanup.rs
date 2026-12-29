@@ -4,6 +4,7 @@
 //! `--batch-5` also covers larger batches, aliases and repeated requests.
 //! `--batch-6` is a short run for shared filename endings and controls.
 //! `--batch-7` adds cross-month dates, folder aliases and a deeper fallback.
+//! `--batch-8` adds shared directory endings, aliases and a collision control.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -238,7 +239,7 @@ fn batch_cases(extended: bool) {
     reverse_batch(&index, "short", &index.items[1020..]);
 }
 
-fn shared_endings(extended: bool) {
+fn shared_endings(pass: u8) {
     println!("metric\trows\tcount\trepeats\tsamples\tp50_ns");
     let mut index = fixture(1024);
     reverse_batch(&index, "first", &index.items[..4]);
@@ -252,7 +253,7 @@ fn shared_endings(extended: bool) {
     for count in [4, 64, 256] {
         reverse_batch(&index, "daily", &index.items[1024 - count..]);
     }
-    if extended {
+    if pass >= 7 {
         // The first two requests share the day of the month, the rest do not.
         let mut dates: Vec<_> = index.items[960..].iter().map(|row| row.path.clone()).collect();
         dates.swap(1, 28);
@@ -277,7 +278,7 @@ fn shared_endings(extended: bool) {
         row.path = format!("Captures/{i:04}/Shared/Screen.png").into();
     }
     reverse_batch(&index, "fallback", &index.items[960..]);
-    if extended {
+    if pass >= 7 {
         let mut paths: Vec<_> = index.items.iter().rev().step_by(16).map(|row| row.path.clone()).collect();
         paths.push(paths[0].join("."));
         paths.push("Captures/9999/Shared/Screen.png".into());
@@ -290,6 +291,44 @@ fn shared_endings(extended: bool) {
         }
         reverse_batch(&index, "deep", &index.items[960..]);
     }
+    if pass >= 8 {
+        folder_endings(index);
+    }
+}
+
+fn folder_endings(mut index: HistoryIndex) {
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}-processed/Screen.png").into();
+    }
+    for count in [4, 64] {
+        reverse_batch(&index, "processed", &index.items[1024 - count..]);
+    }
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}-processed/Shared/Images/Screen.png").into();
+    }
+    reverse_batch(&index, "deep_processed", &index.items[960..]);
+    let mut paths: Vec<_> = index.items.iter().rev().step_by(16).map(|row| row.path.clone()).collect();
+    paths.push(paths[0].join("."));
+    paths.push("Captures/9999-processed/Shared/Images/Screen.png".into());
+    for (i, row) in index.items.iter_mut().enumerate().step_by(5) {
+        row.path = format!("Captures/{i:04}-processed//Shared/./Images//Screen.png/.").into();
+    }
+    batch(&index, "processed_alias", &paths);
+
+    // The first two directories share the same day, the others do not.
+    for (i, row) in index.items.iter_mut().enumerate() {
+        let (year, month, day) = (2024 + i / 336, i / 28 % 12 + 1, i % 28 + 1);
+        row.path = format!("Captures/{year}-{month:02}-{day:02}-processed/Screen.png").into();
+    }
+    let mut dates: Vec<_> = index.items[960..].iter().map(|row| row.path.clone()).collect();
+    dates.swap(1, 28);
+    batch(&index, "folder_month", &dates);
+
+    // Sixteen distinct requests per key must still fall back safely.
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!("Captures/{i:04}/{:02}-processed/Shared/Screen.png", i % 4).into();
+    }
+    reverse_batch(&index, "folder_collision", &index.items[960..]);
 }
 
 // Keep the old age predicate here too, independent of the current cutoff.
@@ -321,9 +360,11 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
-    let extended = std::env::args().any(|arg| arg == "--batch-7");
-    if extended || std::env::args().any(|arg| arg == "--batch-6") {
-        return shared_endings(extended);
+    for pass in [8, 7, 6] {
+        let flag = format!("--batch-{pass}");
+        if std::env::args().any(|arg| arg == flag) {
+            return shared_endings(pass);
+        }
     }
     let extended = std::env::args().any(|arg| arg == "--batch-5");
     if extended || std::env::args().any(|arg| arg == "--batch") {
