@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [V · TSV](performance-gif.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [AJ7 · TSV](performance-scroll-stitch-7.tsv) · [V · TSV](performance-gif.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -3067,6 +3067,76 @@ Each run used one warm-up pair and five alternating pairs per case. Rust include
 
 每輪每個情境暖機一對，再交替測五對。Rust 包含 BGRA 複製和 GIF 組裝，合計另含 Pillow 裁切與編碼，排除管線傳輸、準備與驗證。50 對中 Rust 有 46 對較快，合計有 32 對較快。移動游標複測中兩版都呼叫編碼器 9 次，編碼耗時中位數從 21.596 升到 41.249 毫秒，總耗時有波動。每對輸出逐位元組一致。Pillow 核對 RGB、延遲和無限循環，FFmpeg 另驗上述情境和四角位移共 54 張影格，像素全部一致。AVFoundation、ImageIO、照片色彩與磁碟寫入仍需在 Mac 上用同一錄影驗證。
 
+## Scroll stitching, seventh pass · 滚动拼接第七轮 · 捲動拼接第七輪
+
+**AJ7** · [Raw data · 原始数据 · 原始資料](performance-scroll-stitch-7.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · [Core · 核心 · 核心](../crates/lumora-core/src/scroll_capture.rs) · `fbd9505` → AJ7 · 0.7.0 · Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1
+
+| Case · 场景 · 情境 | P50 ms | P50 wins · 胜数 · 勝數 | P50 ↓ | P95 ms | P95 wins · 胜数 · 勝數 | Peak B, both · 两版峰值字节 · 兩版峰值位元組 |
+|---|---:|---:|---:|---:|---:|---:|
+| `down` | 16.136 → 15.820 | 12/14 | 1.96% | 17.207 → 16.745 | 8/14 | 15,669,312 |
+| `up` | 4.924 → 4.582 | 14/14 | 6.94% | 5.459 → 4.867 | 13/14 | 15,669,312 |
+| `mixed` | 4.260 → 3.982 | 13/14 | 6.52% | 4.590 → 4.220 | 10/14 | 13,211,712 |
+| `uneven` | 15.951 → 15.731 | 10/14 | 1.38% | 16.793 → 16.553 | 9/14 | 16,715,072 |
+| `sidebar` | 5.318 → 4.734 | 14/14 | 10.98% | 5.978 → 5.104 | 12/14 | 15,669,312 |
+| `scroll_peak_down_bytes` | — | — | — | — | — | 489,200 |
+| `scroll_peak_up_bytes` | — | — | — | — | — | 489,200 |
+
+**English** · P50 fell in 63 of 70 pairs and P95 in 52. The largest P50 reduction was 10.98% with a fixed sidebar. Peak live Rust allocation above the prepared page stayed the same in all seven cases. The benchmark executable’s text section grew by 3,164 bytes.
+
+When each pixel occupies four bytes and the cells are uniformly 4, 8, 12, 16, 20 or 24 pixels wide, the stitcher chooses the RGB mean calculation once per frame. It counts row and column changes together, widening byte counters every 255 rows. Changes inside previously fixed top and bottom bars still contribute to overall motion and are excluded from sidebar detection.
+
+Seven rounds ran both AB and BA in fresh processes (A = `base`, B = `after`). The table reports medians of 14 process percentiles per version. Reductions use unrounded values. Each timed case had one warmup and nine samples, so P95 was the maximum. All pairs are included. The AJ6 workload times eight frame pushes and checked export, with pixel and allocation checks outside the timer. The last two cases measure memory only. Native capture, encoding and Apple Silicon were outside the test.
+
+**简体中文** · 70 组配对中，P50 下降 63 组，P95 下降 52 组。固定侧栏场景的 P50 降幅最大，达到 10.98%。七项相对预生成页面新增的 Rust 活跃分配峰值均持平。基准程序代码段增加 3,164 字节。
+
+对每像素四字节、每格等宽且含 4、8、12、16、20 或 24 个像素的帧，拼接器每帧只选择一次 RGB 均值算法。检查原位变化时同时统计行和列，每 255 行将单字节计数累加到更宽的计数器。已知固定顶栏和底栏的变化计入整帧变化，侧栏判定时排除。
+
+七轮各跑 AB 和 BA，每次启动新进程（A 为 `base`，B 为 `after`）。表格取每版 14 次进程分位数的中位数，降幅按未舍入值计算。每项计时预热一次、采样九次，P95 即最大值。保留全部配对。沿用 AJ6 场景，计时覆盖推入八帧和带检查的导出，逐像素比对与内存核验在计时外完成。最后两项仅测内存。未测原生采集、编码或 Apple Silicon。
+
+**繁體中文** · 70 組配對中，P50 下降 63 組，P95 下降 52 組。固定側欄情境的 P50 降幅最大，達到 10.98%。七項相對預先產生頁面新增的 Rust 作用中配置峰值均持平。基準程式的程式碼區段增加 3,164 位元組。
+
+對每像素四位元組、每格等寬且含 4、8、12、16、20 或 24 個像素的影格，拼接器每幀只選擇一次 RGB 平均值算法。檢查原位變化時同時統計橫列和直欄，每 255 列將單位元組計數累加到更寬的計數器。已知固定頂列和底列的變化計入整幀變化，判定側欄時排除。
+
+七輪各跑 AB 和 BA，每次啟動新行程（A 為 `base`，B 為 `after`）。表格取每版 14 次行程百分位數的中位數，降幅按未捨入值計算。每項計時暖機一次、取樣九次，P95 即最大值。保留全部配對。沿用 AJ6 情境，計時涵蓋推入八幀和帶檢查的匯出，逐像素比對與記憶體核驗在計時外完成。最後兩項僅測記憶體。未測原生擷取、編碼或 Apple Silicon。
+
+<details>
+<summary>AJ7 · Reproduce on Linux · Linux 复现 · Linux 重現</summary>
+
+Bash · SHA-256 · `scroll_capture.rs e5ee4da5aacf → 1c0672371213` · `scroll_memory.rs 84ac8876e061`
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d target/scroll-aj7.XXXXXX)
+echo "$d"
+core=crates/lumora-core/src
+bench=crates/lumora-capture/benches/scroll_memory.rs
+git show "fbd9505:$core/scroll_capture.rs" > "$d/base.rs"
+cp "$core/scroll_capture.rs" "$d/after.rs"
+flags=(--edition 2021 -D warnings -C codegen-units=1 -C opt-level=3)
+for v in base after; do
+  printf '#[path = "%s"] pub mod %s;\n' "../../$core/geometry.rs" geometry "../../$core/scroll_trigger.rs" scroll_trigger "$v.rs" scroll_capture > "$d/lib-$v.rs"
+  taskset -c 1 rustc "${flags[@]}" --crate-name lumora_core --crate-type rlib "$d/lib-$v.rs" -o "$d/lib$v.rlib"
+  taskset -c 1 rustc "${flags[@]}" --extern lumora_core="$d/lib$v.rlib" "$bench" -o "$d/$v"
+done
+size "$d/base" "$d/after"
+printf 'round\tpair\tversion\tcase\tsamples\tp50_bytes\tp95_bytes\tp50_ns\tp95_ns\n' > "$d/results.tsv"
+for round in {1..7}; do
+  for pair in AB BA; do
+    order=(base after)
+    if [[ $pair == BA ]]; then order=(after base); fi
+    for v in "${order[@]}"; do
+      log="$d/$round-$pair-$v.log"
+      taskset -c 1 "$d/$v" --stitch-6 > "$log"
+      taskset -c 1 "$d/$v" >> "$log"
+      awk -v r="$round" -v p="$pair" -v v="$v" 'BEGIN {OFS="\t"} {print r,p,v,$1,$2,$3,$4,(NF==6?$5:"NA"),(NF==6?$6:"NA")}' "$log" >> "$d/results.tsv"
+    done
+  done
+done
+```
+
+</details>
+
 ## Scroll stitching, sixth pass · 滚动拼接第六轮 · 捲動拼接第六輪
 
 **AJ6** · [Raw data · 原始数据 · 原始資料](performance-scroll-stitch-6.tsv) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · [Core · 核心 · 核心](../crates/lumora-core/src/scroll_capture.rs) · `c4b3e63` → AJ6 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
@@ -3118,7 +3188,9 @@ echo "$d"
 core=crates/lumora-core/src
 bench=crates/lumora-capture/benches/scroll_memory.rs
 git show "c4b3e63:$core/scroll_capture.rs" > "$d/base.rs"
-cp "$core/scroll_capture.rs" "$d/after.rs"
+git show "1ab127b:$core/scroll_capture.rs" > "$d/after.rs"
+git show "1ab127b:$bench" > "$d/scroll_memory.rs"
+bench="$d/scroll_memory.rs"
 flags=(--edition 2021 -D warnings -C codegen-units=1 -C opt-level=3)
 for v in base after; do
   printf '#[path = "%s"] pub mod %s;\n' "../../$core/geometry.rs" geometry "../../$core/scroll_trigger.rs" scroll_trigger "$v.rs" scroll_capture > "$d/lib-$v.rs"

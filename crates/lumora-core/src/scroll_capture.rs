@@ -635,6 +635,13 @@ fn colour_mean(cell: &[u8], channels: u32) -> u8 {
     ((colour_block(cell) + channels / 2) / channels) as u8
 }
 
+/// For equal cells made of whole four-pixel groups, select the length and
+/// divisor once per frame. Keep the same chunk iterator for all widths.
+#[inline(always)]
+fn uniform_colour_means<const PIXELS: usize>(chunks: std::slice::ChunksExact<'_, u8>) -> Vec<u8> {
+    chunks.map(|cell| colour_mean(&cell[..PIXELS * 4], (PIXELS * 3) as u32)).collect()
+}
+
 /// Give the optimizer a constant slice length and divisor together. This
 /// also works when neighbouring cells differ in width by a pixel.
 #[inline(always)]
@@ -651,6 +658,25 @@ fn short_colour_mean(cell: &[u8]) -> u8 {
     sizes!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)
 }
 
+/// Keep the uniform-width dispatch separate from the uneven cell loop.
+#[inline(never)]
+fn tiled_means(data: &[u8], pixels: usize) -> Vec<u8> {
+    let chunks = data.chunks_exact(pixels * 4);
+    match pixels {
+        4 => uniform_colour_means::<4>(chunks),
+        8 => uniform_colour_means::<8>(chunks),
+        12 => uniform_colour_means::<12>(chunks),
+        16 => uniform_colour_means::<16>(chunks),
+        20 => uniform_colour_means::<20>(chunks),
+        24 => uniform_colour_means::<24>(chunks),
+        _ if pixels <= SHORT_CELL_PIXELS => chunks.map(short_colour_mean).collect(),
+        _ => {
+            let n = (pixels * 3) as u32;
+            chunks.map(|cell| colour_mean(cell, n)).collect()
+        }
+    }
+}
+
 impl Sig {
     fn of(f: &Frame) -> Sig {
         let cells = CELLS.min(f.width);
@@ -659,13 +685,7 @@ impl Sig {
         let pixels = f.width / cells;
         let short = f.width <= cells * SHORT_CELL_PIXELS;
         if f.bpp == 4 && pixels * cells == f.width && pixels <= BLOCK_PIXELS {
-            let chunks = f.data.chunks_exact(pixels * 4);
-            let data = if short {
-                chunks.map(short_colour_mean).collect()
-            } else {
-                let n = (pixels * 3) as u32;
-                chunks.map(|cell| colour_mean(cell, n)).collect()
-            };
+            let data = tiled_means(&f.data, pixels);
             return Sig { height: f.height, cells, data };
         }
         let mut bounds = [(0, 0, 0); CELLS];
@@ -725,6 +745,47 @@ fn differences(a: &[u8], b: &[u8]) -> usize {
     // Count in byte lanes: a signature row never has more than CELLS entries.
     const _: () = assert!(CELLS <= u8::MAX as usize);
     usize::from(a.iter().zip(b).map(|(&x, &y)| u8::from(!same(x, y))).sum::<u8>())
+}
+
+struct Changes {
+    rows: usize,
+    cells: usize,
+    by_column: [usize; CELLS],
+}
+
+/// Count column changes while checking the whole frame for motion. Newly
+/// detected fixed bands have no changed cells by definition. Only previously
+/// fixed bands can contain changes that must be excluded from column counts.
+fn in_place_changes(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>) -> Changes {
+    let (header, footer) = fixed.unwrap_or_default();
+    let band = header..a.height - footer;
+    let mut changes = Changes { rows: 0, cells: 0, by_column: [0; CELLS] };
+    // A byte can count a batch of 255 rows exactly. Widen before the next
+    // batch so even a column that changes in every row cannot wrap.
+    const BATCH: usize = u8::MAX as usize;
+    for start in (0..a.height).step_by(BATCH) {
+        let mut counts = [0u8; CELLS];
+        for y in start..(start + BATCH).min(a.height) {
+            let (ra, rb) = (a.row(y), b.row(y));
+            let changed = if band.contains(&y) {
+                let mut row = 0u8;
+                for ((count, &left), &right) in counts.iter_mut().zip(ra).zip(rb) {
+                    let diff = u8::from(!same(left, right));
+                    *count += diff;
+                    row += diff;
+                }
+                usize::from(row)
+            } else {
+                differences(ra, rb)
+            };
+            changes.rows += usize::from(changed != 0);
+            changes.cells += changed;
+        }
+        for (total, count) in changes.by_column.iter_mut().zip(counts) {
+            *total += usize::from(count);
+        }
+    }
+    changes
 }
 
 /// A row is blank (over `cols`) when all its cells are within tolerance.
@@ -841,15 +902,9 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
         hint: None,
     };
     let still_offset = Offset { dy: 0, header: 0, footer: 0 };
-    let mut changed_rows = 0;
-    let mut changed_cells = 0;
-    for y in 0..h {
-        let changed = differences(a.row(y), b.row(y));
-        changed_rows += usize::from(changed != 0);
-        changed_cells += changed;
-    }
-    info.still = changed_cells as f64 / (h * a.cells) as f64;
-    info.rows_changed = changed_rows as f64 / h as f64;
+    let changes = in_place_changes(a, b, fixed);
+    info.still = changes.cells as f64 / (h * a.cells) as f64;
+    info.rows_changed = changes.rows as f64 / h as f64;
     if info.still <= UNCHANGED_TOLERANCE {
         info.dy = Some(0);
         return (Some(still_offset), info);
@@ -878,11 +933,8 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
         return fallback(info);
     }
 
-    // Stop once even matching every remaining row cannot make this column fixed.
     let allowed_changes = band - (FIXED_COLUMN * band as f64).ceil() as usize;
-    let cols: Vec<usize> = (0..a.cells)
-        .filter(|&c| (top..bottom).filter(|&y| !same(a.row(y)[c], b.row(y)[c])).nth(allowed_changes).is_some())
-        .collect();
+    let cols: Vec<usize> = (0..a.cells).filter(|&c| changes.by_column[c] > allowed_changes).collect();
     info.fixed_cells = a.cells - cols.len();
     if cols.is_empty() {
         // The band didn't move at all; whatever changed is in the bands.
@@ -2384,10 +2436,11 @@ mod tests {
         // 5440 is exactly 85 pixels per BGRA cell, the vector block limit.
         // The next width takes the chunked fallback path.
         let widths = [
-            1, 7, 63, 64, 65, 127, 129, 192, 1280, 1281, 1366, 5440, 5441, 5568, 5632, 10880, 16320, 16383, 16384,
-            16385, 32769,
+            1, 7, 63, 64, 65, 127, 129, 192, 1281, 1366, 5440, 5441, 5568, 5632, 10880, 16320, 16383, 16384, 16385,
+            32769,
         ];
-        for width in widths.into_iter().chain([short - 1, short, short + 1, short + CELLS]) {
+        let uniform = (1..=SHORT_CELL_PIXELS).map(|pixels| pixels * CELLS);
+        for width in widths.into_iter().chain(uniform).chain([short - 1, short + 1, short + CELLS]) {
             for bpp in 1..=4 {
                 let row = width * bpp;
                 let mut data = vec![255; row * 3];
@@ -2444,6 +2497,30 @@ mod tests {
             let score = cmp.score(std::iter::once((0, 0)), 1.0).unwrap();
             assert_eq!((score.bad, score.total), (expected, cols.len()), "mask={mask}");
             assert_eq!(cmp.score(std::iter::once((0, 0)), 0.0).is_some(), expected == 0);
+        }
+    }
+
+    #[test]
+    fn in_place_counts_cross_batches_and_exclude_remembered_bands() {
+        for height in [254, 255, 256, 271, 509, 510, 511, 8501] {
+            for cells in [1, 17, CELLS] {
+                let a = Sig { height, cells, data: vec![0; height * cells] };
+                let mut b = Sig { height, cells, data: vec![CELL_TOLERANCE; height * cells] };
+                for (y, row) in b.data.chunks_exact_mut(cells).enumerate() {
+                    if !(9..height - 7).contains(&y) {
+                        row.fill(CELL_TOLERANCE + 1);
+                    } else if y != 255 {
+                        row[0] += 1;
+                    }
+                }
+                let changes = in_place_changes(&a, &b, Some((9, 7)));
+                // Row 255 is unchanged only when it falls inside the band.
+                let middle = height - 16 - usize::from(255 < height - 7);
+                assert_eq!(changes.rows, middle + 16);
+                assert_eq!(changes.cells, middle + 16 * cells);
+                assert_eq!(changes.by_column[0], middle);
+                assert_eq!(&changes.by_column[1..], &[0; CELLS - 1]);
+            }
         }
     }
 
