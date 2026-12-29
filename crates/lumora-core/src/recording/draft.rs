@@ -37,6 +37,8 @@ pub fn complete_prefix(input: &mut (impl Read + Seek)) -> io::Result<u64> {
 // Cover short init boxes plus a compact moof and the following mdat header.
 const INITIAL: usize = 192;
 const WINDOW: usize = 2048;
+// Leave room for a small intervening box and an extended mdat header.
+const SHORT_REFILL: usize = 64;
 
 // Count consecutive compact header groups between wider ones. Two equal
 // runs let us trim the next few reads without lowering the normal span.
@@ -127,6 +129,45 @@ impl HeaderSpan {
     }
 }
 
+// Only a jump past an mdat is evidence of a large payload. A wide
+// moof can be followed by tightly packed data.
+enum ReadHint {
+    Normal,
+    AfterMoov,
+    AfterMdat,
+    MediaHeader,
+}
+
+// Try at most one short refill per group. If it forces another
+// nearby read, use full refills for the rest of this file.
+enum Refill {
+    Full,
+    Eligible,
+    Trimmed,
+    Disabled,
+}
+
+impl Refill {
+    #[inline]
+    fn size(&mut self, hint: ReadHint) -> usize {
+        match self {
+            Self::Eligible if matches!(hint, ReadHint::MediaHeader) => {
+                *self = Self::Trimmed;
+                SHORT_REFILL
+            }
+            Self::Trimmed => {
+                *self = Self::Disabled;
+                WINDOW
+            }
+            Self::Eligible => {
+                *self = Self::Full;
+                WINDOW
+            }
+            _ => WINDOW,
+        }
+    }
+}
+
 /// Positional version of [`complete_prefix`]. Supply the file's observed
 /// length and a reader that fills the entire slice at the given offset.
 /// Adjacent headers often fit in one read, even across a moof/mdat pair.
@@ -140,7 +181,8 @@ pub fn complete_prefix_at(
     let (mut base, mut limit) = (0, 0);
     let (mut previous, mut anchor) = (0, 0);
     let mut span = HeaderSpan::default();
-    scan_prefix(len, |pos, after_moov| {
+    let mut refill = Refill::Full;
+    scan_prefix(len, |pos, hint| {
         let last = std::mem::replace(&mut previous, pos);
         // Compare consecutive words so adjacent boxes can still share
         // a full refill after crossing a window boundary.
@@ -157,9 +199,9 @@ pub fn complete_prefix_at(
             if pos == 0 {
                 INITIAL
             } else {
-                window.len()
+                refill.size(hint)
             }
-        } else if after_moov {
+        } else if matches!(hint, ReadHint::AfterMoov) {
             // A large init box tells us nothing about fragment spacing.
             // Give the first moof/mdat the same room as after a short init
             // refill, and measure from here even if the moof itself is huge.
@@ -167,6 +209,9 @@ pub fn complete_prefix_at(
             span = HeaderSpan::default();
             window.len()
         } else {
+            if !matches!(refill, Refill::Disabled) {
+                refill = if matches!(hint, ReadHint::AfterMdat) { Refill::Eligible } else { Refill::Full };
+            }
             // Include every word since the last jump, even extended sizes.
             let start = std::mem::replace(&mut anchor, pos);
             span.predict(last - start + 8, base > start)
@@ -179,18 +224,20 @@ pub fn complete_prefix_at(
     })
 }
 
-fn scan_prefix(len: u64, mut word_at: impl FnMut(u64, bool) -> io::Result<[u8; 8]>) -> io::Result<u64> {
+fn scan_prefix(len: u64, mut word_at: impl FnMut(u64, ReadHint) -> io::Result<[u8; 8]>) -> io::Result<u64> {
     let (mut pos, mut end) = (0, 0);
     let (mut moov, mut data, mut fragment, mut fragmented) = (false, false, false, false);
-    let mut after_moov = false;
+    let mut hint = ReadHint::Normal;
     while len - pos >= 8 {
-        let head = word_at(pos, std::mem::take(&mut after_moov))?;
+        let head = word_at(pos, hint)?;
+        hint = ReadHint::Normal;
         let mut size = u32::from_be_bytes(head[..4].try_into().unwrap()) as u64;
         if size == 1 {
             if len - pos < 16 {
                 break;
             }
-            size = u64::from_be_bytes(word_at(pos + 8, false)?);
+            let size_hint = if &head[4..] == b"mdat" { ReadHint::MediaHeader } else { ReadHint::Normal };
+            size = u64::from_be_bytes(word_at(pos + 8, size_hint)?);
             if size < 16 {
                 break;
             }
@@ -204,15 +251,17 @@ fn scan_prefix(len: u64, mut word_at: impl FnMut(u64, bool) -> io::Result<[u8; 8
             _ if pos == size => break,
             b"moov" if !moov => {
                 moov = true;
-                after_moov = true;
+                hint = ReadHint::AfterMoov;
             }
             b"moof" if moov && !fragment => {
                 fragment = true;
+                hint = ReadHint::MediaHeader;
                 fragmented = true;
             }
             b"mdat" if fragment => {
                 fragment = false;
                 data = true;
+                hint = ReadHint::AfterMdat;
             }
             b"mdat" if !fragmented => data = true,
             b"moov" | b"moof" | b"mdat" | b"ftyp" => break,
@@ -610,7 +659,7 @@ mod tests {
         // A later wide header still triggers a refill and grows the next read.
         let wide = append_fragment(&mut bytes, 1024);
         let next = append_fragment(&mut bytes, 1080);
-        expected.extend([(wide, 544), (wide + 1024, WINDOW), (next, 1088)]);
+        expected.extend([(wide, 544), (wide + 1024, 64), (next, 1088)]);
         assert_eq!(complete_reads(&bytes), expected);
     }
 
@@ -623,7 +672,7 @@ mod tests {
         }
         let reads = complete_reads(&bytes);
         assert_eq!(reads.len(), starts.len() + 2);
-        assert_eq!(reads[10..12], [(starts[9], 160), (starts[9] + 1536, WINDOW)]);
+        assert_eq!(reads[10..12], [(starts[9], 160), (starts[9] + 1536, 64)]);
         assert_eq!(reads[20], (starts[18], 1568));
         assert_eq!(reads[29], (starts[27], 1568));
     }
@@ -652,7 +701,7 @@ mod tests {
         let reads = complete_reads(&bytes);
         let header = starts[8] + 185;
         assert_eq!(reads.len(), starts.len() + 2);
-        assert_eq!(reads[9..11], [(starts[8], INITIAL), (header, WINDOW)]);
+        assert_eq!(reads[9..11], [(starts[8], INITIAL), (header, 64)]);
         assert_eq!(reads.last(), Some(&(starts[15], 544)));
         for cut in header..=header + 8 {
             assert_eq!(positional(&bytes[..cut]).unwrap(), starts[8] as u64);
@@ -770,10 +819,84 @@ mod tests {
         bytes.extend(4096u64.to_be_bytes());
         bytes.resize(second + 56 + 4096, 0);
         let third = append_fragment(&mut bytes, 88);
-        assert_eq!(complete_reads(&bytes), [(0, INITIAL), (second, 64), (second + 64, 2048), (third, 96)]);
+        assert_eq!(complete_reads(&bytes), [(0, INITIAL), (second, 64), (second + 64, 64), (third, 96)]);
         for cut in second + 56..=second + 72 {
             assert_eq!(positional(&bytes[..cut]).unwrap(), second as u64);
         }
+    }
+
+    fn extended_mdat_after_jump() -> (Vec<u8>, usize, usize) {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        append_fragment(&mut bytes, 128);
+        let second = append_fragment(&mut bytes, 512);
+        let header = second + 512;
+        bytes[header..header + 4].copy_from_slice(&1u32.to_be_bytes());
+        bytes[header + 8..header + 16].copy_from_slice(&4096u64.to_be_bytes());
+        (bytes, second, header)
+    }
+
+    #[test]
+    fn short_refill_covers_an_extended_mdat_and_stops_at_eof() {
+        let (mut bytes, second, header) = extended_mdat_after_jump();
+        let third = append_fragment(&mut bytes, 512);
+        assert_eq!(complete_reads(&bytes), [(0, INITIAL), (second, 192), (header, 64), (third, 544)]);
+        for available in 0..=64 {
+            let mut refill = None;
+            let end = complete_prefix_at((header + available) as u64, |buf, at| {
+                let start = at as usize;
+                if start == header {
+                    refill = Some(buf.len());
+                }
+                buf.copy_from_slice(&bytes[start..start + buf.len()]);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(end, second as u64);
+            assert_eq!(refill, (available >= 8).then_some(available));
+        }
+    }
+
+    #[test]
+    fn small_padding_and_an_extended_mdat_fit_in_one_short_refill() {
+        let (mut bytes, second, header) = extended_mdat_after_jump();
+        bytes.splice(header..header, boxes(&[b"free"; 4]));
+        assert_eq!(complete_reads(&bytes), [(0, INITIAL), (second, 192), (header, 64)]);
+    }
+
+    #[test]
+    fn packed_fragments_keep_the_full_refill_before_any_large_jump() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        for _ in 0..4 {
+            append_sized_fragment(&mut bytes, 512, 136);
+        }
+        assert_eq!(complete_reads(&bytes), [(0, INITIAL), (24 + 512, WINDOW)]);
+    }
+
+    #[test]
+    fn a_large_moof_does_not_predict_large_payloads() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        let first = append_sized_fragment(&mut bytes, 3072, 24);
+        let second = append_fragment(&mut bytes, 512);
+        assert_eq!(complete_reads(&bytes), [(0, INITIAL), (first + 3072, 64), (second + 512, WINDOW)]);
+    }
+
+    #[test]
+    fn intervening_box_after_a_short_refill_restores_the_full_window() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        append_fragment(&mut bytes, 128);
+        let second = append_fragment(&mut bytes, 512);
+        let free = second + 512;
+        let mut padding = vec![0; 64];
+        padding[..4].copy_from_slice(&64u32.to_be_bytes());
+        padding[4..8].copy_from_slice(b"free");
+        bytes.splice(free..free, padding);
+        // The intervening box costs one extra read. The next large
+        // payload jump must not re-enable speculative short refills.
+        let third = append_fragment(&mut bytes, 1536);
+        assert_eq!(
+            complete_reads(&bytes),
+            [(0, INITIAL), (second, 192), (free, 64), (free + 64, WINDOW), (third, 608), (third + 1536, WINDOW)]
+        );
     }
 
     #[test]
@@ -789,7 +912,7 @@ mod tests {
             }
             assert_eq!(
                 complete_reads(&bytes),
-                [(0, INITIAL), (span - 8, 2048), (second, span), (header, 2048), (third, grown)]
+                [(0, INITIAL), (span - 8, 2048), (second, span), (header, 64), (third, grown)]
             );
         }
     }

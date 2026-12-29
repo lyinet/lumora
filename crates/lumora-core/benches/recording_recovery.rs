@@ -6,6 +6,7 @@
 //! fragments and alternating small headers. --recovery-6 also checks large
 //! init boxes, transient spikes, periodic headers and small size changes.
 //! --recovery-7 adds early and late changes in the spacing of wide headers.
+//! --recovery-8 adds successive misses, intervening metadata and packed wide headers.
 //! No decoder or AVFoundation dependency.
 use lumora_core::recording::draft::complete_prefix;
 use std::fs::{self, File};
@@ -58,7 +59,13 @@ fn fragments(count: usize, pattern: &[usize]) -> Vec<usize> {
     pattern.iter().copied().cycle().take(count + 1).collect()
 }
 
-fn fixture(file: &mut File, payload: usize, moofs: &[usize], moov: usize) -> io::Result<u64> {
+fn fixture(
+    file: &mut File,
+    payload: usize,
+    moofs: &[usize],
+    moov: usize,
+    padding_after_second_moof: usize,
+) -> io::Result<u64> {
     let body = vec![0x5a; payload];
     let padding = vec![0; moofs.iter().max().unwrap() - 12];
     let count = moofs.len() - 1;
@@ -76,6 +83,13 @@ fn fixture(file: &mut File, payload: usize, moofs: &[usize], moov: usize) -> io:
         file.write_all(b"moof")?;
         file.write_all(&(i as u32).to_be_bytes())?;
         file.write_all(&padding[..moof - 12])?;
+        if i == 1 && i < count && padding_after_second_moof != 0 {
+            let size = padding_after_second_moof;
+            file.write_all(&(size as u32).to_be_bytes())?;
+            file.write_all(b"free")?;
+            file.write_all(&vec![0; size - 8])?;
+            end += size;
+        }
         file.write_all(&(payload as u32 + 8).to_be_bytes())?;
         file.write_all(b"mdat")?;
         file.write_all(if i == count { &body[..31] } else { &body })?;
@@ -110,8 +124,9 @@ fn main() -> io::Result<()> {
     let fifth = std::env::args().any(|arg| arg == "--recovery-5");
     let sixth = std::env::args().any(|arg| arg == "--recovery-6");
     let seventh = std::env::args().any(|arg| arg == "--recovery-7");
+    let eighth = std::env::args().any(|arg| arg == "--recovery-8");
     let reverse = std::env::args().any(|arg| arg == "--reverse");
-    let focused = third || fourth || fifth || sixth || seventh;
+    let focused = third || fourth || fifth || sixth || seventh || eighth;
     let positional_scan = focused || std::env::args().any(|arg| arg == "--recovery-2");
     // When building this same bench against the previous revision, only
     // the expected counters change. The linked scanner selects the policy.
@@ -120,9 +135,12 @@ fn main() -> io::Result<()> {
     let expect_ax4 = positional_scan && std::env::args().any(|arg| arg == "--expect-ax4");
     let expect_ax5 = positional_scan && std::env::args().any(|arg| arg == "--expect-ax5");
     let expect_ax6 = positional_scan && std::env::args().any(|arg| arg == "--expect-ax6");
+    let expect_ax7 = positional_scan && std::env::args().any(|arg| arg == "--expect-ax7");
     let legacy = expect_aw || expect_ax3 || expect_ax4;
     let ax6_or_later = !legacy && !expect_ax5;
     let ax7 = ax6_or_later && !expect_ax6;
+    // A missed mdat after a jump now takes a 64-byte refill instead of 2 KiB.
+    let saved_per_miss = if ax7 && !expect_ax7 { 2048 - 64 } else { 0 };
     let initial = if ax6_or_later {
         192
     } else if expect_aw || expect_ax3 {
@@ -150,7 +168,7 @@ fn main() -> io::Result<()> {
         let (reads, start) = first(128);
         let varying = if ax7 {
             // Fourteen full reads shrink from 544 to 192 bytes.
-            (34, 18919 - 14 * (544 - 192))
+            (34, 18919 - 14 * (544 - 192) - saved_per_miss)
         } else if expect_aw {
             (34, 65767)
         } else {
@@ -164,7 +182,7 @@ fn main() -> io::Result<()> {
         let wide = if legacy { 65 * initial + 8 + 31 } else { initial + 64 + 64 * 32 };
         cases.push(("wide", 256 * 1024, fragments(32, &[3072]), 12, (66, wide)));
     }
-    if fifth || sixth || seventh {
+    if fifth || sixth || seventh || eighth {
         // Controls for init padding, adjacent reads and first-jump slack.
         let counters = |old, prev, new| {
             if expect_ax4 {
@@ -181,7 +199,7 @@ fn main() -> io::Result<()> {
             ("drift", 256 * 1024, fragments(32, &[32, 64]), 12, counters((34, 5647), (34, 5183), (33, 3271))),
         ]);
     }
-    if sixth || seventh {
+    if sixth || seventh || eighth {
         let mut lead = fragments(32, &[128]);
         lead[0] = 1536;
         let mut rebound = fragments(32, &[128]);
@@ -196,7 +214,7 @@ fn main() -> io::Result<()> {
             ("deep_init", 65536, fragments(32, &[512]), 4096, counters((35, 19576), (34, 19680))),
             ("deep_tiny", 65536, fragments(32, &[12]), 4096, counters((34, 1144), (34, 3296))),
             ("lead_in", 65536, lead, 12, counters((34, 50911), (34, 18656))),
-            ("burst", 65536, burst, 12, changed((36, 54879), (35, 31207), (35, 30503))),
+            ("burst", 65536, burst, 12, changed((36, 54879), (35, 31207), (35, 30503 - 2 * saved_per_miss))),
             (
                 "periodic",
                 65536,
@@ -204,10 +222,10 @@ fn main() -> io::Result<()> {
                 12,
                 changed((34, 50911), (34, 51047), (34, 27655)),
             ),
-            ("rebound", 65536, rebound, 12, changed((34, 50911), (35, 51687), (35, 35175))),
+            ("rebound", 65536, rebound, 12, changed((34, 50911), (35, 51687), (35, 35175 - saved_per_miss))),
             ("jitter", 65536, fragments(32, &[128, 128, 144]), 12, counters((34, 7256), (33, 5344))),
         ]);
-        if seventh {
+        if seventh || eighth {
             // Two runs of three compact groups, then a wide header two
             // groups early (repeated) or two groups late (new interval).
             let mut early = fragments(32, &[128]);
@@ -219,16 +237,34 @@ fn main() -> io::Result<()> {
                 late[i] = 1536;
             }
             cases.extend([
-                ("early", 65536, early, 12, changed((34, 50911), (34, 51047), (35, 50343))),
+                ("early", 65536, early, 12, changed((34, 50911), (34, 51047), (35, 50343 - saved_per_miss))),
                 ("late", 65536, late, 12, changed((34, 52312), (34, 52448), (34, 34560))),
             ]);
         }
+    }
+    if eighth {
+        // Four misses after payload jumps. Without a jump, a full refill
+        // still covers several adjacent headers in the packed control.
+        let mut ramp = fragments(32, &[128]);
+        ramp[1..5].copy_from_slice(&[256, 512, 1024, 1536]);
+        // A small free box fits with the mdat. A 64-byte one forces
+        // one extra read and disables short refills for this file.
+        let ramp_counts = (37, 30400 - 4 * saved_per_miss);
+        let long = if saved_per_miss == 0 { (37, 30624) } else { (38, 30688) };
+        cases.extend([
+            ("metadata", 65536, ramp.clone(), 12, ramp_counts),
+            ("metadata_long", 65536, ramp.clone(), 12, long),
+            ("ramp", 65536, ramp, 12, ramp_counts),
+            ("packed_wide", 128, fragments(32, &[512]), 12, (11, 19175)),
+        ]);
     }
     if reverse {
         cases.reverse();
     }
     let extra = if positional_scan { "\treads" } else { "" };
-    let (label, rounds) = if seventh {
+    let (label, rounds) = if eighth {
+        ("round", 8)
+    } else if seventh {
         ("round", 7)
     } else if sixth {
         ("round", 6)
@@ -245,7 +281,12 @@ fn main() -> io::Result<()> {
     for (case, payload, moofs, moov, expected_window) in cases {
         let count = moofs.len() - 1;
         let mut f = File::create_new(&path)?;
-        let expected = fixture(&mut f, payload, &moofs, moov)?;
+        let padding = match case {
+            "metadata" => 24,
+            "metadata_long" => 64,
+            _ => 0,
+        };
+        let expected = fixture(&mut f, payload, &moofs, moov, padding)?;
         let len = f.metadata()?.len();
         drop(f);
         let mut r = Reader {
