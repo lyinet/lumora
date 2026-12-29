@@ -16,7 +16,7 @@ use lumora_capture::image::StitchPart;
 use lumora_capture::screenshot::{self, Shot, ShotOptions, ShotTarget};
 use lumora_capture::CaptureError;
 use lumora_core::annotate::{Document, Shape, Style};
-use lumora_core::filename::unique_screenshot_path;
+use lumora_core::filename::screenshot_path_on_disk;
 use lumora_core::geometry::{Rect, Size};
 use lumora_core::selection::Target;
 use lumora_core::snap::WindowList;
@@ -329,7 +329,7 @@ impl App {
         let show_card = s.general.show_quick_access && !edit_now;
         let copy = s.general.copy_to_clipboard;
         let style = s.beautify.clone();
-        let file = unique_screenshot_path(&dir, &s.general.filename_template, &now, std::path::Path::exists);
+        let file = screenshot_path_on_disk(&dir, &s.general.filename_template, &now);
         drop(s);
 
         if play_sounds {

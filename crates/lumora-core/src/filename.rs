@@ -13,7 +13,8 @@
 //! The default template yields `Lumora 2026-11-15 at 04.30.12.png`, mirroring
 //! macOS's own naming (dots in the time because `:` is not allowed in Finder).
 //! The date/time parts are passed in by the caller (the app reads them from
-//! the system calendar in the user's time zone), keeping this module pure.
+//! the system calendar in the user's time zone). Only `screenshot_path_on_disk`
+//! needs access to the filesystem.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -197,6 +198,64 @@ pub fn unique_screenshot_path(
     t: &DateTimeParts,
     exists: impl Fn(&Path) -> bool,
 ) -> PathBuf {
+    screenshot_path_with(dir, template, t, exists, |_| None)
+}
+
+/// Pick a screenshot and document pair in the save directory. For a frequently
+/// reused name, skip exact matches found in one bounded directory scan.
+pub fn screenshot_path_on_disk(dir: &Path, template: &str, t: &DateTimeParts) -> PathBuf {
+    screenshot_path_with(dir, template, t, Path::exists, |stem| occupied_numbers(dir, stem))
+}
+
+// A timestamped capture rarely needs even a second candidate. Only look at
+// directory entries after a long run of conflicts (e.g. a fixed template).
+const DIRECT_PROBES: u32 = 16;
+const ENTRY_LIMIT: usize = 256;
+const _: () = assert!(DIRECT_PROBES + (ENTRY_LIMIT as u32) < LAST_NUMBER);
+
+#[cold]
+fn occupied_numbers(dir: &Path, stem: &str) -> Option<[bool; ENTRY_LIMIT]> {
+    use crate::lumora_doc::{pair_taken, EXTENSION};
+
+    // A directory read can cost dozens of individual probes. Check for a
+    // longer sequence before paying that cost. This hint never skips a gap.
+    if !pair_taken(&dir.join(format!("{stem} (64).png")), Path::exists) {
+        return None;
+    }
+    let entries = dir.read_dir().ok()?;
+    let mut taken = [false; ENTRY_LIMIT];
+    for entry in entries.take(ENTRY_LIMIT).flatten() {
+        let name = entry.file_name();
+        let Some(tail) = name.to_str().and_then(|s| s.strip_prefix(stem)) else { continue };
+        let Some((suffix, ext)) = tail.rsplit_once('.') else { continue };
+        if ext != "png" && ext != EXTENSION {
+            continue;
+        }
+        let Some(digits) = suffix.strip_prefix(" (").and_then(|s| s.strip_suffix(')')) else { continue };
+        // Accept only the exact spelling emitted by the numbering loop.
+        if digits.starts_with(['0', '+']) {
+            continue;
+        }
+        let Ok(number) = digits.parse::<u32>() else { continue };
+        let Some(index) = number.checked_sub(DIRECT_PROBES + 1) else { continue };
+        if let Some(slot) = taken.get_mut(index as usize) {
+            // A dangling symlink isn't a conflict under Path::exists. Leave
+            // symlinks and unknown types for the regular pair checks.
+            if entry.file_type().is_ok_and(|ty| ty.is_file()) {
+                *slot = true;
+            }
+        }
+    }
+    Some(taken)
+}
+
+fn screenshot_path_with(
+    dir: &Path,
+    template: &str,
+    t: &DateTimeParts,
+    exists: impl Fn(&Path) -> bool,
+    scan: impl Fn(&str) -> Option<[bool; ENTRY_LIMIT]>,
+) -> PathBuf {
     use crate::lumora_doc::{pair_taken, EXTENSION};
 
     let png = CaptureKind::Screenshot.extension();
@@ -228,7 +287,8 @@ pub fn unique_screenshot_path(
     }
     // Keep the directory and stem intact across same-second captures.
     // Only the number and extension change between probes.
-    let mut numbers = 2..=LAST_NUMBER;
+    let mut n = 1;
+    let mut taken = None;
     loop {
         file.push('.');
         let ext_start = file.len();
@@ -243,11 +303,22 @@ pub fn unique_screenshot_path(
         }
 
         file.truncate(stem_end);
-        let Some(n) = numbers.next() else {
+        if n == LAST_NUMBER {
             // All numbers are taken. Restore the original, unnumbered PNG.
             file.push('.');
             break;
-        };
+        }
+        if n == DIRECT_PROBES {
+            taken = scan(&file[stem_start..]);
+        }
+        // Slot zero describes the next candidate after the direct probes.
+        // Never infer that an unseen name is free. Probe it and its document.
+        if let Some(slots) = &taken {
+            while slots.get((n - DIRECT_PROBES) as usize) == Some(&true) {
+                n += 1;
+            }
+        }
+        n += 1;
         file.push_str(" (");
         if n < 10 {
             file.push(char::from(b'0' + n as u8));
@@ -443,6 +514,90 @@ mod tests {
             p.extension().unwrap() == crate::lumora_doc::EXTENSION
         });
         assert_eq!(path, Path::new("Lumora 2026-11-15 at 04.30.12.png"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sparse_directory_hints_skip_only_known_conflicts() {
+        use std::cell::Cell;
+
+        let dir = Path::new("shots");
+        let probes = Cell::new(0);
+        let path = screenshot_path_with(
+            dir,
+            "shot",
+            &T,
+            |p| {
+                probes.set(probes.get() + 1);
+                probes.get() <= DIRECT_PROBES || p.ends_with("shot (18).lumora")
+            },
+            |stem| {
+                assert_eq!(stem, "shot");
+                assert_eq!(probes.get(), DIRECT_PROBES);
+                let mut taken = [false; ENTRY_LIMIT];
+                taken[0] = true;
+                taken[2] = true;
+                Some(taken)
+            },
+        );
+        assert_eq!(path, dir.join("shot (20).png"));
+        assert_eq!(probes.get(), DIRECT_PROBES + 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn full_directory_hints_resume_probes_through_exhaustion() {
+        use std::cell::Cell;
+
+        let probes = Cell::new(0);
+        let path = screenshot_path_with(
+            Path::new(""),
+            "shot",
+            &T,
+            |_| {
+                probes.set(probes.get() + 1);
+                true
+            },
+            |_| Some([true; ENTRY_LIMIT]),
+        );
+        assert_eq!(path, Path::new("shot.png"));
+        assert_eq!(probes.get(), LAST_NUMBER - ENTRY_LIMIT as u32);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn disk_scan_respects_gaps_exact_names_and_dangling_links() {
+        use std::fs::{self, File};
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("lumora-naming-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let stem = "截图.01";
+        let file = |suffix: &str| dir.join(format!("{stem}{suffix}"));
+        let mut files = vec![file(".png")];
+        for n in 2..=17 {
+            let ext = if n % 2 == 0 { "png" } else { "lumora" };
+            files.push(file(&format!(" ({n}).{ext}")));
+        }
+        files.extend([" (018).png", " (+18).lumora", " (18).png.bak", "x (18).png", " (19).png"].map(file));
+        for path in &files {
+            File::create_new(path).unwrap();
+        }
+        assert!(occupied_numbers(&dir, stem).is_none());
+        let hint = file(" (64).lumora");
+        File::create_new(&hint).unwrap();
+        let gap = file(" (18).png");
+        symlink("missing", &gap).unwrap();
+        let taken = occupied_numbers(&dir, stem).unwrap();
+        assert_eq!(&taken[..3], &[true, false, true]);
+        assert_eq!(screenshot_path_on_disk(&dir, stem, &T), gap);
+        let doc = file(" (18).lumora");
+        File::create_new(&doc).unwrap();
+        assert_eq!(screenshot_path_on_disk(&dir, stem, &T), file(" (20).png"));
+        for path in files.into_iter().chain([gap, doc, hint]) {
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
     }
 
     #[cfg(unix)]

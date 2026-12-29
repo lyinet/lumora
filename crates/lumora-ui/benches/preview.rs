@@ -2,6 +2,8 @@
 //! Add -- --first-frame for a short path, shutter timing and card entry check.
 //! Run again with --custom-name in a fresh process to time a user template.
 //! Add --occupied to reserve the original PNG and the second document.
+//! Fixed-template checks use --dense (128 conflicts), --gap (missing #33),
+//! --mixed (32 conflicts plus unrelated files) or --crowded (over 256 entries).
 //! Add --lazy-flight to compare the previous once-per-process flight solve.
 //! Add --uncached to --first-frame for the original three independent solves.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
@@ -11,7 +13,7 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use lumora_core::filename::{unique_screenshot_path, DateTimeParts, DEFAULT_TEMPLATE};
+use lumora_core::filename::{screenshot_path_on_disk, unique_screenshot_path, DateTimeParts, DEFAULT_TEMPLATE};
 use lumora_core::geometry::appkit_rect_to_local_top_down;
 use lumora_core::layout::{card_size, first_card_frame, fly_transform, offscreen_left, stack_slots, FlyTransform};
 use lumora_core::spring::Spring;
@@ -45,7 +47,7 @@ fn sample(name: &str, warmup: usize, samples: usize, mut run: impl FnMut() -> Du
 }
 
 fn screenshot_path(dir: &Path, template: &str) -> PathBuf {
-    screenshot_path_with(dir, template, Path::exists)
+    screenshot_path_on_disk(dir, black_box(template), black_box(&DATE))
 }
 
 fn screenshot_path_with(dir: &Path, template: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
@@ -266,22 +268,45 @@ fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
     let dir = std::env::temp_dir().join(format!("lumora-preview-{}", std::process::id()));
     std::fs::create_dir(&dir).expect("exclusive empty fixture");
-    let (template, stem) = if std::env::args().any(|s| s == "--custom-name") {
+    // Reserve a prefix, optionally leave a gap and add unrelated files.
+    let (conflicts, last, unrelated) = std::env::args()
+        .find_map(|arg| match arg.as_str() {
+            "--dense" => Some((128, 128, 0)),
+            "--gap" => Some((32, 128, 0)),
+            "--mixed" => Some((32, 34, 128)),
+            "--crowded" => Some((128, 128, 384)),
+            "--occupied" => Some((2, 2, 0)),
+            _ => None,
+        })
+        .unwrap_or((0, 0, 0));
+    let fixed = conflicts > 2;
+    let (template, stem) = if fixed {
+        ("{kind}", "Screenshot")
+    } else if std::env::args().any(|s| s == "--custom-name") {
         ("{kind}_{YYYY}{MM}{DD}-{hh}{mm}{ss}", "Screenshot_20261227-080907")
     } else {
         (DEFAULT_TEMPLATE, "Lumora 2026-12-27 at 08.09.07")
     };
-    let mut occupied = Vec::new();
-    let expected = if std::env::args().any(|s| s == "--occupied") {
-        occupied.push(dir.join(format!("{stem}.png")));
-        occupied.push(dir.join(format!("{stem} (2).lumora")));
-        for file in &occupied {
-            std::fs::File::create_new(file).unwrap();
+    let name = |n, ext: &str| {
+        if n == 1 {
+            dir.join(format!("{stem}.{ext}"))
+        } else {
+            dir.join(format!("{stem} ({n}).{ext}"))
         }
-        dir.join(format!("{stem} (3).png"))
-    } else {
-        dir.join(format!("{stem}.png"))
     };
+    let expected = name(conflicts + 1, "png");
+    let mut occupied = Vec::new();
+    for n in 1..=last {
+        if n != conflicts + 1 {
+            occupied.push(name(n, if n % 2 == 1 { "png" } else { "lumora" }));
+        }
+        // Interleave unrelated entries even on insertion-ordered filesystems.
+        let others = (n - 1) * unrelated / last..n * unrelated / last;
+        occupied.extend(others.map(|i| dir.join(format!("other-{i}.png"))));
+    }
+    for file in &occupied {
+        std::fs::File::create_new(file).unwrap();
+    }
     measure("preview_path", || {
         let start = Instant::now();
         let path = black_box(screenshot_path(black_box(&dir), template));
@@ -298,7 +323,10 @@ fn main() {
             shutter_prep(&dir, template, &expected, motion::animation_duration);
         }
         first_frame();
-        naming(&dir, template, &expected, &occupied);
+        // The injected in-memory check does not enumerate directory entries.
+        if !fixed {
+            naming(&dir, template, &expected, &occupied);
+        }
     } else {
         layout();
     }
