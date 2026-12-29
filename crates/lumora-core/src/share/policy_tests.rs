@@ -284,6 +284,35 @@ fn root_url_is_only_needed_for_publication_and_manifest_checks() {
     assert!(reopened.list().unwrap().is_empty());
 }
 
+#[test]
+fn file_url_preserves_ascii_runs_and_escapes_each_utf8_byte() {
+    for (path, encoded) in [
+        ("", ""),
+        ("a-z/A_Z.09~/", "a-z/A_Z.09~/"),
+        (" #?%/", "%20%23%3F%25/"),
+        ("分享/a b/é✍", "%E5%88%86%E4%BA%AB/a%20b/%C3%A9%E2%9C%8D"),
+        ("📷", "%F0%9F%93%B7"),
+    ] {
+        assert_eq!(file_url(Path::new(path)), format!("file://{encoded}"));
+    }
+    for b in 0_u8..=127 {
+        let ch = char::from(b);
+        let expected = match ch {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '.' | '_' | '~' | '/' => ch.to_string(),
+            _ => format!("%{b:02X}"),
+        };
+        assert_eq!(file_url(Path::new(&format!("x{ch}y"))), format!("file://x{expected}y"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn file_url_encodes_replacement_characters_for_non_utf8_paths() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"/x\xff\xfey/"));
+    assert_eq!(file_url(path), "file:///x%EF%BF%BD%EF%BF%BDy/");
+}
+
 #[cfg(unix)]
 #[test]
 fn published_urls_match_full_payload_paths_after_restart() {

@@ -2,7 +2,8 @@
 //! of a 64 KiB export. Compare the public read operation with the
 //! metadata-only path used by Manage Local Links. Use --revoke to compare
 //! first and repeated revocations with reused and fresh adapters. --startup
-//! includes creating a fresh adapter for each sweep or list. No UI or network.
+//! includes creating a fresh adapter for each sweep or list. --roots checks
+//! live links under paths with different URL escaping needs. No UI or network.
 use lumora_core::share::{
     LocalFileShareAdapter, LocalShare, ShareAdapter, ShareError, ShareOptions, SharePrivacy, ShareSource,
 };
@@ -113,38 +114,68 @@ fn publish(path: &std::path::Path, config: BenchConfig) {
     }
 }
 
+fn scan_root(
+    config: BenchConfig,
+    label: &str,
+    fresh: &impl Fn() -> LocalFileShareAdapter,
+    expected: &[LocalShare],
+    next: Option<u64>,
+) {
+    report(
+        config,
+        &format!("{label}_sweep"),
+        measure(config, || fresh().purge_and_next(130), |result| assert_eq!(result, (0, next))),
+    );
+    report(config, &format!("{label}_list"), measure(config, || fresh().list(), |shares| assert!(shares == expected)));
+}
+
+fn publish_private(store: &LocalFileShareAdapter, path: &std::path::Path) -> LocalShare {
+    fs::write(path, b"export").unwrap();
+    let source = ShareSource::from_capture(path).unwrap();
+    let options = ShareOptions { privacy: SharePrivacy::Private, expires_in_secs: Some(60) };
+    let link = store.publish_at(&source, options, 100).unwrap();
+    fs::remove_file(path).unwrap();
+    LocalShare { link, file_name: source.file_name().to_owned() }
+}
+
 fn startup(scratch: &std::path::Path, config: BenchConfig) {
     // Like share_io, build the root path and adapter for every operation.
     // The directory and any published copy are prepared outside timing.
     let parent = scratch.join("Library/Application Support/Lumora");
     fs::create_dir_all(&parent).unwrap();
     let fresh = || LocalFileShareAdapter::new(parent.join("Shares"));
-    let run = |state: &str, expected: &[LocalShare], next: Option<u64>| {
-        report(
-            config,
-            &format!("{state}_sweep"),
-            measure(config, || fresh().purge_and_next(130), |result| assert_eq!(result, (0, next))),
-        );
-        report(
-            config,
-            &format!("{state}_list"),
-            measure(config, || fresh().list(), |shares| assert!(shares == expected)),
-        );
-    };
 
     println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
-    run("missing", &[], None);
+    scan_root(config, "missing", &fresh, &[], None);
     let store = fresh();
     assert!(!store.root().try_exists().unwrap());
     fs::create_dir(store.root()).unwrap();
-    run("empty", &[], None);
+    scan_root(config, "empty", &fresh, &[], None);
+    let saved = publish_private(&store, &scratch.join("export.png"));
+    scan_root(config, "live", &fresh, &[saved], Some(160));
+}
+
+fn roots(scratch: &std::path::Path, config: BenchConfig) {
+    println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
     let path = scratch.join("export.png");
-    fs::write(&path, b"export").unwrap();
-    let source = ShareSource::from_capture(&path).unwrap();
-    let options = ShareOptions { privacy: SharePrivacy::Private, expires_in_secs: Some(60) };
-    let link = store.publish_at(&source, options, 100).unwrap();
-    fs::remove_file(path).unwrap();
-    run("live", &[LocalShare { link, file_name: source.file_name().to_owned() }], Some(160));
+    for (label, name) in [
+        ("plain", "Library/Support/Lumora"),
+        ("app", "Library/Application Support/Lumora"),
+        ("escaped", "图片与视频/共享文件 #1%/Library/Application Support/Lumora"),
+    ] {
+        let parent = scratch.join(name);
+        let fresh = || LocalFileShareAdapter::new(parent.join("Shares"));
+        let saved = publish_private(&fresh(), &path);
+        report(
+            config,
+            &format!("{label}_validate"),
+            measure(config, || fresh().validate_at(black_box(&saved.link), 130), |()| {}),
+        );
+        scan_root(config, label, &fresh, std::slice::from_ref(&saved), Some(160));
+        assert!(matches!(fresh().validate_at(&saved.link, 160), Err(ShareError::Expired)));
+        fresh().revoke(&saved.link).unwrap();
+        assert!(fresh().list().unwrap().is_empty());
+    }
 }
 
 fn manage(store: &LocalFileShareAdapter, path: &std::path::Path, config: BenchConfig) {
@@ -214,6 +245,9 @@ fn main() {
     let scratch = Scratch(path);
     if std::env::args().any(|arg| arg == "--startup") {
         return startup(&scratch.0, config);
+    }
+    if std::env::args().any(|arg| arg == "--roots") {
+        return roots(&scratch.0, config);
     }
     let store = LocalFileShareAdapter::new(scratch.0.join("分享 #1"));
     let path = scratch.0.join("export.png");

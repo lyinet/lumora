@@ -626,20 +626,36 @@ fn content_type_for_path(path: &Path) -> &'static str {
 
 fn file_url(path: &Path) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let path = path.to_string_lossy();
-    // Allow for the trailing slash and the two extra bytes when the
-    // space in the default "Application Support" directory becomes %20.
-    let mut url = String::with_capacity("file://".len() + path.len() + 3);
-    url.push_str("file://");
-    for byte in path.as_bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'.' | b'_' | b'~' | b'/') {
-            url.push(*byte as char);
-        } else {
-            url.push('%');
-            url.push(HEX[(byte >> 4) as usize] as char);
-            url.push(HEX[(byte & 15) as usize] as char);
+    const ESCAPE: [bool; 256] = {
+        let mut table = [true; 256];
+        let mut i = 0;
+        while i < table.len() {
+            let b = i as u8;
+            table[i] = !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/'));
+            i += 1;
         }
+        table
+    };
+    let path = path.to_string_lossy();
+    // Each escape adds two bytes. Leave space for root_url's final slash.
+    let escapes = path.bytes().enumerate().filter(|&(_, b)| ESCAPE[b as usize]);
+    let count = escapes.clone().count();
+    let mut url = String::with_capacity("file://".len() + path.len() + 2 * count + 1);
+    url.push_str("file://");
+    let mut start = 0;
+    // Once the last escape is written, copy the suffix without scanning it again.
+    for (i, byte) in escapes.take(count) {
+        // Only slice nonempty ASCII runs. Adjacent escapes can be bytes
+        // of the same UTF-8 character, with no character boundary between.
+        if start < i {
+            url.push_str(&path[start..i]);
+        }
+        url.push('%');
+        url.push(HEX[(byte >> 4) as usize] as char);
+        url.push(HEX[(byte & 15) as usize] as char);
+        start = i + 1;
     }
+    url.push_str(&path[start..]);
     url
 }
 
