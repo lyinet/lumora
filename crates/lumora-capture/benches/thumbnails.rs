@@ -35,6 +35,8 @@ enum Grid {
     Partial,
     Refine,
     RefineAll,
+    Broaden,
+    ClearSparse,
 }
 
 // A grid rebuild with decoded images already resident. Include key lookup
@@ -49,15 +51,18 @@ fn memory(baseline: bool, grid: Grid) {
         Grid::Partial => ("memory_partial_120", 5, "截图"),
         Grid::Refine => ("memory_refine_120", 5, "截图"),
         Grid::RefineAll => ("memory_refine_all_120", 5, "截图"),
+        Grid::Broaden => ("memory_broaden_120", 5, "截图"),
+        Grid::ClearSparse => ("memory_clear_sparse_120", 5, "截图"),
     };
     let refine = matches!(grid, Grid::Refine | Grid::RefineAll);
+    let broaden = matches!(grid, Grid::Broaden);
     let meta = FileMeta { len: 35612, created: 4, modified: 5 };
     let items = Rc::new(
         (0..PAGE * stride)
             .map(|i| {
                 let name = if stride > 1 && i % stride == 0 {
                     query
-                } else if refine && i % 20 == 1 {
+                } else if (refine || broaden) && i % 20 == 1 {
                     "截屏"
                 } else {
                     "Capture"
@@ -81,7 +86,14 @@ fn memory(baseline: bool, grid: Grid) {
         // Retain the previous grid's references until the rebuild finishes.
         // Narrow/clear start from five pages. Partial starts from just one.
         let mut previous = Vec::new();
-        if refine || matches!(grid, Grid::Narrow | Grid::Clear | Grid::Partial) {
+        if matches!(grid, Grid::Broaden | Grid::ClearSparse) {
+            // Start with only the packed "截图" page. Backspacing keeps 96
+            // of its keys on screen, clearing the query keeps 24.
+            search = HistorySearch::new(items.clone(), Filter::All, query);
+            previous.extend(search.thumbnail_rows(PAGE).map(|(_, key)| key));
+            assert_eq!(previous.len(), PAGE);
+            assert!(search.set_query(if broaden { "截" } else { "" }));
+        } else if refine || matches!(grid, Grid::Narrow | Grid::Clear | Grid::Partial) {
             // "截" matches 150 sparse rows. Its first page includes 96 of the
             // 120 rows still visible after typing "图". Two pages include all.
             search = HistorySearch::new(items.clone(), Filter::All, if refine { "截" } else { "" });
@@ -98,8 +110,8 @@ fn memory(baseline: bool, grid: Grid) {
         } else if !matches!(grid, Grid::Repeat) {
             search = HistorySearch::new(items.clone(), Filter::All, query);
         }
-        let step = if matches!(grid, Grid::Clear) { 1 } else { stride };
-        assert_eq!(search.len(), items.len() / step);
+        let step = if matches!(grid, Grid::Clear | Grid::ClearSparse) { 1 } else { stride };
+        assert_eq!(search.len(), items.len() / step + if broaden { items.len() / 20 } else { 0 });
         let start = Instant::now();
         let mut displayed: HashMap<Rc<str>, usize> = HashMap::with_capacity(PAGE);
         if baseline {
@@ -117,7 +129,8 @@ fn memory(baseline: bool, grid: Grid) {
         let elapsed = start.elapsed();
         drop(previous);
         assert_eq!(displayed.len(), PAGE);
-        for (i, item) in items.iter().enumerate().step_by(step).take(PAGE) {
+        let expected = items.iter().enumerate().filter(|(i, _)| i % step == 0 || (broaden && i % 20 == 1));
+        for (i, item) in expected.take(PAGE) {
             assert_eq!(displayed[item.thumb_key().as_str()], i);
         }
         if n > 0 {
@@ -314,6 +327,8 @@ fn main() {
         memory(false, Grid::Partial);
         memory(false, Grid::Refine);
         memory(false, Grid::RefineAll);
+        memory(false, Grid::Broaden);
+        memory(false, Grid::ClearSparse);
         arrivals();
         return;
     }

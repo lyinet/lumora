@@ -112,13 +112,14 @@ impl HistorySearch {
         if previous_len < rows.len() {
             keys.resize_with(rows.len(), || None);
         }
-        // Hits are sorted. If all indices fit, filtering and clearing can
-        // share the original slots without displacing any hidden rows.
-        let by_item = rows.last().is_some_and(|&i| i < keys.len());
+        // Use snapshot slots when a sparse selection fits in the cache.
+        // For dense hits (0..rows.len()), row and snapshot slots coincide.
+        let by_item = rows.last().is_some_and(|&i| i >= rows.len() && i < keys.len());
         drop(keys);
 
         let mut common_prefix = None;
         let mut next_packed = 0;
+        let mut can_spread = !by_item && previous_len > 0;
         rows.iter().enumerate().map(move |(row, &i)| {
             let item = &self.items[i];
             let mut keys = self.thumbnail_keys.borrow_mut();
@@ -144,6 +145,12 @@ impl HistorySearch {
                         return (item, key);
                     }
                 }
+            }
+            // Backspacing can push an old hit to a later row. Rescue it
+            // before the first new key overwrites its slot.
+            if can_spread && matches!(keys[slot], Some((old, _)) if old > i) {
+                can_spread = false;
+                spread_packed_keys(&mut keys, rows, slot, previous_len);
             }
             let prefix = common_prefix.get_or_insert_with(|| ThumbPrefix::new(&item.path));
             let key = prefix.key(item);
@@ -261,6 +268,24 @@ impl HistorySearch {
         }
         *self = next;
         changed
+    }
+}
+
+// Merge backwards so moving a key right never destroys an unread source.
+// Restrict both cursors to the displayed prefix. Holes or interleaved
+// traversals can cost a hit, but only equal snapshot indices may match.
+#[inline(never)]
+fn spread_packed_keys(keys: &mut [ThumbnailSlot], rows: &[usize], first: usize, previous_len: usize) {
+    let mut dest = rows.len() - 1;
+    for source in (first..previous_len.min(dest)).rev() {
+        let Some((index, _)) = keys[source] else { continue };
+        while dest > source && rows[dest] > index {
+            dest -= 1;
+        }
+        if dest > source && rows[dest] == index {
+            keys.swap(source, dest);
+            dest -= 1;
+        }
     }
 }
 
@@ -864,6 +889,64 @@ mod tests {
             assert_eq!(search.thumbnail_keys.borrow().len(), limit);
             assert!(search.set_query("截"));
         }
+    }
+
+    #[test]
+    fn backspacing_reuses_packed_keys_even_when_the_page_grows() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let items = Rc::new(
+            (0..24)
+                .map(|i| {
+                    let name = match i {
+                        2 | 4 | 7 | 12 | 13 | 19 | 23 => "截图",
+                        1 | 5 | 6 | 17 => "截屏",
+                        _ => "Capture",
+                    };
+                    HistoryItem::new(format!("{name}-{i}.png").into(), ItemKind::Screenshot, meta)
+                })
+                .collect::<Vec<_>>(),
+        );
+        // Grow a short page, interrupt a longer traversal, then use a full page.
+        for (limit, consumed) in [(3, 3), (7, 3), (7, 7)] {
+            let mut search = HistorySearch::new(items.clone(), Filter::All, "截图");
+            let before: Vec<_> = search.thumbnail_rows(limit).take(consumed).map(|(_, key)| key).collect();
+            assert_eq!(before.len(), consumed);
+            assert!(search.set_query("截"));
+            let rows = search.thumbnail_rows(7);
+            assert_eq!(rows.len(), 7);
+            let mut reused = 0;
+            for ((item, key), index) in rows.zip([1, 2, 4, 5, 6, 7, 12]) {
+                assert!(std::ptr::eq(item, &items[index]));
+                assert_eq!(key.as_ref(), item.thumb_key());
+                reused += usize::from(before.iter().any(|old| Rc::ptr_eq(old, &key)));
+            }
+            assert_eq!(reused, consumed.min(4));
+            assert_eq!(search.thumbnail_keys.borrow().len(), 7);
+        }
+    }
+
+    #[test]
+    fn clearing_sparse_results_moves_keys_back_to_their_snapshot_indices() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let items = (0..24)
+            .map(|i| {
+                let name = if i % 3 == 0 { "截图" } else { "Capture" };
+                HistoryItem::new(format!("{name}-{i}.png").into(), ItemKind::Screenshot, meta)
+            })
+            .collect();
+        let mut search = HistorySearch::new(Rc::new(items), Filter::All, "截图");
+        let before: Vec<_> = search.thumbnail_rows(8).map(|(_, key)| key).collect();
+        assert_eq!(before.len(), 8);
+        assert!(search.set_query(""));
+        let rows = search.thumbnail_rows(8);
+        assert_eq!(rows.len(), 8);
+        for (i, (item, key)) in rows.enumerate() {
+            assert_eq!(key.as_ref(), item.thumb_key());
+            if i % 3 == 0 {
+                assert!(Rc::ptr_eq(&before[i / 3], &key));
+            }
+        }
+        assert_eq!(search.thumbnail_keys.borrow().len(), 8);
     }
 
     #[test]

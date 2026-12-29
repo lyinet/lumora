@@ -4587,6 +4587,49 @@ Run the Bash block in U with these substitutions. · 按以下替换运行 U 组
 
 `084ee98` → `12ffb2c` · `target/scroll-u-repro` → `target/scroll-aj-repro` · SHA-256 · `scroll_capture.rs 20f11975f5f1` · `scroll_memory.rs eb33184d1cc2`
 
+## History thumbnails, ninth pass · 历史缩略图第九轮 · 歷史縮圖第九輪
+
+**R9** · [Paired timings · 配对计时 · 配對計時](performance-thumbnail-r9.tsv) · [Search · 搜索 · 搜尋](../crates/lumora-core/src/history/browse.rs) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · `7021754` → R9 · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- history:: i18n:: --test-threads=1
+taskset -c 1 cargo bench --locked -j 1 -p lumora-capture --bench thumbnails -- --cache
+```
+
+| 120 images · 120 张 · 120 張 | P50 µs | P50 × | Faster pairs · 更快组数 · 較快組數 | P95 µs | Allocations · 分配次数 · 配置次數 |
+|---|---:|---:|---:|---:|---:|
+| First display · 首次显示 · 首次顯示 | 16.685 → 16.825 | 0.99× | 3/12 | 17.902 → 29.529 | 122 → 122 |
+| Repeat display · 重复显示 · 重複顯示 | 4.481 → 4.542 | 0.99× | 4/12 | 4.662 → 4.833 | 1 → 1 |
+| Cold filter · 冷筛选 · 冷篩選 | 20.516 → 20.331 | 1.01× | 6/12 | 30.066 → 28.113 | 122 → 122 |
+| Filter after five pages · 五页后筛选 · 五頁後篩選 | 7.982 → 8.068 | 0.99× | 5/12 | 8.643 → 12.249 | 1 → 1 |
+| Clear after five pages · 五页后清空 · 五頁後清空 | 4.647 → 4.657 | 1.00× | 5/12 | 4.983 → 4.893 | 1 → 1 |
+| Filter after one page · 一页后筛选 · 一頁後篩選 | 16.320 → 16.570 | 0.98× | 2/12 | 22.268 → 17.531 | 97 → 97 |
+| Refine after one page · 一页后细筛 · 一頁後細篩 | 10.496 → 10.646 | 0.99× | 1/12 | 11.508 → 11.883 | 25 → 25 |
+| Refine after two pages · 两页后细筛 · 兩頁後細篩 | 7.862 → 7.937 | 0.99× | 5/12 | 8.312 → 8.283 | 1 → 1 |
+| Backspace · 退格扩大结果 · 退格擴大結果 | 24.477 → 11.487 | 2.13× | 12/12 | 30.276 → 12.940 | 120 → 25 |
+| Clear sparse results · 清空稀疏筛选 · 清空稀疏篩選 | 21.407 → 13.721 | 1.56× | 12/12 | 22.348 → 14.512 | 120 → 97 |
+| Fill · 填充 · 填入 | 2.043 → 2.033 | 1.00× | 8/12 | 2.304 → 2.328 | 2 → 2 |
+| Replace in order · 顺序替换 · 依序替換 | 0.691 → 0.692 | 1.00× | 3/12 | 0.732 → 0.727 | 0 → 0 |
+| Evict oldest · 满载淘汰 · 滿載淘汰 | 2.208 → 2.209 | 1.00× | 3/12 | 3.190 → 3.050 | 0 → 0 |
+
+**English** · Backspacing from `截图` to `截` kept 96 of the previous 120 images on the first page. Clearing the same sparse search kept 24. Before overwriting a key that may be needed later, R9 walks the visible rows backwards once and moves matching keys in place. Each lookup still checks the snapshot index. Slot limits, disk keys and image eviction are unchanged.
+
+Both revisions used the R9 driver with 600 resident images for the two new cases. Timing covers key lookup, the displayed image map and cache reads. It excludes the query change, disk access, decoding and AppKit. Allocator calls were counted separately. Each process ran one warm-up and nine timed samples per case. The table takes the median of each process percentile over eight alternating pairs starting AB and four starting BA. P95 is the maximum of nine.
+
+Both new cases won all 12 P50 comparisons. The largest P50 slowdown was 1.53% when filtering after one page. First-display P95 rose in the first group and fell in the reverse group. Five-page filtering P95 rose in both. Offline Cargo lacked `toml`. Isolated builds used cached `itoa` 1.0.18 and `syn` 3.0.9 and omitted TOML checks. Debug tests passed on both revisions (423 and 425), as did all 425 release tests on R9. The macOS window was untested.
+
+**简体中文** · 从“截图”退格到“截”，首屏 120 张图中保留了 96 张。直接清空“截图”搜索则保留 24 张。即将覆盖后续行可能用到的键时，R9 从可见页末尾向前扫描一次，原地移动匹配的键。每次读取仍核对快照索引。槽位上限、磁盘键和图像淘汰策略不变。
+
+两个新场景均使用 600 张驻留内存的图片，两版共用 R9 驱动。计时包括键查找、构建显示映射和缓存读取，不含更改查询、磁盘访问、解码或 AppKit。分配次数单独统计。每个进程每项预热 1 次、采样 9 次。先以 AB 开始交替跑 8 对，再以 BA 开始交替跑 4 对。表中取各进程分位数的中位数，P95 是 9 次中的最大值。
+
+两项新场景的 P50 均在 12 对中全部更快。P50 最大回退为一页后筛选慢 1.53%。首次显示的 P95 在首组升高、反向组降低，五页后筛选的 P95 在两组均升高。离线 Cargo 缺少 `toml`，隔离构建使用已缓存的 `itoa` 1.0.18 和 `syn` 3.0.9，略去 TOML 检查。基线与 R9 调试测试分别通过 423、425 项，R9 优化构建通过 425 项。未验证 macOS 窗口。
+
+**繁體中文** · 從「截图」退格到「截」，首屏 120 張圖中保留了 96 張。直接清空「截图」搜尋則保留 24 張。即將覆寫後續列可能用到的鍵時，R9 從可見頁末端往前掃描一次，原地移動相符的鍵。每次讀取仍核對快照索引。槽位上限、磁碟鍵和影像淘汰策略不變。
+
+兩個新情境均使用 600 張常駐記憶體的圖片，兩版共用 R9 測試程式。計時包括鍵查找、建立顯示對應表和快取讀取，不含變更查詢、磁碟存取、解碼或 AppKit。配置次數獨立統計。每個行程每項暖機 1 次、取樣 9 次。先以 AB 開始交替跑 8 對，再以 BA 開始交替跑 4 對。表中取各行程分位數的中位數，P95 是 9 次中的最大值。
+
+兩項新情境的 P50 均在 12 對中全部更快。P50 最大退步為一頁後篩選慢 1.53%。首次顯示的 P95 在首組升高、反向組降低，五頁後篩選的 P95 在兩組均升高。離線 Cargo 缺少 `toml`，隔離建置使用已快取的 `itoa` 1.0.18 和 `syn` 3.0.9，略去 TOML 檢查。基準版與 R9 偵錯測試分別通過 423、425 項，R9 最佳化建置通過 425 項。未驗證 macOS 視窗。
+
 ## History thumbnails, eighth pass · 历史缩略图第八轮 · 歷史縮圖第八輪
 
 **R8** · [Paired timings · 配对计时 · 配對計時](performance-thumbnail-r8.tsv) · [Search · 搜索 · 搜尋](../crates/lumora-core/src/history/browse.rs) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · `25928fc` → R8 · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
