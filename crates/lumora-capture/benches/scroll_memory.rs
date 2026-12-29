@@ -22,6 +22,8 @@
 //! from large jumps to short strips at either end.
 //! `-- --memory-9` adds seven- and ten-frame runs in both directions
 //! and two captures with the same steps in opposite size order.
+//! `-- --memory-10` also covers short fine steps and slower finishes
+//! after large jumps, longer scrolls and a reversal.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -214,7 +216,8 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
 fn main() {
     let wide = std::env::args().any(|arg| arg == "--stitch-10");
     let sidebar = wide || std::env::args().any(|arg| arg == "--stitch-6");
-    let strip_boundaries = std::env::args().any(|arg| arg == "--memory-9");
+    let finer_steps = std::env::args().any(|arg| arg == "--memory-10");
+    let strip_boundaries = finer_steps || std::env::args().any(|arg| arg == "--memory-9");
     let slow_finish = strip_boundaries || std::env::args().any(|arg| arg == "--memory-8");
     let long_reversals = slow_finish || std::env::args().any(|arg| arg == "--memory-7");
     let large_jumps = long_reversals || std::env::args().any(|arg| arg == "--memory-6");
@@ -285,12 +288,31 @@ fn main() {
                 ("accelerate", Case { step: 16, positions: &[0, 1, 3, 7, 15, 31, 51], ..down }),
                 ("decelerate", Case { step: 16, positions: &[0, 20, 36, 44, 48, 50, 51], ..down }),
             ];
+            let finishes = [
+                ("four_fine", Case { step: 16, positions: &[0, 1, 2, 3], ..down }),
+                ("eight_fine", Case { step: 8, ..down }),
+                ("coast_down", Case { step: 8, positions: &[0, 50, 100, 150, 151, 152], ..down }),
+                ("coast_up", Case { step: 8, positions: &[152, 102, 52, 2, 1, 0], ..down }),
+                (
+                    "coast_long",
+                    Case { step: 40, positions: &[0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 73, 74], ..down },
+                ),
+                ("coast_reverse", Case { step: 8, positions: &[50, 0, 50, 100, 150, 200, 201, 202], ..down }),
+            ];
+            let finishes = finishes.into_iter().filter(|_| finer_steps);
             let boundaries = boundaries.into_iter().filter(|_| strip_boundaries);
             let jumps = jumps.into_iter().filter(|_| large_jumps);
             let reversals = reversals.into_iter().filter(|_| long_reversals);
             let fine_finishes = fine_finishes.into_iter().filter(|_| slow_finish);
             report_cases::<5>(
-                cases.into_iter().chain(extra).chain(jumps).chain(reversals).chain(fine_finishes).chain(boundaries),
+                cases
+                    .into_iter()
+                    .chain(extra)
+                    .chain(jumps)
+                    .chain(reversals)
+                    .chain(fine_finishes)
+                    .chain(boundaries)
+                    .chain(finishes),
             );
         } else {
             report_cases::<DEFAULT_SAMPLES>(cases.into_iter());
