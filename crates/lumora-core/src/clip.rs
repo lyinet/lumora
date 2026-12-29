@@ -229,15 +229,17 @@ impl GifEstimate {
 }
 
 fn gif_frame_count(range: TrimRange, fps: u32) -> (usize, bool) {
-    let frames = range.len() * f64::from(fps);
+    // The one-frame minimum below also handles reversed ranges and NaN,
+    // so we can skip TrimRange::len's separate clamp to zero.
+    let frames = (range.end - range.start) * f64::from(fps);
     // Round-half-up first exceeds the cap at MAX_GIF_FRAMES + 0.5.
     if frames >= MAX_GIF_FRAMES as f64 + 0.5 {
         return (MAX_GIF_FRAMES, true);
     }
     // The only half-frame where adding 0.5 can round up early is 0.5,
     // already covered by the one-frame minimum.
-    let rounded = (frames + 0.5) as u32;
-    (rounded.max(1) as usize, false)
+    let rounded = (frames + 0.5).max(1.0) as u32;
+    (rounded as usize, false)
 }
 
 // ImageIO writes whole frames. Allow for LZW on screen content, a local
@@ -466,6 +468,30 @@ mod tests {
             assert_eq!(estimate.capped, capped);
             assert_eq!(estimate.frames, if capped { MAX_GIF_FRAMES } else { 1 });
             assert_eq!(estimate.bytes, gif_bytes(estimate.frames, (u32::MAX, u32::MAX)));
+        }
+    }
+
+    #[test]
+    fn gif_estimate_matches_export_for_unclamped_ranges() {
+        let size = (641, 359);
+        for (start, end) in [
+            (8.0, 2.0),
+            (f64::NAN, 2.0),
+            (f64::INFINITY, f64::INFINITY),
+            (f64::MAX, -f64::MAX),
+            (-f64::MAX, f64::MAX),
+            (0.125, 0.875),
+            (3.25, 123.25),
+            (3.25, 123.30),
+        ] {
+            let range = TrimRange { start, end };
+            let wanted = (range.len() * 10.0).round().max(1.0) as usize;
+            let expected = (wanted.min(MAX_GIF_FRAMES), wanted > MAX_GIF_FRAMES);
+            let estimate = GifEstimate::new(range, 10, size);
+            let plan = GifPlan::new(range, 10, size);
+            assert_eq!((estimate.frames, estimate.capped), expected, "{range:?}");
+            assert_eq!((plan.frames(), plan.capped), expected, "{range:?}");
+            assert_eq!(estimate.bytes, plan.estimated_bytes());
         }
     }
 

@@ -50,6 +50,7 @@ pub fn append_u64(out: &mut String, n: u64) {
 }
 
 /// Append the same size as [`file_size`] without allocating a temporary label.
+#[inline]
 pub fn append_file_size(out: &mut String, bytes: u64) {
     if bytes < 1000 {
         append_u64(out, bytes);
