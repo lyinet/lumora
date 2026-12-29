@@ -2,6 +2,7 @@
 //! Compare whole PUT retries against part PUT retries at the same logical offset.
 //! Pass `-- --parts` for a single build's multipart timings and a small-file control.
 //! Use `-- --parts-short` for the same cases with one warmup and nine samples.
+//! Use `-- --parts-reuse-short` to retain a multipart buffer across each case's ten calls.
 
 use std::fs::{self, File};
 use std::hint::black_box;
@@ -10,8 +11,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use lumora_core::share::{
-    MultipartStore, MultipartUpload, S3CompatibleShareAdapter, S3CompatibleStore, ShareError, ShareObjectMetadata,
-    ShareOptions, ShareSource, PART_BYTES,
+    MultipartBuffer, MultipartStore, MultipartUpload, S3CompatibleShareAdapter, S3CompatibleStore, ShareError,
+    ShareObjectMetadata, ShareOptions, ShareSource, PART_BYTES,
 };
 
 const TAIL: usize = 64 * 1024;
@@ -135,11 +136,14 @@ impl Case {
         }
     }
 
-    fn measure(self, source: &ShareSource, multipart: bool) -> u128 {
+    fn measure(self, source: &ShareSource, multipart: bool, buffer: Option<&mut MultipartBuffer>) -> u128 {
         let store = Sink { case: self, multipart, stats: Mutex::default() };
         let adapter = S3CompatibleShareAdapter::new(store, "bench");
         let start = Instant::now();
-        let result = adapter.publish_at(source, ShareOptions::default(), 100);
+        let result = match buffer {
+            Some(buffer) => adapter.publish_at_with_buffer(source, ShareOptions::default(), 100, buffer),
+            None => adapter.publish_at(source, ShareOptions::default(), 100),
+        };
         let nanos = start.elapsed().as_nanos();
         if self.failures < 3 {
             black_box(result.unwrap());
@@ -150,13 +154,14 @@ impl Case {
         nanos
     }
 
-    fn run_parts<const SAMPLES: usize>(self, source: &ShareSource, warmups: usize) {
+    fn run_parts<const SAMPLES: usize>(self, source: &ShareSource, warmups: usize, reuse: bool) {
+        let mut buffer = reuse.then(MultipartBuffer::default);
         for _ in 0..warmups {
-            self.measure(source, true);
+            self.measure(source, true, buffer.as_mut());
         }
         let mut times = [0; SAMPLES];
         for sample in &mut times {
-            *sample = self.measure(source, true);
+            *sample = self.measure(source, true, buffer.as_mut());
         }
         times.sort_unstable();
         let p50 = times[SAMPLES / 2] as f64 / 1e6;
@@ -170,7 +175,7 @@ impl Case {
         for round in 0..=RUNS {
             for order in 0..2 {
                 let mode = (group + round + order) % 2;
-                let nanos = self.measure(source, mode == 1);
+                let nanos = self.measure(source, mode == 1, None);
                 if round > 0 {
                     samples[mode][round - 1] = nanos;
                 }
@@ -208,7 +213,8 @@ fn main() {
     drop(block);
     drop(file);
     let source = ShareSource::from_path(&path).unwrap();
-    let short = std::env::args().any(|arg| arg == "--parts-short");
+    let reuse = std::env::args().any(|arg| arg == "--parts-reuse-short");
+    let short = reuse || std::env::args().any(|arg| arg == "--parts-short");
     let parts_only = short || std::env::args().any(|arg| arg == "--parts");
     if parts_only {
         println!("metric\tsamples\tp50_ms\tp95_ms");
@@ -219,9 +225,9 @@ fn main() {
     }
     let run = |case: Case| {
         if short {
-            case.run_parts::<RUNS>(&source, 1);
+            case.run_parts::<RUNS>(&source, 1, reuse);
         } else if parts_only {
-            case.run_parts::<41>(&source, 3);
+            case.run_parts::<41>(&source, 3, false);
         } else {
             for group in 1..=3 {
                 case.run(&source, group);

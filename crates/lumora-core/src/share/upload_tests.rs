@@ -165,6 +165,7 @@ impl MultipartUpload for &Store {
         let offset = (number as usize - 1) * PART_BYTES;
         assert!(bytes == &self.expected[offset..self.expected.len().min(offset + PART_BYTES)]);
         let address = bytes.as_ptr() as usize;
+        assert_eq!(address % 64, 0);
         assert_eq!(*self.buffer.lock().unwrap().get_or_insert(address), address);
         match self.fault {
             Fault::TruncateAndRetry(part) if part == number && self.source.path().metadata()?.len() > 0 => {
@@ -232,6 +233,42 @@ fn one_put_for_small_files_and_legacy_stores() {
     let mut store = Store::new(P + 1, Fault::Transient(Some(0), 2));
     store.multipart = false;
     publish(store, &[Single, Wait(50), Single, Wait(100), Single, Url]).unwrap();
+}
+
+#[test]
+fn batch_reuses_storage_across_short_tails_failures_and_different_payloads() {
+    let mut buffer = MultipartBuffer::default();
+    let options = ShareOptions { privacy: SharePrivacy::Private, expires_in_secs: Some(30) };
+    let mut address = None;
+    let mut send = |store: Store, expected: &[Call]| {
+        let adapter = S3CompatibleShareAdapter::new(store, "/exports/");
+        let store = adapter.store();
+        let result = adapter.publish_at_with_buffer(&store.source, options, 500, &mut buffer);
+        assert_eq!(*store.calls.lock().unwrap(), expected);
+        if let Some(current) = *store.buffer.lock().unwrap() {
+            assert_eq!(*address.get_or_insert(current), current);
+        }
+        result
+    };
+
+    send(Store::new(P + 1, Fault::None), &[Begin, Part(1, P), Part(2, 1), Complete, Url]).unwrap();
+    let err = send(Store::new(P + 13, Fault::TruncateOnBegin), &[Begin, Abort]).unwrap_err();
+    assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
+    send(Store::new(17, Fault::None), &[Single, Url]).unwrap();
+    let mut next = Store::new(P + 13, Fault::Transient(Some(2), 1));
+    next.expected[..P].fill(91);
+    next.expected[P..].fill(92);
+    fs::write(next.source.path(), &next.expected).unwrap();
+    send(next, &[Begin, Part(1, P), Part(2, 13), Wait(50), Part(2, 13), Complete, Url]).unwrap();
+}
+
+#[test]
+fn batch_checks_expiration_before_touching_the_store() {
+    let adapter = S3CompatibleShareAdapter::new(Store::new(1, Fault::None), "/exports/");
+    let options = ShareOptions { privacy: SharePrivacy::Private, expires_in_secs: Some(0) };
+    let result = adapter.publish_with_buffer(&adapter.store().source, options, &mut MultipartBuffer::default());
+    assert!(matches!(result, Err(ShareError::InvalidExpiration)));
+    assert!(adapter.store().calls.lock().unwrap().is_empty());
 }
 
 #[test]

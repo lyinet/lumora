@@ -29,7 +29,7 @@ mod policy_tests;
 mod upload;
 #[cfg(test)]
 mod upload_tests;
-pub use upload::{MultipartStore, MultipartUpload, PART_BYTES};
+pub use upload::{MultipartBuffer, MultipartStore, MultipartUpload, PART_BYTES};
 
 /// Seven days is the safe default for a newly-created link.
 pub const DEFAULT_EXPIRATION_SECS: u64 = 7 * 24 * 60 * 60;
@@ -372,6 +372,38 @@ impl<S> S3CompatibleShareAdapter<S> {
 impl<S: S3CompatibleStore> S3CompatibleShareAdapter<S> {
     /// Deterministic-clock variant used by simulations and contract tests.
     pub fn publish_at(&self, source: &ShareSource, options: ShareOptions, now: u64) -> Result<ShareLink, ShareError> {
+        self.publish_inner(source, options, now, None)
+    }
+
+    /// Publish one item of a sequential batch, reusing the same [`MultipartBuffer`]
+    /// across calls. Single PUTs leave the buffer untouched.
+    pub fn publish_with_buffer(
+        &self,
+        source: &ShareSource,
+        options: ShareOptions,
+        buffer: &mut MultipartBuffer,
+    ) -> Result<ShareLink, ShareError> {
+        self.publish_at_with_buffer(source, options, unix_now(), buffer)
+    }
+
+    /// Like [`Self::publish_with_buffer`] with a caller-provided clock.
+    pub fn publish_at_with_buffer(
+        &self,
+        source: &ShareSource,
+        options: ShareOptions,
+        now: u64,
+        buffer: &mut MultipartBuffer,
+    ) -> Result<ShareLink, ShareError> {
+        self.publish_inner(source, options, now, Some(buffer))
+    }
+
+    fn publish_inner(
+        &self,
+        source: &ShareSource,
+        options: ShareOptions,
+        now: u64,
+        buffer: Option<&mut MultipartBuffer>,
+    ) -> Result<ShareLink, ShareError> {
         let expires_at = self.policy.expires_at(options, now)?;
         let id = new_share_id()?;
         let object_key = self.object_key(&id);
@@ -382,7 +414,7 @@ impl<S: S3CompatibleStore> S3CompatibleShareAdapter<S> {
             created_at: now,
             expires_at,
         };
-        upload::put(&self.store, &object_key, source, &metadata)?;
+        upload::put(&self.store, &object_key, source, &metadata, buffer)?;
         let url = match self.store.share_url(&object_key, options.privacy, expires_at) {
             Ok(url) => url,
             Err(error) => {

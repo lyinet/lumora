@@ -10,6 +10,15 @@ use super::{S3CompatibleStore, ShareError, ShareObjectMetadata, ShareSource};
 pub const PART_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PARTS: u64 = 10_000;
 
+/// Scratch space for a sequence of multipart uploads. Starts empty and
+/// retains one aligned part (about 8 MiB) after its first multipart read.
+/// Drop it at the end of the batch. The storage can contain previous payload
+/// bytes. Each read overwrites the bytes to send. Dropping does not erase them.
+#[derive(Default)]
+pub struct MultipartBuffer {
+    bytes: Vec<u8>,
+}
+
 /// Optional capability returned by [`S3CompatibleStore::multipart`].
 pub trait MultipartStore {
     /// Start one upload, preserving the same metadata as a single PUT.
@@ -63,6 +72,7 @@ pub(super) fn put(
     key: &str,
     source: &ShareSource,
     metadata: &ShareObjectMetadata,
+    scratch: Option<&mut MultipartBuffer>,
 ) -> Result<(), ShareError> {
     let single = || put_with_retry(store, || store.put_file(key, source, metadata));
     let Some(multipart) = store.multipart() else { return single() };
@@ -77,7 +87,7 @@ pub(super) fn put(
 
     let mut file = File::open(source.path())?;
     let mut upload = multipart.begin_multipart(key, metadata, len)?;
-    let result = send_parts(store, &mut *upload, &mut file, len).and_then(|()| upload.complete());
+    let result = send_parts(store, &mut *upload, &mut file, len, scratch).and_then(|()| upload.complete());
     if result.is_err() {
         // Preserve the original failure even if the transport cannot clean up.
         let _ = upload.abort();
@@ -127,10 +137,17 @@ fn send_parts(
     upload: &mut dyn MultipartUpload,
     file: &mut File,
     total_bytes: u64,
+    scratch: Option<&mut MultipartBuffer>,
 ) -> Result<(), ShareError> {
+    // Keep the single-use allocation local so it drops before complete or abort.
+    let mut local = MultipartBuffer::default();
+    let buffer = &mut scratch.unwrap_or(&mut local).bytes;
     // Align the payload for large sequential copies without zeroing a whole part.
     const ALIGN: usize = 64;
-    let mut buffer = Vec::<u8>::with_capacity(PART_BYTES + ALIGN);
+    // A previous upload may have ended on a short tail or failed mid-read.
+    // Reuse only the allocation. The first read must initialize a full part.
+    buffer.clear();
+    buffer.reserve_exact(PART_BYTES + ALIGN);
     let padding = (buffer.as_ptr() as usize).wrapping_neg() % ALIGN;
     buffer.resize(padding, 0);
     let mut remaining = total_bytes;
@@ -138,7 +155,7 @@ fn send_parts(
     while remaining > 0 {
         let len = remaining.min(PART_BYTES as u64);
         if number == 1 {
-            read_first_part(file, &mut buffer, len as usize)?;
+            read_first_part(file, buffer, len as usize)?;
         } else {
             // Later parts fit in the initialized slice. Trim the tail before
             // reading so neither a short read nor file growth can leak bytes.
