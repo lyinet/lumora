@@ -2,6 +2,7 @@
 //! order so a drag can address the edited layer by index.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use lumora_core::annotate::{
     document::{LayerChanges, LayerEdit},
@@ -9,6 +10,36 @@ use lumora_core::annotate::{
 };
 
 pub(super) const MAX_REDACTIONS: usize = 32;
+
+#[derive(Default)]
+struct IdHasher(u64);
+
+// This temporary table only matches generated annotation IDs during one
+// reconciliation. A fixed integer mixer avoids general-purpose keyed hashing.
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut value = 0u64;
+        for &byte in bytes {
+            value = value.rotate_left(8) ^ u64::from(byte);
+        }
+        self.write_u64(value);
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        let mut value = value;
+        value ^= value >> 30;
+        value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+        value ^= value >> 27;
+        value = value.wrapping_mul(0x94d049bb133111eb);
+        self.0 = value ^ (value >> 31);
+    }
+}
+
+type MovedCache<L> = HashMap<AnnotationId, Cached<L>, BuildHasherDefault<IdHasher>>;
 
 pub(super) struct Cached<L> {
     pub item: Annotation,
@@ -360,7 +391,7 @@ impl<L> Layers<L> {
         let mut changed = false;
         let rescaled = text_scale != self.text_scale;
         if self.revision != Some(doc.revision()) || rescaled {
-            let mut moved = HashMap::new();
+            let mut moved = MovedCache::default();
             let len = doc.items().len();
             changed = self.entries.len() != len;
             // Leave room for a first edit or a small batch on large documents.
