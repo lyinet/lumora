@@ -257,6 +257,64 @@ fn persisted_url_must_match_both_root_and_object_key() {
 }
 
 #[test]
+fn only_revoke_treats_a_missing_directory_as_success() {
+    use std::io::ErrorKind::NotFound;
+
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    let link = store.publish_at(&fixture.source(), PRIVATE, 1).unwrap();
+    assert_eq!(store.purge_expired(61).unwrap(), 1);
+    assert!(!store.share_dir(&link.id).exists());
+
+    let check_missing = || {
+        store.revoke(&link).unwrap();
+        assert!(matches!(store.validate_at(&link, 2), Err(ShareError::Io(e)) if e.kind() == NotFound));
+        assert!(matches!(store.open_at(&link, 2), Err(ShareError::Io(e)) if e.kind() == NotFound));
+        let mut bad = link.clone();
+        bad.object_key.push('x');
+        assert!(matches!(store.revoke(&bad), Err(ShareError::InvalidLink(_))));
+    };
+    check_missing();
+    fs::remove_dir(store.root()).unwrap();
+    check_missing();
+    assert!(!store.root().exists());
+}
+
+#[test]
+fn repeated_revoke_rechecks_replaced_directory() {
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    let link = store.publish_at(&fixture.source(), PRIVATE, 1).unwrap();
+    let dir = store.share_dir(&link.id);
+    store.revoke(&link).unwrap();
+    store.revoke(&link).unwrap();
+
+    fs::write(&dir, b"keep").unwrap();
+    assert!(matches!(store.revoke(&link), Err(ShareError::InvalidLink(_))));
+    assert_eq!(fs::read(&dir).unwrap(), b"keep");
+    fs::remove_file(&dir).unwrap();
+    fs::create_dir(&dir).unwrap();
+    store.revoke(&link).unwrap();
+    let payload = dir.join(PAYLOAD_FILE_NAME);
+    fs::write(&payload, b"keep").unwrap();
+    assert!(matches!(store.revoke(&link), Err(ShareError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound));
+    assert_eq!(fs::read(payload).unwrap(), b"keep");
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_directory_symlink_is_not_an_absent_share() {
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    let link = store.publish_at(&fixture.source(), PRIVATE, 1).unwrap();
+    store.revoke(&link).unwrap();
+    let dir = store.share_dir(&link.id);
+    std::os::unix::fs::symlink(fixture.0.join("missing"), &dir).unwrap();
+    assert!(matches!(store.revoke(&link), Err(ShareError::InvalidLink(_))));
+    assert!(dir.is_symlink());
+}
+
+#[test]
 fn missing_manifest_does_not_authorize_orphan_removal() {
     let fixture = Fixture::new();
     let store = fixture.adapter();

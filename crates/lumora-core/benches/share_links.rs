@@ -1,5 +1,6 @@
 //! Warm local link rechecks. Compare the public read operation with the
-//! metadata-only path used by Manage Local Links. No AppKit or network.
+//! metadata-only path used by Manage Local Links. Use --revoke to compare
+//! first and repeated revocations with reused and fresh adapters. No UI or network.
 use lumora_core::share::{
     LocalFileShareAdapter, LocalShare, ShareAdapter, ShareError, ShareOptions, SharePrivacy, ShareSource,
 };
@@ -35,7 +36,7 @@ fn measure<Value>(mut run: impl FnMut() -> Result<Value, ShareError>, check: imp
     (samples[SAMPLES / 2], samples[(95 * SAMPLES).div_ceil(100) - 1])
 }
 
-fn manage(store: &LocalFileShareAdapter, path: &std::path::Path) {
+fn publish_batch(store: &LocalFileShareAdapter, path: &std::path::Path) -> Vec<LocalShare> {
     fs::write(path, b"export").unwrap();
     let source = ShareSource::from_capture(path).unwrap();
     let mut expected = Vec::new();
@@ -50,9 +51,15 @@ fn manage(store: &LocalFileShareAdapter, path: &std::path::Path) {
     }
     fs::remove_file(path).unwrap();
     expected.reverse();
-    let report = |method: &str, (p50, p95): (u128, u128)| {
-        println!("{method}\t{WARM}\t{SAMPLES}\t{p50}\t{p95}");
-    };
+    expected
+}
+
+fn report(method: &str, (p50, p95): (u128, u128)) {
+    println!("{method}\t{WARM}\t{SAMPLES}\t{p50}\t{p95}");
+}
+
+fn manage(store: &LocalFileShareAdapter, path: &std::path::Path) {
+    let expected = publish_batch(store, path);
     println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
     let private = &expected.last().unwrap().link;
     report("validate", measure(|| store.validate_at(black_box(private), 130), |()| {}));
@@ -64,12 +71,61 @@ fn manage(store: &LocalFileShareAdapter, path: &std::path::Path) {
     assert_eq!(fs::read_dir(store.root()).unwrap().count(), 0);
 }
 
+fn revoke(store: &LocalFileShareAdapter, path: &std::path::Path) {
+    println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
+    for (prefix, fresh) in [("reuse", false), ("fresh", true)] {
+        let batch = publish_batch(store, path);
+        let run = |case: &str, orphan: bool| {
+            let mut shares = batch.iter();
+            let timings = measure(
+                || {
+                    let link = &shares.next().unwrap().link;
+                    Ok(if fresh {
+                        LocalFileShareAdapter::new(store.root().to_path_buf()).revoke(link)
+                    } else {
+                        store.revoke(link)
+                    })
+                },
+                |result| {
+                    if orphan {
+                        assert!(matches!(result, Err(ShareError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound));
+                    } else {
+                        result.unwrap();
+                    }
+                },
+            );
+            report(&format!("{prefix}_{case}"), timings);
+        };
+        run("present", false);
+        assert_eq!(fs::read_dir(store.root()).unwrap().count(), 0);
+        run("missing", false);
+        assert_eq!(fs::read_dir(store.root()).unwrap().count(), 0);
+        for share in &batch {
+            fs::create_dir(store.root().join(share.link.id.as_str())).unwrap();
+        }
+        run("empty", false);
+        for share in &batch {
+            fs::write(store.root().join(&share.link.object_key), b"keep").unwrap();
+        }
+        run("orphan", true);
+        for share in &batch {
+            let payload = store.root().join(&share.link.object_key);
+            assert_eq!(fs::read(&payload).unwrap(), b"keep");
+            fs::remove_file(payload).unwrap();
+            fs::remove_dir(store.root().join(share.link.id.as_str())).unwrap();
+        }
+    }
+}
+
 fn main() {
     let path = std::env::temp_dir().join(format!("lumora-links-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let scratch = Scratch(path);
     let store = LocalFileShareAdapter::new(scratch.0.join("分享 #1"));
     let path = scratch.0.join("export.png");
+    if std::env::args().any(|arg| arg == "--revoke") {
+        return revoke(&store, &path);
+    }
     if std::env::args().any(|arg| arg == "--manage") {
         return manage(&store, &path);
     }

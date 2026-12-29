@@ -151,17 +151,22 @@ fn remove_copy(dir: &mut PathBuf) -> Result<(), ShareError> {
 }
 
 impl LocalFileShareAdapter {
-    fn checked_dir(&self, link: &ShareLink) -> Result<PathBuf, ShareError> {
-        let mut dir = self.share_dir(&link.id);
+    fn checked_dir(&self, id: &ShareId) -> Result<PathBuf, ShareError> {
+        let dir = self.share_dir(id);
         if !fs::symlink_metadata(&dir)?.is_dir() {
             return Err(ShareError::InvalidLink("expected a share directory".into()));
         }
+        Ok(dir)
+    }
+
+    fn check_link(&self, dir: &mut PathBuf, link: &ShareLink) -> Result<(), ShareError> {
         dir.push(MANIFEST_FILE_NAME);
-        if self.read_manifest(&dir, &link.id, &mut ManifestBuffer::new())?.link != *link {
+        let matches = self.read_manifest(dir, &link.id, &mut ManifestBuffer::new()).map(|m| m.link == *link);
+        dir.pop();
+        if !matches? {
             return Err(ShareError::InvalidLink("share metadata does not match the link".into()));
         }
-        dir.pop();
-        Ok(dir)
+        Ok(())
     }
 
     /// Recheck a persisted URL before copying it, without loading the file.
@@ -176,7 +181,8 @@ impl LocalFileShareAdapter {
         if link.is_expired(now) {
             return Err(ShareError::Expired);
         }
-        let mut payload = self.checked_dir(link)?;
+        let mut payload = self.checked_dir(&link.id)?;
+        self.check_link(&mut payload, link)?;
         payload.push(PAYLOAD_FILE_NAME);
         let meta = fs::symlink_metadata(&payload)?;
         if !meta.is_file() {
@@ -279,12 +285,22 @@ impl LocalFileShareAdapter {
 
     pub(super) fn remove_link(&self, link: &ShareLink) -> Result<(), ShareError> {
         check_key(link.id.as_str(), &link.object_key)?;
-        match self.checked_dir(link) {
-            Ok(mut dir) => remove_copy(&mut dir),
+        // An earlier revoke or expiry sweep may have removed the whole directory.
+        let mut dir = match self.checked_dir(&link.id) {
+            Err(ShareError::Io(error)) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            result => result?,
+        };
+        match self.check_link(&mut dir, link) {
+            Ok(()) => remove_copy(&mut dir),
             Err(ShareError::Io(error)) if error.kind() == ErrorKind::NotFound => {
-                let dir = self.share_dir(&link.id);
-                if dir.join(MANIFEST_FILE_NAME).try_exists()? || dir.join(PAYLOAD_FILE_NAME).try_exists()? {
-                    return Err(error.into());
+                // Reject an orphaned payload first. Otherwise recheck the
+                // manifest too, in case it appeared since the failed read.
+                for name in [PAYLOAD_FILE_NAME, MANIFEST_FILE_NAME] {
+                    dir.push(name);
+                    if dir.try_exists()? {
+                        return Err(error.into());
+                    }
+                    dir.pop();
                 }
                 Ok(())
             }
