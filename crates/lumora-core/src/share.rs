@@ -446,7 +446,6 @@ impl LocalFileShareAdapter {
         let expires_at = self.policy.expires_at(options, now)?;
         let id = new_share_id()?;
         let dir = self.share_dir(&id);
-        fs::create_dir_all(&self.root)?;
         // Never reuse an existing directory. Keep the entire copy private
         // until both the payload and the owner-only manifest are ready.
         let mut builder = fs::DirBuilder::new();
@@ -455,8 +454,15 @@ impl LocalFileShareAdapter {
             use std::os::unix::fs::DirBuilderExt;
             builder.mode(0o700);
         }
-        builder.create(&dir)?;
-        let result = self.write_share(&dir, source, options, &id, now, expires_at);
+        // Usually only the leaf is new. Retry once if its parents are missing.
+        if let Err(error) = builder.create(&dir) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(error.into());
+            }
+            fs::create_dir_all(&self.root)?;
+            builder.create(&dir)?;
+        }
+        let result = self.write_share(&dir, source, options, id, now, expires_at);
         if result.is_err() {
             let _ = fs::remove_dir_all(&dir);
         }
@@ -468,20 +474,24 @@ impl LocalFileShareAdapter {
         dir: &Path,
         source: &ShareSource,
         options: ShareOptions,
-        id: &ShareId,
+        id: ShareId,
         now: u64,
         expires_at: Option<u64>,
     ) -> Result<ShareLink, ShareError> {
-        let payload = dir.join(PAYLOAD_FILE_NAME);
-        fs::copy(source.path(), &payload)?;
-        set_file_mode(&payload, options.privacy)?;
-        let object_key = self.object_key(id);
+        let (payload_mode, directory_mode) = match options.privacy {
+            SharePrivacy::Private => (0o600, 0o700),
+            SharePrivacy::Public => (0o644, 0o755),
+        };
+        let mut path = dir.join(PAYLOAD_FILE_NAME);
+        fs::copy(source.path(), &path)?;
+        set_mode(&path, payload_mode)?;
+        let object_key = [id.as_str(), "/", PAYLOAD_FILE_NAME].concat();
         let link = ShareLink {
-            id: id.clone(),
+            id,
             #[cfg(unix)]
             url: [self.root_url.as_str(), &object_key].concat(),
             #[cfg(not(unix))]
-            url: file_url(&payload),
+            url: file_url(&path),
             object_key,
             privacy: options.privacy,
             created_at: now,
@@ -492,9 +502,13 @@ impl LocalFileShareAdapter {
             file_name: Cow::Borrowed(source.file_name()),
             content_type: Cow::Borrowed(source.content_type()),
         };
-        crate::lumora_doc::write_atomic(&dir.join(MANIFEST_FILE_NAME), &serde_json::to_vec_pretty(&manifest)?)?;
-        set_file_mode(&dir.join(MANIFEST_FILE_NAME), SharePrivacy::Private)?;
-        set_directory_mode(dir, options.privacy)?;
+        path.set_file_name(MANIFEST_FILE_NAME);
+        // Most pretty-printed manifests fit without growing this buffer.
+        let mut bytes = Vec::with_capacity(512);
+        serde_json::to_writer_pretty(&mut bytes, &manifest)?;
+        crate::lumora_doc::write_atomic(&path, &bytes)?;
+        set_mode(&path, 0o600)?;
+        set_mode(dir, directory_mode)?;
         Ok(manifest.link)
     }
 
@@ -511,10 +525,6 @@ impl LocalFileShareAdapter {
         dir.reserve_exact(capacity);
         dir.push(&self.root);
         dir.push(id.as_str());
-    }
-
-    fn object_key(&self, id: &ShareId) -> String {
-        format!("{}/{PAYLOAD_FILE_NAME}", id.as_str())
     }
 }
 
@@ -586,35 +596,15 @@ fn file_url(path: &Path) -> String {
     url
 }
 
-fn set_file_mode(path: &Path, privacy: SharePrivacy) -> std::io::Result<()> {
+fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(path)?.permissions();
-        permissions.set_mode(match privacy {
-            SharePrivacy::Private => 0o600,
-            SharePrivacy::Public => 0o644,
-        });
-        fs::set_permissions(path, permissions)?;
+        // Set the entire mode, independent of the source mode and umask.
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     }
     #[cfg(not(unix))]
-    let _ = (path, privacy);
-    Ok(())
-}
-
-fn set_directory_mode(path: &Path, privacy: SharePrivacy) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(path)?.permissions();
-        permissions.set_mode(match privacy {
-            SharePrivacy::Private => 0o700,
-            SharePrivacy::Public => 0o755,
-        });
-        fs::set_permissions(path, permissions)?;
-    }
-    #[cfg(not(unix))]
-    let _ = (path, privacy);
+    let _ = (path, mode);
     Ok(())
 }
 

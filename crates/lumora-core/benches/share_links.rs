@@ -1,4 +1,5 @@
-//! Warm local link rechecks. Compare the public read operation with the
+//! Local link operations. Use --publish to time the first and later shares
+//! of a 64 KiB export. Compare the public read operation with the
 //! metadata-only path used by Manage Local Links. Use --revoke to compare
 //! first and repeated revocations with reused and fresh adapters. No UI or network.
 use lumora_core::share::{
@@ -75,6 +76,42 @@ fn report(config: BenchConfig, method: &str, (p50, p95): (u128, u128)) {
     println!("{method}\t{}\t{}\t{p50}\t{p95}", config.warmup, config.samples);
 }
 
+fn publish(path: &std::path::Path, config: BenchConfig) {
+    let bytes = vec![0x5a; 64 * 1024];
+    fs::write(path, &bytes).unwrap();
+    let source = ShareSource::from_capture(path).unwrap();
+    println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
+    for (label, privacy) in [("private", SharePrivacy::Private), ("public", SharePrivacy::Public)] {
+        let options = ShareOptions { privacy, expires_in_secs: Some(60) };
+        for (case, first) in [("existing", false), ("first", true)] {
+            let method = format!("{case}_{label}");
+            // Prepare one adapter per action. Only the first-share case needs
+            // a separate, absent root for each sample, including warmup.
+            let stores: Vec<_> = (0..config.warmup + config.samples)
+                .map(|i| {
+                    let index = if first { i } else { 0 };
+                    LocalFileShareAdapter::new(path.with_file_name(format!("分享 #1-{method}-{index}")))
+                })
+                .collect();
+            let mut stores = stores.iter();
+            let timings = measure(
+                config,
+                || {
+                    let store = stores.next().unwrap();
+                    let link = store.publish_at(&source, options, 100)?;
+                    Ok((store, link))
+                },
+                |(store, link)| {
+                    assert_eq!(link.privacy, privacy);
+                    assert_eq!(link.expires_at, Some(160));
+                    assert!(store.open_at(&link, 159).unwrap() == bytes);
+                },
+            );
+            report(config, &method, timings);
+        }
+    }
+}
+
 fn manage(store: &LocalFileShareAdapter, path: &std::path::Path, config: BenchConfig) {
     let expected = publish_batch(store, path, config);
     println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
@@ -142,6 +179,9 @@ fn main() {
     let scratch = Scratch(path);
     let store = LocalFileShareAdapter::new(scratch.0.join("分享 #1"));
     let path = scratch.0.join("export.png");
+    if std::env::args().any(|arg| arg == "--publish") {
+        return publish(&path, config);
+    }
     if std::env::args().any(|arg| arg == "--revoke") {
         return revoke(&store, &path, config);
     }

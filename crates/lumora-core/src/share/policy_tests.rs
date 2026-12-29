@@ -75,6 +75,53 @@ fn denied_before_local_or_remote_io() {
     assert!(!local.root().exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn first_and_repeat_publications_set_exact_modes_and_keep_manifest_format() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let store = LocalFileShareAdapter::new(f.0.join("nested/分享 #1"));
+    let source = f.source();
+    fs::set_permissions(source.path(), fs::Permissions::from_mode(0o751)).unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    for (privacy, directory, payload) in [(SharePrivacy::Private, 0o700, 0o600), (SharePrivacy::Public, 0o755, 0o644)] {
+        let options = ShareOptions { privacy, expires_in_secs: Some(60) };
+        let link = store.publish_at(&source, options, 100).unwrap();
+        let dir = store.root().join(link.id.as_str());
+        let manifest = dir.join(MANIFEST_FILE_NAME);
+        assert_eq!(mode(&dir), directory);
+        assert_eq!(mode(&dir.join(PAYLOAD_FILE_NAME)), payload);
+        assert_eq!(mode(&manifest), 0o600);
+        assert_eq!(store.open_at(&link, 159).unwrap(), b"flat export");
+        let expected = ShareManifest {
+            link,
+            file_name: Cow::Borrowed(source.file_name()),
+            content_type: Cow::Borrowed(source.content_type()),
+        };
+        assert_eq!(fs::read(manifest).unwrap(), serde_json::to_vec_pretty(&expected).unwrap());
+    }
+    assert_eq!(mode(source.path()), 0o751);
+    assert_eq!(store.list().unwrap().len(), 2);
+}
+
+#[test]
+fn failed_publication_leaves_the_root_and_other_shares_alone() {
+    let f = Fixture::new();
+    let store = f.adapter();
+    let source = f.source();
+    fs::write(store.root(), b"keep").unwrap();
+    assert!(matches!(store.publish_at(&source, ShareOptions::default(), 100), Err(ShareError::Io(_))));
+    assert_eq!(fs::read(store.root()).unwrap(), b"keep");
+    fs::remove_file(store.root()).unwrap();
+
+    let link = store.publish_at(&source, ShareOptions::default(), 100).unwrap();
+    fs::remove_file(source.path()).unwrap();
+    assert!(matches!(store.publish_at(&source, ShareOptions::default(), 101), Err(ShareError::Io(_))));
+    assert_eq!(fs::read_dir(store.root()).unwrap().count(), 1);
+    assert_eq!(store.open_at(&link, 101).unwrap(), b"flat export");
+}
+
 #[test]
 fn restart_recovers_links_without_source_and_honors_deadline() {
     let f = Fixture::new();
