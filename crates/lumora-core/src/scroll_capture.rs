@@ -642,8 +642,8 @@ fn uniform_colour_means<const PIXELS: usize>(chunks: std::slice::ChunksExact<'_,
     chunks.map(|cell| colour_mean(&cell[..PIXELS * 4], (PIXELS * 3) as u32)).collect()
 }
 
-/// Give the optimizer a constant slice length and divisor together. This
-/// also works when neighbouring cells differ in width by a pixel.
+/// Give the optimizer a constant slice length and divisor together for
+/// short uniform cells that end with a partial four-pixel group.
 #[inline(always)]
 fn short_colour_mean(cell: &[u8]) -> u8 {
     let mean = |pixels: usize| colour_mean(&cell[..pixels * 4], (pixels * 3) as u32);
@@ -677,13 +677,44 @@ fn tiled_means(data: &[u8], pixels: usize) -> Vec<u8> {
     }
 }
 
+/// Uneven cells span either p or p + 1 pixels. Group four consecutive
+/// values of p per loop so only five constant lengths and divisors are
+/// possible in the inner loop, without a separate loop for every width.
+fn short_uneven_means<const MID: usize>(
+    data: &mut Vec<u8>,
+    rows: std::slice::ChunksExact<'_, u8>,
+    bounds: &[(usize, usize, usize)],
+) {
+    for row in rows {
+        data.extend(bounds.iter().map(|&(start, end, _)| {
+            let len = end - start;
+            let mean = |pixels: usize| {
+                debug_assert_eq!(len, pixels * 4);
+                colour_mean(&row[start..start + pixels * 4], (pixels * 3) as u32)
+            };
+            if len < MID * 4 {
+                if len == (MID - 1) * 4 {
+                    mean(MID - 1)
+                } else {
+                    mean(MID - 2)
+                }
+            } else if len == MID * 4 {
+                mean(MID)
+            } else if len == (MID + 1) * 4 {
+                mean(MID + 1)
+            } else {
+                mean(MID + 2)
+            }
+        }));
+    }
+}
+
 impl Sig {
     fn of(f: &Frame) -> Sig {
         let cells = CELLS.min(f.width);
         // Equal-width capture cells tile the entire buffer, including row
         // boundaries. One pass needs neither a bounds table nor wide division.
         let pixels = f.width / cells;
-        let short = f.width <= cells * SHORT_CELL_PIXELS;
         if f.bpp == 4 && pixels * cells == f.width && pixels <= BLOCK_PIXELS {
             let data = tiled_means(&f.data, pixels);
             return Sig { height: f.height, cells, data };
@@ -698,17 +729,20 @@ impl Sig {
         let rows = f.data.chunks_exact(f.row_bytes());
         // Uneven cells differ by at most one pixel. Check the widest once
         // so ordinary capture widths also use the single-block mean.
-        if f.bpp == 4 && f.width <= cells * BLOCK_PIXELS {
+        if f.bpp == 4 && f.width <= cells * SHORT_CELL_PIXELS {
+            match pixels {
+                1..=4 => short_uneven_means::<3>(&mut data, rows, bounds),
+                5..=8 => short_uneven_means::<7>(&mut data, rows, bounds),
+                9..=12 => short_uneven_means::<11>(&mut data, rows, bounds),
+                13..=16 => short_uneven_means::<15>(&mut data, rows, bounds),
+                17..=20 => short_uneven_means::<19>(&mut data, rows, bounds),
+                21..=23 => short_uneven_means::<23>(&mut data, rows, bounds),
+                _ => unreachable!("uniform cells already handled"),
+            }
+        } else if f.bpp == 4 && f.width <= cells * BLOCK_PIXELS {
             for row in rows {
                 // Let Vec check spare capacity once per row of known length.
-                data.extend(bounds.iter().map(|&(start, end, n)| {
-                    let cell = &row[start..end];
-                    if short {
-                        short_colour_mean(cell)
-                    } else {
-                        colour_mean(cell, n as u32)
-                    }
-                }));
+                data.extend(bounds.iter().map(|&(start, end, n)| colour_mean(&row[start..end], n as u32)));
             }
         } else {
             for row in rows {
@@ -953,7 +987,9 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
 
     // The best shift among `shifts`: (ratio, info rows, |dy|, dy).
     const TIE_EPSILON: f64 = 1e-9;
-    let search = |shifts: &mut dyn ShiftCandidates| {
+    // The smallest positive mismatch ratio is at least 1 / (rows * columns).
+    let only_zero_can_tie = |rows: usize| (rows * cols.len()) as f64 * TIE_EPSILON < 1.0;
+    let search = |shifts: &mut dyn ShiftCandidates, exact_only: bool| {
         let mut best: Option<(f64, usize, usize, isize)> = None;
         while let Some(dy) = shifts.next_shift() {
             let d = dy.unsigned_abs();
@@ -965,17 +1001,21 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
                 if n <= info {
                     continue;
                 }
-                // Even one bad cell would break the tie. Keep the original
-                // sparse filter for very large frames where it might not.
-                (n * cols.len()) as f64 * TIE_EPSILON < 1.0
+                only_zero_can_tie(n)
             } else {
-                false
+                exact_only
             };
             // Scrolled down by d: b[top+i] shows what a[top+i+d] showed.
             let pair = move |i: usize| if dy > 0 { (top + i + d, top + i) } else { (top + i, top + i + d) };
-            // A sparse pass first rules out most shifts cheaply.
-            if !require_exact && n > 64 && cmp.score((0..n).step_by(7).map(pair), 2.0 * MATCH_TOLERANCE).is_none() {
-                continue;
+            // Even two blank rows are skipped only if their first active
+            // cells agree. A mismatch here rules out a zero-error overlap.
+            if require_exact {
+                let (ya, yb) = pair(0);
+                if !same(a.row(ya)[cols[0]], b.row(yb)[cols[0]]) {
+                    continue;
+                }
+            } else if n > 64 && cmp.score((0..n).step_by(7).map(pair), 2.0 * MATCH_TOLERANCE).is_none() {
+                continue; // The sparse pass rules out most inexact shifts cheaply.
             }
             let limit = if require_exact { 0.0 } else { MATCH_TOLERANCE };
             let Some(s) = cmp.score((0..n).map(pair), limit) else { continue };
@@ -1049,7 +1089,7 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     if let Some(w) = window {
         let expected = hint.as_ref().map_or(0.0, |h| h.cal.expect(&h.raw));
         let mut shifts = w.shifts_near(expected);
-        if let Some((ratio, _, _, dy)) = search(&mut shifts) {
+        if let Some((ratio, _, _, dy)) = search(&mut shifts, false) {
             if holds(ratio, dy) {
                 info.candidate = Some(dy);
                 info.mismatch = Some(ratio);
@@ -1063,8 +1103,13 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     }
 
     // Every shift.
-    let mut all_shifts = AllShifts::new(max_shift);
-    let Some((ratio, _, _, dy)) = search(&mut all_shifts) else { return fallback(info) };
+    // Scan for a zero-error overlap first when even one bad cell would
+    // lose to it. Such an overlap also passes every sparse subset. Keep
+    // the same candidate order and tie breaks, and retry with the usual
+    // tolerance if there is no perfect match.
+    let full_search = |exact_only| search(&mut AllShifts::new(max_shift), exact_only);
+    let perfect = if only_zero_can_tie(band) { full_search(true) } else { None };
+    let Some((ratio, _, _, dy)) = perfect.or_else(|| full_search(false)) else { return fallback(info) };
     info.candidate = Some(dy);
     info.mismatch = Some(ratio);
     if !holds(ratio, dy) {
@@ -2515,8 +2560,11 @@ mod tests {
             1, 7, 63, 64, 65, 127, 129, 192, 1281, 1366, 5440, 5441, 5568, 5632, 10880, 16320, 16383, 16384, 16385,
             32769,
         ];
-        let uniform = (1..=SHORT_CELL_PIXELS).map(|pixels| pixels * CELLS);
-        for width in widths.into_iter().chain(uniform).chain([short - 1, short + 1, short + CELLS]) {
+        let boundaries = (1..=SHORT_CELL_PIXELS).flat_map(|pixels| {
+            let width = pixels * CELLS;
+            [width - 1, width, width + 1, width + CELLS / 2]
+        });
+        for width in widths.into_iter().chain(boundaries).chain([short + CELLS]) {
             for bpp in 1..=4 {
                 let row = width * bpp;
                 let mut data = vec![255; row * 3];
@@ -2890,6 +2938,34 @@ mod tests {
         assert!(m.to_string().contains("hint=80 (matched in window)"));
         assert_eq!(s.image(), expected(&p, 0, 80, 200, 0, 0));
         assert_eq!((s.summary().hinted, s.summary().hint_window), (1, 1));
+    }
+
+    #[test]
+    fn full_search_prefers_a_perfect_overlap_and_retries_with_noise() {
+        for reverse in [false, true] {
+            for repeating in [true, false] {
+                let p = if repeating { periodic_page(300, 32, 64) } else { page(300, 32) };
+                let first = view(&p, 0, 200, 0, 0);
+                let mut later = view(&p, 80, 200, 0, 0);
+                // In repeating content, spoil the longer overlaps at +16
+                // and -48 but leave +80 perfect. On a unique page, spoil
+                // the first active cell of the only viable overlap.
+                let row = if repeating { 120 } else { 0 };
+                later.data[row * 32] ^= 128;
+                let (a, b, dy) = if reverse { (later, first, -80) } else { (first, later, 80) };
+                let (off, info) = match_sigs(&Sig::of(&a), &Sig::of(&b), None, None);
+                assert_eq!(off.unwrap().dy, dy);
+                assert_eq!(info.mismatch.unwrap() == 0.0, repeating);
+            }
+        }
+    }
+
+    #[test]
+    fn full_search_keeps_the_first_direction_on_a_perfect_tie() {
+        let p = periodic_page(201, 32, 2);
+        let a = view(&p, 0, 200, 0, 0);
+        let b = view(&p, 1, 200, 0, 0);
+        assert_eq!(find_offset(&a, &b).unwrap().dy, 1);
     }
 
     #[test]
