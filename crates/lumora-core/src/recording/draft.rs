@@ -85,6 +85,7 @@ struct HeaderSpan {
     small_groups: usize,
     peak: usize,
     compact: CompactRuns,
+    grew: bool,
 }
 
 impl HeaderSpan {
@@ -108,9 +109,10 @@ impl HeaderSpan {
                 self.bytes = rounded;
                 return if rounded == STEP { 64 } else { rounded.max(128).next_multiple_of(64) };
             }
-            let floor = if refilled { 2 * self.bytes } else { self.bytes };
-            self.bytes = rounded.max(floor).min(WINDOW);
-        } else if needed <= (self.bytes / 2) as u64 && self.bytes > self.last_shrunk.max(STEP) {
+            return self.grow(rounded, refilled);
+        }
+        self.grew = false;
+        if needed <= (self.bytes / 2) as u64 && self.bytes > self.last_shrunk.max(STEP) {
             // Shrink each high-water mark at most once. If the same wide
             // group keeps returning, repeated misses cost more than the slack.
             self.peak = self.peak.max(needed as usize);
@@ -126,6 +128,27 @@ impl HeaderSpan {
             self.peak = 0;
         }
         self.bytes
+    }
+
+    // Keep the extra prediction work off the path for stable headers.
+    #[inline(never)]
+    fn grow(&mut self, rounded: usize, refilled: bool) -> usize {
+        let consecutive = self.grew;
+        self.grew = true;
+        self.small_groups = 0;
+        self.peak = 0;
+        // A hit in a wider read can still outgrow the learned span.
+        // Keep doubling while it fits so a plateau doesn't cost a refill.
+        let double = refilled || (consecutive && self.bytes <= WINDOW / 2);
+        let floor = if double { 2 * self.bytes } else { self.bytes };
+        self.bytes = rounded.max(floor).min(WINDOW);
+        // After two increases, double the next read only. A plateau or
+        // a drop then returns to the learned span.
+        if consecutive {
+            (2 * self.bytes).min(WINDOW)
+        } else {
+            self.bytes
+        }
     }
 }
 
@@ -814,6 +837,85 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_growth_widens_one_read_and_a_plateau_clears_it() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        append_fragment(&mut bytes, 128);
+        let second = append_fragment(&mut bytes, 256);
+        let third = append_fragment(&mut bytes, 512);
+        let fourth = append_fragment(&mut bytes, 512);
+        let fifth = append_fragment(&mut bytes, 1024);
+        let sixth = append_fragment(&mut bytes, 1024);
+        assert_eq!(
+            complete_reads(&bytes),
+            [
+                (0, INITIAL),
+                (second, 192),
+                (second + 256, SHORT_REFILL),
+                (third, 320),
+                (third + 512, SHORT_REFILL),
+                (fourth, 1280),
+                (fifth, 640),
+                (fifth + 1024, SHORT_REFILL),
+                (sixth, 1280),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_hit_during_growth_keeps_room_for_a_delayed_increase() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        for size in [128, 256, 512] {
+            append_fragment(&mut bytes, size);
+        }
+        let fourth = append_fragment(&mut bytes, 1024);
+        let fifth = append_fragment(&mut bytes, 1024);
+        let sixth = append_fragment(&mut bytes, 1200);
+        assert_eq!(complete_reads(&bytes)[5..], [(fourth, 1280), (fifth, WINDOW), (sixth, 1280)]);
+    }
+
+    #[test]
+    fn growth_prediction_respects_the_last_byte_and_read_errors() {
+        // Both a normal mdat and its extended size can straddle the edge.
+        for (moof, extended) in [(1272, false), (1273, false), (1264, true), (1265, true)] {
+            let mut bytes = boxes(&[b"ftyp", b"moov"]);
+            for size in [128, 256, 512] {
+                append_fragment(&mut bytes, size);
+            }
+            let fourth = append_fragment(&mut bytes, moof);
+            let header = fourth + moof as usize;
+            let last_word = if extended {
+                bytes[header..header + 4].copy_from_slice(&1u32.to_be_bytes());
+                bytes[header + 8..header + 16].copy_from_slice(&4096u64.to_be_bytes());
+                header + 8
+            } else {
+                header
+            };
+            let fifth = append_fragment(&mut bytes, 1536);
+            let reads = complete_reads(&bytes);
+            let mut expected = vec![(fourth, 1280)];
+            if last_word + 8 > fourth + 1280 {
+                expected.push((last_word, SHORT_REFILL));
+            }
+            expected.push((fifth, WINDOW));
+            assert_eq!(reads[5..], expected);
+            for cut in header..=header + 16 {
+                assert_eq!(positional(&bytes[..cut]).unwrap(), fourth as u64);
+            }
+            for (fail, _) in expected {
+                let err = complete_prefix_at(bytes.len() as u64, |buf, at| {
+                    let start = at as usize;
+                    if start == fail {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    buf.copy_from_slice(&bytes[start..start + buf.len()]);
+                    Ok(())
+                });
+                assert_eq!(err.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+            }
+        }
+    }
+
+    #[test]
     fn last_word_that_fits_and_first_jump_are_one_byte_apart() {
         for size in [2040, 2041] {
             let mut bytes = boxes(&[b"ftyp", b"moov"]);
@@ -954,7 +1056,8 @@ mod tests {
         let third = append_fragment(&mut bytes, 352);
         let next = third + 352;
         bytes.splice(next..next, free_box(64));
-        let fourth = append_fragment(&mut bytes, 1024);
+        // Outgrow the widened prediction to exercise the media refill.
+        let fourth = append_fragment(&mut bytes, 1664);
         assert_eq!(
             complete_reads(&bytes),
             [
@@ -964,8 +1067,8 @@ mod tests {
                 (padding + 224, WINDOW),
                 (third, 416),
                 (next + 64, WINDOW),
-                (fourth, 832),
-                (fourth + 1024, SHORT_REFILL),
+                (fourth, 1664),
+                (fourth + 1664, SHORT_REFILL),
             ]
         );
     }

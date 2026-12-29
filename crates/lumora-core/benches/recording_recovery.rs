@@ -8,6 +8,7 @@
 //! --recovery-7 adds early and late changes in the spacing of wide headers.
 //! --recovery-8 adds successive misses, intervening metadata and packed wide headers.
 //! --recovery-9 checks padding at and across the predicted window and short refill.
+//! --recovery-10 adds consecutive growth, a plateau and a delayed increase.
 //! No decoder or AVFoundation dependency.
 use lumora_core::recording::draft::complete_prefix;
 use std::fs::{self, File};
@@ -123,7 +124,7 @@ fn main() -> io::Result<()> {
     let path = std::env::temp_dir().join(format!("lumora-recovery-{}.mp4", std::process::id()));
     let args: Vec<_> = std::env::args().collect();
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
-    let pass = (2..=9).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
+    let pass = (2..=10).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
     let reverse = has("--reverse");
     let focused = pass >= 3;
     let positional_scan = pass >= 2;
@@ -136,11 +137,13 @@ fn main() -> io::Result<()> {
     let expect_ax6 = positional_scan && has("--expect-ax6");
     let expect_ax7 = positional_scan && has("--expect-ax7");
     let expect_ax8 = positional_scan && has("--expect-ax8");
+    let expect_ax9 = positional_scan && has("--expect-ax9");
     let legacy = expect_aw || expect_ax3 || expect_ax4;
     let ax6_or_later = !legacy && !expect_ax5;
     let ax7 = ax6_or_later && !expect_ax6;
     let ax8 = ax7 && !expect_ax7;
     let ax9 = ax8 && !expect_ax8;
+    let ax10 = ax9 && !expect_ax9;
     // AX9 reserves an extra 16 bytes for an extended mdat after padding.
     let refill = if ax9 {
         80
@@ -256,10 +259,20 @@ fn main() -> io::Result<()> {
         // still covers several adjacent headers in the packed control.
         let mut ramp = fragments(32, &[128]);
         ramp[1..5].copy_from_slice(&[256, 512, 1024, 1536]);
-        // In AX8 a 64-byte free box fills the entire short refill,
-        // forcing an extra read and disabling later short refills.
-        let ramp_counts = (37, 30400 - 4 * saved_per_miss);
-        let long = if ax8 && !ax9 { (38, 30624 + refill) } else { (37, 30624 - 4 * saved_per_miss) };
+        // After two increases AX10 covers both remaining steps. The two
+        // speculative reads at the cap give way to a learned 1,568 bytes.
+        let prefix = 192 + 192 + refill + 320 + refill;
+        let grown = prefix + 1280 + 2 * 2048 + 7 * 1568 + 20 * 160;
+        let ramp_counts = if ax10 { (35, grown) } else { (37, 30400 - 4 * saved_per_miss) };
+        let long = if ax10 {
+            // Padding grows the third fragment's window by 32 and the next by 128.
+            (35, grown + 32 + 128)
+        } else if ax8 && !ax9 {
+            // AX8 fills its entire short refill with a 64-byte free box.
+            (38, 30624 + refill)
+        } else {
+            (37, 30624 - 4 * saved_per_miss)
+        };
         cases.extend([
             ("metadata", 65536, ramp.clone(), 12, ramp_counts),
             ("metadata_long", 65536, ramp.clone(), 12, long),
@@ -268,24 +281,64 @@ fn main() -> io::Result<()> {
         ]);
         if pass >= 9 {
             // The 8-byte mdat fits after 72 bytes of padding, but not 73.
-            let over = if ax9 { (38, 30624 + refill) } else { long };
+            let over = if ax10 {
+                (36, long.1 + 2048 + saved_per_miss)
+            } else if ax9 {
+                (38, 30624 + refill)
+            } else {
+                long
+            };
             // A 160-byte moof leaves 32 bytes in the predicted 192-byte
             // window. The first free header fits; the next word spills.
             let mut split = ramp.clone();
             split[1] = 160;
             let saved_after_padding = if ax9 { 2048 - 192 } else { 0 };
-            let split_counts = (37, 30400 - saved_after_padding - 3 * saved_per_miss);
+            let split_counts =
+                if ax10 { (35, grown + 192 - refill) } else { (37, 30400 - saved_after_padding - 3 * saved_per_miss) };
             // A second 192-byte free box costs AX9 one extra read.
             // The next two media misses still get short refills.
             let limit_bytes = 25952 - 2 * saved_per_miss;
-            let limit = if ax9 { (37, limit_bytes + 192) } else { (36, limit_bytes) };
+            let limit = if ax10 {
+                // The learned 1,664 bytes now cover the final step directly.
+                (36, 192 + 192 + 192 + 2048 + 416 + 80 + 9 * 1664 + 2048 + 20 * 160)
+            } else if ax9 {
+                (37, limit_bytes + 192)
+            } else {
+                (36, limit_bytes)
+            };
             cases.extend([
                 ("metadata_fit", 65536, ramp.clone(), 12, long),
-                ("metadata_over", 65536, ramp, 12, over),
+                ("metadata_over", 65536, ramp.clone(), 12, over),
                 ("metadata_split", 65536, split.clone(), 12, split_counts),
                 ("metadata_pair", 65536, split.clone(), 12, split_counts),
                 ("metadata_limit", 65536, split, 12, limit),
             ]);
+            if pass >= 10 {
+                // A 1,280-byte prediction covers 1,272 bytes plus mdat.
+                // One more byte forces a refill. Stop and restart growth
+                // to measure overreads and coverage after the boost expires.
+                let mut fit = ramp.clone();
+                fit[3] = 1272;
+                let mut over = ramp.clone();
+                over[3] = 1273;
+                let mut stop = ramp.clone();
+                stop[3..].fill(512);
+                ramp[4..6].copy_from_slice(&[1024, 1200]);
+                let over_counts = if ax10 { (36, grown + refill) } else { (37, ramp_counts.1 + 32) };
+                // The final 512-byte moof has only 8 + 31 bytes after it.
+                let stop_counts = (35, prefix + 29 * 640 + (512 + 8 + 31) + if ax10 { 640 } else { 0 });
+                let late_counts = if ax10 {
+                    (35, prefix + 1280 + 2048 + 9 * 1280 + 19 * 160)
+                } else {
+                    (36, prefix + 640 + refill + 10 * 1280 + 19 * 160)
+                };
+                cases.extend([
+                    ("ramp_fit", 65536, fit, 12, ramp_counts),
+                    ("ramp_over", 65536, over, 12, over_counts),
+                    ("ramp_stop", 65536, stop, 12, stop_counts),
+                    ("ramp_late", 65536, ramp, 12, late_counts),
+                ]);
+            }
         }
     }
     if reverse {
