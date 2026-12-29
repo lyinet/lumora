@@ -1,7 +1,9 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench editor
 //! Append `-- --undo-redo` to time history traversal alone.
 //! Pass `-- --undo-splice` for single-stroke insertion and deletion replay.
+//! Pass `-- --undo-series` for runs of 64 individual insertions or deletions.
 //! Pass `-- --undo-selection` to replay edits with a different layer selected.
+//! Add `--short` for one warm-up and nine measured samples.
 //! Times the shared Rust work separately from the macOS bitmap compositor.
 //! Pass `-- --layers` for a short paired live layer comparison.
 //! Pass `-- --layer-order` for a short paired reorder / undo / redo comparison.
@@ -31,7 +33,9 @@ use lumora_core::annotate::{
 use lumora_core::{Point, Rect, Size};
 
 fn iterations() -> (usize, usize) {
-    if std::env::args().any(|s| s == "--bench") {
+    if std::env::args().any(|s| s == "--short") {
+        (1, 9)
+    } else if std::env::args().any(|s| s == "--bench") {
         (3, 41)
     } else {
         (0, 1)
@@ -690,6 +694,42 @@ fn undo_splice() {
     }
 }
 
+fn undo_series() {
+    const STEPS: usize = 64;
+    // Individual changes advance the revision once each, with no enclosing batch.
+    let replay = |name: &str, doc: Document, before: &[Annotation]| {
+        replay_history(name, &mut [Editor::with_document(doc)], before, STEPS, STEPS as u64);
+    };
+    for layers in [32, 1024, 4096] {
+        let mut doc = fixture(layers);
+        let before = doc.items().to_vec();
+        for i in 0..STEPS {
+            let center = Point::new(100.0 + 32.0 * (i % 16) as f64, 80.0 + 32.0 * (i / 16) as f64);
+            doc.add(Shape::Step { center }, Style::default());
+        }
+        let added = doc.items().to_vec();
+        assert_eq!(&added[..layers], before);
+        let mut loaded = Document::from_parts(doc.size(), added.clone(), doc.crop()).unwrap();
+        replay(&format!("add_series_{layers}"), doc, &before);
+
+        // Reload to measure only the top-down deletions, each a separate step.
+        for item in added[layers..].iter().rev() {
+            assert!(loaded.remove(item.id));
+        }
+        assert_eq!(loaded.items(), before);
+        replay(&format!("delete_series_{layers}"), loaded, &added);
+    }
+
+    // Control: adjacent layers from the original document have gaps between IDs.
+    let mut doc = fixture(1024);
+    let before = doc.items().to_vec();
+    for item in before.iter().rev().take(STEPS) {
+        assert!(doc.remove(item.id));
+    }
+    assert_eq!(doc.items(), &before[..before.len() - STEPS]);
+    replay("delete_sparse_1024", doc, &before);
+}
+
 fn undo_selection() {
     for layers in [32, 1024, 4096] {
         let mut doc = fixture(layers);
@@ -879,6 +919,9 @@ fn main() {
     }
     if std::env::args().any(|s| s == "--undo-splice") {
         return undo_splice();
+    }
+    if std::env::args().any(|s| s == "--undo-series") {
+        return undo_series();
     }
     if std::env::args().any(|s| s == "--undo-selection") {
         return undo_selection();

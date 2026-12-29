@@ -103,12 +103,40 @@ struct StrokeReplay {
     detached: Option<Shape>,
 }
 
+/// A run of successful, single-item removals next to the history cursor.
+/// The adjacent steps already hold the removed IDs. Only their exact
+/// inverses can restore them without a lookup. An intervening edit (even
+/// an untracked one) advances the revision and invalidates the run.
+#[derive(Debug, Clone, Default)]
+struct RemovalRun {
+    revision: u64,
+    undo: bool,
+    len: usize,
+}
+
+impl RemovalRun {
+    fn can_restore(&self, revision: u64, undo: bool) -> bool {
+        self.revision == revision && self.undo != undo && self.len != 0
+    }
+
+    fn extend(&mut self, revision: u64, undo: bool) {
+        if self.revision.checked_add(1) != Some(revision) || self.undo != undo {
+            self.len = 0;
+        }
+        // A new deletion can evict the oldest step or branch after an undo.
+        self.len = (self.len + 1).min(HISTORY_LIMIT);
+        self.revision = revision;
+        self.undo = undo;
+    }
+}
+
 /// The cursor counts applied steps. The remaining suffix is the redo stack.
 #[derive(Debug, Clone, Default)]
 pub struct History {
     steps: VecDeque<Step>,
     cursor: usize,
     stroke: Option<StrokeReplay>,
+    removals: RemovalRun,
 }
 
 /// Oldest steps are dropped beyond this.
@@ -127,9 +155,12 @@ impl History {
         self.cursor = self.steps.len();
     }
 
-    /// Applied insertions match the live geometry. Public record() can
-    /// supply a different snapshot, so it bypasses this optimization.
+    /// Only an applied command proves an ID was removed or the inserted
+    /// stroke matches its snapshot. Public record() provides neither guarantee.
     fn push_applied(&mut self, cmd: Command, revision: u64) {
+        if matches!(cmd, Command::Delete { .. }) {
+            self.removals.extend(revision, false);
+        }
         let stroke = matches!(&cmd, Command::Insert { item, .. } if item.is_stroke());
         self.push(Step::Command(cmd));
         if stroke {
@@ -521,32 +552,51 @@ impl DocumentState {
         self.items.iter().position(|a| a.id == id)
     }
 
-    fn replay_command(&mut self, cmd: &Command, undo: bool, slot: usize, stroke: &mut Option<StrokeReplay>) -> bool {
+    fn replay_command(
+        &mut self,
+        cmd: &Command,
+        undo: bool,
+        slot: usize,
+        stroke: &mut Option<StrokeReplay>,
+        removals: &mut RemovalRun,
+    ) -> bool {
         let (index, item, insert) = match cmd {
-            Command::Insert { index, item } if item.is_stroke() => (*index, item, !undo),
-            Command::Delete { index, item } if item.is_stroke() => (*index, item, undo),
+            Command::Insert { index, item } => (*index, item, !undo),
+            Command::Delete { index, item } => (*index, item, undo),
             _ => return self.apply(cmd, undo),
         };
-        // Adjacent steps may target the same id with different geometry.
-        // Untracked edits can also change a stroke without moving the cursor.
+        // Adjacent steps may target the same ID with different geometry.
+        // The run proves ID absence only, never that a stroke can be reused.
         let cached = stroke.as_mut().filter(|s| s.slot == slot && s.revision == self.revision);
         if insert {
-            if !self.can_insert(index, item.id) {
+            let restoring = removals.can_restore(self.revision, undo);
+            if !self.can_insert(index, item.id, restoring) {
                 return false;
             }
-            let shape = cached.and_then(|s| s.detached.take()).unwrap_or_else(|| item.shape.clone());
-            self.insert_at(index, Annotation { shape, ..*item });
-            *stroke = Some(StrokeReplay { slot, revision: self.revision, detached: None });
+            if item.is_stroke() {
+                let shape = cached.and_then(|s| s.detached.take()).unwrap_or_else(|| item.shape.clone());
+                self.insert_at(index, Annotation { shape, ..*item });
+                *stroke = Some(StrokeReplay { slot, revision: self.revision, detached: None });
+            } else {
+                self.insert_at(index, item.clone());
+            }
+            if restoring {
+                removals.len -= 1;
+                removals.revision = self.revision;
+            }
         } else {
             let Some(removed) = self.remove_at(index, item.id) else { return false };
-            *stroke = cached.map(|_| StrokeReplay { slot, revision: self.revision, detached: Some(removed.shape) });
+            removals.extend(self.revision, undo);
+            if item.is_stroke() {
+                *stroke = cached.map(|_| StrokeReplay { slot, revision: self.revision, detached: Some(removed.shape) });
+            }
         }
         true
     }
 
     fn replay(&mut self, history: &mut History, slot: usize, undo: bool) -> bool {
         match &mut history.steps[slot] {
-            Step::Command(cmd) => self.replay_command(cmd, undo, slot, &mut history.stroke),
+            Step::Command(cmd) => self.replay_command(cmd, undo, slot, &mut history.stroke, &mut history.removals),
             Step::Replace { index, other } => {
                 // Untracked edits can shift a layer without changing its id.
                 if self.items.get(*index).map(|a| a.id) != Some(other.id) {
@@ -597,12 +647,18 @@ impl DocumentState {
         }
     }
 
-    fn can_insert(&self, index: usize, id: AnnotationId) -> bool {
+    fn can_insert(&self, index: usize, id: AnnotationId, known_absent: bool) -> bool {
+        if index > self.items.len() {
+            return false;
+        }
+        if known_absent {
+            return true;
+        }
         // Restoring the most recently removed id cannot collide until
         // another edit advances the revision.
         let just_removed = matches!(self.layer_hint,
             LayerHint::Single(at, LayerEdit::Remove { id: removed, .. }) if at == self.revision && removed == id);
-        index <= self.items.len() && (just_removed || self.index_of(id).is_none())
+        just_removed || self.index_of(id).is_none()
     }
 
     fn insert_at(&mut self, index: usize, item: Annotation) {
@@ -616,7 +672,7 @@ impl DocumentState {
         if self.items.get(index)?.id != id {
             return None;
         }
-        let removed = self.items.remove(index);
+        let removed = if index + 1 == self.items.len() { self.items.pop()? } else { self.items.remove(index) };
         self.mark_edit(LayerEdit::Remove { index, id });
         Some(removed)
     }
@@ -626,7 +682,7 @@ impl DocumentState {
     fn apply(&mut self, cmd: &Command, undo: bool) -> bool {
         let edit = match (cmd, undo) {
             (Command::Insert { index, item }, false) | (Command::Delete { index, item }, true) => {
-                if !self.can_insert(*index, item.id) {
+                if !self.can_insert(*index, item.id, false) {
                     return false;
                 }
                 self.insert_at(*index, item.clone());
@@ -722,14 +778,14 @@ impl Document {
         let Some(index) = self.index_of(id) else { return false };
         let Some(item) = self.state.remove_at(index, id) else { return false };
         if item.is_stroke() {
-            self.history.push(Step::Command(Command::Delete { index, item: item.clone() }));
+            self.history.push_applied(Command::Delete { index, item: item.clone() }, self.state.revision);
             self.history.stroke = Some(StrokeReplay {
                 slot: self.history.cursor - 1,
                 revision: self.state.revision,
                 detached: Some(item.shape),
             });
         } else {
-            self.history.push(Step::Command(Command::Delete { index, item }));
+            self.history.push_applied(Command::Delete { index, item }, self.state.revision);
         }
         true
     }
@@ -1362,7 +1418,103 @@ mod tests {
     }
 
     #[test]
-    fn removal_hint_requires_the_same_id_and_revision() {
+    fn consecutive_removals_replay_in_reverse_order_without_reusing_live_ids() {
+        let items: Vec<_> =
+            (0..5).map(|id| Annotation { id, shape: rect_shape(id as f64), style: Style::default() }).collect();
+        for order in [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0]] {
+            let mut d = Document::from_parts(doc().size(), items.clone(), None).unwrap();
+            for id in order {
+                assert!(d.remove(id));
+            }
+            for _ in 0..2 {
+                assert_eq!(d.history.removals.len, items.len());
+                assert!(!d.execute(Command::Insert { index: 1, item: items[0].clone() }));
+                for id in order.into_iter().rev() {
+                    let rev = d.revision();
+                    assert!(d.undo());
+                    let index = d.index_of(id).unwrap();
+                    assert_eq!(d.layer_edit_since(rev), Some(LayerEdit::Insert(index)));
+                    assert!(!d.execute(Command::Insert { index, item: items[id as usize].clone() }));
+                }
+                assert_eq!(d.items(), items);
+                for _ in order {
+                    assert!(d.redo());
+                }
+                assert!(d.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn untracked_insertion_interrupts_a_run_and_allows_retry_after_removal() {
+        let mut d = doc();
+        for i in 0..5 {
+            d.add(rect_shape(i as f64), Style::default());
+        }
+        let items = d.items().to_vec();
+        for _ in &items {
+            assert!(d.undo());
+        }
+        d.insert_untracked(items[2].clone());
+        assert!(d.redo());
+        assert!(d.redo());
+        assert_eq!(d.items(), &items[..3]);
+        let rev = d.revision();
+        assert!(!d.redo());
+        assert_eq!(d.revision(), rev);
+        assert_eq!(d.history().undo_len(), 2);
+        assert_eq!(d.remove_untracked(items[2].id).as_ref(), Some(&items[2]));
+        for _ in &items[2..] {
+            assert!(d.redo());
+        }
+        assert_eq!(d.items(), items);
+    }
+
+    #[test]
+    fn removal_run_tracks_sparse_ids_across_eviction_and_partial_replay() {
+        let items: Vec<_> = (0..=HISTORY_LIMIT)
+            .map(|i| Annotation { id: i as u64 * 3, shape: rect_shape(i as f64), style: Style::default() })
+            .collect();
+        let mut d = Document::from_parts(doc().size(), items.clone(), None).unwrap();
+        for item in items.iter().rev() {
+            assert!(d.remove(item.id));
+        }
+        assert_eq!(d.history.removals.len, HISTORY_LIMIT);
+        assert!(d.undo());
+        assert!(d.undo());
+        assert!(d.redo());
+        // Replace the last redo with a new deletion of the remaining item.
+        assert!(d.remove(items[0].id));
+        assert!(!d.redo());
+        for _ in 0..HISTORY_LIMIT {
+            assert!(d.undo());
+        }
+        assert!(!d.undo());
+        assert_eq!(d.items(), &items[..HISTORY_LIMIT]);
+    }
+
+    #[test]
+    fn branching_after_undo_cannot_validate_an_unapplied_deletion() {
+        let mut d = doc();
+        let id = d.add(rect_shape(0.0), Style::default());
+        let other = d.add(rect_shape(1.0), Style::default());
+        let saved = d.items().to_vec();
+        // Public record can describe a deletion that never happened.
+        d.record(Command::Delete { index: 0, item: d.get(id).unwrap().clone() });
+        d.add(rect_shape(2.0), Style::default());
+        assert!(d.undo());
+        assert!(d.remove(other));
+        assert!(d.undo());
+        let rev = d.revision();
+        assert!(!d.undo());
+        assert_eq!(d.revision(), rev);
+        assert_eq!(d.items(), saved);
+        assert!(d.redo());
+        assert_eq!(d.items(), &saved[..1]);
+    }
+
+    #[test]
+    fn removal_of_other_ids_and_bulk_restoration_still_reject_duplicates() {
         let mut d = doc();
         let id = d.add(rect_shape(0.0), Style::default());
         let item = d.get(id).unwrap().clone();
@@ -1370,7 +1522,7 @@ mod tests {
         assert!(d.remove(other));
         assert!(!d.execute(Command::Insert { index: 1, item: item.clone() }));
 
-        // Undoing a clear advances the revision without replacing the removal hint.
+        // Undo clear restores the same ID that the untracked edit removed.
         assert!(d.clear());
         d.insert_untracked(item.clone());
         d.remove_untracked(id).unwrap();
