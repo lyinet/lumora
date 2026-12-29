@@ -18,6 +18,7 @@
 //! Pass `-- --layer-tail` for smart redaction batches and their undo / redo.
 //! Pass `-- --layer-replay` for empty canvases and the redaction reuse limit.
 //! Pass `-- --layer-reconcile --short` for cache sync after two edits between frames.
+//! Pass `-- --layer-structural --short` for paired splices and moves between frames.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 // Native-only fields are passed to black_box with the whole update so the
@@ -149,7 +150,7 @@ fn check_frame(cache: &Layers<Vec<RenderOp>>, doc: &Document) {
 // Miss two revisions between frames. Time only cache reconciliation and
 // preparing the parent's child list. Each sample covers eight edits and
 // eight returns to the original frame, with the same warm cache.
-fn reconcile_layers(count: usize) {
+fn reconcile_layers(count: usize, cases: &[&str]) {
     let (warmup, samples) = iterations();
     let mut doc = fixture(count);
     let mut cache = Layers::new();
@@ -158,8 +159,15 @@ fn reconcile_layers(count: usize) {
     let id = doc.items()[mid].id;
     let next = doc.items()[mid + 1].id;
     let other = doc.items()[count / 4].id;
+    let left = count / 4 + 1;
+    let earlier = doc.items()[left].id;
+    let added = count as u64 * 3 + 1;
+    let template = doc.items()[mid].clone();
+    let insert = |doc: &mut Document, index, id| {
+        doc.execute(lumora_core::annotate::Command::Insert { index, item: Annotation { id, ..template.clone() } })
+    };
     let restyle = |doc: &mut Document, id| doc.update(id, |a| a.style.opacity = 45);
-    for case in ["back", "front", "block", "splice", "mixed", "style"] {
+    for &case in cases {
         let mut times = Vec::with_capacity(samples);
         for sample in 0..warmup + samples {
             let mut elapsed = std::time::Duration::ZERO;
@@ -172,6 +180,15 @@ fn reconcile_layers(count: usize) {
                         "splice" => restyle(&mut doc, other) && doc.remove(id),
                         "mixed" => doc.send_to_back(id) && doc.bring_to_front(other),
                         "style" => restyle(&mut doc, other) && restyle(&mut doc, id),
+                        "remove_two" => doc.remove(id) && doc.remove(earlier),
+                        "insert_two" => insert(&mut doc, left, added) && insert(&mut doc, mid, added + 1),
+                        "remove_insert" => doc.remove(id) && insert(&mut doc, left, added),
+                        "insert_remove" => insert(&mut doc, mid, added) && doc.remove(earlier),
+                        "insert_move" => insert(&mut doc, mid, added) && doc.send_to_back(added),
+                        "move_remove" => doc.send_to_back(id) && doc.remove(earlier),
+                        "remove_move" => doc.remove(id) && doc.bring_to_front(earlier),
+                        "move_insert" => doc.bring_to_front(earlier) && insert(&mut doc, mid, added),
+                        "badge_remove" => doc.remove(other) && doc.remove(id),
                         _ => unreachable!(),
                     });
                 } else {
@@ -1035,7 +1052,24 @@ fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
     if std::env::args().any(|s| s == "--layer-reconcile") {
         for count in [32, 1024] {
-            reconcile_layers(count);
+            reconcile_layers(count, &["back", "front", "block", "splice", "mixed", "style"]);
+        }
+        return;
+    }
+    if std::env::args().any(|s| s == "--layer-structural") {
+        let cases = [
+            "remove_two",
+            "insert_two",
+            "remove_insert",
+            "insert_remove",
+            "insert_move",
+            "move_remove",
+            "remove_move",
+            "move_insert",
+            "badge_remove",
+        ];
+        for count in [32, 1024] {
+            reconcile_layers(count, &cases);
         }
         return;
     }

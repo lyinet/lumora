@@ -275,6 +275,131 @@ impl<L> Layers<L> {
         }
     }
 
+    /// A pair of moves can cancel, move one child twice, or rotate the
+    /// same interval twice. Other moves still use the intermediate order.
+    fn move_pair(&mut self, from: usize, to: usize, start: usize, end: usize) -> bool {
+        if after_move(to, start, end) == from && after_move(start, to, from) == end {
+            return false;
+        }
+        if to == start {
+            self.move_layer(from, end);
+        } else if from == start && to == end {
+            if from < to {
+                self.entries[from..=to].rotate_left(2);
+            } else {
+                self.entries[to..=from].rotate_right(2);
+            }
+        } else {
+            self.move_layer(from, to);
+            self.move_layer(start, end);
+        }
+        true
+    }
+
+    /// Two structural edits including at least one splice. Validate removals
+    /// in the original cache and insertions in the final document before
+    /// mutating anything. A badge entering or leaving may renumber siblings.
+    fn sync_splice_pair(
+        &mut self,
+        doc: &Document,
+        edits: &[LayerEdit; 2],
+        build: &mut impl FnMut(&Annotation, Option<u32>) -> L,
+        hide: &mut impl FnMut(&L, bool),
+    ) -> Option<bool> {
+        use LayerEdit::{Insert, Remove, Reorder};
+        let items = doc.items();
+        let removable = |i: usize, id| {
+            let old = &self.entries[i];
+            (old.item.id == id && old.step.is_none()).then_some(())
+        };
+        let insertable = |i: usize| (!matches!(items[i].shape, Shape::Step { .. })).then_some(());
+        let editing = self.editing;
+        let mut child = |i: usize| {
+            let item = &items[i];
+            let layer = build(item, None);
+            if editing == Some(item.id) {
+                hide(&layer, true);
+            }
+            Cached { item: item.clone(), step: None, layer }
+        };
+        match *edits {
+            [Insert(i), Insert(j)] => {
+                // The second insertion can push the first one to the right.
+                // Build in paint order, including when both target one slot.
+                let (a, b) = if i < j { (i, j) } else { (j, i + 1) };
+                insertable(a)?;
+                insertable(b)?;
+                self.entries.reserve(2);
+                self.entries.insert(a, child(a));
+                self.entries.insert(b, child(b));
+            }
+            [Remove { index: i, id }, Remove { index: j, id: next }] => {
+                removable(i, id)?;
+                removable(j + usize::from(j >= i), next)?;
+                self.entries.remove(i);
+                self.entries.remove(j);
+            }
+            [Insert(i), Remove { index: j, id }] => {
+                if i == j {
+                    return Some(false);
+                }
+                let old = j - usize::from(j > i);
+                let new = i - usize::from(i > j);
+                removable(old, id)?;
+                insertable(new)?;
+                self.entries.remove(old);
+                self.entries.insert(new, child(new));
+            }
+            [Remove { index, id }, Insert(i)] => {
+                // Undo may restore exactly the same child. An ID alone is
+                // insufficient because the new annotation can differ.
+                if self.entries[index].item == items[i] {
+                    if index == i {
+                        return Some(false);
+                    }
+                    self.move_layer(index, i);
+                } else {
+                    removable(index, id)?;
+                    insertable(i)?;
+                    self.entries.remove(index);
+                    self.entries.insert(i, child(i));
+                }
+            }
+            [Insert(i), Reorder { from, to }] => {
+                let dest = after_move(i, from, to);
+                insertable(dest)?;
+                if i == from {
+                    self.entries.insert(to, child(to));
+                } else {
+                    self.entries.insert(i, child(dest));
+                    self.move_layer(from, to);
+                }
+            }
+            [Reorder { from, to }, Remove { index, id }] => {
+                let old = after_move(index, to, from);
+                removable(old, id)?;
+                if index == to {
+                    self.entries.remove(from);
+                } else {
+                    self.move_layer(from, to);
+                    self.entries.remove(index);
+                }
+            }
+            [Remove { index, id }, Reorder { from, to }] => {
+                removable(index, id)?;
+                self.entries.remove(index);
+                self.move_layer(from, to);
+            }
+            [Reorder { from, to }, Insert(i)] => {
+                insertable(i)?;
+                self.move_layer(from, to);
+                self.entries.insert(i, child(i));
+            }
+            _ => return None,
+        }
+        Some(true)
+    }
+
     /// Two edits between frames can still identify every stale child. Check
     /// replacements in the original and final orders before touching the cache.
     fn sync_pair(
@@ -283,11 +408,28 @@ impl<L> Layers<L> {
         build: &mut impl FnMut(&Annotation, Option<u32>) -> L,
         hide: &mut impl FnMut(&L, bool),
     ) -> Option<LayerUpdate<L>> {
-        use LayerEdit::{Insert, Remove, Reorder, Replace};
+        use LayerEdit::{Reorder, Replace};
         let edits = doc.layer_edit_pair_since(self.revision?)?;
+        let changed = match edits {
+            [Reorder { from, to }, Reorder { from: start, to: end }] => self.move_pair(from, to, start, end),
+            [Replace(_), _] | [_, Replace(_)] => self.sync_replace_pair(doc, &edits, build, hide)?,
+            _ => self.sync_splice_pair(doc, &edits, build, hide)?,
+        };
+        self.revision = Some(doc.revision());
+        Some(if changed { LayerUpdate::Reload } else { LayerUpdate::Unchanged })
+    }
+
+    fn sync_replace_pair(
+        &mut self,
+        doc: &Document,
+        edits: &[LayerEdit; 2],
+        build: &mut impl FnMut(&Annotation, Option<u32>) -> L,
+        hide: &mut impl FnMut(&L, bool),
+    ) -> Option<bool> {
+        use LayerEdit::{Insert, Remove, Reorder, Replace};
         // Each pair maps the original cache index to the final paint index.
         // A replacement of an inserted or removed child has no survivor.
-        let replacements = match edits {
+        let replacements = match *edits {
             [Replace(i), Replace(j)] => {
                 let (a, b) = (i.min(j), i.max(j));
                 [Some((a, a)), (a != b).then_some((b, b))]
@@ -298,15 +440,6 @@ impl<L> Layers<L> {
             [Remove { index, .. }, Replace(i)] => [Some((i + usize::from(i >= index), i)), None],
             [Replace(i), Insert(index)] => [Some((i, i + usize::from(i >= index))), None],
             [Insert(index), Replace(i)] => [(i != index).then_some((i - usize::from(i > index), i)), None],
-            [Reorder { from, to }, Reorder { from: start, to: end }] => {
-                // All other children keep their relative order. Both moved
-                // children can return home even if they were different IDs.
-                if after_move(to, start, end) == from && after_move(start, to, from) == end {
-                    self.revision = Some(doc.revision());
-                    return Some(LayerUpdate::Unchanged);
-                }
-                [None, None]
-            }
             _ => return None,
         };
         for (before, after) in replacements.into_iter().flatten() {
@@ -316,35 +449,34 @@ impl<L> Layers<L> {
                 return None;
             }
         }
-        let mut changed = false;
         let mut rebuild = replacements.map(|pair| pair.map(|(_, index)| index));
         let mut inserted = None;
-        for edit in edits {
-            match edit {
-                Replace(_) => continue,
-                Reorder { from, to } => self.move_layer(from, to),
-                Remove { index, id } => {
-                    let old = &self.entries[index];
-                    if old.item.id != id || old.step.is_some() {
-                        return None;
-                    }
-                    self.entries.remove(index);
+        // At most one edit can alter paint order in a replacement pair.
+        let other = if matches!(edits[0], Replace(_)) { edits[1] } else { edits[0] };
+        let mut changed = !matches!(other, Replace(_));
+        match other {
+            Replace(_) => {}
+            Reorder { from, to } => self.move_layer(from, to),
+            Remove { index, id } => {
+                let old = &self.entries[index];
+                if old.item.id != id || old.step.is_some() {
+                    return None;
                 }
-                Insert(index) => {
-                    if matches!(doc.items()[index].shape, Shape::Step { .. }) {
-                        return None;
-                    }
-                    // Build the new child in paint order with the one possible
-                    // replacement. Higher indices become valid after insertion.
-                    inserted = Some(index);
-                    if rebuild[0].is_some_and(|i| i < index) {
-                        rebuild[1] = Some(index);
-                    } else {
-                        rebuild = [Some(index), rebuild[0]];
-                    }
+                self.entries.remove(index);
+            }
+            Insert(index) => {
+                if matches!(doc.items()[index].shape, Shape::Step { .. }) {
+                    return None;
+                }
+                // Build the new child in paint order with the one possible
+                // replacement. Higher indices become valid after insertion.
+                inserted = Some(index);
+                if rebuild[0].is_some_and(|i| i < index) {
+                    rebuild[1] = Some(index);
+                } else {
+                    rebuild = [Some(index), rebuild[0]];
                 }
             }
-            changed = true;
         }
         for index in rebuild.into_iter().flatten() {
             let item = &doc.items()[index];
@@ -365,8 +497,7 @@ impl<L> Layers<L> {
             }
             changed = true;
         }
-        self.revision = Some(doc.revision());
-        Some(if changed { LayerUpdate::Reload } else { LayerUpdate::Unchanged })
+        Some(changed)
     }
 
     /// Apply an isolated edit. Renumbering multiple children still requires
@@ -1161,6 +1292,113 @@ mod tests {
     }
 
     #[test]
+    fn structural_pairs_reuse_survivors_and_build_in_paint_order() {
+        use lumora_core::annotate::Command;
+
+        fn edits(items: &[Annotation], id: AnnotationId) -> Vec<Command> {
+            let mut edits = Vec::new();
+            for (from, item) in items.iter().enumerate() {
+                edits.push(Command::Delete { index: from, item: item.clone() });
+                for to in 0..items.len() {
+                    if from != to {
+                        edits.push(Command::Reorder { id: item.id, from, to });
+                    }
+                }
+            }
+            let shape = Shape::Text {
+                origin: Point::ZERO,
+                text: "Lumora".into(),
+                size: Size::new(90.0, 20.0),
+                background: false,
+            };
+            for index in 0..=items.len() {
+                let item = Annotation { id, shape: shape.clone(), style: Style::default() };
+                edits.push(Command::Insert { index, item });
+            }
+            edits
+        }
+
+        let size = Size::new(160.0, 90.0);
+        let mut original = Document::new(size);
+        original.add_many((0..3).map(redaction).collect(), Style::default());
+        let fresh = || Document::from_parts(size, original.items().to_vec(), None).unwrap();
+        for first in edits(original.items(), 100) {
+            let mut middle = fresh();
+            assert!(middle.execute(first.clone()));
+            for second in edits(middle.items(), 101) {
+                let mut doc = fresh();
+                let mut cache = Layers::new();
+                let mut serial = 0;
+                let mut build = |_: &Annotation, _| {
+                    serial += 1;
+                    (serial, Cell::new(false))
+                };
+                let mut hide = |layer: &(usize, Cell<bool>), hidden| layer.1.set(hidden);
+                cache.sync(&doc, 1.0, Some(100), &mut build, &mut hide);
+                assert!(doc.execute(first.clone()) && doc.execute(second));
+                let update = cache.sync_pair(&doc, &mut build, &mut hide).unwrap();
+                assert_eq!(matches!(update, LayerUpdate::Unchanged), doc.items() == original.items());
+                assert_eq!(cache.revision, Some(doc.revision()));
+                assert_eq!(cache.entries().len(), doc.items().len());
+                let mut built = original.items().len();
+                for (c, item) in cache.entries().iter().zip(doc.items()) {
+                    let expected = match original.index_of(item.id) {
+                        Some(i) => i + 1,
+                        None => {
+                            built += 1;
+                            built
+                        }
+                    };
+                    assert_eq!((&c.item, c.step, c.layer.0, c.layer.1.get()), (item, None, expected, item.id == 100));
+                }
+                assert_eq!(serial, built);
+            }
+        }
+    }
+
+    #[test]
+    fn reinsertion_checks_content_even_when_the_id_matches() {
+        use lumora_core::annotate::Command;
+
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let ids = doc.add_many((0..3).map(redaction).collect(), Style::default());
+        let mut item = doc.items()[1].clone();
+        let mut check = check_reloads();
+        check(&doc, 1.0, None, &[1, 2, 3]);
+        assert!(doc.remove(ids[1]) && doc.execute(Command::Insert { index: 0, item: item.clone() }));
+        check(&doc, 1.0, None, &[2, 1, 3]);
+        item.style.opacity = 45;
+        assert!(doc.remove(ids[1]) && doc.execute(Command::Insert { index: 0, item }));
+        check(&doc, 1.0, None, &[4, 1, 3]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, None, &[5, 1, 3]);
+    }
+
+    #[test]
+    fn second_splice_can_require_renumbering_before_any_child_is_touched() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let badge = Shape::Step { center: Point::ZERO };
+        let ids = doc.add_many(vec![redaction(0), badge.clone(), badge], Style::default());
+        let mut cache = Layers::new();
+        let mut build = |a: &Annotation, step| (a.id, step);
+        let mut hide = |_: &(AnnotationId, Option<u32>), _| unreachable!();
+        cache.sync(&doc, 1.0, None, &mut build, &mut hide);
+        assert!(doc.remove(ids[0]) && doc.remove(ids[1]));
+        for restoring in [false, true] {
+            if restoring {
+                assert!(doc.undo() && doc.undo());
+            }
+            let before = cache.revision;
+            assert!(cache.sync_pair(&doc, &mut |_, _| unreachable!(), &mut hide).is_none());
+            assert_eq!(cache.revision, before);
+            assert_eq!(cache.entries().len(), if restoring { 1 } else { 3 });
+            cache.sync(&doc, 1.0, None, &mut build, &mut hide);
+            let actual = cache.entries().iter().map(|c| c.layer);
+            assert!(actual.eq(doc.items_with_steps().map(|(a, step)| (a.id, step))));
+        }
+    }
+
+    #[test]
     fn cancelled_pairs_advance_the_revision_without_replacing_children() {
         let mut doc = Document::new(Size::new(160.0, 90.0));
         let ids = doc.add_many(vec![redaction(1), redaction(2)], Style::default());
@@ -1177,6 +1415,11 @@ mod tests {
         assert!(doc.bring_to_front(ids[0]) && doc.undo());
         check(&doc);
         assert!(doc.update(ids[0], |a| a.style.opacity = 45) && doc.undo());
+        check(&doc);
+        assert!(doc.remove(ids[0]) && doc.undo());
+        check(&doc);
+        doc.add(Shape::Step { center: Point::ZERO }, Style::default());
+        assert!(doc.undo());
         check(&doc);
     }
 
