@@ -52,11 +52,11 @@ jobs:
       - name: Install cargo-deny
         env:
           RUSTFLAGS: ''
-        run: cargo install cargo-deny --locked --version 0.18.3
+        run: cargo install cargo-deny --locked --version 0.22.3
       - name: cargo-deny advisories
         run: cargo deny check advisories
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked --version 0.21.2
+        run: cargo install cargo-audit --locked --version 0.23.0
       - name: cargo-audit
         run: cargo audit --deny warnings
 
@@ -72,7 +72,7 @@ jobs:
       - name: Install cargo-llvm-cov
         env:
           RUSTFLAGS: ''
-        run: cargo install cargo-llvm-cov --locked --version 0.6.16
+        run: cargo install cargo-llvm-cov --locked --version 0.9.4
       - name: Generate lumora-core LCOV
         run: |
           cargo llvm-cov -p lumora-core --lcov --output-path "$RUNNER_TEMP/lumora-core.lcov"

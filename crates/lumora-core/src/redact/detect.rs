@@ -61,8 +61,8 @@ impl Detector {
         let (mut at, mut query) = (false, false);
         let (mut run, mut longest) = (0usize, 0usize);
         // All candidate markers and separators are ASCII. Each non-ASCII
-        // byte breaks the same runs as its decoded character. Defer building
-        // the character index until at least one enabled scanner needs it.
+        // byte breaks the same runs as its decoded character. The cheap
+        // byte pre-scan decides which scanners to run.
         for &b in text.as_bytes() {
             // Keep the union of separators accepted by numbers and IPv4.
             match b {
@@ -103,11 +103,14 @@ impl Detector {
         let ip = dots >= 3 && most_digits >= 4 && enabled(Category::IpAddress);
         let url = query && enabled(Category::UrlToken);
         let secret = longest >= MIN_SECRET_LEN && enabled(Category::Secret);
+        // Always rebuild the character index for this line. `scan` returns it
+        // even when no scanner runs, so a reused Detector cannot keep the
+        // previous line's buffer.
+        chars.extend(text.chars());
         if !(email || number || ip || url || secret) {
             return;
         }
 
-        chars.extend(text.chars());
         if email {
             emails(chars, hits);
         }

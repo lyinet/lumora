@@ -708,9 +708,9 @@ mod tests {
         let s = Settings::from_toml("[general]\nplay_sounds = false\n[shortcuts]\ncapture_area = \"⌥⇧4\"\n").unwrap();
         assert_eq!(s.shortcuts.capture_text, "⌥⇧2".parse().ok());
         assert!(!s.general.open_editor_after_capture);
-        assert_eq!(s.general.language, LanguagePref::System);
+        assert_eq!(s.general.language, LanguagePref::English);
         let t = Settings::default().to_toml().unwrap();
-        assert!(t.contains("language = \"system\""));
+        assert!(t.contains("language = \"en\""));
         assert!(t.contains("capture_text = \"⌥⇧2\""));
     }
 

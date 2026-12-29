@@ -40,7 +40,7 @@ fn add_live(bytes: usize) {
     }
 }
 
-unsafe fn subtract_live(bytes: usize) {
+fn subtract_live(bytes: usize) {
     LIVE_BYTES.fetch_sub(bytes, Ordering::SeqCst);
 }
 

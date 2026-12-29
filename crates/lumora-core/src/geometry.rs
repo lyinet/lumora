@@ -71,7 +71,7 @@ impl Size {
 
     /// Width divided by height, or `None` for a degenerate size.
     pub fn aspect_ratio(self) -> Option<f64> {
-        (self.height.abs() > f64::EPSILON).then(|| self.width / self.height)
+        (self.height.abs() > f64::EPSILON).then_some(self.width / self.height)
     }
 
     /// Scale uniformly so the size fits inside `bounds`, preserving aspect.
