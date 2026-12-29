@@ -626,9 +626,10 @@ fn colour_words(cell: &[u8]) -> u32 {
     sum
 }
 
-// Limit specialization to six four-pixel groups (1536 px at 64 cells)
-// to keep code size down and preserve the wide-cell loop.
-const SHORT_CELL_PIXELS: usize = 24;
+// Cover frames up to 2048 px (64 cells) with constant divisors.
+// Keep wider cells on the shared loop to bound code size.
+const SHORT_CELL_PIXELS: usize = 32;
+const _: () = assert!(SHORT_CELL_PIXELS <= BLOCK_PIXELS);
 
 #[inline(always)]
 fn colour_mean(cell: &[u8], channels: u32) -> u8 {
@@ -655,7 +656,10 @@ fn short_colour_mean(cell: &[u8]) -> u8 {
             }
         }
     }
-    sizes!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)
+    sizes!(
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+        31, 32
+    )
 }
 
 /// Keep the uniform-width dispatch separate from the uneven cell loop.
@@ -669,6 +673,8 @@ fn tiled_means(data: &[u8], pixels: usize) -> Vec<u8> {
         16 => uniform_colour_means::<16>(chunks),
         20 => uniform_colour_means::<20>(chunks),
         24 => uniform_colour_means::<24>(chunks),
+        28 => uniform_colour_means::<28>(chunks),
+        32 => uniform_colour_means::<32>(chunks),
         _ if pixels <= SHORT_CELL_PIXELS => chunks.map(short_colour_mean).collect(),
         _ => {
             let n = (pixels * 3) as u32;
@@ -736,7 +742,9 @@ impl Sig {
                 9..=12 => short_uneven_means::<11>(&mut data, rows, bounds),
                 13..=16 => short_uneven_means::<15>(&mut data, rows, bounds),
                 17..=20 => short_uneven_means::<19>(&mut data, rows, bounds),
-                21..=23 => short_uneven_means::<23>(&mut data, rows, bounds),
+                21..=24 => short_uneven_means::<23>(&mut data, rows, bounds),
+                25..=28 => short_uneven_means::<27>(&mut data, rows, bounds),
+                29..=31 => short_uneven_means::<31>(&mut data, rows, bounds),
                 _ => unreachable!("uniform cells already handled"),
             }
         } else if f.bpp == 4 && f.width <= cells * BLOCK_PIXELS {
@@ -2830,6 +2838,31 @@ mod tests {
             assert_eq!(s.push(valid.clone()), Push::Unchanged);
             assert_eq!(s.summary().mismatched, 2);
             assert_eq!(s.into_image_checked().unwrap(), (8, 20, valid.data.clone()));
+        }
+    }
+
+    #[test]
+    fn wide_rgba_strips_keep_pixels_across_uniform_uneven_and_fallback_widths() {
+        // Exercise both neighbours of 30 and 32 pixels per signature cell.
+        for width in [1919, 1920, 1921, 2047, 2048, 2049] {
+            let row = width * 4;
+            // Keep texture at cell scale so averaging 30 pixels cannot
+            // turn distinct rows into the same nearly flat signature.
+            let mut pixels = Vec::with_capacity(64 * row);
+            for line in page(64, CELLS) {
+                for x in 0..width {
+                    let g = line[x * CELLS / width];
+                    pixels.extend_from_slice(&[g, g / 2, g.saturating_add(32), x as u8]);
+                }
+            }
+            let view = |y: usize| Frame::new(width, 40, 4, pixels[y * row..(y + 40) * row].to_vec()).unwrap();
+            let mut s = ScrollStitcher::new(MAX_HEIGHT);
+            assert_eq!(s.push(view(12)), Push::Started);
+            assert_eq!(s.push(view(0)), Push::Prepended(12), "width={width}");
+            assert_eq!(s.push_hinted(view(24), hint(24.0)), Push::Appended(12), "width={width}");
+            let (w, h, data) = s.into_image_checked().unwrap();
+            assert_eq!((w, h), (width, 64));
+            assert!(data == pixels, "width={width}");
         }
     }
 

@@ -7,6 +7,7 @@
 //! Add `-- --stitch` for timed runs with sticky bands and hints. Columns
 //! are case, sample count, P50/P95 peak bytes, P50/P95 stitch nanoseconds.
 //! `-- --stitch-6` also times upward scrolling with a fixed left sidebar.
+//! `-- --stitch-10` adds 1920 and 1919 px frames (uniform and uneven cells).
 //! `-- --memory-2` also covers short captures, small steps and reversals.
 //! `-- --memory-3` repeats the short peak-memory set after the first-growth
 //! reservation change.
@@ -211,7 +212,8 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
 }
 
 fn main() {
-    let sidebar = std::env::args().any(|arg| arg == "--stitch-6");
+    let wide = std::env::args().any(|arg| arg == "--stitch-10");
+    let sidebar = wide || std::env::args().any(|arg| arg == "--stitch-6");
     let strip_boundaries = std::env::args().any(|arg| arg == "--memory-9");
     let slow_finish = strip_boundaries || std::env::args().any(|arg| arg == "--memory-8");
     let long_reversals = slow_finish || std::env::args().any(|arg| arg == "--memory-7");
@@ -224,7 +226,7 @@ fn main() {
     let down = Case { width, height, header, footer, sidebar: 0, step, positions: &[0, 1, 2, 3, 4, 5, 6, 7] };
     let up = Case { positions: &[7, 6, 5, 4, 3, 2, 1, 0], ..down };
     let mixed = Case { positions: &[2, 1, 0, 1, 2, 3, 4, 5], ..down };
-    // Unequal signature cell widths exercise the general path.
+    // Unequal signature cells span two neighbouring widths.
     let uneven = Case { width: 1366, ..down };
     if memory {
         let cases = [
@@ -295,13 +297,15 @@ fn main() {
         }
         return;
     }
-    down.report::<DEFAULT_SAMPLES>("down", timed);
-    up.report::<DEFAULT_SAMPLES>("up", timed);
-    if timed {
-        mixed.report::<DEFAULT_SAMPLES>("mixed", true);
-        uneven.report::<DEFAULT_SAMPLES>("uneven", true);
+    if !timed {
+        down.report::<DEFAULT_SAMPLES>("down", false);
+        up.report::<DEFAULT_SAMPLES>("up", false);
+        return;
     }
-    if sidebar {
-        Case { sidebar: width / 4, ..up }.report::<DEFAULT_SAMPLES>("sidebar", true);
-    }
+    let cases = [("down", down), ("up", up), ("mixed", mixed), ("uneven", uneven)];
+    let side = ("sidebar", Case { sidebar: width / 4, ..up });
+    let wider = [("wide", Case { width: 1920, ..down }), ("wide_uneven", Case { width: 1919, ..down })];
+    report_cases::<DEFAULT_SAMPLES>(
+        cases.into_iter().chain(sidebar.then_some(side)).chain(wider.into_iter().filter(|_| wide)),
+    );
 }
