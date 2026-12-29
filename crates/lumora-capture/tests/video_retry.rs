@@ -219,7 +219,7 @@ fn prime_pairs(slot: &mut VideoRetry<()>, start: Instant, period: Duration) {
 
 #[test]
 fn repeated_pairs_defer_only_the_replacement_and_learn_its_actual_lag() {
-    for fps in [30, 60] {
+    for fps in [30, 31, 47, 59, 60] {
         let period = Duration::from_secs(1) / fps;
         let long = Duration::from_micros(750_000 / u64::from(fps));
         for lag in [Duration::ZERO, Duration::from_millis(1), long / 6] {
@@ -236,6 +236,28 @@ fn repeated_pairs_defer_only_the_replacement_and_learn_its_actual_lag() {
             direct(&mut slot);
             assert_eq!(busy(&mut slot, at + period * 3), delay);
         }
+    }
+}
+
+#[test]
+fn an_early_callback_finishes_the_short_wait_even_after_repeated_pairs() {
+    for fps in [30, 60] {
+        let period = Duration::from_secs(1) / fps;
+        let mut slot = VideoRetry::new(fps);
+        let start = Instant::now();
+        prime_pairs(&mut slot, start, period);
+        let at = start + period * 6;
+        assert_eq!(slot.on_frame(true, || at, || ()), Some(VIDEO_RETRY_DELAY));
+        assert_eq!(slot.on_frame(true, || at + period, || ()), None);
+
+        let due = at + period + VIDEO_RETRY_DELAY;
+        let ns = Duration::from_nanos(1);
+        assert_eq!(slot.poll_retry(due - ns), Retry::Defer(ns));
+        assert_eq!(slot.poll_retry(due), Retry::Probe { sample: (), replacement_due: None });
+        assert_eq!(slot.poll_retry(due), Retry::Empty);
+        slot.on_retry_written(due);
+        direct(&mut slot);
+        assert_eq!(busy(&mut slot, at + period * 3), VIDEO_RETRY_DELAY);
     }
 }
 
@@ -283,7 +305,7 @@ fn both_pair_hints_need_one_direct_write_and_expire_from_the_miss() {
 
 #[test]
 fn a_confirmed_pair_still_probes_a_lone_frame_or_large_spike_without_deferring() {
-    for fps in [30, 60] {
+    for fps in [30, 31, 47, 59, 60] {
         let period = Duration::from_secs(1) / fps;
         let limit = Duration::from_micros(750_000 / u64::from(fps)) / 6;
         let mut slot = VideoRetry::new(fps);
@@ -296,6 +318,15 @@ fn a_confirmed_pair_still_probes_a_lone_frame_or_large_spike_without_deferring()
         prime_pairs(&mut slot, at + period * 2, period);
         overdue_miss(&mut slot, at + period * 8, period, limit + Duration::from_nanos(1));
     }
+}
+
+#[test]
+fn whole_seconds_of_dispatch_lag_cannot_qualify_for_a_pair_trial() {
+    let mut slot = VideoRetry::new(60);
+    let start = Instant::now();
+    let period = Duration::from_secs(1) / 60;
+    prime_pairs(&mut slot, start, period);
+    overdue_miss(&mut slot, start + period * 6, period, Duration::from_secs(1));
 }
 
 #[test]

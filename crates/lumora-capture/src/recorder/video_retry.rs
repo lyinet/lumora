@@ -78,6 +78,7 @@ pub(crate) struct VideoRetry<T> {
     // None uses the short wait. Some holds the compensated long wait.
     extended: Option<Duration>,
     late_delay: Duration,
+    pair_lag_limit_ns: u32,
     hint_window: Duration,
     recovery_ttl: Duration,
     cadence: Cadence,
@@ -98,6 +99,8 @@ impl<T> VideoRetry<T> {
             timer: Timer::Idle,
             extended: None,
             late_delay,
+            // The clamped delay is at most 25 ms. Divide once per recording.
+            pair_lag_limit_ns: late_delay.subsec_nanos() / 6,
             hint_window,
             recovery_ttl,
             cadence: Cadence::Alternating(0),
@@ -205,17 +208,13 @@ impl<T> VideoRetry<T> {
     /// Defer at most once. After two missed pairs separated by direct writes,
     /// wait for the next replacement to actually arrive before trying a longer
     /// delay. A larger dispatch spike still probes immediately.
+    #[inline]
     pub(crate) fn poll_retry(&mut self, now: Instant) -> Retry<T> {
         let replacement_due = match self.timer {
             Timer::Replaced(due) => {
-                if due > now {
+                if let Some(wait) = self.replacement_wait(now, due) {
                     self.timer = Timer::Deferred;
-                    return Retry::Defer(due - now);
-                }
-                if let Some(delay) = self.pair_delay(now, due) {
-                    self.borrow_wait(now, delay);
-                    self.timer = Timer::Deferred;
-                    return Retry::Defer(delay - VIDEO_RETRY_DELAY);
+                    return Retry::Defer(wait);
                 }
                 Some(due)
             }
@@ -281,10 +280,15 @@ impl<T> VideoRetry<T> {
 
     // Reserve half the quarter-frame jitter margin for the deferred callback.
     fn pair_lag_fits(&self, lag: Duration) -> bool {
-        lag <= self.late_delay / 6
+        lag.as_nanos() <= u128::from(self.pair_lag_limit_ns)
     }
 
-    fn pair_delay(&mut self, now: Instant, due: Instant) -> Option<Duration> {
+    // Only replacements can defer. Keep this bookkeeping out of ordinary probes.
+    fn replacement_wait(&mut self, now: Instant, due: Instant) -> Option<Duration> {
+        if due > now {
+            return Some(due - now);
+        }
+
         // A lone short miss can leave the same burst on regular long backoff.
         // Only a replacement of a short timer has any wait left to borrow.
         if self.extended.is_some() || !matches!(self.burst, Burst::Learning(MissPattern::Pair(PairHistory::Repeated))) {
@@ -297,7 +301,10 @@ impl<T> VideoRetry<T> {
         {
             return None;
         }
-        Some(self.late_delay - lag)
+        let delay = self.late_delay - lag;
+        // Remember the full wait for recovery. Only the remaining part needs a timer.
+        self.borrow_wait(now, delay);
+        Some(delay - VIDEO_RETRY_DELAY)
     }
 
     fn overdue_hint(&self, now: Instant, latest: Instant) -> Hint {

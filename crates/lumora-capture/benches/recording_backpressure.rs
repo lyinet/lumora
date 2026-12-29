@@ -9,6 +9,7 @@
 //! Use `-- --encoding-3` for a short three-round hot replay (AW).
 //! Use `-- --encoding-4` for four rounds including blocked input, optionally with `--reverse`.
 //! Use `-- --encoding-5` for five rounds with dispatch lag and overdue replacements.
+//! Use `-- --encoding-6` for six short rounds including paired stalls, optionally with `--reverse`.
 //! Use `-- --frames-4` for a short four-round frame-drop replay.
 //! Use `-- --frames-5` for five rounds with overdue replacements, or
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
@@ -43,6 +44,7 @@ fn main() {
             "--encoding-3" => return encoding_rounds(3),
             "--encoding-4" => return encoding_rounds(4),
             "--encoding-5" => return encoding_rounds(5),
+            "--encoding-6" => return encoding_rounds(6),
             _ => {}
         }
     }
@@ -459,8 +461,8 @@ fn encoding_rounds(rounds: u8) {
     ];
     let cases = if rounds == 3 { &mut cases[..3] } else { &mut cases[..] };
     let mut extra = [("blocked_lag", [40; 4], [1, 2, 1, 2]), ("overdue", [12, 12, 12, 0], [17, 0, 0, 0])];
-    let fifth = rounds == 5;
-    let mut policies = if fifth {
+    let mut pairs = [("pair", [12, 12, 0], [17, 0, 0]), ("blocked_pair", [12, 40, 0], [17, 0, 0])];
+    let mut policies = if rounds >= 5 {
         [(Policy::Shifted, "shifted"), (Policy::Latest, "latest")]
     } else {
         [(Policy::Intermittent, "4c52b1d"), (Policy::Shifted, "shifted")]
@@ -469,20 +471,27 @@ fn encoding_rounds(rounds: u8) {
     if reverse {
         cases.reverse();
         extra.reverse();
+        pairs.reverse();
         policies.reverse();
     }
     println!("round\tcase\tpolicy\tfps\tclips\tframes\telapsed_us\twritten\tprobes\theld_us");
-    if fifth && reverse {
+    if rounds == 6 && reverse {
+        encoding_cases(rounds, &pairs, policies);
+    }
+    if rounds >= 5 && reverse {
         encoding_cases(rounds, &extra, policies);
     }
     encoding_cases(rounds, cases, policies);
-    if fifth && !reverse {
+    if rounds >= 5 && !reverse {
         encoding_cases(rounds, &extra, policies);
+    }
+    if rounds == 6 && !reverse {
+        encoding_cases(rounds, &pairs, policies);
     }
 }
 
 fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N])], policies: [(Policy, &str); 2]) {
-    const CLIPS: usize = 1_024;
+    let clips: usize = if rounds == 6 { 512 } else { 1_024 };
     const FRAMES: usize = 128;
     for &(case, stalls, lag) in cases {
         let lag = lag.map(Duration::from_millis);
@@ -496,12 +505,16 @@ fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N]
                 "jitter" => (id > 0 && id % 2 == 0) || id == FRAMES as u32 - 1,
                 "blocked" | "blocked_lag" => false,
                 "overdue" => id % 4 == 3 || (mode == Policy::Latest && id >= 10 && id % 4 != 0),
+                "pair" => id % 3 == 2 || (mode == Policy::Latest && id >= 10 && id % 3 == 1),
+                "blocked_pair" => id % 3 == 2,
                 _ => unreachable!(),
             });
             assert!(ids.iter().copied().eq(expected), "{case} {policy}");
             let counts = match case {
                 "jitter" => (65, 63),
                 "overdue" => (64, 0),
+                // The final two frames share a timer that fires after capture stops.
+                "pair" | "blocked_pair" => (43, u32::from(mode == Policy::Latest)),
                 _ => (FRAMES as u32, 0),
             };
             assert_eq!((probes, deferred), counts, "{case} {policy}");
@@ -513,7 +526,7 @@ fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N]
                 let mut written = 0usize;
                 let mut probes = 0u64;
                 let mut held_us = 0u128;
-                for _ in 0..CLIPS {
+                for _ in 0..clips {
                     let (ids, attempts, _, _, held) = replay(mode, 60, stalls, lag, FRAMES);
                     written += ids.len();
                     probes += u64::from(attempts);
@@ -522,7 +535,7 @@ fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N]
                 let elapsed_us = start.elapsed().as_micros();
                 std::hint::black_box((written, probes, held_us, elapsed_us));
                 println!(
-                    "{round}\t{case}\t{policy}\t60\t{CLIPS}\t{FRAMES}\t{elapsed_us}\t{written}\t{probes}\t{held_us}"
+                    "{round}\t{case}\t{policy}\t60\t{clips}\t{FRAMES}\t{elapsed_us}\t{written}\t{probes}\t{held_us}"
                 );
             }
         }
