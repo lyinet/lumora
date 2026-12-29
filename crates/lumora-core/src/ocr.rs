@@ -97,9 +97,15 @@ fn try_local_sort(runs: &mut [(&TextBox, f64)], before: impl Fn(f64, f64) -> boo
     true
 }
 
+#[inline]
+fn has_text(b: &TextBox) -> bool {
+    // A printable ASCII first byte already proves the run is nonblank.
+    b.text.as_bytes().first().is_some_and(u8::is_ascii_graphic) || b.text.chars().any(|c| !c.is_whitespace())
+}
+
 fn sorted_runs(boxes: &[TextBox]) -> Vec<(&TextBox, f64)> {
     let mut sorted = Vec::with_capacity(boxes.len());
-    sorted.extend(boxes.iter().filter(|b| b.text.chars().any(|c| !c.is_whitespace())).map(|b| (b, b.rect.mid().y)));
+    sorted.extend(boxes.iter().filter(|b| has_text(b)).map(|b| (b, b.rect.mid().y)));
     let descending = matches!(sorted.as_slice(), [first, .., last] if first.1.total_cmp(&last.1).is_gt());
     let ordered = if descending {
         try_local_sort(&mut sorted, |a, b| a.total_cmp(&b).is_gt())
@@ -259,8 +265,7 @@ fn ordered_lines<'a>(boxes: impl Iterator<Item = &'a TextBox> + Clone) -> Option
         if !(r.min_y() >= bottom && r.min_y() < mid && mid < r.max_y()) {
             return None;
         }
-        // A printable ASCII first byte already proves the line is nonblank.
-        if !b.text.as_bytes().first().is_some_and(u8::is_ascii_graphic) && b.text.chars().all(char::is_whitespace) {
+        if !has_text(b) {
             return None;
         }
         bottom = r.max_y();
@@ -269,13 +274,11 @@ fn ordered_lines<'a>(boxes: impl Iterator<Item = &'a TextBox> + Clone) -> Option
     Some(join_lines(boxes.map(|b| (&b.rect, std::iter::once(b))), capacity))
 }
 
-/// Borrow aligned runs directly when rows are disjoint and already in order.
-/// Row direction and the order of runs within a row are independent.
+/// Disjoint, aligned rows can be put in reading order independently.
 fn aligned_rows<'a>(rows: impl Iterator<Item = &'a [TextBox]>) -> Option<String> {
     let mut lines = Vec::new();
     let mut bottom = f64::NEG_INFINITY;
     let mut capacity = 0;
-    let mut reverse_runs = None;
     for row in rows {
         let r = &row[0].rect;
         let mid = r.mid().y;
@@ -285,26 +288,20 @@ fn aligned_rows<'a>(rows: impl Iterator<Item = &'a [TextBox]>) -> Option<String>
         }
         bottom = r.max_y();
         for b in row {
-            if !(b.rect.height() == r.height() && b.rect.max_x() > b.rect.min_x())
-                || b.text.chars().all(char::is_whitespace)
-            {
+            if !(b.rect.height() == r.height() && b.rect.max_x() > b.rect.min_x()) {
                 return None;
             }
             capacity += b.text.len() + 2;
         }
-        for pair in row.windows(2) {
-            // Reverse only strictly descending columns. Reversing equal
-            // x positions would lose the original order of tied runs.
-            let descending = pair[0].rect.min_x().total_cmp(&pair[1].rect.min_x()).is_gt();
-            if *reverse_runs.get_or_insert(descending) != descending {
-                return None;
-            }
-        }
+        // At least one run must survive trimming or the paragraph gaps change.
+        let mut visible = row.iter().filter(|b| has_text(b));
+        visible.next()?;
         // Pixel conversion may round a union's height. Every run has
         // the same vertical span, so one union suffices if its bottom
         // stays fixed. Preserve that height for the paragraph median.
         let mut rect = *r;
-        if row.len() > 1 && bottom - r.min_y() != r.height() {
+        // One surviving run keeps its original height, even on a padded row.
+        if bottom - r.min_y() != r.height() && visible.next().is_some() {
             rect = r.union(&row[1].rect);
             if rect.max_y() != bottom || vertical_overlap(r, &row[1].rect) < 0.5 {
                 return None;
@@ -312,11 +309,22 @@ fn aligned_rows<'a>(rows: impl Iterator<Item = &'a [TextBox]>) -> Option<String>
         }
         lines.push((rect, row));
     }
-    Some(if reverse_runs == Some(true) {
-        join_lines(lines.iter().map(|(rect, row)| (rect, row.iter().rev())), capacity)
-    } else {
-        join_lines(lines.iter().map(|(rect, row)| (rect, row.iter())), capacity)
-    })
+    // Only unordered rows need a scratch buffer. Reuse it across the page.
+    let mut scratch: Vec<&TextBox> = Vec::new();
+    Some(join_rows(lines.iter().map(|(rect, row)| (rect, *row)), capacity, |out, row| {
+        let descending = |p: &[TextBox]| p[0].rect.min_x().total_cmp(&p[1].rect.min_x()).is_gt();
+        // Equal x positions must retain input order, even in a descending row.
+        if row.windows(2).all(|p| !descending(p)) {
+            append_runs(out, row.iter());
+        } else if row.windows(2).all(descending) {
+            append_runs(out, row.iter().rev());
+        } else {
+            scratch.clear();
+            scratch.extend(row);
+            scratch.sort_by(|a, b| a.rect.min_x().total_cmp(&b.rect.min_x()));
+            append_runs(out, scratch.iter().copied());
+        }
+    }))
 }
 
 /// Join observations into text in reading order.
@@ -359,6 +367,14 @@ fn join_lines<'a, I: Iterator<Item = &'a TextBox>>(
     lines: impl Iterator<Item = (&'a Rect, I)> + Clone,
     capacity: usize,
 ) -> String {
+    join_rows(lines, capacity, append_runs)
+}
+
+fn join_rows<'a, R>(
+    lines: impl Iterator<Item = (&'a Rect, R)> + Clone,
+    capacity: usize,
+    mut append: impl FnMut(&mut String, R),
+) -> String {
     let mut heights = lines.clone().map(|(rect, _)| rect.height());
     let Some(first) = heights.next() else { return String::new() };
     let median = if heights.all(|h| h == first) {
@@ -375,21 +391,30 @@ fn join_lines<'a, I: Iterator<Item = &'a TextBox>>(
         if let Some(p) = prev {
             out.push_str(if rect.min_y() - p.max_y() > gap { "\n\n" } else { "\n" });
         }
-        for (i, b) in runs.enumerate() {
-            // Avoid decoding both ends of an already trimmed ASCII-bounded
-            // run. Other edges still use Unicode whitespace rules.
-            let t = match b.text.as_bytes() {
-                [b'!'..=b'~'] | [b'!'..=b'~', .., b'!'..=b'~'] => b.text.as_str(),
-                _ => b.text.trim(),
-            };
-            if i != 0 && !joins_without_space(&out, t) {
-                out.push(' ');
-            }
-            out.push_str(t);
-        }
+        append(&mut out, runs);
         prev = Some(rect);
     }
     out
+}
+
+fn append_runs<'a>(out: &mut String, runs: impl Iterator<Item = &'a TextBox>) {
+    let start = out.len();
+    for b in runs {
+        // Avoid decoding both ends of an already trimmed ASCII-bounded
+        // run. Other edges still use Unicode whitespace rules.
+        let t = match b.text.as_bytes() {
+            [b'!'..=b'~'] | [b'!'..=b'~', .., b'!'..=b'~'] => b.text.as_str(),
+            _ => b.text.trim(),
+        };
+        // Aligned rows may contain blank runs, including at the left edge.
+        if t.is_empty() {
+            continue;
+        }
+        if out.len() != start && !joins_without_space(out, t) {
+            out.push(' ');
+        }
+        out.push_str(t);
+    }
 }
 
 /// A one- or two-line preview for the toast: the first non-empty lines,
@@ -785,6 +810,47 @@ mod tests {
         let rows = boxes.chunk_by(|a, b| a.rect.min_y() == b.rect.min_y());
         assert_eq!(aligned_rows(rows).as_deref(), Some("A B\n\nC"));
         assert_eq!(assemble(&boxes), "A B\n\nC");
+    }
+
+    #[test]
+    fn aligned_rows_choose_column_order_per_row_and_preserve_ties() {
+        let run = |s, x, y| TextBox::new(s, Rect::new(x, y, 8.0, 10.0));
+        let mut rows = [
+            vec![run("B", 8.0, 0.0), run("C", 8.0, 0.0), run("A", 0.0, 0.0)],
+            vec![run("!", 16.0, 10.0), run("取", 8.0, 10.0), run("擷", 0.0, 10.0)],
+            vec![run("　", 0.0, 20.0), run("D", 8.0, 20.0), run("E", 16.0, 20.0)],
+            vec![run("G", 0.0, 40.0), run("F", -0.0, 40.0), run("H", 8.0, 40.0)],
+        ];
+        let expected = "A B C\n擷取!\nD E\n\nF G H";
+        assert_eq!(aligned_rows(rows.iter().map(Vec::as_slice)).as_deref(), Some(expected));
+        for _ in 0..2 {
+            assert_eq!(assemble(&rows.concat()), expected);
+            rows.reverse();
+        }
+    }
+
+    #[test]
+    fn aligned_rows_count_only_visible_runs_for_union_height_and_spacing() {
+        let y = 2.0_f64.powi(53);
+        let mut row = [
+            TextBox::new("　", Rect::new(0.0, y, 8.0, 6.8)),
+            TextBox::new("前", Rect::new(9.0, y, 8.0, 6.8)),
+            TextBox::new("\t", Rect::new(18.0, y, 8.0, 6.8)),
+            TextBox::new("", Rect::new(27.0, y, 8.0, 6.8)),
+        ];
+        let last = [TextBox::new("C", Rect::new(0.0, y + 12.0, 8.0, 4.0))];
+        // One visible run keeps height 6.8. Two round to 6 and turn the gap into a paragraph.
+        for (word, expected) in [("", "前\nC"), ("後", "前後\n\nC")] {
+            row[3].text = word.into();
+            let rows = [row.as_slice(), last.as_slice()];
+            assert_eq!(aligned_rows(rows.into_iter()).as_deref(), Some(expected));
+            assert_eq!(assemble(&rows.concat()), expected);
+        }
+        row[1].text.clear();
+        row[3].text.clear();
+        let rows = [row.as_slice(), last.as_slice()];
+        assert!(aligned_rows(rows.into_iter()).is_none());
+        assert_eq!(assemble(&rows.concat()), "C");
     }
 
     #[test]

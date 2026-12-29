@@ -8,6 +8,7 @@
 //! Append `-- --ocr-batch-6` for short uneven-row assembly and history measurements.
 //! Append `-- --ocr-batch-7` to include wider rows and locally reordered columns.
 //! Append `-- --ocr-batch-8` for single-character runs and Unicode whitespace.
+//! Append `-- --ocr-batch-9` for aligned rows with changing column order.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -364,6 +365,35 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
                 b.text = format!("\u{3000}{}\u{a0}", b.text);
             }
             measure("padded", &glyphs.split, &glyphs.expected);
+        }
+        if pass >= 9 {
+            let same_row = |a: &TextBox, b: &TextBox| a.rect.min_y() == b.rect.min_y();
+            let mut split = pages.split.clone();
+            for page in &mut split {
+                for row in page.chunk_by_mut(same_row).skip(1).step_by(2) {
+                    row.reverse();
+                }
+            }
+            measure("alternating", &split, &pages.expected);
+            split.clone_from(&pages.split);
+            for page in &mut split {
+                // Disturb just the last row in reading order, even on bottom-up pages.
+                let rows = page.chunk_by_mut(same_row);
+                let last = rows.max_by(|a, b| a[0].rect.min_y().total_cmp(&b[0].rect.min_y())).unwrap();
+                last.rotate_left(1);
+            }
+            measure("late", &split, &pages.expected);
+            split.clone_from(&pages.split);
+            for row in split.iter_mut().flat_map(|page| page.chunk_by_mut(same_row)) {
+                row.rotate_left(1);
+            }
+            measure("rotated", &split, &pages.expected);
+            for page in &mut split {
+                let mut blank = page[0].clone();
+                blank.text = "\u{3000}\t".into();
+                page.insert(1, blank);
+            }
+            measure("rotated_blank", &split, &pages.expected);
         }
         return;
     }
@@ -962,6 +992,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-9") {
+        ocr_batch_refresh(9);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-8") {
