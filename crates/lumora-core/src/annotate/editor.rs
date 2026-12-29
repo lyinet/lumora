@@ -15,7 +15,7 @@
 
 use crate::geometry::{Handle, Point, Rect, Size};
 
-use super::document::{Annotation, AnnotationId, Document};
+use super::document::{Annotation, AnnotationId, Document, LayerChanges, LayerEdit};
 use super::path::{push_sample, simplify, snap_angle};
 use super::shape::{resize_rect, EditHandle, RedactMode, Shape};
 use super::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style};
@@ -213,6 +213,7 @@ pub struct Editor {
     tool: Tool,
     style: Style,
     options: ToolOptions,
+    /// Always names a live annotation when set. Replay relies on this.
     selected: Option<AnnotationId>,
     gesture: Gesture,
     pending_crop: Option<Rect>,
@@ -388,36 +389,37 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> Effect {
-        if !matches!(self.gesture, Gesture::Idle) {
-            self.finish_gesture();
-        }
-        if self.doc.undo() {
-            self.drop_stale_selection();
-            Effect::Redraw
-        } else {
-            Effect::None
-        }
+        self.replay(Document::undo)
     }
 
     pub fn redo(&mut self) -> Effect {
+        self.replay(Document::redo)
+    }
+
+    fn replay(&mut self, action: impl FnOnce(&mut Document) -> bool) -> Effect {
         if !matches!(self.gesture, Gesture::Idle) {
             self.finish_gesture();
         }
-        if self.doc.redo() {
-            self.drop_stale_selection();
-            Effect::Redraw
-        } else {
-            Effect::None
+        let before = self.doc.revision();
+        if !action(&mut self.doc) {
+            return Effect::None;
         }
-    }
-
-    fn drop_stale_selection(&mut self) {
-        if self.selected.is_some_and(|id| self.doc.get(id).is_none()) {
-            self.selected = None;
+        if let Some(selected) = self.selected {
+            // Only removal can invalidate a live id in a single edit.
+            // A batch can remove and reinsert the same id, so check its result.
+            let removed = match self.doc.layer_changes_since(before) {
+                LayerChanges::Single(LayerEdit::Remove { id, .. }) => id == selected,
+                LayerChanges::Single(_) | LayerChanges::Unchanged => false,
+                LayerChanges::Reconcile => self.doc.get(selected).is_none(),
+            };
+            if removed {
+                self.selected = None;
+            }
         }
         if self.tool == Tool::Crop {
             self.pending_crop = Some(self.doc.visible_rect());
         }
+        Effect::Redraw
     }
 
     /// Smart redaction: cover each of `rects` (document points) with a
@@ -729,11 +731,19 @@ impl Editor {
         }
     }
 
+    fn discard_creation(&mut self, id: AnnotationId) {
+        self.doc.remove_untracked(id);
+        // A caller can select the provisional annotation between pointer events.
+        if self.selected == Some(id) {
+            self.selected = None;
+        }
+    }
+
     fn commit_creation(&mut self, id: AnnotationId) -> Effect {
         let Some(index) = self.doc.index_of(id) else { return Effect::Redraw };
         let item = &self.doc.items()[index];
         if !item.shape.is_meaningful(&item.style) {
-            self.doc.remove_untracked(id);
+            self.discard_creation(id);
             return Effect::Redraw;
         }
         self.doc.record_creation(index, |points| simplify(points, PEN_SIMPLIFY));
@@ -823,9 +833,7 @@ impl Editor {
     /// Escape mid-gesture: put things back as they were.
     fn cancel_gesture(&mut self) {
         match std::mem::replace(&mut self.gesture, Gesture::Idle) {
-            Gesture::Creating { id, .. } => {
-                self.doc.remove_untracked(id);
-            }
+            Gesture::Creating { id, .. } => self.discard_creation(id),
             Gesture::Moving { before, .. } | Gesture::Resizing { before, .. } => self.doc.set_untracked(before),
             Gesture::CropDrawing { .. } | Gesture::CropMoving { .. } | Gesture::CropResizing { .. } => {
                 self.pending_crop = Some(self.doc.visible_rect());
@@ -1374,6 +1382,103 @@ mod tests {
         assert_eq!(e.document().items()[0].id, top);
         assert_eq!(e.bring_to_front(), Effect::Redraw);
         assert_eq!(e.document().items()[1].id, top);
+    }
+
+    #[test]
+    fn replay_tracks_the_selected_id_across_index_changes_and_removals() {
+        let mut doc = Document::new(Size::new(200.0, 100.0));
+        let first = doc.add(Shape::Step { center: p(10.0, 20.0) }, Style::default());
+        let other = doc.add(Shape::Step { center: p(40.0, 20.0) }, Style::default());
+        assert!(doc.update(other, |item| item.shape = item.shape.translated(5.0, 0.0)));
+        assert!(doc.send_to_back(other));
+        assert!(doc.remove(other));
+        let mut e = Editor::with_document(doc);
+        e.select(Some(first));
+        for _ in 0..4 {
+            assert_eq!(e.undo(), Effect::Redraw);
+            assert_eq!(e.selected(), Some(first));
+        }
+        assert_eq!(e.undo(), Effect::Redraw);
+        assert_eq!(e.selected(), None);
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.selected(), None);
+        e.select(Some(other));
+        for _ in 0..2 {
+            assert_eq!(e.redo(), Effect::Redraw);
+            assert_eq!(e.selected(), Some(other));
+        }
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.selected(), None);
+    }
+
+    #[test]
+    fn replay_checks_final_membership_after_batches_and_refreshes_crop() {
+        use crate::annotate::Command;
+
+        let mut doc = Document::new(Size::new(200.0, 100.0));
+        let id = doc.add(Shape::Step { center: p(10.0, 20.0) }, Style::default());
+        let item = doc.get(id).unwrap().clone();
+        let delete = Command::Delete { index: 0, item: item.clone() };
+        let crop = Rect::new(0.0, 0.0, 80.0, 60.0);
+        assert!(doc.execute(Command::Batch(vec![delete.clone(), Command::Insert { index: 0, item }])));
+        assert!(doc.execute(Command::Batch(vec![delete, Command::Crop { before: None, after: Some(crop) }])));
+        let mut e = Editor::with_document(doc);
+        e.set_tool(Tool::Crop);
+        assert_eq!(e.undo(), Effect::Redraw);
+        assert_eq!(e.pending_crop(), Some(e.document().canvas()));
+        e.select(Some(id));
+        assert_eq!(e.undo(), Effect::Redraw);
+        assert_eq!(e.selected(), Some(id));
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.selected(), Some(id));
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.selected(), None);
+        assert_eq!(e.pending_crop(), Some(crop));
+    }
+
+    #[test]
+    fn replay_checks_selection_after_group_removal_and_clear() {
+        let mut doc = Document::new(Size::new(200.0, 100.0));
+        let step = Shape::Step { center: p(40.0, 20.0) };
+        let first = doc.add(step.clone(), Style::default());
+        let ids = doc.add_many(vec![step.clone(), step], Style::default());
+        assert!(doc.clear());
+        let mut e = Editor::with_document(doc);
+        assert_eq!(e.undo(), Effect::Redraw);
+        e.select(Some(ids[0]));
+        assert_eq!(e.undo(), Effect::Redraw);
+        assert_eq!(e.selected(), None);
+        e.select(Some(first));
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.selected(), Some(first));
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.selected(), None);
+    }
+
+    #[test]
+    fn discarding_a_provisional_shape_clears_only_its_own_selection() {
+        let mut e = editor();
+        let down = Input::Down { at: p(10.0, 10.0), clicks: 1, shift: false };
+        e.handle(down);
+        let id = e.document().items()[0].id;
+        e.select(Some(id));
+        assert_eq!(key(&mut e, Key::Escape), Effect::Redraw);
+        assert_eq!(e.selected(), None);
+
+        e.handle(down);
+        let id = e.document().items()[0].id;
+        e.select(Some(id));
+        assert_eq!(e.undo(), Effect::None);
+        assert_eq!(e.selected(), None);
+        assert!(e.document().is_empty());
+
+        drag(&mut e, p(80.0, 80.0), p(160.0, 120.0));
+        let saved = e.selected().unwrap();
+        e.handle(down);
+        e.select(Some(saved));
+        assert_eq!(key(&mut e, Key::Escape), Effect::Redraw);
+        assert_eq!(e.selected(), Some(saved));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [V · TSV](performance-gif.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [V · TSV](performance-gif.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1878,6 +1878,126 @@ The driver alternated the second-pass source and the current source in one relea
 **繁體中文** · 第三輪以一次受長度限制的精確讀取，直接寫入 `Vec` 已預留的容量。後續分段和重試仍重用該緩衝區，結尾的來源檔案長度檢查保持不變。與第二輪相比，同一行程三組配對的中位數在無故障、中段故障、尾段故障和耗盡重試的大檔案情境提升 0.4–1.3%，尾段重試兩次回退 0.6%。8 MiB 加 1 位元組的邊界情境提升 1.4%，64 KiB 對照項大致不變。P95 出現排程離群值，因此本短測只支持小幅 P50 結果，不能代表尾端延遲改善。計時不含 HTTP、簽章、退避等待和雲端原生傳輸。
 
 指令程式在同一個 release 二進位檔中交替執行第二輪原始碼和目前原始碼。每個情境有三組配對，每個版本每組暖身 3 次並計時 41 次。計時外核對位元組數、請求數、完成、中止和重試行為。隔離建置省略設定模組和 TOML 測試，使用快取相依套件。
+
+## Editor undo and redo, eighth pass · 编辑器撤销与重做第八轮 · 編輯器復原與重做第八輪
+
+**AU8** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-8.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · [Editor](../crates/lumora-core/src/annotate/editor.rs) · `6450980` → `work` · 0.7.0
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-selection
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-splice
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-redo
+```
+
+| Metric · 指标 · 指標 | Undo · 撤销 · 復原 P50 µs | × | Redo · 重做 P50 µs | × | P50 ↓ Undo · Redo |
+|---|---:|---:|---:|---:|---:|
+| `other_first_32` | 1.3520 → 1.2920 | 1.05× | 1.3270 → 1.2820 | 1.04× | 4/4 · 4/4 |
+| `other_middle_32` | 1.7070 → 1.2920 | 1.32× | 1.7025 → 1.2970 | 1.31× | 4/4 · 4/4 |
+| `other_last_32` | 2.2285 → 1.2870 | 1.73× | 2.2130 → 1.2920 | 1.71× | 4/4 · 4/4 |
+| `other_insert_32` | 0.3500 → 0.2205 | 1.59× | 0.3705 → 0.2510 | 1.48× | 4/4 · 4/4 |
+| `other_first_1024` | 1.4225 → 1.3120 | 1.08× | 1.3870 → 1.3120 | 1.06× | 4/4 · 4/4 |
+| `other_middle_1024` | 22.6890 → 1.3120 | 17.29× | 22.4185 → 1.3120 | 17.09× | 4/4 · 4/4 |
+| `other_last_1024` | 54.7675 → 1.3170 | 41.59× | 55.2080 → 1.3070 | 42.24× | 4/4 · 4/4 |
+| `other_insert_1024` | 10.3700 → 0.3105 | 33.40× | 10.3755 → 0.3310 | 31.35× | 4/4 · 4/4 |
+| `other_first_4096` | 1.4320 → 1.3270 | 1.08× | 1.3970 → 1.3620 | 1.03× | 4/4 · 4/4 |
+| `other_middle_4096` | 102.6090 → 1.3570 | 75.61× | 105.7135 → 1.3620 | 77.62× | 4/4 · 4/4 |
+| `other_last_4096` | 191.8325 → 1.3370 | 143.48× | 190.9170 → 1.3570 | 140.69× | 4/4 · 4/4 |
+| `other_insert_4096` | 46.2890 → 0.3410 | 135.74× | 46.1090 → 0.3760 | 122.63× | 4/4 · 4/4 |
+| `insert_pen_32` | 0.2350 → 0.2105 | 1.12× | 0.3000 → 0.2955 | 1.02× | 4/4 · 3/4 |
+| `delete_pen_32` | 0.3010 → 0.2955 | 1.02× | 0.2250 → 0.2105 | 1.07× | 3/4 · 3/4 |
+| `insert_pen_1024` | 0.3205 → 0.2805 | 1.14× | 0.3410 → 0.3210 | 1.06× | 3/4 · 1/4 |
+| `delete_pen_1024` | 0.3510 → 0.3400 | 1.03× | 0.3160 → 0.2960 | 1.07× | 2/4 · 2/4 |
+| `nudge_32` | 1.3120 → 1.2920 | 1.02× | 1.2920 → 1.2870 | 1.00× | 4/4 · 1/4 |
+| `nudge_1024` | 1.3775 → 1.3320 | 1.03× | 1.3320 → 1.3170 | 1.01× | 3/4 · 3/4 |
+| `masks_512` | 2.2485 → 2.2480 | 1.00× | 0.7560 → 0.7715 | 0.98× | 1/4 · 1/4 |
+| `clear_1024` | 0.0600 → 0.0550 | 1.09× | 0.0600 → 0.0600 | 1.00× | 2/4 · 0/4 |
+
+**English** · The editor now checks the removed ID after a single edit. Replacing, inserting or moving a layer and changing the crop preserve the selected ID. Batches still check the final document. Discarding a temporary drawing also clears its selection.
+
+`other_first`, `other_middle` and `other_last` time 64 nudges of a rectangle while a different layer is selected during replay. The suffix gives the layer count. `other_insert` times eight editors replaying one badge insertion each with the previous top layer selected. The remaining eight rows repeat AU7 controls. At 4,096 layers with the last layer selected, undo and redo of the nudges sped up by 143.48× and 140.69×. Redoing 512 masks took 2.05% longer. The two repeat pairs measured 151.43×, 154.01× and a 2.63% slowdown respectively. Timings exclude setup, validation, drawing and native UI work.
+
+Both versions used the same driver in isolated Linux x86_64 builds on CPU 1 with Rust 1.99.1. The table uses pairs 1–4 (AB, BA, BA, AB) and shows medians of process P50s and counts of lower P50s. A is `6450980`. Pairs 5–6 (BA, AB) are a separate check. Each process ran three warm-ups and 41 samples per metric. The TSV records P50 and P95 in ms.
+
+**简体中文** · 回放单次删除时，编辑器直接核对被移除的 ID。替换、插入、移动图层或调整裁剪都会保留选区。批量操作仍检查最终文档。丢弃临时图形时也会清除该图形的选区。
+
+`other_first`、`other_middle`、`other_last` 分别在选中首层、中间层、末层时，回放另一矩形的 64 次微调。后缀表示图层数。`other_insert` 计时覆盖八个编辑器，每个选中原顶层并回放一次编号标记插入。后八行沿用 AU7 对照。4,096 层选中末层时，微调撤销和重做分别加速 143.48× 和 140.69×。重做 512 个遮盖耗时增加 2.05%。另两组复测分别为 151.43×、154.01× 和增加 2.63%。计时排除准备、校验、绘制及原生界面。
+
+两版在 Linux x86_64、CPU 1、Rust 1.99.1 隔离构建中使用相同驱动。表格取第 1–4 组（AB、BA、BA、AB）各进程 P50 的中位数，末列列出撤销和重做各自 P50 降低的组数。A 为 `6450980`。第 5–6 组（BA、AB）单独复测。每进程每项预热 3 次、采样 41 次。TSV 以毫秒记录 P50 和 P95。
+
+**繁體中文** · 回放單次刪除時，編輯器直接核對被移除的 ID。替換、插入、移動圖層或調整裁切都會保留選取狀態。批次操作仍檢查最終文件。捨棄暫時圖形時也會清除該圖形的選取狀態。
+
+`other_first`、`other_middle`、`other_last` 分別在選取首層、中間層、末層時，回放另一矩形的 64 次微調。後綴表示圖層數。`other_insert` 計時涵蓋八個編輯器，每個選取原頂層並回放一次編號標記插入。後八列沿用 AU7 對照。4,096 層選取末層時，微調復原和重做分別加速 143.48× 和 140.69×。重做 512 個遮蓋耗時增加 2.05%。另兩組複測分別為 151.43×、154.01× 和增加 2.63%。計時排除準備、驗證、繪製及原生介面。
+
+兩版在 Linux x86_64、CPU 1、Rust 1.99.1 隔離建置中使用相同驅動程式。表格取第 1–4 組（AB、BA、BA、AB）各行程 P50 的中位數，末欄列出復原和重做各自 P50 降低的組數。A 為 `6450980`。第 5–6 組（BA、AB）單獨複測。每行程每項預熱 3 次、取樣 41 次。TSV 以毫秒記錄 P50 和 P95。
+
+<details>
+<summary>Isolated Linux comparison · Linux 隔离对照 · Linux 隔離對照</summary>
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d target/undo-au8.XXXXXX)
+echo "$d"
+mkdir -p "$d"/{tmp,benches,src/editor}
+export TMPDIR="$PWD/$d/tmp" CARGO_TARGET_DIR="$PWD/$d/build" RAYON_NUM_THREADS=1
+cat > "$d/Cargo.toml" <<'TOML'
+[workspace]
+[package]
+name = "lumora-core"
+version = "0.7.0"
+edition = "2021"
+[dependencies]
+serde = {version="=1.0.229", features=["derive"]}
+serde_json = {version="=1.0.154", features=["float_roundtrip"]}
+thiserror = "=2.0.21"
+[profile.release]
+lto="thin"
+codegen-units=1
+strip="symbols"
+panic="abort"
+[lib]
+path="lib.rs"
+[[bench]]
+name="editor"
+harness=false
+TOML
+cat > "$d/lib.rs" <<'RS'
+pub mod geometry;
+pub mod selection;
+pub mod color;
+pub mod snap;
+pub mod annotate;
+pub use geometry::{Point, Rect, Size};
+RS
+git archive 6450980:crates/lumora-core/src {geometry,selection,color,snap}.rs \
+    annotate/{mod,document,editor,path,render,shape,style}.rs | tar -x -C "$d"
+git show 6450980:crates/lumora-ui/src/editor/layers.rs > "$d/src/editor/layers.rs"
+cp crates/lumora-ui/benches/editor.rs "$d/benches/"
+flags=(--manifest-path "$d/Cargo.toml" --offline --locked -j 1)
+cargo generate-lockfile --offline --manifest-path "$d/Cargo.toml"
+for v in base work; do
+  if [[ $v == work ]]; then cp crates/lumora-core/src/annotate/editor.rs "$d/annotate/"; fi
+  taskset -c 1 cargo bench "${flags[@]}" --bench editor --no-run
+  cp "$(find "$d/build/release/deps" -type f -name 'editor-*' -executable -print -quit)" "$d/$v"
+done
+out="$d/report.tsv"
+printf 'pair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$out"
+pair=0
+for order in AB BA BA AB BA AB; do
+  pair=$((pair+1))
+  for letter in "${order:0:1}" "${order:1:1}"; do
+    if [[ $letter == A ]]; then v=base; else v=work; fi
+    for flag in --undo-selection --undo-splice --undo-redo; do
+      taskset -c 1 "$d/$v" "$flag" --bench |
+        awk -v p="$pair" -v v="$v" 'BEGIN{OFS="\t"} NR>1{print p,v,$0}' >> "$out"
+    done
+  done
+done
+wc -l "$out"
+```
+
+</details>
 
 ## Editor undo and redo, seventh pass · 编辑器撤销与重做第七轮 · 編輯器復原與重做第七輪
 

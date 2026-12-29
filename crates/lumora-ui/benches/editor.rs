@@ -1,6 +1,7 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench editor
 //! Append `-- --undo-redo` to time history traversal alone.
 //! Pass `-- --undo-splice` for single-stroke insertion and deletion replay.
+//! Pass `-- --undo-selection` to replay edits with a different layer selected.
 //! Times the shared Rust work separately from the macOS bitmap compositor.
 //! Pass `-- --layers` for a short paired live layer comparison.
 //! Pass `-- --layer-order` for a short paired reorder / undo / redo comparison.
@@ -655,6 +656,36 @@ fn undo_splice() {
     }
 }
 
+fn undo_selection() {
+    for layers in [32, 1024, 4096] {
+        let mut doc = fixture(layers);
+        let before = doc.items().to_vec();
+        // The rotated fixture has a rectangle just above its midpoint.
+        let target = &before[layers / 2 + 1];
+        let mut editor = Editor::with_document(doc.clone());
+        editor.select(Some(target.id));
+        for _ in 0..64 {
+            assert_eq!(editor.handle(Input::Key { key: Key::Nudge(1, 0), shift: false }), Effect::Redraw);
+        }
+        assert_eq!(editor.document().get(target.id).unwrap().shape, target.shape.translated(64.0, 0.0));
+        for (position, index) in [("first", 0), ("middle", layers / 2), ("last", layers - 1)] {
+            let id = before[index].id;
+            assert_eq!(editor.select(Some(id)), Effect::Redraw);
+            assert_eq!(editor.selected(), Some(id));
+            history(&format!("other_{position}_{layers}"), editor.clone(), &before, 64);
+        }
+
+        // One step per editor, as in --undo-splice. Removing the new layer
+        // must leave the previously topmost layer selected.
+        doc.add(Shape::Step { center: Point::new(16.0, 16.0) }, Style::default());
+        let mut editor = Editor::with_document(doc);
+        let id = before.last().unwrap().id;
+        assert_eq!(editor.select(Some(id)), Effect::Redraw);
+        assert_eq!(editor.selected(), Some(id));
+        replay_history(&format!("other_insert_{layers}"), &mut vec![editor; 8], &before, 1, 1);
+    }
+}
+
 fn undo_redo() {
     for (layers, points) in [(32, 32), (1024, 2048)] {
         let doc = fixture(layers);
@@ -813,6 +844,9 @@ fn main() {
     }
     if std::env::args().any(|s| s == "--undo-splice") {
         return undo_splice();
+    }
+    if std::env::args().any(|s| s == "--undo-selection") {
+        return undo_selection();
     }
     if std::env::args().any(|s| s == "--undo-redo") {
         return undo_redo();
