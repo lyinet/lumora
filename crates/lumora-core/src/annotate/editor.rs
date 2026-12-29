@@ -16,7 +16,8 @@
 use crate::geometry::{Handle, Point, Rect, Size};
 
 use super::document::{Annotation, AnnotationId, Document, LayerChanges, LayerEdit};
-use super::path::{push_sample, simplify, snap_angle};
+use super::path::{append_smoothed, simplify, snap_angle, within_gap};
+use super::render::{render, RenderOp};
 use super::shape::{resize_rect, EditHandle, RedactMode, Shape};
 use super::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style};
 use crate::color::Rgb8;
@@ -182,6 +183,7 @@ enum Gesture {
     Creating {
         id: AnnotationId,
         anchor: Point,
+        preview: StrokePreview,
     },
     Moving {
         before: Annotation,
@@ -204,6 +206,29 @@ enum Gesture {
         handle: Handle,
         start: Rect,
     },
+}
+
+/// Owned only by the in-progress gesture. Never stored in undo history.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct StrokePreview {
+    revision: u64,
+    ops: Vec<RenderOp>,
+}
+
+impl StrokePreview {
+    fn update(&mut self, doc: &Document, id: AnnotationId, before: u64) {
+        let Some(item) = doc.get(id) else { return };
+        let (Shape::Pen { points } | Shape::Highlighter { points }) = &item.shape else { return };
+        // A snapped line replaces the whole stroke. An intervening edit
+        // (e.g. a style change) can also invalidate the previous frame.
+        match self.ops.as_mut_slice() {
+            [RenderOp::Shape(op)] if self.revision == before && doc.stroke_append_since(before).is_some() => {
+                append_smoothed(&mut op.path, points)
+            }
+            _ => self.ops = render(item, doc.canvas(), None),
+        }
+        self.revision = doc.revision();
+    }
 }
 
 /// The annotation editor's state.
@@ -255,6 +280,14 @@ impl Editor {
     pub fn document(&self) -> &Document {
         &self.doc
     }
+
+    /// Current freehand preview, if available. Fall back to normal layer
+    /// rendering for other items, missed revisions and completed gestures.
+    pub fn live_stroke(&self, id: AnnotationId) -> Option<&[RenderOp]> {
+        let Gesture::Creating { id: active, preview, .. } = &self.gesture else { return None };
+        (*active == id && preview.revision == self.doc.revision() && !preview.ops.is_empty()).then_some(&preview.ops)
+    }
+
     pub fn tool(&self) -> Tool {
         self.tool
     }
@@ -597,7 +630,7 @@ impl Editor {
         let id = self.doc.new_id();
         self.doc.insert_untracked(Annotation { id, shape, style: self.style });
         self.selected = None;
-        self.gesture = Gesture::Creating { id, anchor: at };
+        self.gesture = Gesture::Creating { id, anchor: at, preview: StrokePreview::default() };
         Effect::Redraw
     }
 
@@ -618,39 +651,47 @@ impl Editor {
     }
 
     fn drag(&mut self, at: Point, shift: bool) -> Effect {
-        match self.gesture.clone() {
+        match self.gesture {
             Gesture::Idle => Effect::None,
-            Gesture::Creating { id, anchor } => {
+            Gesture::Creating { id, anchor, ref mut preview } => {
                 let Some(item) = self.doc.get(id) else { return Effect::None };
-                if matches!(item.shape, Shape::Pen { .. } | Shape::Highlighter { .. }) {
+                if let Shape::Pen { points } | Shape::Highlighter { points } = &item.shape {
                     let straight = shift && matches!(item.shape, Shape::Highlighter { .. });
-                    self.doc.edit_stroke_untracked(id, |points| {
-                        if !straight {
-                            return push_sample(points, at, PEN_MIN_GAP);
-                        }
-                        // Shift replaces the whole marker stroke with a snapped line.
-                        let line = [anchor, snap_angle(anchor, at)];
-                        if points.as_slice() == line {
-                            return false;
-                        }
-                        points.clear();
-                        points.extend_from_slice(&line);
-                        true
-                    });
+                    if !straight && within_gap(points, at, PEN_MIN_GAP) {
+                        return Effect::Redraw;
+                    }
+                    let before = self.doc.revision();
+                    if straight {
+                        self.doc.edit_stroke_untracked(id, |points| {
+                            // Shift replaces the whole marker stroke with a snapped line.
+                            let line = [anchor, snap_angle(anchor, at)];
+                            if points.as_slice() == line {
+                                return false;
+                            }
+                            points.clear();
+                            points.extend_from_slice(&line);
+                            true
+                        });
+                    } else {
+                        self.doc.append_stroke_untracked(id, at);
+                    }
+                    if self.doc.revision() != before {
+                        preview.update(&self.doc, id, before);
+                    }
                 } else {
                     let shape = self.extend_shape(&item.shape, anchor, at, shift);
                     self.doc.set_untracked(Annotation { shape, ..*item });
                 }
                 Effect::Redraw
             }
-            Gesture::Moving { before, grab, .. } => {
+            Gesture::Moving { ref before, grab, ref mut moved } => {
                 let mut a = before.clone();
                 a.shape = before.shape.translated(at.x - grab.x, at.y - grab.y);
                 self.doc.set_untracked(a);
-                self.gesture = Gesture::Moving { before, grab, moved: true };
+                *moved = true;
                 Effect::Redraw
             }
-            Gesture::Resizing { before, handle } => {
+            Gesture::Resizing { ref before, handle } => {
                 let mut a = before.clone();
                 a.shape = Shape::with_handle(&before.shape, handle, at, &before.style, shift);
                 self.doc.set_untracked(a);
@@ -1108,6 +1149,59 @@ mod tests {
             _ => unreachable!(),
         };
         assert!(matches!(e.document().get(id).unwrap().shape, Shape::Text { background: true, .. }));
+    }
+
+    #[test]
+    fn live_stroke_matches_render_through_jitter_snap_and_restyle() {
+        for tool in [Tool::Pen, Tool::Highlighter] {
+            let mut e = editor();
+            e.set_tool(tool);
+            e.set_opacity(60);
+            e.handle(Input::Down { at: p(20.0, 30.0), clicks: 1, shift: false });
+            let id = e.document().items()[0].id;
+            assert!(e.live_stroke(id).is_none());
+            for i in 1..=80 {
+                let at = p(20.0 + 3.0 * f64::from(i), 30.0 + f64::from(i % 7));
+                let shift = (21..=23).contains(&i);
+                e.handle(Input::Drag { at, shift });
+                let rev = e.document().revision();
+                e.handle(Input::Drag { at, shift });
+                assert_eq!(e.document().revision(), rev);
+                let item = e.document().get(id).unwrap();
+                let expected = render(item, e.document().canvas(), None);
+                assert_eq!(e.live_stroke(id), Some(expected.as_slice()));
+                assert!(e.live_stroke(id + 1).is_none());
+                if i == 40 {
+                    e.select(Some(id));
+                    e.set_opacity(35);
+                    assert!(e.live_stroke(id).is_none());
+                }
+            }
+            e.handle(Input::Up { at: p(260.25, 33.0), shift: false });
+            assert!(e.live_stroke(id).is_none());
+            assert_eq!(e.undo(), Effect::Redraw);
+            assert_eq!(e.redo(), Effect::Redraw);
+            assert!(e.live_stroke(id).is_none());
+        }
+    }
+
+    #[test]
+    fn cancelling_or_finishing_drops_the_live_stroke() {
+        for cancel in [true, false] {
+            let mut e = editor();
+            e.set_tool(Tool::Pen);
+            e.handle(Input::Down { at: Point::ZERO, clicks: 1, shift: false });
+            e.handle(Input::Drag { at: p(20.0, 4.0), shift: false });
+            let id = e.document().items()[0].id;
+            assert!(e.live_stroke(id).is_some());
+            if cancel {
+                key(&mut e, Key::Escape);
+            } else {
+                e.set_tool(Tool::Highlighter);
+            }
+            assert!(e.live_stroke(id).is_none());
+            assert_eq!(e.document().is_empty(), cancel);
+        }
     }
 
     #[test]

@@ -356,11 +356,31 @@ pub fn smooth(points: &[Point]) -> Path {
         _ => {}
     }
     path.move_to(points[0]);
+    smooth_from(&mut path, points, 0);
+    path
+}
+
+/// Update the path for `points[..len - 1]` after exactly one append.
+/// The former endpoint gains a neighbour, so only the final segment
+/// needs replacing. At three points this also replaces the initial line.
+pub(super) fn append_smoothed(path: &mut Path, points: &[Point]) {
+    if points.len() < 3 {
+        *path = smooth(points);
+        return;
+    }
+    let start = points.len() - 3;
+    debug_assert_eq!(path.els.len(), points.len() - 1);
+    path.els.truncate(start + 1);
+    smooth_from(path, points, start);
+}
+
+#[inline]
+fn smooth_from(path: &mut Path, points: &[Point], start: usize) {
     // The two handles at a sample share one offset. Repeat the endpoint
     // for the missing neighbour at either end of the stroke.
     let offset = |a: Point, b: Point| Point::new((b.x - a.x) / 6.0, (b.y - a.y) / 6.0);
-    let mut outgoing = points[0] + offset(points[0], points[1]);
-    path.els.extend(points.windows(3).map(|w| {
+    let mut outgoing = points[start] + offset(points[start.saturating_sub(1)], points[start + 1]);
+    path.els.extend(points[start..].windows(3).map(|w| {
         let delta = offset(w[0], w[2]);
         let segment = PathEl::CubicTo(outgoing, w[1] - delta, w[1]);
         outgoing = w[1] + delta;
@@ -369,19 +389,24 @@ pub fn smooth(points: &[Point]) -> Path {
     let end = points.len() - 1;
     let last = points[end];
     path.cubic_to(outgoing, last - offset(points[end - 1], last), last);
-    path
+}
+
+/// A small square strictly inside the filter circle handles common
+/// subpixel jitter. Keep the original distance test near the boundary.
+pub(super) fn within_gap(points: &[Point], p: Point, min_gap: f64) -> bool {
+    let Some(last) = points.last() else { return false };
+    let half = min_gap * 0.5;
+    ((last.x - p.x).abs() < half && (last.y - p.y).abs() < half) || last.distance(p) < min_gap
 }
 
 /// Append a freehand sample unless it is closer than `min_gap` to the last
 /// one (pointer jitter).
 pub fn push_sample(points: &mut Vec<Point>, p: Point, min_gap: f64) -> bool {
-    match points.last() {
-        Some(last) if last.distance(p) < min_gap => false,
-        _ => {
-            points.push(p);
-            true
-        }
+    if within_gap(points, p, min_gap) {
+        return false;
     }
+    points.push(p);
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -654,6 +679,18 @@ mod tests {
     }
 
     #[test]
+    fn appending_one_sample_matches_full_smoothing_at_every_length() {
+        let mut path = Path::new();
+        let mut points = Vec::new();
+        for i in 0..=1024 {
+            let t = f64::from(i / 2); // Include repeated samples and changes of direction.
+            points.push(p((t % 17.0 - 8.0) * 1.125, t / 3.0 - t % 11.0));
+            append_smoothed(&mut path, &points);
+            assert_eq!(path, smooth(&points), "length {}", points.len());
+        }
+    }
+
+    #[test]
     fn smoothing_preserves_control_points_at_joins_and_endpoints() {
         let pts = [p(-0.5, 3.0), p(2.0, 4.75), p(2.0, 4.75), p(0.25, -9.0), p(8.0, 7.5)];
         assert_eq!(smooth(&pts[..2]).els, [PathEl::MoveTo(pts[0]), PathEl::LineTo(pts[1])]);
@@ -678,6 +715,16 @@ mod tests {
         assert!(!push_sample(&mut v, p(0.5, 0.5), 1.5));
         assert!(push_sample(&mut v, p(2.0, 0.0), 1.5));
         assert_eq!(v.len(), 2);
+        let gap = 1.2_f64;
+        let below = f64::from_bits(gap.to_bits() - 1);
+        let above = f64::from_bits(gap.to_bits() + 1);
+        for x in [0.0, 0.25, 0.6, 0.9, below, gap, above, -gap] {
+            for y in [0.0, 0.25, -0.59, 0.6, 0.9, gap] {
+                let at = p(x, y);
+                assert_eq!(within_gap(&[Point::ZERO], at, gap), Point::ZERO.distance(at) < gap);
+            }
+        }
+        assert!(!within_gap(&[], Point::ZERO, gap));
     }
 
     #[test]

@@ -8,7 +8,8 @@
 //! Pass `-- --layer-splice` for paired insertions, removals and badge renumbering.
 //! Pass `-- --layer-text` for inline text confirmation, replacement and deletion.
 //! Pass `-- --layer-finish` for gesture release and crop history with a warm cache.
-//! Pass `-- --layer-stroke` for live freehand samples and filtered pointer jitter.
+//! Pass `-- --layer-stroke` for the original owned stroke display lists.
+//! Pass `-- --layer-stroke-live` to borrow the ops as the native layer builder does.
 //! Pass `-- --layer-tail` for smart redaction batches and their undo / redo.
 //! Pass `-- --layer-replay` for empty canvases and the redaction reuse limit.
 
@@ -541,7 +542,7 @@ fn tail_layers(count: usize, batch: usize) {
 
 // Time 32 pointer events on a displayed stroke. The suffix is the number
 // of points already drawn, independent of the 31 background layers.
-fn stroke_layers(tool: Tool, name: &str, points: usize) {
+fn stroke_layers(tool: Tool, name: &str, points: usize, live: bool) {
     const EVENTS: usize = 32;
     let sample = |i: usize| Point::new(32.0 + 2.0 * (i % 768).abs_diff(384) as f64, 64.0 + (i % 5) as f64);
     let samples = if std::env::args().any(|s| s == "--bench") { 9 } else { 1 };
@@ -555,7 +556,32 @@ fn stroke_layers(tool: Tool, name: &str, points: usize) {
             editor.handle(Input::Drag { at: sample(i), shift: false });
         }
         let mut cache = Layers::new();
-        sync_layers(&mut cache, editor.document(), false);
+        // Borrow through the same interface as the native builder. Keep the
+        // full lists on the validation pass, without timing an artificial
+        // deep copy on every drag. The original owned control still renders
+        // each changed layer in full.
+        let sync = |cache: &mut Layers<Vec<RenderOp>>, editor: &Editor, incremental| {
+            if !live {
+                return sync_layers(cache, editor.document(), incremental);
+            }
+            let doc = black_box(editor.document());
+            let build = |item: &Annotation, step| {
+                let consume = |ops: &[RenderOp]| {
+                    black_box(ops);
+                    if run == 0 {
+                        ops.to_vec()
+                    } else {
+                        Vec::new()
+                    }
+                };
+                match editor.live_stroke(item.id) {
+                    Some(ops) => consume(ops),
+                    None => consume(&lumora_core::annotate::render::render(item, doc.canvas(), step)),
+                }
+            };
+            cache.sync(doc, 2.0, None, build, |_, _| unreachable!())
+        };
+        sync(&mut cache, &editor, false);
         let last = sample(points - 1);
         for (accepted, times) in [(false, &mut jitter), (true, &mut draw)] {
             let revision = editor.document().revision();
@@ -563,7 +589,7 @@ fn stroke_layers(tool: Tool, name: &str, points: usize) {
             for i in 0..EVENTS {
                 let at = if accepted { sample(points + i) } else { Point::new(last.x + 0.25, last.y) };
                 let effect = editor.handle(black_box(Input::Drag { at, shift: false }));
-                let update = sync_layers(&mut cache, editor.document(), true);
+                let update = sync(&mut cache, &editor, true);
                 black_box((&effect, &update));
                 if run == 0 {
                     assert_eq!(effect, Effect::Redraw);
@@ -577,7 +603,15 @@ fn stroke_layers(tool: Tool, name: &str, points: usize) {
             }
             let elapsed = start.elapsed();
             assert_eq!(editor.document().revision() - revision, if accepted { EVENTS as u64 } else { 0 });
-            check_frame(&cache, editor.document());
+            if live && run > 0 {
+                let item = &editor.document().items()[31];
+                assert_eq!(cache.entries()[31].item, *item);
+                if let Some(ops) = editor.live_stroke(item.id) {
+                    assert_eq!(ops, lumora_core::annotate::render::render(item, editor.document().canvas(), None));
+                }
+            } else {
+                check_frame(&cache, editor.document());
+            }
             if run > 0 {
                 times.push(elapsed.as_secs_f64() * 1_000.0);
             }
@@ -786,10 +820,11 @@ fn main() {
         }
         return;
     }
-    if std::env::args().any(|s| s == "--layer-stroke") {
+    let live = std::env::args().any(|s| s == "--layer-stroke-live");
+    if live || std::env::args().any(|s| s == "--layer-stroke") {
         for points in [32, 1024] {
-            stroke_layers(Tool::Pen, "pen", points);
-            stroke_layers(Tool::Highlighter, "highlighter", points);
+            stroke_layers(Tool::Pen, "pen", points, live);
+            stroke_layers(Tool::Highlighter, "highlighter", points, live);
         }
         return;
     }

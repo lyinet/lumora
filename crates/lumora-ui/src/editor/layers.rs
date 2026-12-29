@@ -319,7 +319,7 @@ impl<L> Layers<L> {
         }
         let previous = self.editing;
         self.editing = editing;
-        self.revision = Some(doc.revision());
+        let old_revision = self.revision.replace(doc.revision());
         // Finishing a live drag may only record its undo step.
         if cached.item == *item {
             if previous != editing {
@@ -331,7 +331,18 @@ impl<L> Layers<L> {
         if editing == Some(item.id) {
             hide(&layer, true);
         }
-        cached.item = item.clone();
+        // Only an immediately preceding append can reuse the cached
+        // points. A snapped line or a missed revision can change the prefix.
+        match (&mut cached.item.shape, &item.shape) {
+            (Shape::Pen { points: old }, Shape::Pen { points })
+            | (Shape::Highlighter { points: old }, Shape::Highlighter { points })
+                if old.len() + 1 == points.len()
+                    && old_revision.and_then(|r| doc.stroke_append_since(r)) == Some(index) =>
+            {
+                old.push(points[old.len()]);
+            }
+            _ => cached.item = item.clone(),
+        }
         LayerUpdate::Replace { index, old: std::mem::replace(&mut cached.layer, layer) }
     }
 
@@ -1031,6 +1042,39 @@ mod tests {
         assert!(matches!(update, LayerUpdate::Replace { index: 1, .. }));
         assert_eq!(cache.entries()[1].item, doc.items()[1]);
         assert!(!cache.entries()[1].layer.get());
+    }
+
+    #[test]
+    fn stroke_cache_matches_appends_skipped_frames_snap_and_release() {
+        use lumora_core::annotate::{Editor, Input, Tool};
+        for tool in [Tool::Pen, Tool::Highlighter] {
+            let mut editor = Editor::new(Size::new(640.0, 480.0));
+            editor.set_tool(tool);
+            editor.handle(Input::Down { at: Point::ZERO, clicks: 1, shift: false });
+            let mut cache = Layers::new();
+            let sync = |cache: &mut Layers<_>, editor: &Editor| {
+                let doc = editor.document();
+                cache.sync(doc, 1.0, None, |a, _| a.id, |_, _| unreachable!());
+                assert_eq!(cache.entries()[0].item, doc.items()[0]);
+            };
+            sync(&mut cache, &editor);
+            for i in 1..=48 {
+                let before = editor.document().revision();
+                let shift = i == 24;
+                let at = Point::new(5.0 * f64::from(i), f64::from(i % 7));
+                editor.handle(Input::Drag { at, shift });
+                let doc = editor.document();
+                assert_eq!(doc.replacement_since(before), Some(0));
+                let appending = !(shift && tool == Tool::Highlighter);
+                assert_eq!(doc.stroke_append_since(before), appending.then_some(0));
+                assert_eq!(doc.stroke_append_since(before - 1), None);
+                if i % 10 != 0 {
+                    sync(&mut cache, &editor);
+                }
+            }
+            editor.handle(Input::Up { at: Point::new(240.2, 6.0), shift: false });
+            sync(&mut cache, &editor);
+        }
     }
 
     #[test]

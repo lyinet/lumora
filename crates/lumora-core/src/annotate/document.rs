@@ -177,7 +177,18 @@ pub enum LayerChanges {
 enum LayerHint {
     Reconcile,
     Single(u64, LayerEdit),
+    StrokeAppend { at: u64, index: usize },
     Tail { before: u64, old_len: usize },
+}
+
+impl LayerHint {
+    fn single(self) -> Option<(u64, LayerEdit)> {
+        match self {
+            Self::Single(at, edit) => Some((at, edit)),
+            Self::StrokeAppend { at, index } => Some((at, LayerEdit::Replace(index))),
+            _ => None,
+        }
+    }
 }
 
 /// The document being edited.
@@ -276,12 +287,19 @@ impl Document {
         }
         // A pointer release can update the last frame and then record the
         // gesture. Only use a hint stamped by the actual layer mutation.
-        if let LayerHint::Single(at, edit) = state.layer_hint {
+        if let Some((at, edit)) = state.layer_hint.single() {
             if at == state.layer_revision && revision.checked_add(1) == Some(at) {
                 return LayerChanges::Single(edit);
             }
         }
         LayerChanges::Reconcile
+    }
+
+    /// Layer whose only change since the preceding revision was one new
+    /// freehand sample. General layer consumers still see a replacement.
+    pub fn stroke_append_since(&self, revision: u64) -> Option<usize> {
+        let LayerHint::StrokeAppend { at, index } = self.state.layer_hint else { return None };
+        (at == self.state.revision && revision.checked_add(1) == Some(at)).then_some(index)
     }
 
     /// Previous item count if only a suffix was added or removed since
@@ -305,7 +323,7 @@ impl Document {
     /// Return a hint only for the immediately preceding revision of this
     /// document. A batch or a missed revision requires full reconciliation.
     pub fn layer_edit_since(&self, revision: u64) -> Option<LayerEdit> {
-        let LayerHint::Single(at, edit) = self.state.layer_hint else { return None };
+        let (at, edit) = self.state.layer_hint.single()?;
         (at == self.state.revision && revision.checked_add(1) == Some(at)).then_some(edit)
     }
 
@@ -490,7 +508,7 @@ impl DocumentState {
 
     fn index_of(&self, id: AnnotationId) -> Option<usize> {
         // Selection checks after undo/redo often ask for the layer we just edited.
-        if let LayerHint::Single(at, edit) = self.layer_hint {
+        if let Some((at, edit)) = self.layer_hint.single() {
             let index = match edit {
                 LayerEdit::Insert(index) | LayerEdit::Replace(index) => Some(index),
                 LayerEdit::Reorder { to, .. } => Some(to),
@@ -797,13 +815,26 @@ impl Document {
         }
     }
 
+    fn stroke_mut(&mut self, id: AnnotationId) -> Option<(usize, &mut Vec<Point>)> {
+        let index = self.index_of(id)?;
+        match &mut self.state.items[index].shape {
+            Shape::Pen { points } | Shape::Highlighter { points } => Some((index, points)),
+            _ => None,
+        }
+    }
+
+    /// Only this operation guarantees an unchanged prefix and style.
+    pub(super) fn append_stroke_untracked(&mut self, id: AnnotationId, at: Point) {
+        let Some((index, points)) = self.stroke_mut(id) else { return };
+        points.push(at);
+        self.state.advance_layers(1);
+        self.state.layer_hint = LayerHint::StrokeAppend { at: self.state.revision, index };
+    }
+
     /// Keep the live stroke's allocation across pointer events. The callback
     /// must report whether it changed the points so the layer hint stays valid.
     pub(super) fn edit_stroke_untracked(&mut self, id: AnnotationId, edit: impl FnOnce(&mut Vec<Point>) -> bool) {
-        let Some(index) = self.index_of(id) else { return };
-        let (Shape::Pen { points } | Shape::Highlighter { points }) = &mut self.state.items[index].shape else {
-            return;
-        };
+        let Some((index, points)) = self.stroke_mut(id) else { return };
         if edit(points) {
             self.state.mark_edit(LayerEdit::Replace(index));
         }

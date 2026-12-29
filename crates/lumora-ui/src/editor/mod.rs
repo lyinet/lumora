@@ -1162,7 +1162,10 @@ impl State {
                     doc,
                     text_scale,
                     editing,
-                    |item, step| build_layer(&render_ops(item, canvas, step), &mut ctx),
+                    |item, step| match ed.live_stroke(item.id) {
+                        Some(ops) => build_layer(ops, &mut ctx),
+                        None => build_layer(&render_ops(item, canvas, step), &mut ctx),
+                    },
                     |layer, hidden| layer.setHidden(hidden),
                 );
                 match update {
