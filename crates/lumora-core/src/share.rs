@@ -416,29 +416,33 @@ impl<S: S3CompatibleStore> ShareAdapter for S3CompatibleShareAdapter<S> {
 /// require the local filesystem to be reachable.
 pub struct LocalFileShareAdapter {
     root: PathBuf,
-    // Only the root is immutable. Link checks must still reread the manifest.
+    // Empty scans and missing links never need a URL. Only the root is
+    // immutable. Link checks must still reread the manifest.
     #[cfg(unix)]
-    root_url: String,
+    root_url: std::sync::OnceLock<String>,
     policy: SharePolicy,
 }
 
 impl LocalFileShareAdapter {
     pub fn new(root: PathBuf) -> Self {
-        #[cfg(unix)]
-        let root_url = {
+        Self {
+            root,
+            #[cfg(unix)]
+            root_url: std::sync::OnceLock::new(),
+            policy: SharePolicy::default(),
+        }
+    }
+
+    #[cfg(unix)]
+    fn root_url(&self) -> &str {
+        self.root_url.get_or_init(|| {
             // On Unix the validated object key is already a URL-safe suffix.
-            let mut url = file_url(&root);
+            let mut url = file_url(&self.root);
             if !url.ends_with('/') {
                 url.push('/');
             }
             url
-        };
-        Self {
-            root,
-            #[cfg(unix)]
-            root_url,
-            policy: SharePolicy::default(),
-        }
+        })
     }
 
     /// Apply limits to new links. Existing links retain their original terms.
@@ -499,7 +503,7 @@ impl LocalFileShareAdapter {
         let link = ShareLink {
             id,
             #[cfg(unix)]
-            url: [self.root_url.as_str(), &object_key].concat(),
+            url: [self.root_url(), &object_key].concat(),
             #[cfg(not(unix))]
             url: file_url(&path),
             object_key,
@@ -591,8 +595,9 @@ fn content_type_for_path(path: &Path) -> &'static str {
 fn file_url(path: &Path) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let path = path.to_string_lossy();
-    // Leave room for the separator when encoding a share root.
-    let mut url = String::with_capacity("file://".len() + path.len() + 1);
+    // Allow for the trailing slash and the two extra bytes when the
+    // space in the default "Application Support" directory becomes %20.
+    let mut url = String::with_capacity("file://".len() + path.len() + 3);
     url.push_str("file://");
     for byte in path.as_bytes() {
         if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'.' | b'_' | b'~' | b'/') {

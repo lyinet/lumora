@@ -141,7 +141,7 @@ impl LocalFileShareAdapter {
         }
         check_key(&link.id, &link.object_key)?;
         #[cfg(unix)]
-        let url_matches = link.url.strip_prefix(&self.root_url) == Some(link.object_key.as_ref());
+        let url_matches = link.url.strip_prefix(self.root_url()) == Some(link.object_key.as_ref());
         #[cfg(not(unix))]
         let url_matches = link.url == super::file_url(&path.with_file_name(PAYLOAD_FILE_NAME));
         if !url_matches

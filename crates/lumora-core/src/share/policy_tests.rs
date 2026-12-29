@@ -263,6 +263,29 @@ fn sweep_skips_invalid_names_and_media_types_even_after_decoding() {
 
 #[cfg(unix)]
 #[test]
+fn root_url_is_only_needed_for_publication_and_manifest_checks() {
+    let fixture = Fixture::new();
+    let store = fixture.adapter();
+    assert_eq!(store.purge_and_next(1).unwrap(), (0, None));
+    fs::create_dir(store.root()).unwrap();
+    assert!(store.list().unwrap().is_empty());
+    assert!(store.root_url.get().is_none());
+
+    let link = store.publish_at(&fixture.source(), PRIVATE, 1).unwrap();
+    assert!(store.root_url.get().is_some());
+    let reopened = fixture.adapter();
+    assert_eq!(reopened.purge_and_next(2).unwrap(), (0, Some(61)));
+    assert_eq!(reopened.root_url.get(), store.root_url.get());
+    reopened.revoke(&link).unwrap();
+
+    let fresh = fixture.adapter();
+    fresh.revoke(&link).unwrap();
+    assert!(fresh.root_url.get().is_none());
+    assert!(reopened.list().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
 fn published_urls_match_full_payload_paths_after_restart() {
     use std::os::unix::ffi::OsStrExt;
 

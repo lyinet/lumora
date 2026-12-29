@@ -1,7 +1,8 @@
 //! Local link operations. Use --publish to time the first and later shares
 //! of a 64 KiB export. Compare the public read operation with the
 //! metadata-only path used by Manage Local Links. Use --revoke to compare
-//! first and repeated revocations with reused and fresh adapters. No UI or network.
+//! first and repeated revocations with reused and fresh adapters. --startup
+//! includes creating a fresh adapter for each sweep or list. No UI or network.
 use lumora_core::share::{
     LocalFileShareAdapter, LocalShare, ShareAdapter, ShareError, ShareOptions, SharePrivacy, ShareSource,
 };
@@ -112,6 +113,40 @@ fn publish(path: &std::path::Path, config: BenchConfig) {
     }
 }
 
+fn startup(scratch: &std::path::Path, config: BenchConfig) {
+    // Like share_io, build the root path and adapter for every operation.
+    // The directory and any published copy are prepared outside timing.
+    let parent = scratch.join("Library/Application Support/Lumora");
+    fs::create_dir_all(&parent).unwrap();
+    let fresh = || LocalFileShareAdapter::new(parent.join("Shares"));
+    let run = |state: &str, expected: &[LocalShare], next: Option<u64>| {
+        report(
+            config,
+            &format!("{state}_sweep"),
+            measure(config, || fresh().purge_and_next(130), |result| assert_eq!(result, (0, next))),
+        );
+        report(
+            config,
+            &format!("{state}_list"),
+            measure(config, || fresh().list(), |shares| assert!(shares == expected)),
+        );
+    };
+
+    println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
+    run("missing", &[], None);
+    let store = fresh();
+    assert!(!store.root().try_exists().unwrap());
+    fs::create_dir(store.root()).unwrap();
+    run("empty", &[], None);
+    let path = scratch.join("export.png");
+    fs::write(&path, b"export").unwrap();
+    let source = ShareSource::from_capture(&path).unwrap();
+    let options = ShareOptions { privacy: SharePrivacy::Private, expires_in_secs: Some(60) };
+    let link = store.publish_at(&source, options, 100).unwrap();
+    fs::remove_file(path).unwrap();
+    run("live", &[LocalShare { link, file_name: source.file_name().to_owned() }], Some(160));
+}
+
 fn manage(store: &LocalFileShareAdapter, path: &std::path::Path, config: BenchConfig) {
     let expected = publish_batch(store, path, config);
     println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
@@ -177,6 +212,9 @@ fn main() {
     let path = std::env::temp_dir().join(format!("lumora-links-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let scratch = Scratch(path);
+    if std::env::args().any(|arg| arg == "--startup") {
+        return startup(&scratch.0, config);
+    }
     let store = LocalFileShareAdapter::new(scratch.0.join("分享 #1"));
     let path = scratch.0.join("export.png");
     if std::env::args().any(|arg| arg == "--publish") {
