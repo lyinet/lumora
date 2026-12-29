@@ -95,15 +95,21 @@ fn send_parts(
     const ALIGN: usize = 64;
     let mut buffer = Vec::<u8>::with_capacity(PART_BYTES + ALIGN);
     let padding = (buffer.as_ptr() as usize).wrapping_neg() % ALIGN;
+    buffer.resize(padding, 0);
     let mut remaining = total_bytes;
     let mut number = 1;
     while remaining > 0 {
         let len = remaining.min(PART_BYTES as u64);
-        buffer.resize(padding, 0);
-        // Bound each read to the announced length. Only expose initialized bytes,
-        // and keep them unchanged until all attempts for this part have finished.
-        if file.take(len).read_to_end(&mut buffer)? as u64 != len {
-            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        if number == 1 {
+            // Initialize the first full part without zeroing the payload.
+            if file.take(len).read_to_end(&mut buffer)? as u64 != len {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+            }
+        } else {
+            // Later parts fit in the initialized slice. Trim the tail before
+            // reading so neither a short read nor file growth can leak bytes.
+            buffer.truncate(padding + len as usize);
+            file.read_exact(&mut buffer[padding..])?;
         }
         put_with_retry(store, || upload.put_part(number, &buffer[padding..]))?;
         remaining -= len;

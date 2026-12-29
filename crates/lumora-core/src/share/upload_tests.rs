@@ -26,7 +26,7 @@ enum Fault {
     Finish,
     Link,
     TruncateOnBegin,
-    TruncateAndRetry,
+    TruncateAndRetry(u32),
     Resize(u32, u64),
 }
 
@@ -167,7 +167,7 @@ impl MultipartUpload for &Store {
         let address = bytes.as_ptr() as usize;
         assert_eq!(*self.buffer.lock().unwrap().get_or_insert(address), address);
         match self.fault {
-            Fault::TruncateAndRetry if self.source.path().metadata()?.len() > 0 => {
+            Fault::TruncateAndRetry(part) if part == number && self.source.path().metadata()?.len() > 0 => {
                 fs::OpenOptions::new().write(true).open(self.source.path())?.set_len(0)?;
                 return Err(Error::from(ErrorKind::TimedOut).into());
             }
@@ -289,6 +289,13 @@ fn short_middle_read_never_sends_a_partial_or_stale_part() {
 }
 
 #[test]
+fn short_tail_aborts_before_sending_bytes_from_the_previous_part() {
+    let store = Store::new(P + 13, Fault::Resize(1, P as u64 + 12));
+    let err = publish(store, &[Begin, Part(1, P), Abort]).unwrap_err();
+    assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
+}
+
+#[test]
 fn growth_before_tail_never_extends_the_announced_payload() {
     let store = Store::new(P + 13, Fault::Resize(1, 2 * P as u64));
     let err = publish(store, &[Begin, Part(1, P), Part(2, 13), Abort]).unwrap_err();
@@ -297,9 +304,16 @@ fn growth_before_tail_never_extends_the_announced_payload() {
 
 #[test]
 fn first_retry_reuses_buffered_bytes_after_source_truncation() {
-    let err = publish(Store::new(P + 1, Fault::TruncateAndRetry), &[Begin, Part(1, P), Wait(50), Part(1, P), Abort])
-        .unwrap_err();
+    let store = Store::new(P + 1, Fault::TruncateAndRetry(1));
+    let err = publish(store, &[Begin, Part(1, P), Wait(50), Part(1, P), Abort]).unwrap_err();
     assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
+}
+
+#[test]
+fn tail_retry_resends_only_buffered_tail_then_rejects_truncation() {
+    let store = Store::new(P + 13, Fault::TruncateAndRetry(2));
+    let err = publish(store, &[Begin, Part(1, P), Part(2, 13), Wait(50), Part(2, 13), Abort]).unwrap_err();
+    assert!(matches!(err, ShareError::InvalidSource(_)));
 }
 
 #[test]
