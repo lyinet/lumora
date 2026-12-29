@@ -185,7 +185,12 @@ fn sparse_selection_falls_back_for_short_names_and_colliding_suffixes() {
 #[test]
 fn shared_endings_index_first_rows_in_history_order() {
     use crate::history::drain_indexed_primary;
-    for template in ["shots/{}/Shared/same.PNG", "shots/Lumora {} at 12.00.00.PNG"] {
+    for template in [
+        "shots/{}/Shared/same.PNG",
+        "shots/{}/Shared/Images/same.PNG",
+        "shots/{}/x/a/b/c/d/e/f/g/h/i/same.PNG",
+        "shots/Lumora {} at 12.00.00.PNG",
+    ] {
         let path = |n: usize| PathBuf::from(template.replace("{}", &format!("{n:05}")));
         let row = |path, kind, len| HistoryItem::new(path, kind, FileMeta { len, modified: len + 1, created: 1 });
         let mut rows = vec![row("unrelated.png".into(), ItemKind::Screenshot, 1); 64];
@@ -237,6 +242,48 @@ fn common_folder_checks_both_separators_and_non_utf8_names() {
     ]);
     let actual = selected_sources(&rows, selected);
     assert_eq!(actual, [22, 23, 24, 25].map(|i| ExportSource::from_item(&rows[i]).unwrap()));
+}
+
+#[cfg(unix)]
+#[test]
+fn deep_selection_matches_short_and_non_utf8_folders_across_aliases() {
+    use crate::history::drain_indexed_primary;
+    use std::os::unix::ffi::OsStrExt;
+    let path = |bytes: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+    let row = |bytes: &[u8], len| {
+        HistoryItem::new(path(bytes), ItemKind::Screenshot, FileMeta { len, modified: len, created: 1 })
+    };
+    let rows = [
+        row(b"a/01/X/YZsame.png", 1),
+        row(b"a/01/XYY/Z/same.png", 2),
+        row(b"a/01/X/../Z/same.png", 3),
+        row(b"a/01/X/Q/Z/same.png", 4),
+        row(b"a/long01/X/Y/Z/same.png", 5),
+        row(b"a/d\xff//X/./Y//Z/same.png/.", 6),
+        row(b"a/01/X/Y/Z/same.png", 7),
+        row(b"a/d\xff/X/Y/Z/same.png", 8),
+    ];
+    let mut selected = HashSet::from([
+        path(b"a/01//X/./Y/Z//same.png"),
+        path(b"a/d\xff/X/Y/Z/same.png"),
+        path(b"a/long02/X/Y/Z/same.png"),
+    ]);
+    let hits = drain_indexed_primary(&rows, &mut selected).expect("distinct two-byte directory keys");
+    assert_eq!(hits.map(|(item, _)| item.size_bytes).collect::<Vec<_>>(), [6, 7]);
+    assert!(selected.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn deep_collision_limit_restores_every_request() {
+    use crate::history::drain_indexed_primary;
+    // Nine distinct paths share one key. A second key avoids the
+    // single-bucket shortcut and exercises failure after draining.
+    let mut selected: HashSet<_> = (0..9).map(|i| PathBuf::from(format!("{i}/0012/x/y/same.png"))).collect();
+    selected.insert("0/0034/x/y/same.png".into());
+    let original = selected.clone();
+    assert!(drain_indexed_primary(&[], &mut selected).is_none());
+    assert_eq!(selected, original);
 }
 
 #[cfg(unix)]

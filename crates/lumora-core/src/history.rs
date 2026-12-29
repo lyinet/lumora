@@ -601,11 +601,18 @@ fn primary_matcher(path: &Path) -> impl Fn(&HistoryItem) -> bool + '_ {
             if compact && bytes.len() <= raw.len() {
                 return bytes == raw;
             }
-            if !bytes.ends_with(name) && !matches!(bytes.last(), Some(b'/' | b'.')) {
-                return false;
-            }
-            // A longer candidate needs Path comparison only if it has aliases.
-            if compact && plain(bytes) {
+            if let Some(prefix) = bytes.strip_suffix(name) {
+                // A longer spelling of a compact path needs an alias.
+                // The matched filename cannot contain one, so only scan
+                // the directory, excluding its separator. A path without
+                // a filename (e.g. "..") still needs the complete check.
+                if compact {
+                    let dir = if name.is_empty() { bytes } else { prefix.strip_suffix(b"/").unwrap_or(prefix) };
+                    if plain(dir) {
+                        return false;
+                    }
+                }
+            } else if !matches!(bytes.last(), Some(b'/' | b'.')) {
                 return false;
             }
         }
@@ -639,15 +646,14 @@ struct SuffixIndex<'a> {
 }
 
 #[cfg(unix)]
-#[derive(Clone, Copy)]
 enum PathWindow {
     Filename,
     // Mixed names with colliding tails. Locate the parent in each path.
     Parent,
     // Skip a common filename ending, measured in bytes.
     BeforeEnding(usize),
-    // Identical names. Skip the filename and optionally one shared directory.
-    Folder { name_len: usize, shared: Option<usize> },
+    // Skip the filename and each shared directory, from the leaf up.
+    Folder { name_len: usize, shared: Box<[usize]> },
 }
 
 #[cfg(unix)]
@@ -662,16 +668,24 @@ impl<'a> SuffixIndex<'a> {
     const MAX_DEPTH: usize = 8;
 
     fn new(paths: &'a [PathBuf]) -> Option<Self> {
+        let (window, width) = Self::window(paths.iter())?;
+        Self::from_window(paths, window, width)
+    }
+
+    // Choose a window while the export selection can still be borrowed.
+    // Unusable folders can then fall back without draining and rehashing it.
+    fn window<'p>(paths: impl Iterator<Item = &'p PathBuf> + Clone) -> Option<(PathWindow, usize)> {
         // Different eight-byte tails need no component parsing when
         // all eight bytes fit within each filename.
         let tail = |p: &PathBuf| p.as_os_str().as_encoded_bytes().last_chunk::<8>().copied();
-        if let [first, second, ..] = paths {
-            if tail(first) != tail(second) && paths.iter().all(|p| tail(p).is_some_and(|t| !t.contains(&b'/'))) {
-                return Self::build(paths, PathWindow::Filename, 8).or_else(|| Self::by_parent(paths));
+        let mut pair = paths.clone();
+        if let (Some(first), Some(second)) = (pair.next(), pair.next()) {
+            if tail(first) != tail(second) && paths.clone().all(|p| tail(p).is_some_and(|t| !t.contains(&b'/'))) {
+                return Some((PathWindow::Filename, 8));
             }
         }
 
-        let mut names = paths.iter().map(|p| search_file_name(Self::trim(p)).as_encoded_bytes());
+        let mut names = paths.clone().map(|p| search_file_name(Self::trim(p)).as_encoded_bytes());
         let first = names.next()?;
         let Some(other) = names.find(|name| *name != first) else {
             return Self::by_folder(paths, first.len());
@@ -694,7 +708,14 @@ impl<'a> SuffixIndex<'a> {
         } else {
             PathWindow::Filename
         };
-        Self::build(paths, window, shortest.min(8)).or_else(|| Self::by_parent(paths))
+        Some((window, shortest.min(8)))
+    }
+
+    fn from_window(paths: &'a [PathBuf], window: PathWindow, width: usize) -> Option<Self> {
+        if matches!(window, PathWindow::Folder { .. }) {
+            return Self::build(paths, window, width);
+        }
+        Self::build(paths, window, width).or_else(|| Self::by_parent(paths))
     }
 
     // Only strip trailing separators and entire "." components. Keep
@@ -735,8 +756,11 @@ impl<'a> SuffixIndex<'a> {
     }
 
     fn build(paths: &'a [PathBuf], window: PathWindow, width: usize) -> Option<Self> {
+        // Numbered folders can be just two or three bytes wide. Keep
+        // the same chain limit and require more than one occupied bucket.
+        let minimum = if matches!(window, PathWindow::Folder { .. }) { 2 } else { 4 };
         // Reserve u32::MAX for the end of each chain.
-        if width < 4 || paths.len() >= u32::MAX as usize {
+        if width < minimum || paths.len() >= u32::MAX as usize {
             return None;
         }
         let size = (2 * paths.len()).next_power_of_two().max(256);
@@ -795,7 +819,13 @@ impl<'a> SuffixIndex<'a> {
         match self.window {
             PathWindow::Filename => Some(self.tail(path)),
             PathWindow::Parent => Some(self.tail(Self::parent(path))),
-            PathWindow::Folder { name_len, shared } => Some(self.tail(Self::directory(path, name_len, shared)?)),
+            PathWindow::Folder { name_len, ref shared } => {
+                let mut dir = Self::above(Self::trim(path), name_len)?;
+                for &len in shared {
+                    dir = Self::above(dir, len)?;
+                }
+                Some(self.tail(dir))
+            }
             PathWindow::BeforeEnding(skip) => {
                 let bytes = Self::trim(path).as_os_str().as_encoded_bytes();
                 let prefix = &bytes[..bytes.len().checked_sub(skip)?];
@@ -829,50 +859,59 @@ impl<'a> SuffixIndex<'a> {
         self.find(path, key, head)
     }
 
-    // All requests have the same filename. Jump over its known length
-    // instead of searching for a separator in every history row.
-    fn directory(path: &Path, name_len: usize, shared: Option<usize>) -> Option<&Path> {
-        fn above(path: &Path, len: usize) -> Option<&Path> {
-            use std::os::unix::ffi::OsStrExt;
-            let bytes = path.as_os_str().as_bytes();
-            let end = bytes.len().checked_sub(len + 1)?;
-            (bytes[end] == b'/').then(|| SuffixIndex::trim(Path::new(std::ffi::OsStr::from_bytes(&bytes[..end]))))
-        }
-
-        // For date/Shared/Screen.png, skip the shared folder as well.
-        // Check for aliases at each boundary. The full Path still decides.
-        let parent = above(Self::trim(path), name_len)?;
-        match shared {
-            Some(len) => above(parent, len),
-            None => Some(parent),
-        }
+    // Jump over a known component length, checking the separator and
+    // stripping aliases at each boundary. Full paths still decide matches.
+    fn above(path: &Path, len: usize) -> Option<&Path> {
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = path.as_os_str().as_bytes();
+        let end = bytes.len().checked_sub(len + 1)?;
+        (bytes[end] == b'/').then(|| Self::trim(Path::new(std::ffi::OsStr::from_bytes(&bytes[..end]))))
     }
 
-    fn by_folder(paths: &'a [PathBuf], name_len: usize) -> Option<Self> {
+    #[inline(never)]
+    fn by_folder<'p>(paths: impl Iterator<Item = &'p PathBuf>, name_len: usize) -> Option<(PathWindow, usize)> {
         if name_len == 0 {
             return None;
         }
-        let folder = search_file_name(Self::directory(paths.first()?, name_len, None)?);
-        let shared = (!folder.is_empty()
-            && paths.iter().skip(1).all(|p| Self::directory(p, name_len, None).map(search_file_name) == Some(folder)))
-        .then_some(folder.len());
-        // An identical grandparent would occupy a single bucket. Skip
-        // both allocations and the collision chain in that case.
-        let first = search_file_name(Self::directory(paths.first()?, name_len, shared)?);
-        let mut width = first.len().min(8);
-        let mut varied = false;
-        for path in &paths[1..] {
-            let name = search_file_name(Self::directory(path, name_len, shared)?);
-            varied = varied || name != first;
-            width = width.min(name.len());
-            if width < 4 {
+        let mut dirs = Vec::with_capacity(paths.size_hint().0);
+        for path in paths {
+            dirs.push(Self::above(Self::trim(path), name_len)?);
+        }
+        let mut shared = Vec::new();
+        // Move each cursor only once per level, even for long shared tails.
+        loop {
+            let first = search_file_name(dirs.first()?);
+            if first.is_empty() {
                 return None;
             }
+            let mut width = first.len().min(8);
+            let mut varied = false;
+            for dir in &dirs[1..] {
+                let name = search_file_name(dir);
+                varied |= name != first;
+                width = width.min(name.len());
+            }
+            if varied {
+                // Identical tails would fill just one bucket, even if
+                // the directory names have different lengths.
+                let tail = &first.as_encoded_bytes()[first.len() - width..];
+                if width < 2 || dirs[1..].iter().all(|dir| dir.as_os_str().as_encoded_bytes().ends_with(tail)) {
+                    return None;
+                }
+                return Some((PathWindow::Folder { name_len, shared: shared.into_boxed_slice() }, width));
+            }
+            shared.push(first.len());
+            for dir in &mut dirs {
+                *dir = Self::above(dir, first.len())?;
+            }
         }
-        if !varied {
-            return None;
+    }
+
+    fn export_hits<'r>(&self, items: &'r [HistoryItem]) -> Vec<(usize, &'r HistoryItem)> {
+        if matches!(self.window, PathWindow::Filename) {
+            return primary_hits(items, self.paths.len(), |path| self.filename_slot(path));
         }
-        Self::build(paths, PathWindow::Folder { name_len, shared }, width)
+        primary_hits(items, self.paths.len(), |path| self.slot(path))
     }
 
     // Keep the full comparison out of the scan loop for empty buckets.
@@ -899,33 +938,15 @@ pub(crate) fn drain_indexed_primary<'a>(
     items: &'a [HistoryItem],
     selected: &mut HashSet<PathBuf>,
 ) -> Option<impl Iterator<Item = (&'a HistoryItem, PathBuf)>> {
-    // Three identical trailing components defeat all supported windows.
-    // Avoid draining and rehashing a known fallback.
-    let mut sample = selected.iter();
-    let first = sample.next()?;
-    if sample
-        .take(SuffixIndex::MAX_DEPTH)
-        .all(|path| path.components().rev().take(3).eq(first.components().rev().take(3)))
-    {
-        return None;
-    }
-
+    let (window, width) = SuffixIndex::window(selected.iter())?;
     let mut paths: Vec<_> = selected.drain().collect();
-    let Some(hits) = export_hits(items, &paths) else {
+    let Some(index) = SuffixIndex::from_window(&paths, window, width) else {
         selected.extend(paths);
         return None;
     };
+    let hits = index.export_hits(items);
     // The index borrows the paths. Move them only after the last lookup.
     Some(hits.into_iter().map(move |(slot, row)| (row, std::mem::take(&mut paths[slot]))))
-}
-
-#[cfg(unix)]
-fn export_hits<'a>(items: &'a [HistoryItem], paths: &[PathBuf]) -> Option<Vec<(usize, &'a HistoryItem)>> {
-    let index = SuffixIndex::new(paths)?;
-    if matches!(index.window, PathWindow::Filename) {
-        return Some(primary_hits(items, paths.len(), |path| index.filename_slot(path)));
-    }
-    Some(primary_hits(items, paths.len(), |path| index.slot(path)))
 }
 
 #[cfg(unix)]
@@ -2278,7 +2299,7 @@ mod tests {
             history.items.clone_from(&rows);
             assert!(history.remove_many(&paths));
             assert!(history.items.is_empty());
-            let hits = export_hits(&rows, &paths).expect("each date has a distinct key");
+            let hits = index.export_hits(&rows);
             assert_eq!(hits.len(), rows.len());
             for ((slot, row), expected) in hits.iter().zip(&rows) {
                 assert_eq!(paths[*slot], expected.path);
@@ -2382,7 +2403,7 @@ mod tests {
             path(b"shots/missing/Shared/photo."),
         ];
         let lookup = SuffixIndex::new(&paths).unwrap();
-        assert!(matches!(lookup.window, PathWindow::Folder { shared: Some(_), .. }));
+        assert!(matches!(lookup.window, PathWindow::Folder { ref shared, .. } if shared.as_ref() == [6]));
         assert_eq!(lookup.entries.len(), 3);
         let mut index = HistoryIndex::default();
         for (i, p) in [
@@ -2418,6 +2439,33 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn batch_deep_folders_preserve_request_order_and_remove_all_aliases() {
+        let paths = ["a/02/x/Y/Z/same.png", "a/01//x/./Y/Z/same.png", "a/02/x/Y//Z/same.png/."].map(PathBuf::from);
+        let lookup = SuffixIndex::new(&paths).unwrap();
+        assert_eq!(lookup.entries.len(), 2);
+        let mut index = HistoryIndex::default();
+        for (n, path) in [
+            "a/01/x/Y/Z/same.png/.",
+            "b/02/x/Y/Z/same.png",
+            "a/02//./x/Y/./Z//same.png",
+            "a/01/x/Y/Z/same.png",
+            "a/02/x/../Z/same.png",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(lookup.slot(Path::new(path)), paths.iter().position(|p| p == Path::new(path)));
+            index.items.push(item(path, ItemKind::Screenshot, n as u64));
+        }
+        let rows = &index.items;
+        assert_eq!(selected_for_trash(rows, &paths), [&rows[2], &rows[0]]);
+        let kept = [rows[1].clone(), rows[4].clone()];
+        assert!(index.remove_many(&paths));
+        assert_eq!(index.items, kept);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn batch_mixed_names_use_the_parent_after_filename_collisions() {
         let mut paths: Vec<PathBuf> = (0..12).map(|i| format!("shots/{i:04}//same.png").into()).collect();
         paths.push("shots/0012/other.png".into());
@@ -2436,7 +2484,7 @@ mod tests {
     fn batch_same_name_uses_parent_but_checks_the_whole_path() {
         let paths = ["root/0002/shot.png", "root//0001/./shot.png/.", "root/0002//shot.png"].map(PathBuf::from);
         let lookup = SuffixIndex::new(&paths).unwrap();
-        assert!(matches!(lookup.window, PathWindow::Folder { shared: None, .. }));
+        assert!(matches!(lookup.window, PathWindow::Folder { ref shared, .. } if shared.is_empty()));
         assert_eq!(lookup.entries.len(), 2);
         let mut index = HistoryIndex::default();
         for (i, path) in [

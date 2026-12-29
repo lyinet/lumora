@@ -1,5 +1,5 @@
 //! Short, paired comparison within this build. No real captures are read.
-//! Use --queue-4, --queue-5 or --queue-6 on both revisions for selection only, optionally with --reverse.
+//! Use --queue-4 through --queue-7 on both revisions for selection only, optionally with --reverse.
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
@@ -113,6 +113,7 @@ fn selection_cases(rounds: usize, reverse: bool) {
         }
     }
     let (mut daily, mut aliases, mut template, mut deep, mut varied);
+    let (mut archive, mut deep_alias, mut short_folder, mut deep_mixed, mut deep_collision);
     if rounds >= 6 {
         daily = repeated.clone();
         template = repeated.clone();
@@ -140,6 +141,31 @@ fn selection_cases(rounds: usize, reverse: bool) {
             ("deep", &deep, ROWS, 128),
             ("varied", &varied, ROWS, 128),
         ]);
+        if rounds >= 7 {
+            archive = repeated.clone();
+            deep_alias = repeated.clone();
+            short_folder = repeated.clone();
+            deep_mixed = deep.clone();
+            deep_collision = deep.clone();
+            for i in 0..ROWS {
+                archive[i].path = format!("Captures/{i:05}/Archive/Media/Raw/Images/Screenshot.png").into();
+                deep_alias[i].path = format!("Captures/{i:05}//Shared/./Images//Screenshot.png/.").into();
+                short_folder[i].path = format!("Captures/{i:03x}/Shared/Images/Screenshot.png").into();
+                deep_collision[i].path = format!("Captures/{i:05}-processed/Shared/Images/Screenshot.png").into();
+                if i % 8 != 7 {
+                    deep_mixed[i].path = format!("Other/{i:04}/Capture-{i}.png").into();
+                }
+            }
+            cases.extend([
+                ("deep_pair", &deep, ROWS, 2),
+                ("deep_sparse", &deep, ROWS, 16),
+                ("deep_alias", &deep_alias, ROWS, 128),
+                ("deep_mixed", &deep_mixed, ROWS, 128),
+                ("archive", &archive, ROWS, 128),
+                ("short_folder", &short_folder, ROWS, 128),
+                ("deep_collision", &deep_collision, ROWS, 128),
+            ]);
+        }
     }
     if reverse {
         cases.reverse();
@@ -154,7 +180,7 @@ fn selection_cases(rounds: usize, reverse: bool) {
             let requests: Vec<PathBuf> = expected
                 .iter()
                 .map(|s| match metric {
-                    "daily_alias" => s.path().components().collect(),
+                    "daily_alias" | "deep_alias" => s.path().components().collect(),
                     _ => s.path().to_owned(),
                 })
                 .collect();
@@ -224,7 +250,7 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 }
 
 fn main() {
-    for (flag, rounds) in [("--queue-6", 6), ("--queue-5", 5), ("--queue-4", 4)] {
+    for (flag, rounds) in [("--queue-7", 7), ("--queue-6", 6), ("--queue-5", 5), ("--queue-4", 4)] {
         if std::env::args().any(|arg| arg == flag) {
             return selection_cases(rounds, std::env::args().any(|arg| arg == "--reverse"));
         }
