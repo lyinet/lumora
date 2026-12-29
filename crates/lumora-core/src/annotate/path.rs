@@ -356,47 +356,55 @@ pub fn smooth(points: &[Point]) -> Path {
         _ => {}
     }
     path.move_to(points[0]);
-    smooth_from(&mut path, points, 0);
-    path
-}
-
-/// Update the path for `points[..len - 1]` after exactly one append.
-/// The former endpoint gains a neighbour, so only the final segment
-/// needs replacing. At three points this also replaces the initial line.
-pub(super) fn append_smoothed(path: &mut Path, points: &[Point]) {
-    if points.len() < 3 {
-        *path = smooth(points);
-        return;
-    }
-    let start = points.len() - 3;
-    debug_assert_eq!(path.els.len(), points.len() - 1);
-    path.els.truncate(start + 1);
-    smooth_from(path, points, start);
-}
-
-#[inline]
-fn smooth_from(path: &mut Path, points: &[Point], start: usize) {
-    // The two handles at a sample share one offset. Repeat the endpoint
-    // for the missing neighbour at either end of the stroke.
-    let offset = |a: Point, b: Point| Point::new((b.x - a.x) / 6.0, (b.y - a.y) / 6.0);
-    let mut outgoing = points[start] + offset(points[start.saturating_sub(1)], points[start + 1]);
-    path.els.extend(points[start..].windows(3).map(|w| {
-        let delta = offset(w[0], w[2]);
+    let mut outgoing = points[0] + smooth_offset(points[0], points[1]);
+    path.els.extend(points.windows(3).map(|w| {
+        let delta = smooth_offset(w[0], w[2]);
         let segment = PathEl::CubicTo(outgoing, w[1] - delta, w[1]);
         outgoing = w[1] + delta;
         segment
     }));
     let end = points.len() - 1;
     let last = points[end];
-    path.cubic_to(outgoing, last - offset(points[end - 1], last), last);
+    path.cubic_to(outgoing, last - smooth_offset(points[end - 1], last), last);
+    path
 }
 
-/// A small square strictly inside the filter circle handles common
-/// subpixel jitter. Keep the original distance test near the boundary.
+// The handles on either side of a sample share this offset. Repeat
+// the endpoint for the missing neighbour at either end of the stroke.
+#[inline]
+fn smooth_offset(a: Point, b: Point) -> Point {
+    Point::new((b.x - a.x) / 6.0, (b.y - a.y) / 6.0)
+}
+
+/// Update the path for `points[..len - 1]` after exactly one append.
+/// The former endpoint gains a neighbour. Of the existing cubic control
+/// points, only the incoming handle at that endpoint changes.
+pub(super) fn append_smoothed(path: &mut Path, points: &[Point]) {
+    let [.., a, b, c] = *points else {
+        *path = smooth(points);
+        return;
+    };
+    debug_assert_eq!(path.els.len(), points.len() - 1);
+    let delta = smooth_offset(a, c);
+    let last = path.els.last_mut().unwrap();
+    if let PathEl::CubicTo(_, incoming, _) = last {
+        *incoming = b - delta;
+    } else {
+        // The third sample turns the initial straight line into a curve.
+        *last = PathEl::CubicTo(a + smooth_offset(a, b), b - delta, b);
+    }
+    path.cubic_to(b + delta, c - smooth_offset(b, c), c);
+}
+
+/// Skip the distance calculation well inside the filter circle or outside
+/// its bounding square. Samples exactly on the boundary are accepted.
+#[inline]
 pub(super) fn within_gap(points: &[Point], p: Point, min_gap: f64) -> bool {
     let Some(last) = points.last() else { return false };
+    let dx = (last.x - p.x).abs();
+    let dy = (last.y - p.y).abs();
     let half = min_gap * 0.5;
-    ((last.x - p.x).abs() < half && (last.y - p.y).abs() < half) || last.distance(p) < min_gap
+    (dx < half && dy < half) || (dx < min_gap && dy < min_gap && last.distance(p) < min_gap)
 }
 
 /// Append a freehand sample unless it is closer than `min_gap` to the last
@@ -718,8 +726,9 @@ mod tests {
         let gap = 1.2_f64;
         let below = f64::from_bits(gap.to_bits() - 1);
         let above = f64::from_bits(gap.to_bits() + 1);
-        for x in [0.0, 0.25, 0.6, 0.9, below, gap, above, -gap] {
-            for y in [0.0, 0.25, -0.59, 0.6, 0.9, gap] {
+        let offsets = [0.0, 0.25, -0.59, 0.6, 0.9, below, gap, above, -below, -gap, -above, 4.0];
+        for x in offsets {
+            for y in offsets {
                 let at = p(x, y);
                 assert_eq!(within_gap(&[Point::ZERO], at, gap), Point::ZERO.distance(at) < gap);
             }

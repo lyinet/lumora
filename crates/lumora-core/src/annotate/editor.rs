@@ -654,7 +654,9 @@ impl Editor {
         match self.gesture {
             Gesture::Idle => Effect::None,
             Gesture::Creating { id, anchor, ref mut preview } => {
-                let Some(item) = self.doc.get(id) else { return Effect::None };
+                // A creation normally stays at the top of the paint order.
+                let top = self.doc.items().last().filter(|item| item.id == id);
+                let Some(item) = top.or_else(|| self.doc.get(id)) else { return Effect::None };
                 if let Shape::Pen { points } | Shape::Highlighter { points } = &item.shape {
                     let straight = shift && matches!(item.shape, Shape::Highlighter { .. });
                     if !straight && within_gap(points, at, PEN_MIN_GAP) {
@@ -1183,6 +1185,25 @@ mod tests {
             assert_eq!(e.redo(), Effect::Redraw);
             assert!(e.live_stroke(id).is_none());
         }
+    }
+
+    #[test]
+    fn dragging_a_stroke_below_another_layer_still_uses_its_own_samples() {
+        let mut e = editor();
+        e.set_tool(Tool::Pen);
+        let start = p(20.0, 30.0);
+        let at = p(50.0, 60.0);
+        e.handle(Input::Down { at: start, clicks: 1, shift: false });
+        let id = e.document().items()[0].id;
+        // Looking at the top stroke's last point would filter this drag as jitter.
+        let top = e.doc.add(Shape::Pen { points: vec![at] }, Style::default());
+        let before = e.document().revision();
+        assert_eq!(e.handle(Input::Drag { at, shift: false }), Effect::Redraw);
+        assert_eq!(e.document().stroke_append_since(before), Some(0));
+        assert_eq!(e.document().get(id).unwrap().shape, Shape::Pen { points: vec![start, at] });
+        assert_eq!(e.document().get(top).unwrap().shape, Shape::Pen { points: vec![at] });
+        assert!(e.live_stroke(id).is_some());
+        assert!(e.live_stroke(top).is_none());
     }
 
     #[test]
