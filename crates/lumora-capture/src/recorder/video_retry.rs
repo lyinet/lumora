@@ -74,6 +74,9 @@ enum Cadence {
 
 pub(crate) struct VideoRetry<T> {
     latest: Option<T>,
+    // After a direct write, an empty callback may still be armed. Until
+    // another busy frame, only a pending hint can need a second reset.
+    direct_ready: bool,
     timer: Timer,
     // None uses the short wait. Some holds the compensated long wait.
     extended: Option<Duration>,
@@ -96,6 +99,7 @@ impl<T> VideoRetry<T> {
         let recovery_ttl = late_delay * 2;
         Self {
             latest: None,
+            direct_ready: false,
             timer: Timer::Idle,
             extended: None,
             late_delay,
@@ -120,6 +124,9 @@ impl<T> VideoRetry<T> {
         retain: impl FnOnce() -> T,
     ) -> Option<Duration> {
         if !busy {
+            if self.direct_ready {
+                return None;
+            }
             // An idle timer already has an empty slot. A queued callback
             // can still be reused after releasing its superseded sample.
             if !matches!(self.timer, Timer::Idle) {
@@ -139,8 +146,10 @@ impl<T> VideoRetry<T> {
             }
             self.cadence = Cadence::Alternating(0);
             self.burst = Burst::Learning(MissPattern::Ordinary);
+            self.direct_ready = self.hint.is_none();
             return None;
         }
+        self.direct_ready = false;
         // Release before retain() so two surfaces never overlap.
         if self.latest.is_some() {
             self.latest = None;

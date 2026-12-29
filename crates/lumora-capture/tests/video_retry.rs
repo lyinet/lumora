@@ -20,6 +20,19 @@ fn writable_frames_never_retain() {
 }
 
 #[test]
+fn repeated_direct_frames_let_an_empty_callback_drain_and_rearm() {
+    let start = Instant::now();
+    let mut queue = VideoRetry::new(60);
+    assert_eq!(queue.on_frame(true, || start, || 1), Some(VIDEO_RETRY_DELAY));
+    assert_eq!(queue.on_frame(false, || unreachable!(), || unreachable!()), None);
+    assert_eq!(queue.on_frame(false, || unreachable!(), || unreachable!()), None);
+    let drained = start + VIDEO_RETRY_DELAY;
+    assert_eq!(queue.poll_retry(drained), Retry::Empty);
+    assert_eq!(queue.on_frame(true, || drained, || 2), Some(VIDEO_RETRY_DELAY));
+    assert_eq!(queue.poll_retry(drained + VIDEO_RETRY_DELAY), Retry::Probe { sample: 2, replacement_due: None });
+}
+
+#[test]
 fn direct_writes_release_armed_replaced_and_deferred_samples_before_timer_reuse() {
     use std::rc::Rc;
 
@@ -27,6 +40,10 @@ fn direct_writes_release_armed_replaced_and_deferred_samples_before_timer_reuse(
     let step = VIDEO_RETRY_DELAY / 2;
     for (replace, defer) in [(false, false), (true, false), (true, true)] {
         let mut queue = VideoRetry::new(60);
+        // A busy frame must invalidate the shortcut even after a long writable run.
+        for _ in 0..128 {
+            assert_eq!(queue.on_frame(false, || unreachable!(), || unreachable!()), None);
+        }
         let surface = Rc::new(1);
         assert_eq!(queue.on_frame(true, || start, || surface.clone()), Some(VIDEO_RETRY_DELAY));
         let mut due = start + VIDEO_RETRY_DELAY;
