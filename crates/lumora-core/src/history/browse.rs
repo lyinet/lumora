@@ -108,7 +108,8 @@ impl HistorySearch {
     pub fn thumbnail_rows(&self, limit: usize) -> impl ExactSizeIterator<Item = (&HistoryItem, Rc<str>)> {
         let rows = &self.hits[..self.hits.len().min(limit)];
         let mut keys = self.thumbnail_keys.borrow_mut();
-        if keys.len() < rows.len() {
+        let previous_len = keys.len();
+        if previous_len < rows.len() {
             keys.resize_with(rows.len(), || None);
         }
         // Hits are sorted. If all indices fit, filtering and clearing can
@@ -117,6 +118,7 @@ impl HistorySearch {
         drop(keys);
 
         let mut common_prefix = None;
+        let mut next_packed = 0;
         rows.iter().enumerate().map(move |(row, &i)| {
             let item = &self.items[i];
             let mut keys = self.thumbnail_keys.borrow_mut();
@@ -134,6 +136,13 @@ impl HistorySearch {
                 if let Some(key) = cached(i) {
                     keys.swap(slot, i);
                     return (item, key);
+                }
+                if next_packed < previous_len {
+                    let old = &keys[..previous_len];
+                    if let Some((source, key)) = packed_key(old, &mut next_packed, slot, i) {
+                        keys.swap(slot, source);
+                        return (item, key);
+                    }
                 }
             }
             let prefix = common_prefix.get_or_insert_with(|| ThumbPrefix::new(&item.path));
@@ -253,6 +262,32 @@ impl HistorySearch {
         *self = next;
         changed
     }
+}
+
+// Narrowing a sparse page moves survivors to the left. Walk nearby
+// slots in order, then binary search longer gaps so a single result
+// doesn't have to scan every previously displayed page.
+fn packed_key(keys: &[ThumbnailSlot], next: &mut usize, row: usize, index: usize) -> Option<(usize, Rc<str>)> {
+    *next = (*next).max(row + 1);
+    let keys = &keys[..keys.len().min(index)];
+    let nearby = *next + 8;
+    while *next < keys.len() {
+        if *next == nearby {
+            *next += keys[*next..].partition_point(|slot| matches!(slot, Some((i, _)) if *i < index));
+        }
+        // Holes and interleaved traversals can break the old ordering.
+        // Always check the tag before sharing a key.
+        let source = *next;
+        let (i, key) = keys.get(source)?.as_ref()?;
+        if *i > index {
+            return None;
+        }
+        *next += 1;
+        if *i == index {
+            return Some((source, key.clone()));
+        }
+    }
+    None
 }
 
 // The OCR backfill changes searchable text, but no label or button shows it.
@@ -799,6 +834,68 @@ mod tests {
             assert_eq!(key.as_ref(), item.thumb_key());
         }
         assert_eq!(search.thumbnail_keys.borrow().len(), 4);
+    }
+
+    #[test]
+    fn refining_sparse_results_reuses_packed_keys_across_page_boundaries() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let items = (0..20)
+            .map(|i| {
+                let name = match i {
+                    1 | 5 | 12 => "截屏",
+                    4 | 9 | 10 | 16 | 19 => "截图",
+                    _ => "Capture",
+                };
+                HistoryItem::new(format!("{name}-{i}.png").into(), ItemKind::Screenshot, meta)
+            })
+            .collect();
+        let mut search = HistorySearch::new(Rc::new(items), Filter::All, "截");
+        for limit in [5, 8] {
+            let before: Vec<_> = search.thumbnail_rows(limit).map(|(_, key)| key).collect();
+            assert!(search.set_query("截图"));
+            let rows = search.thumbnail_rows(5);
+            assert_eq!(rows.len(), 5);
+            for ((item, key), source) in rows.zip([1, 3, 4, 6, 7]) {
+                assert_eq!(key.as_ref(), item.thumb_key());
+                if let Some(original) = before.get(source) {
+                    assert!(Rc::ptr_eq(original, &key));
+                }
+            }
+            assert_eq!(search.thumbnail_keys.borrow().len(), limit);
+            assert!(search.set_query("截"));
+        }
+    }
+
+    #[test]
+    fn sparse_refinement_skips_pages_and_rechecks_interleaved_slots() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let items = (0..600)
+            .map(|i| {
+                let name = match i {
+                    3 | 9 | 15 | 579 | 597 => "截图",
+                    i if i % 2 == 1 => "截屏",
+                    _ => "Capture",
+                };
+                HistoryItem::new(format!("{name}-{i}.png").into(), ItemKind::Screenshot, meta)
+            })
+            .collect();
+        let mut search = HistorySearch::new(Rc::new(items), Filter::All, "截");
+        let before: Vec<_> = search.thumbnail_rows(300).map(|(_, key)| key).collect();
+        assert!(search.set_query("截图"));
+        let mut rows = search.thumbnail_rows(5);
+        let (_, first) = rows.next().unwrap();
+        assert!(Rc::ptr_eq(&before[1], &first));
+        // The shorter traversal writes by item index into the packed page.
+        for (item, key) in search.thumbnail_rows(2) {
+            assert_eq!(key.as_ref(), item.thumb_key());
+        }
+        for ((item, key), source) in rows.zip([4, 7, 289, 298]) {
+            assert_eq!(key.as_ref(), item.thumb_key());
+            if source >= 289 {
+                assert!(Rc::ptr_eq(&before[source], &key));
+            }
+        }
+        assert_eq!(search.thumbnail_keys.borrow().len(), 300);
     }
 
     #[test]

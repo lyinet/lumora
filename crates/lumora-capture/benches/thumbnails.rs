@@ -33,6 +33,8 @@ enum Grid {
     Narrow,
     Clear,
     Partial,
+    Refine,
+    RefineAll,
 }
 
 // A grid rebuild with decoded images already resident. Include key lookup
@@ -45,12 +47,21 @@ fn memory(baseline: bool, grid: Grid) {
         Grid::Narrow => ("memory_narrow_120", 5, "截图"),
         Grid::Clear => ("memory_clear_120", 5, "截图"),
         Grid::Partial => ("memory_partial_120", 5, "截图"),
+        Grid::Refine => ("memory_refine_120", 5, "截图"),
+        Grid::RefineAll => ("memory_refine_all_120", 5, "截图"),
     };
+    let refine = matches!(grid, Grid::Refine | Grid::RefineAll);
     let meta = FileMeta { len: 35612, created: 4, modified: 5 };
     let items = Rc::new(
         (0..PAGE * stride)
             .map(|i| {
-                let name = if stride > 1 && i % stride == 0 { query } else { "Capture" };
+                let name = if stride > 1 && i % stride == 0 {
+                    query
+                } else if refine && i % 20 == 1 {
+                    "截屏"
+                } else {
+                    "Capture"
+                };
                 let path = format!("Pictures/Lumora/History/{name} 2026-12-01 12-00-{i:03}.png");
                 HistoryItem::new(path.into(), ItemKind::Screenshot, meta)
             })
@@ -70,9 +81,11 @@ fn memory(baseline: bool, grid: Grid) {
         // Retain the previous grid's references until the rebuild finishes.
         // Narrow/clear start from five pages. Partial starts from just one.
         let mut previous = Vec::new();
-        if matches!(grid, Grid::Narrow | Grid::Clear | Grid::Partial) {
-            search = HistorySearch::new(items.clone(), Filter::All, "");
-            let limit = if matches!(grid, Grid::Partial) { PAGE } else { items.len() };
+        if refine || matches!(grid, Grid::Narrow | Grid::Clear | Grid::Partial) {
+            // "截" matches 150 sparse rows. Its first page includes 96 of the
+            // 120 rows still visible after typing "图". Two pages include all.
+            search = HistorySearch::new(items.clone(), Filter::All, if refine { "截" } else { "" });
+            let limit = if matches!(grid, Grid::Partial | Grid::Refine) { PAGE } else { search.len() };
             previous.extend(search.thumbnail_rows(limit).map(|(_, key)| key));
             assert_eq!(previous.len(), limit);
             assert!(search.set_query(query));
@@ -299,6 +312,8 @@ fn main() {
         memory(false, Grid::Narrow);
         memory(false, Grid::Clear);
         memory(false, Grid::Partial);
+        memory(false, Grid::Refine);
+        memory(false, Grid::RefineAll);
         arrivals();
         return;
     }
