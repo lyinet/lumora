@@ -140,6 +140,63 @@ fn memory(baseline: bool, grid: Grid) {
     report(metric, &mut samples);
 }
 
+// Include replacing the snapshot, even when unchanged cells skip the
+// rebuild. Keep the previous grid alive and all decoded images resident.
+fn refresh() {
+    let meta = FileMeta { len: 35612, created: 4, modified: 5 };
+    let capture = |i: usize| {
+        let path = format!("Pictures/Lumora/History/Capture 2026-12-01 12-00-{i:03}.png");
+        HistoryItem::new(path.into(), ItemKind::Screenshot, meta)
+    };
+    let before = Rc::new((1..=PAGE + 1).map(capture).collect::<Vec<_>>());
+    let mut added = before.as_ref().clone();
+    added.insert(0, capture(0));
+    let mut edited = before.as_ref().clone();
+    edited[PAGE / 2].modified_at += 1;
+    for (metric, after, redraw) in [
+        ("memory_prepend_120", added, true),
+        ("memory_remove_120", before[1..].to_vec(), true),
+        ("memory_edit_120", edited, true),
+        ("memory_disjoint_120", (200..=200 + PAGE).map(capture).collect(), true),
+        ("memory_unchanged_120", before.as_ref().clone(), false),
+    ] {
+        let after = Rc::new(after);
+        let mut times = Vec::new();
+        for n in 0..=SAMPLES {
+            let mut search = HistorySearch::new(before.clone(), Filter::All, "");
+            let previous: Vec<_> = search.thumbnail_rows(PAGE).map(|(_, k)| k).collect();
+            let mut cache = ThumbnailCache::default();
+            for (i, item) in after.iter().enumerate() {
+                cache.insert(item.thumb_key(), i);
+            }
+            let start = Instant::now();
+            let changed = search.replace_items(after.clone(), PAGE);
+            let mut displayed = HashMap::new();
+            if changed {
+                displayed.reserve(PAGE);
+                for (_, key) in search.thumbnail_rows(PAGE) {
+                    let image = *cache.get(&key).unwrap();
+                    displayed.insert(key, image);
+                }
+            }
+            let elapsed = start.elapsed();
+            drop(previous);
+            assert_eq!(changed, redraw);
+            assert_eq!(search.len(), after.len());
+            if changed {
+                assert_eq!(displayed.len(), PAGE);
+                for (i, item) in after.iter().take(PAGE).enumerate() {
+                    assert_eq!(displayed[item.thumb_key().as_str()], i);
+                }
+            }
+            if n > 0 {
+                times.push(elapsed);
+            }
+        }
+        report(metric, &mut times);
+    }
+}
+
 // One page of borrowed request keys as in HistoryWindow::set_thumbnail.
 // Only cache insertion is timed, excluding decoding and native controls.
 fn arrivals() {
@@ -329,6 +386,7 @@ fn main() {
         memory(false, Grid::RefineAll);
         memory(false, Grid::Broaden);
         memory(false, Grid::ClearSparse);
+        refresh();
         arrivals();
         return;
     }

@@ -252,7 +252,7 @@ impl HistorySearch {
         let changed = inserted
             || self.hits.is_empty()
             || self.hits.len() != next.hits.len()
-            || self.iter().zip(next.iter()).take(limit).any(|(a, b)| !same_cell(a, b));
+            || !self.same_visible_cells(&next, limit);
         // Preserve selection by identity, even if an OCR refresh moves an
         // item to another page. Don't copy paths for unselected captures.
         if !self.selected.is_empty() {
@@ -266,8 +266,77 @@ impl HistorySearch {
                 }
             }
         }
+        next.reuse_thumbnail_keys(self, limit, !changed);
         *self = next;
         changed
+    }
+
+    fn same_visible_cells(&self, next: &Self, limit: usize) -> bool {
+        // When both result sets include every item, compare the snapshots
+        // directly instead of resolving two indices per cell.
+        if self.len() == self.items.len() && next.len() == next.items.len() {
+            self.items.iter().zip(next.items.iter()).take(limit).all(|(a, b)| same_cell(a, b))
+        } else {
+            self.iter().zip(next.iter()).take(limit).all(|(a, b)| same_cell(a, b))
+        }
+    }
+
+    // A new capture or removal often shifts the entire visible page. Use
+    // the hit count only to guess the alignment, never to identify a key.
+    fn reuse_thumbnail_keys(&mut self, previous: &mut Self, limit: usize, same_cells: bool) {
+        let mut keys = std::mem::take(previous.thumbnail_keys.get_mut());
+        let count = keys.len().min(limit).min(self.len());
+        if count == 0 {
+            return;
+        }
+        if same_cells {
+            // same_cell already checked the visible rows. A slot can still
+            // belong to an earlier search or a partially consumed page.
+            keys.truncate(count);
+            for ((slot, &old), &index) in keys.iter_mut().zip(&previous.hits).zip(&self.hits) {
+                if let Some((tag, _)) = slot {
+                    if *tag == old {
+                        *tag = index;
+                    } else {
+                        *slot = None;
+                    }
+                }
+            }
+        } else {
+            let aligned = |old, new| {
+                previous.get(old).zip(self.get(new)).is_some_and(|(a, b)| a.path.as_os_str() == b.path.as_os_str())
+            };
+            let added = self.len().saturating_sub(previous.len());
+            let removed = previous.len().saturating_sub(self.len());
+            if added > 0 && added < count && aligned(0, added) {
+                keys.truncate(count);
+                keys.rotate_right(added);
+            } else if removed > 0 && removed < keys.len() && aligned(removed, 0) {
+                keys.truncate(count + removed);
+                keys.drain(..removed);
+            } else if aligned(0, 0) || aligned(count - 1, count - 1) {
+                keys.truncate(count);
+            } else {
+                // Neither end lines up. Let the cold path handle a new page.
+                return;
+            }
+            for (slot, &index) in keys.iter_mut().zip(&self.hits) {
+                let Some((tag, _)) = slot else { continue };
+                let a = &previous.items[*tag];
+                let b = &self.items[index];
+                if a.size_bytes == b.size_bytes
+                    && a.modified_at == b.modified_at
+                    && a.path.as_os_str() == b.path.as_os_str()
+                {
+                    *tag = index;
+                } else {
+                    *slot = None;
+                }
+            }
+        }
+        if keys.iter().any(Option::is_some) {
+            *self.thumbnail_keys.get_mut() = keys;
+        }
     }
 }
 
@@ -1081,6 +1150,94 @@ mod tests {
         assert!(search.has_items());
         assert!(search.replace_items(Rc::default(), 1));
         assert!(!search.has_items());
+    }
+
+    #[test]
+    fn refresh_reuses_the_visible_page_across_front_insertions_and_removals() {
+        let items = sample();
+        let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
+        let keys: Vec<_> = search.thumbnail_rows(3).map(|(_, k)| k).collect();
+        let mut next = items.clone();
+        let mut new = next[0].clone();
+        new.path = "新截图.png".into();
+        next.insert(0, new);
+        assert!(search.replace_items(Rc::new(next), 3));
+        assert_eq!(search.thumbnail_keys.borrow().len(), 3);
+        let inserted: Vec<_> = search.thumbnail_rows(3).map(|(_, k)| k).collect();
+        assert!(Rc::ptr_eq(&inserted[1], &keys[0]));
+        assert!(Rc::ptr_eq(&inserted[2], &keys[1]));
+        assert!(search.replace_items(Rc::new(items.clone()), 3));
+        for (i, (item, key)) in search.thumbnail_rows(3).enumerate() {
+            assert_eq!(key.as_ref(), item.thumb_key());
+            assert_eq!(Rc::ptr_eq(&key, &keys[i]), i < 2);
+        }
+        let mut shorter = items;
+        shorter.pop();
+        assert!(search.replace_items(Rc::new(shorter), 2));
+        for ((_, key), old) in search.thumbnail_rows(2).zip(keys) {
+            assert!(Rc::ptr_eq(&key, &old));
+        }
+    }
+
+    #[test]
+    fn refresh_checks_literal_paths_size_and_time_before_retagging() {
+        for change in 0..3 {
+            let mut items = sample();
+            items[0].path = "a/b.png".into();
+            let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
+            let keys: Vec<_> = search.thumbnail_rows(3).map(|(_, key)| key).collect();
+            match change {
+                0 => items[0].path = "a//b.png".into(),
+                1 => items[0].size_bytes += 1,
+                _ => items[0].modified_at += 1,
+            }
+            items[1].created_at += 1;
+            assert!(search.replace_items(Rc::new(items), 3));
+            for (i, (item, key)) in search.thumbnail_rows(3).enumerate() {
+                assert_eq!(key.as_ref(), item.thumb_key());
+                assert_eq!(Rc::ptr_eq(&key, &keys[i]), i != 0);
+            }
+        }
+    }
+
+    #[test]
+    fn refresh_keeps_partial_pages_lazy_and_rechecks_offscreen_items() {
+        let mut items = sample();
+        let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
+        let first = search.thumbnail_rows(3).next().unwrap().1;
+        items[2].modified_at += 1;
+        assert!(!search.replace_items(Rc::new(items.clone()), 1));
+        assert_eq!(search.thumbnail_keys.borrow().len(), 1);
+        assert!(Rc::ptr_eq(&first, &search.thumbnail_rows(1).next().unwrap().1));
+        let old: Vec<_> = search.thumbnail_rows(3).map(|(_, key)| key).collect();
+        items.swap(1, 2);
+        assert!(!search.replace_items(Rc::new(items), 1));
+        for (i, (item, key)) in search.thumbnail_rows(3).enumerate() {
+            assert_eq!(key.as_ref(), item.thumb_key());
+            assert_eq!(Rc::ptr_eq(&old[i], &key), i == 0);
+        }
+        assert!(search.replace_items(Rc::default(), 3));
+        assert!(search.thumbnail_keys.borrow().is_empty());
+    }
+
+    #[test]
+    fn unchanged_filtered_refresh_retags_only_matching_slots() {
+        let mut items = sample();
+        let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
+        let keys: Vec<_> = search.thumbnail_rows(3).map(|(_, key)| key).collect();
+        assert!(search.set_query("MOV"));
+        // The cached row zero still belongs to an unrelated, hidden image.
+        items.remove(0);
+        assert!(!search.replace_items(Rc::new(items.clone()), 1));
+        let (_, movie) = search.thumbnail_rows(1).next().unwrap();
+        assert_eq!(movie.as_ref(), items[1].thumb_key());
+        assert_ne!(movie, keys[0]);
+        items.remove(0);
+        assert!(!search.replace_items(Rc::new(items.clone()), 1));
+        let (_, again) = search.thumbnail_rows(1).next().unwrap();
+        assert!(Rc::ptr_eq(&again, &movie));
+        assert!(search.set_query(""));
+        assert_eq!(search.thumbnail_rows(1).next().unwrap().1.as_ref(), items[0].thumb_key());
     }
 
     #[test]
