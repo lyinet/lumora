@@ -181,6 +181,79 @@ fn sparse_selection_falls_back_for_short_names_and_colliding_suffixes() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn shared_endings_index_first_rows_in_history_order() {
+    use crate::history::drain_indexed_primary;
+    for template in ["shots/{}/Shared/same.PNG", "shots/Lumora {} at 12.00.00.PNG"] {
+        let path = |n: usize| PathBuf::from(template.replace("{}", &format!("{n:05}")));
+        let row = |path, kind, len| HistoryItem::new(path, kind, FileMeta { len, modified: len + 1, created: 1 });
+        let mut rows = vec![row("unrelated.png".into(), ItemKind::Screenshot, 1); 64];
+        // A suffix match alone cannot claim the selection.
+        rows.push(row(PathBuf::from("other").join(path(8)), ItemKind::Screenshot, 2));
+        for n in (0..12).rev() {
+            let alias = path(n).to_str().unwrap().replace('/', "//./") + "/.";
+            let kind = if n == 7 { ItemKind::Recording } else { ItemKind::Screenshot };
+            rows.push(row(alias.into(), kind, 100 + n as u64));
+            rows.push(row(path(n), ItemKind::Screenshot, 200 + n as u64));
+        }
+        let selected: HashSet<_> = (0..13).map(path).collect();
+        let mut indexed = selected.clone();
+        let hits = drain_indexed_primary(&rows, &mut indexed).expect("distinguishable paths");
+        assert_eq!(hits.map(|(row, _)| row.size_bytes).collect::<Vec<_>>(), (100..112).rev().collect::<Vec<_>>());
+        assert!(indexed.is_empty());
+        let sources = selected_sources(&rows, selected);
+        let expected: Vec<_> = rows[65..].iter().step_by(2).filter_map(ExportSource::from_item).collect();
+        assert_eq!(sources, expected);
+        assert_eq!(sources.len(), 11);
+        for (source, first) in sources.iter().zip(&expected) {
+            assert_eq!(source.path().as_os_str(), first.path().as_os_str());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn common_folder_checks_both_separators_and_non_utf8_names() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = |bytes: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+    let row = |bytes: &[u8], len| {
+        HistoryItem::new(path(bytes), ItemKind::Screenshot, FileMeta { len, modified: len, created: 1 })
+    };
+    let mut rows = vec![row(b"x", 1); 20];
+    rows.extend([
+        row(b"root/alpha/SharedXsame.png", 2),
+        row(b"root/bravoXShared/same.png", 3),
+        row(b"root/char\xff//./Shared//same.png", 4),
+        row(b"root/alpha/Shared/./same.png", 5),
+        row(b"root/bravo/Shared/same.png/.", 6),
+        row(b"root/end./Shared/same.png", 7),
+    ]);
+    let selected = HashSet::from([
+        path(b"root/alpha/Shared/same.png/"),
+        path(b"root/bravo//Shared/same.png"),
+        path(b"root/char\xff/Shared/same.png"),
+        path(b"root/end./Shared/same.png"),
+    ]);
+    let actual = selected_sources(&rows, selected);
+    assert_eq!(actual, [22, 23, 24, 25].map(|i| ExportSource::from_item(&rows[i]).unwrap()));
+}
+
+#[cfg(unix)]
+#[test]
+fn unusable_folder_window_leaves_selection_intact() {
+    use crate::history::drain_indexed_primary;
+    for tail in ["Shared/same.png", "Shared/Images/same.png"] {
+        for suffix in ["", "-identical"] {
+            let mut selected: HashSet<_> =
+                (0..10).map(|i| PathBuf::from(format!("shots/{i}{suffix}/{tail}"))).collect();
+            let original = selected.clone();
+            assert!(drain_indexed_primary(&[], &mut selected).is_none());
+            assert_eq!(selected, original);
+        }
+    }
+}
+
 #[test]
 fn fifo_one_worker_at_a_time_across_folders_and_window_lifetimes() {
     let d = Scratch::new();

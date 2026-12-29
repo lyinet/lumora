@@ -1,5 +1,5 @@
 //! Short, paired comparison within this build. No real captures are read.
-//! Use --queue-4 or --queue-5 on both revisions for selection only, optionally with --reverse.
+//! Use --queue-4, --queue-5 or --queue-6 on both revisions for selection only, optionally with --reverse.
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
@@ -73,7 +73,7 @@ fn selection(count: usize) {
 
 // Time the History action directly. The view already owns its selection.
 // Keep setup and full snapshot comparisons outside the timed interval.
-fn selection_cases(fifth: bool, reverse: bool) {
+fn selection_cases(rounds: usize, reverse: bool) {
     const N: usize = 21;
     let repeated = history(false);
     let unique = history(true);
@@ -94,7 +94,7 @@ fn selection_cases(fifth: bool, reverse: bool) {
         ("unique_all", &unique, ROWS, ROWS),
     ];
     let mut collisions;
-    if fifth {
+    if rounds >= 5 {
         collisions = repeated.clone();
         for (i, item) in collisions.iter_mut().enumerate() {
             item.path = format!("Captures/{i:05}/Shared/Screenshot.png").into();
@@ -108,24 +108,66 @@ fn selection_cases(fifth: bool, reverse: bool) {
             ("unique_sparse", &unique, ROWS, 16),
             ("collision", &collisions, ROWS, 128),
         ]);
+        if rounds >= 6 {
+            cases.push(("nested_sparse", &collisions, ROWS, 16));
+        }
+    }
+    let (mut daily, mut aliases, mut template, mut deep, mut varied);
+    if rounds >= 6 {
+        daily = repeated.clone();
+        template = repeated.clone();
+        deep = repeated.clone();
+        varied = repeated.clone();
+        for i in 0..ROWS {
+            // Same capture time each day, with 28 days per synthetic month.
+            let (year, month, day) = (2024 + i / 336, i / 28 % 12 + 1, i % 28 + 1);
+            daily[i].path = format!("Captures/Lumora {year}-{month:02}-{day:02} at 12.00.00.png").into();
+            template[i].path = format!("Captures/{i:04}-Screenshot.png").into();
+            deep[i].path = format!("Captures/{i:05}/Shared/Images/Screenshot.png").into();
+            if i % 8 != 7 {
+                varied[i].path = format!("Other/{i:04}/Capture-{i}.png").into();
+            }
+        }
+        aliases = daily.clone();
+        for item in aliases.iter_mut().step_by(5) {
+            item.path.push(".");
+        }
+        cases.extend([
+            ("daily_sparse", &daily, ROWS, 16),
+            ("daily_partial", &daily, ROWS, 128),
+            ("daily_alias", &aliases, ROWS, 128),
+            ("template", &template, ROWS, 128),
+            ("deep", &deep, ROWS, 128),
+            ("varied", &varied, ROWS, 128),
+        ]);
     }
     if reverse {
         cases.reverse();
     }
     println!("round\tmetric\tselected\tsamples\tp50_us\tp95_us");
-    let rounds = if fifth { 5 } else { 4 };
     for round in 1..=rounds {
         for &(metric, items, end, count) in &cases {
             let stride = end / count;
             let expected: Vec<_> =
                 items[..end].iter().skip(stride - 1).step_by(stride).filter_map(ExportSource::from_item).collect();
             assert_eq!(expected.len(), count);
+            let requests: Vec<PathBuf> = expected
+                .iter()
+                .map(|s| match metric {
+                    "daily_alias" => s.path().components().collect(),
+                    _ => s.path().to_owned(),
+                })
+                .collect();
             let sample = || {
-                let selected = expected.iter().map(|s| s.path().to_owned()).collect();
+                let selected: HashSet<_> = requests.iter().cloned().collect();
+                assert_eq!(selected.len(), count);
                 let start = Instant::now();
                 let actual = selected_sources(black_box(items), black_box(selected));
                 let ns = start.elapsed().as_nanos();
                 assert_eq!(actual, expected);
+                for (source, row) in actual.iter().zip(&expected) {
+                    assert_eq!(source.path().as_os_str(), row.path().as_os_str());
+                }
                 ns
             };
             for _ in 0..3 {
@@ -182,9 +224,10 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 }
 
 fn main() {
-    let fifth = std::env::args().any(|arg| arg == "--queue-5");
-    if fifth || std::env::args().any(|arg| arg == "--queue-4") {
-        return selection_cases(fifth, std::env::args().any(|arg| arg == "--reverse"));
+    for (flag, rounds) in [("--queue-6", 6), ("--queue-5", 5), ("--queue-4", 4)] {
+        if std::env::args().any(|arg| arg == flag) {
+            return selection_cases(rounds, std::env::args().any(|arg| arg == "--reverse"));
+        }
     }
     let root = std::env::temp_dir().join(format!("lumora-export-bench-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
