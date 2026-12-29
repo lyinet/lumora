@@ -57,20 +57,38 @@ pub fn append_file_size(out: &mut String, bytes: u64) {
         out.push_str(" B");
         return;
     }
-    let (v, unit) = scaled_size(bytes);
-    // Even u64::MAX fits in u32 tenths of a TB. Multiplication can hide
-    // which side of a tie v was on, so let the formatter resolve those cases.
-    let scaled = v * 10.0;
-    let tenths = (scaled + 0.5) as u32;
-    if scaled == f64::from(tenths) - 0.5 {
-        write!(out, "{v:.1} {unit}").unwrap();
+    let (tenths, unit) = if bytes < 1_000_000 {
+        (rounded_tenths(bytes, 100), "KB")
+    } else if bytes < 1_000_000_000 {
+        (rounded_tenths(bytes, 100_000), "MB")
+    } else if bytes < 1_000_000_000_000 {
+        (rounded_tenths(bytes, 100_000_000), "GB")
     } else {
+        // TB values can lose whole bytes during conversion. Keep the same
+        // floating-point scaling as file_size, even for u64::MAX.
+        let (v, unit) = scaled_size(bytes);
+        let scaled = v * 10.0;
+        let tenths = (scaled + 0.5) as u32;
+        ((scaled != f64::from(tenths) - 0.5).then_some(tenths), unit)
+    };
+    if let Some(tenths) = tenths {
         append_u64(out, u64::from(tenths / 10));
         out.push('.');
         out.push(char::from(b'0' + (tenths % 10) as u8));
         out.push(' ');
         out.push_str(unit);
+    } else {
+        let (v, unit) = scaled_size(bytes);
+        write!(out, "{v:.1} {unit}").unwrap();
     }
+}
+
+// Below 1 TB the error from scaling by 1000 up to three times is less
+// than one byte. Only exact half steps can round differently in file_size.
+#[inline]
+fn rounded_tenths(bytes: u64, bytes_per_tenth: u64) -> Option<u32> {
+    let adjusted = bytes + bytes_per_tenth / 2;
+    (adjusted % bytes_per_tenth != 0).then_some((adjusted / bytes_per_tenth) as u32)
 }
 
 fn scaled_size(bytes: u64) -> (f64, &'static str) {
@@ -152,9 +170,9 @@ mod tests {
             check(bytes);
         }
         for unit in [1_000, 1_000_000, 1_000_000_000, 1_000_000_000_000] {
-            // Include both directions of ties-to-even, binary approximations
-            // just above/below a tie, and rounding up to 1000.0 in the old unit.
-            for twentieths in [20, 21, 23, 25, 35, 199, 1_999, 19_999, 20_000] {
+            // Check both unit boundaries and every half step from 1.05
+            // through 999.95, including values that display as 1000.0.
+            for twentieths in (21..20_000).step_by(2).chain([20, 20_000]) {
                 let boundary = unit / 20 * twentieths;
                 for bytes in [boundary - 1, boundary, boundary + 1] {
                     check(bytes);
