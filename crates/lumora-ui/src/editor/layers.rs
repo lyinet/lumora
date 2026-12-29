@@ -66,6 +66,19 @@ fn align_rotation<L>(old: &mut [Cached<L>], new: &[Annotation]) -> bool {
     true
 }
 
+// Map a paint index across one move. Swapping from and to maps it back.
+fn after_move(index: usize, from: usize, to: usize) -> usize {
+    if index == from {
+        to
+    } else if from < index && index <= to {
+        index - 1
+    } else if to <= index && index < from {
+        index + 1
+    } else {
+        index
+    }
+}
+
 pub(super) enum LayerUpdate<L> {
     Unchanged,
     Insert {
@@ -254,6 +267,108 @@ impl<L> Layers<L> {
             && self.entries[start..].iter().zip(&doc.items()[start..]).all(|(c, item)| c.item == *item)
     }
 
+    fn move_layer(&mut self, from: usize, to: usize) {
+        if from < to {
+            self.entries[from..=to].rotate_left(1);
+        } else {
+            self.entries[to..=from].rotate_right(1);
+        }
+    }
+
+    /// Two edits between frames can still identify every stale child. Check
+    /// replacements in the original and final orders before touching the cache.
+    fn sync_pair(
+        &mut self,
+        doc: &Document,
+        build: &mut impl FnMut(&Annotation, Option<u32>) -> L,
+        hide: &mut impl FnMut(&L, bool),
+    ) -> Option<LayerUpdate<L>> {
+        use LayerEdit::{Insert, Remove, Reorder, Replace};
+        let edits = doc.layer_edit_pair_since(self.revision?)?;
+        // Each pair maps the original cache index to the final paint index.
+        // A replacement of an inserted or removed child has no survivor.
+        let replacements = match edits {
+            [Replace(i), Replace(j)] => {
+                let (a, b) = (i.min(j), i.max(j));
+                [Some((a, a)), (a != b).then_some((b, b))]
+            }
+            [Replace(i), Reorder { from, to }] => [Some((i, after_move(i, from, to))), None],
+            [Reorder { from, to }, Replace(i)] => [Some((after_move(i, to, from), i)), None],
+            [Replace(i), Remove { index, .. }] => [(i != index).then_some((i, i - usize::from(i > index))), None],
+            [Remove { index, .. }, Replace(i)] => [Some((i + usize::from(i >= index), i)), None],
+            [Replace(i), Insert(index)] => [Some((i, i + usize::from(i >= index))), None],
+            [Insert(index), Replace(i)] => [(i != index).then_some((i - usize::from(i > index), i)), None],
+            [Reorder { from, to }, Reorder { from: start, to: end }] => {
+                // All other children keep their relative order. Both moved
+                // children can return home even if they were different IDs.
+                if after_move(to, start, end) == from && after_move(start, to, from) == end {
+                    self.revision = Some(doc.revision());
+                    return Some(LayerUpdate::Unchanged);
+                }
+                [None, None]
+            }
+            _ => return None,
+        };
+        for (before, after) in replacements.into_iter().flatten() {
+            let cached = &self.entries[before];
+            let item = &doc.items()[after];
+            if cached.item.id != item.id || cached.step.is_some() != matches!(item.shape, Shape::Step { .. }) {
+                return None;
+            }
+        }
+        let mut changed = false;
+        let mut rebuild = replacements.map(|pair| pair.map(|(_, index)| index));
+        let mut inserted = None;
+        for edit in edits {
+            match edit {
+                Replace(_) => continue,
+                Reorder { from, to } => self.move_layer(from, to),
+                Remove { index, id } => {
+                    let old = &self.entries[index];
+                    if old.item.id != id || old.step.is_some() {
+                        return None;
+                    }
+                    self.entries.remove(index);
+                }
+                Insert(index) => {
+                    if matches!(doc.items()[index].shape, Shape::Step { .. }) {
+                        return None;
+                    }
+                    // Build the new child in paint order with the one possible
+                    // replacement. Higher indices become valid after insertion.
+                    inserted = Some(index);
+                    if rebuild[0].is_some_and(|i| i < index) {
+                        rebuild[1] = Some(index);
+                    } else {
+                        rebuild = [Some(index), rebuild[0]];
+                    }
+                }
+            }
+            changed = true;
+        }
+        for index in rebuild.into_iter().flatten() {
+            let item = &doc.items()[index];
+            let new = inserted == Some(index);
+            if !new && self.entries[index].item == *item {
+                continue;
+            }
+            let step = if new { None } else { self.entries[index].step };
+            let layer = build(item, step);
+            if self.editing == Some(item.id) {
+                hide(&layer, true);
+            }
+            let child = Cached { item: item.clone(), step, layer };
+            if new {
+                self.entries.insert(index, child);
+            } else {
+                self.entries[index] = child;
+            }
+            changed = true;
+        }
+        self.revision = Some(doc.revision());
+        Some(if changed { LayerUpdate::Reload } else { LayerUpdate::Unchanged })
+    }
+
     /// Apply an isolated edit. Renumbering multiple children still requires
     /// a new sublayer array, but no full reconciliation.
     pub fn sync(
@@ -343,11 +458,7 @@ impl<L> Layers<L> {
             {
                 // Numbers follow creation order. The same native child also
                 // keeps its hidden state when moved during text editing.
-                if from < to {
-                    self.entries[from..=to].rotate_left(1);
-                } else {
-                    self.entries[to..=from].rotate_right(1);
-                }
+                self.move_layer(from, to);
                 self.revision = Some(doc.revision());
                 return LayerUpdate::Move { index: to as u32 };
             }
@@ -355,6 +466,9 @@ impl<L> Layers<L> {
             _ => {
                 if self.text_scale == text_scale && self.editing == editing {
                     if let Some(update) = self.sync_tail(doc, &mut build, &mut hide) {
+                        return update;
+                    }
+                    if let Some(update) = self.sync_pair(doc, &mut build, &mut hide) {
                         return update;
                     }
                 }
@@ -979,6 +1093,94 @@ mod tests {
     }
 
     #[test]
+    fn paired_edits_rebuild_in_paint_order_and_keep_edited_text_hidden() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let badge = Shape::Step { center: Point::ZERO };
+        let text =
+            Shape::Text { origin: Point::ZERO, text: "Lumora".into(), size: Size::new(90.0, 20.0), background: false };
+        let ids = doc.add_many(vec![badge.clone(), redaction(1), text, badge.clone()], Style::default());
+        let restyle = |doc: &mut Document, i: usize, opacity| doc.update(ids[i], |a| a.style.opacity = opacity);
+        let mut check = check_reloads();
+        let hidden = Some(ids[2]);
+        check(&doc, 1.0, hidden, &[1, 2, 3, 4]);
+
+        // The replaced child moves, then a different move crosses it.
+        assert!(restyle(&mut doc, 2, 45) && doc.send_to_back(ids[2]));
+        check(&doc, 1.0, hidden, &[5, 1, 2, 4]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, hidden, &[1, 2, 6, 4]);
+        assert!(restyle(&mut doc, 1, 45) && doc.send_to_back(ids[3]));
+        check(&doc, 1.0, hidden, &[4, 1, 7, 6]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, hidden, &[1, 8, 6, 4]);
+
+        assert!(restyle(&mut doc, 2, 45) && restyle(&mut doc, 0, 45));
+        check(&doc, 1.0, hidden, &[9, 8, 10, 4]);
+        assert!(restyle(&mut doc, 2, 60) && restyle(&mut doc, 2, 75));
+        check(&doc, 1.0, hidden, &[9, 8, 11, 4]);
+
+        // Changing badge membership also invalidates an untouched sibling.
+        assert!(doc.update(ids[1], |a| a.shape = badge) && doc.send_to_back(ids[3]));
+        check(&doc, 1.0, hidden, &[12, 9, 13, 11]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, hidden, &[9, 14, 11, 15]);
+    }
+
+    #[test]
+    fn pair_fast_path_matches_all_moves_and_replacements_on_four_layers() {
+        use lumora_core::annotate::Command;
+
+        // A diagonal entry replaces the item in place. Every other entry
+        // moves it, including moves that cross or undo the previous one.
+        let edits = (0..4).flat_map(|from| (0..4).map(move |to| (from, to)));
+        for first in edits.clone() {
+            for second in edits.clone() {
+                let mut doc = Document::new(Size::new(160.0, 90.0));
+                doc.add_many((0..4).map(redaction).collect(), Style::default());
+                let original = doc.items().to_vec();
+                let mut cache = Layers::new();
+                let mut build = |a: &Annotation, _| (a.id, a.style.opacity);
+                cache.sync(&doc, 1.0, None, &mut build, |_, _| unreachable!());
+                for ((from, to), opacity) in [(first, 45), (second, 75)] {
+                    let id = doc.items()[from].id;
+                    if from == to {
+                        assert!(doc.update(id, |a| a.style.opacity = opacity));
+                    } else {
+                        assert!(doc.execute(Command::Reorder { id, from, to }));
+                    }
+                }
+                let update = cache.sync_pair(&doc, &mut build, &mut |_, _| unreachable!()).unwrap();
+                assert_eq!(matches!(update, LayerUpdate::Unchanged), doc.items() == original);
+                assert_eq!(cache.revision, Some(doc.revision()));
+                for (c, a) in cache.entries().iter().zip(doc.items()) {
+                    assert_eq!(&c.item, a);
+                    assert_eq!(c.layer, (a.id, a.style.opacity));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cancelled_pairs_advance_the_revision_without_replacing_children() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let ids = doc.add_many(vec![redaction(1), redaction(2)], Style::default());
+        let mut cache = Layers::new();
+        cache.sync(&doc, 1.0, None, |a, _| a.id, |_, _| unreachable!());
+        let mut check = |doc: &Document| {
+            let update = cache.sync(doc, 1.0, None, |_, _| unreachable!(), |_, _| unreachable!());
+            assert!(matches!(update, LayerUpdate::Unchanged));
+            assert_eq!(cache.revision, Some(doc.revision()));
+            assert!(cache.entries().iter().zip(doc.items()).all(|(c, a)| c.layer == a.id && c.item == *a));
+        };
+        assert!(doc.send_to_back(ids[1]) && doc.send_to_back(ids[0]));
+        check(&doc);
+        assert!(doc.bring_to_front(ids[0]) && doc.undo());
+        check(&doc);
+        assert!(doc.update(ids[0], |a| a.style.opacity = 45) && doc.undo());
+        check(&doc);
+    }
+
+    #[test]
     fn missed_block_moves_keep_children_but_recheck_the_common_suffix() {
         let mut doc = Document::new(Size::new(160.0, 90.0));
         let style = Style::default();
@@ -1005,6 +1207,34 @@ mod tests {
         // disagrees. Fall back without losing the hidden child.
         assert!(doc.send_to_back(second) && doc.bring_to_front(mask));
         check(&doc, 2.0, None, &[9, 8, 10, 11, 6, 2]);
+    }
+
+    #[test]
+    fn paired_splices_rebuild_survivors_and_restored_text_in_paint_order() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let text =
+            Shape::Text { origin: Point::ZERO, text: "Lumora".into(), size: Size::new(90.0, 20.0), background: false };
+        let ids = doc.add_many(vec![redaction(0), text, redaction(2)], Style::default());
+        let restyle = |doc: &mut Document| doc.update(ids[1], |a| a.style.opacity = 45);
+        let hidden = Some(ids[1]);
+        let mut check = check_reloads();
+        check(&doc, 1.0, hidden, &[1, 2, 3]);
+
+        assert!(restyle(&mut doc) && doc.remove(ids[0]));
+        check(&doc, 1.0, hidden, &[4, 3]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, hidden, &[5, 6, 3]);
+        assert!(doc.remove(ids[2]) && restyle(&mut doc));
+        check(&doc, 1.0, hidden, &[5, 7]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, hidden, &[5, 8, 9]);
+
+        // Removing the replaced item leaves no survivor to update. Undo
+        // must build only the final version of the hidden text.
+        assert!(restyle(&mut doc) && doc.remove(ids[1]));
+        check(&doc, 1.0, hidden, &[5, 9]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, hidden, &[5, 10, 9]);
     }
 
     #[test]

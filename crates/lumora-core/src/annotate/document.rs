@@ -213,20 +213,20 @@ pub enum LayerChanges {
     Reconcile,
 }
 
-/// A single edit and a bulk suffix transfer are mutually exclusive.
-/// Keep one hint so advancing a drag doesn't also invalidate a second cache.
+/// A bulk transfer or stroke append replaces the entire hint. An ordinary
+/// edit can also retain the immediately preceding edit, without a history scan.
 #[derive(Debug, Clone, Copy)]
 enum LayerHint {
     Reconcile,
-    Single(u64, LayerEdit),
+    Single { at: u64, edit: LayerEdit, previous: Option<LayerEdit> },
     StrokeAppend { at: u64, index: usize },
     Tail { before: u64, old_len: usize },
 }
 
 impl LayerHint {
-    fn single(self) -> Option<(u64, LayerEdit)> {
-        match self {
-            Self::Single(at, edit) => Some((at, edit)),
+    fn single(&self) -> Option<(u64, LayerEdit)> {
+        match *self {
+            Self::Single { at, edit, .. } => Some((at, edit)),
             Self::StrokeAppend { at, index } => Some((at, LayerEdit::Replace(index))),
             _ => None,
         }
@@ -337,6 +337,15 @@ impl Document {
         LayerChanges::Reconcile
     }
 
+    /// Two consecutive layer edits since `revision`, in execution order.
+    /// The second edit uses the paint order left by the first. Batches,
+    /// crops and history-only revisions break the pair. A stroke append
+    /// can be the first edit and is then reported as a replacement.
+    pub fn layer_edit_pair_since(&self, revision: u64) -> Option<[LayerEdit; 2]> {
+        let LayerHint::Single { at, edit, previous: Some(first) } = self.state.layer_hint else { return None };
+        (at == self.state.revision && revision.checked_add(2) == Some(at)).then_some([first, edit])
+    }
+
     /// Layer whose only change since the preceding revision was one new
     /// freehand sample. General layer consumers still see a replacement.
     pub fn stroke_append_since(&self, revision: u64) -> Option<usize> {
@@ -363,7 +372,7 @@ impl Document {
     }
 
     /// Return a hint only for the immediately preceding revision of this
-    /// document. A batch or a missed revision requires full reconciliation.
+    /// document. For two revisions, see [`Self::layer_edit_pair_since`].
     pub fn layer_edit_since(&self, revision: u64) -> Option<LayerEdit> {
         let (at, edit) = self.state.layer_hint.single()?;
         (at == self.state.revision && revision.checked_add(1) == Some(at)).then_some(edit)
@@ -544,8 +553,14 @@ impl DocumentState {
     }
 
     fn mark_edit(&mut self, edit: LayerEdit) {
+        // A crop or a gesture record advances the revision without changing
+        // the layers. Neither can stand in for a preceding layer mutation.
+        let previous = self
+            .layer_hint
+            .single()
+            .and_then(|(at, last)| (at == self.revision && at == self.layer_revision).then_some(last));
         self.advance_layers(1);
-        self.layer_hint = LayerHint::Single(self.revision, edit);
+        self.layer_hint = LayerHint::Single { at: self.revision, edit, previous };
     }
 
     fn index_of(&self, id: AnnotationId) -> Option<usize> {
@@ -670,7 +685,8 @@ impl DocumentState {
         // Restoring the most recently removed id cannot collide until
         // another edit advances the revision.
         let just_removed = matches!(self.layer_hint,
-            LayerHint::Single(at, LayerEdit::Remove { id: removed, .. }) if at == self.revision && removed == id);
+            LayerHint::Single { at, edit: LayerEdit::Remove { id: removed, .. }, .. }
+                if at == self.revision && removed == id);
         just_removed || self.index_of(id).is_none()
     }
 
@@ -828,7 +844,8 @@ impl Document {
             // The live gesture already advanced layer_revision. Preserve the
             // replacement hint for consumers tracking individual revisions.
             self.state.revision += 1;
-            self.state.layer_hint = LayerHint::Single(self.state.revision, LayerEdit::Replace(index));
+            self.state.layer_hint =
+                LayerHint::Single { at: self.state.revision, edit: LayerEdit::Replace(index), previous: None };
         }
     }
 
@@ -951,11 +968,53 @@ mod tests {
         d.record_change(item);
         assert_eq!(d.layer_changes_since(moved), LayerChanges::Unchanged);
         assert_eq!(d.layer_changes_since(before_move), LayerChanges::Reconcile);
+        assert_eq!(d.layer_edit_pair_since(before_move), None);
         assert!(d.undo());
         assert_eq!(d.layer_changes_since(moved), LayerChanges::Reconcile);
+        assert_eq!(d.layer_edit_pair_since(moved), None);
         let undone = d.revision();
         assert!(d.redo());
         assert_eq!(d.layer_changes_since(undone), LayerChanges::Single(LayerEdit::Replace(0)));
+    }
+
+    #[test]
+    fn layer_pair_tracks_only_two_adjacent_mutations_in_execution_order() {
+        use LayerEdit::{Reorder, Replace};
+        let mut d = doc();
+        let ids = d.add_many(vec![rect_shape(0.0), rect_shape(10.0)], Style::default());
+        let start = d.revision();
+        assert!(d.update(ids[1], |a| a.style.opacity = 45));
+        assert_eq!(d.layer_edit_pair_since(start - 1), None); // batch
+        assert!(d.send_to_back(ids[1]));
+        let moved = d.revision();
+        assert_eq!(d.layer_edit_pair_since(start), Some([Replace(1), Reorder { from: 1, to: 0 }]));
+        assert_eq!(d.layer_changes_since(start), LayerChanges::Reconcile);
+        assert_eq!(d.layer_edit_pair_since(moved - 1), None);
+        assert_eq!(d.layer_edit_pair_since(u64::MAX), None);
+        assert!(d.undo() && d.undo());
+        assert_eq!(d.layer_edit_pair_since(moved), Some([Reorder { from: 0, to: 1 }, Replace(1)]));
+        assert_eq!(d.layer_edit_pair_since(start), None);
+
+        assert!(d.set_crop(Some(Rect::new(0.0, 0.0, 40.0, 40.0))));
+        assert_eq!(d.layer_edit_pair_since(moved), None);
+        assert!(d.send_to_back(ids[1]));
+        assert_eq!(d.layer_edit_pair_since(moved + 2), None);
+    }
+
+    #[test]
+    fn stroke_append_keeps_its_single_sample_hint_and_can_start_a_pair() {
+        let mut d = doc();
+        let pen = d.add(Shape::Pen { points: vec![Point::ZERO] }, Style::default());
+        let drawn = d.revision();
+        d.append_stroke_untracked(pen, Point::new(1.0, 2.0));
+        d.append_stroke_untracked(pen, Point::new(3.0, 4.0));
+        assert_eq!(d.layer_edit_pair_since(drawn), None);
+        assert_eq!(d.stroke_append_since(drawn), None);
+        assert_eq!(d.stroke_append_since(drawn + 1), Some(0));
+
+        assert!(d.update(pen, |a| a.style.opacity = 45));
+        assert_eq!(d.stroke_append_since(drawn + 2), None);
+        assert_eq!(d.layer_edit_pair_since(drawn + 1), Some([LayerEdit::Replace(0); 2]));
     }
 
     #[test]
