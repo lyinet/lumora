@@ -3,6 +3,7 @@
 //! Pass `--batch` on both revisions to time the public multi-path operations.
 //! `--batch-5` also covers larger batches, aliases and repeated requests.
 //! `--batch-6` is a short run for shared filename endings and controls.
+//! `--batch-7` adds cross-month dates, folder aliases and a deeper fallback.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -237,7 +238,7 @@ fn batch_cases(extended: bool) {
     reverse_batch(&index, "short", &index.items[1020..]);
 }
 
-fn shared_endings() {
+fn shared_endings(extended: bool) {
     println!("metric\trows\tcount\trepeats\tsamples\tp50_ns");
     let mut index = fixture(1024);
     reverse_batch(&index, "first", &index.items[..4]);
@@ -250,6 +251,12 @@ fn shared_endings() {
     }
     for count in [4, 64, 256] {
         reverse_batch(&index, "daily", &index.items[1024 - count..]);
+    }
+    if extended {
+        // The first two requests share the day of the month, the rest do not.
+        let mut dates: Vec<_> = index.items[960..].iter().map(|row| row.path.clone()).collect();
+        dates.swap(1, 28);
+        batch(&index, "cross_month", &dates);
     }
     let mut paths: Vec<_> = index.items.iter().step_by(16).map(|row| row.path.join(".")).collect();
     paths.push(paths[0].clone());
@@ -270,6 +277,19 @@ fn shared_endings() {
         row.path = format!("Captures/{i:04}/Shared/Screen.png").into();
     }
     reverse_batch(&index, "fallback", &index.items[960..]);
+    if extended {
+        let mut paths: Vec<_> = index.items.iter().rev().step_by(16).map(|row| row.path.clone()).collect();
+        paths.push(paths[0].join("."));
+        paths.push("Captures/9999/Shared/Screen.png".into());
+        for row in index.items.iter_mut().step_by(5) {
+            row.path = row.path.parent().unwrap().join("./Screen.png/");
+        }
+        batch(&index, "folder_alias", &paths);
+        for (i, row) in index.items.iter_mut().enumerate() {
+            row.path = format!("Captures/{i:04}/Shared/Images/Screen.png").into();
+        }
+        reverse_batch(&index, "deep", &index.items[960..]);
+    }
 }
 
 // Keep the old age predicate here too, independent of the current cutoff.
@@ -301,8 +321,9 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
-    if std::env::args().any(|arg| arg == "--batch-6") {
-        return shared_endings();
+    let extended = std::env::args().any(|arg| arg == "--batch-7");
+    if extended || std::env::args().any(|arg| arg == "--batch-6") {
+        return shared_endings(extended);
     }
     let extended = std::env::args().any(|arg| arg == "--batch-5");
     if extended || std::env::args().any(|arg| arg == "--batch") {
