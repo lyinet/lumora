@@ -41,6 +41,30 @@ struct ManifestLink<'a> {
 
 type ReadManifest<'a> = ShareManifest<'a, ManifestLink<'a>>;
 
+fn open_manifest(path: &Path) -> Result<(fs::File, fs::Metadata), ShareError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // Open once and inspect the same handle. O_NOFOLLOW preserves the
+        // manifest symlink rejection without a separate path metadata lookup.
+        let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(ShareError::InvalidLink("expected a regular manifest".into()));
+        }
+        Ok((file, metadata))
+    }
+    #[cfg(not(unix))]
+    {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            return Err(ShareError::InvalidLink("expected a regular manifest".into()));
+        }
+        Ok((fs::File::open(path)?, metadata))
+    }
+}
+
 impl PartialEq<ShareLink> for ManifestLink<'_> {
     fn eq(&self, link: &ShareLink) -> bool {
         let ShareLink { id, url, object_key, privacy, created_at, expires_at } = link;
@@ -104,11 +128,8 @@ impl LocalFileShareAdapter {
         id: &ShareId,
         buffer: &'a mut ManifestBuffer,
     ) -> Result<ReadManifest<'a>, ShareError> {
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.is_file() {
-            return Err(ShareError::InvalidLink("expected a regular manifest".into()));
-        }
-        let bytes = read_bytes(fs::File::open(path)?, metadata.len(), &mut buffer.small, &mut buffer.large)?;
+        let (file, metadata) = open_manifest(path)?;
+        let bytes = read_bytes(file, metadata.len(), &mut buffer.small, &mut buffer.large)?;
         let manifest: ReadManifest = serde_json::from_slice(bytes)?;
         let link = &manifest.link;
         // The expected id already passed ShareId validation. Preserve the
