@@ -16,6 +16,7 @@
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
 //! Use `-- --frames-6` for one short paired-stall pass or `-- --frames-6-mixed` for seeded clips.
 //! Use `-- --frames-7` for seven short paired-policy rounds.
+//! Use `-- --frames-8` for eight short paired-policy rounds.
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
@@ -41,6 +42,7 @@ fn main() {
             "--frames-6" => return frame_drop_round6(false),
             "--frames-6-mixed" => return frame_drop_round6(true),
             "--frames-7" => return frame_drop_round7(),
+            "--frames-8" => return frame_drop_round8(),
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
@@ -309,17 +311,25 @@ fn frame_drop_round6(mixed: bool) {
     }
 }
 
-// AS7 keeps the replay short and compares the historical direct-drop control
-// with the current retry path. Each round reverses process order. The exact
-// frame sequence is checked before the timed clips so host timing cannot hide
-// a policy regression.
+// AS7 and AS8 keep the replay short and compare the historical direct-drop
+// control with the current retry path. Each round reverses process order. The
+// exact frame sequence is checked before the timed clips so host timing cannot
+// hide a policy regression.
 fn frame_drop_round7() {
+    frame_drop_rounds(7);
+}
+
+fn frame_drop_round8() {
+    frame_drop_rounds(8);
+}
+
+fn frame_drop_rounds(rounds: usize) {
     const CLIPS: usize = 128;
     const FRAMES: usize = 255;
     println!(
         "round\tpolicy\tcase\tfps\tclips\tframes\telapsed_us\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us"
     );
-    for round in 1..=7 {
+    for round in 1..=rounds {
         let policies = if round % 2 == 0 {
             [(Policy::Latest, "latest"), (Policy::Fixed, "fixed")]
         } else {
