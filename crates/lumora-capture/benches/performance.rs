@@ -5,6 +5,7 @@
 //! Append `-- --ocr-batch-3` for short paired refreshes with active searches.
 //! Append `-- --ocr-batch-4` for short assembly and current-policy history measurements.
 //! Append `-- --ocr-batch-5` for short split-run assembly and history measurements.
+//! Append `-- --ocr-batch-6` for short uneven-row assembly and history measurements.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -280,7 +281,7 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
         });
     };
     measure("lines", &pages.whole, &pages.expected);
-    if pass == 5 {
+    if pass >= 5 {
         measure("runs", &pages.split, &pages.expected);
         let mut split = pages.split.clone();
         // Bottom-up pages can still arrive left to right within each row.
@@ -290,6 +291,11 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
             }
         }
         measure("rows", &split, &pages.expected);
+        if pass == 6 {
+            // Bottom-up by row, left-to-right within each row. Unlike
+            // reversing the whole page, midpoint ties keep column order.
+            vary_runs(&mut split);
+        }
         // Model the conversion from normalised Vision boxes to pixels.
         for b in split.iter_mut().flatten() {
             let height = b.rect.height() / 3100.0;
@@ -297,10 +303,20 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
             b.rect.origin.y = (1.0 - y - height) * 2160.0;
             b.rect.size.height = height * 2160.0;
         }
-        measure("fractional", &split, &pages.expected);
+        measure(if pass == 6 { "fractional_uneven" } else { "fractional" }, &split, &pages.expected);
         split.clone_from(&pages.split);
         vary_runs(&mut split);
         measure("uneven", &split, &pages.expected);
+        if pass == 6 {
+            // A misplaced observation near the end can invalidate an
+            // otherwise locally ordered page. Keep the original oracle.
+            let mut outliers = split.clone();
+            for page in &mut outliers {
+                let end = page.len() - 2;
+                page[1..=end].rotate_left(1);
+            }
+            measure("outlier", &outliers, &pages.expected);
+        }
         shuffle_runs(&mut split);
         measure("shuffled", &split, &pages.expected);
         return;
@@ -340,8 +356,11 @@ fn ocr_batch_refresh(pass: u8) {
         ocr_batch_assembly(pass, &batch);
     }
     let OcrPages { whole, split, expected } = batch;
-    let (pages, unused) = if pass == 5 { (split, whole) } else { (whole, split) };
+    let (mut pages, unused) = if pass >= 5 { (split, whole) } else { (whole, split) };
     drop(unused);
+    if pass == 6 {
+        vary_runs(&mut pages);
+    }
     let mut order = [pass - 1, pass];
     if std::env::args().any(|s| s == "--reverse") {
         order.reverse();
@@ -429,7 +448,7 @@ fn ocr_batch_refresh(pass: u8) {
                 },
             )
         };
-        // AT4 and AT5 compare builds of assemble, both with AT3 publication.
+        // AT4 onwards compare builds of assemble, all with AT3 publication.
         if pass >= 4 {
             short_batch(pass, case, || measure_batch(3));
             continue;
@@ -897,6 +916,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-6") {
+        ocr_batch_refresh(6);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-5") {

@@ -64,20 +64,46 @@ pub(crate) struct Line<'a> {
     pub(crate) boxes: Vec<&'a TextBox>,
 }
 
+/// Uneven baselines often scramble the midpoints only within a row.
+/// Allow two shifts per run on average. A lone late observation can still
+/// move across the page, but even the last unsuccessful scan costs O(n).
+fn try_local_sort(runs: &mut [(&TextBox, f64)], before: impl Fn(f64, f64) -> bool) -> bool {
+    let mut shifts = 0;
+    for i in 1..runs.len() {
+        let mut j = i;
+        while j > 0 && before(runs[i].1, runs[j - 1].1) {
+            j -= 1;
+        }
+        if j < i {
+            shifts += i - j;
+            if shifts > 2 * i {
+                return false;
+            }
+            // Only cross strictly ordered keys. If we later give up, the
+            // stable sort still sees all tied runs in their original order.
+            runs[j..=i].rotate_right(1);
+        }
+    }
+    true
+}
+
 fn sorted_runs(boxes: &[TextBox]) -> Vec<(&TextBox, f64)> {
     let mut sorted = Vec::with_capacity(boxes.len());
     sorted.extend(boxes.iter().filter(|b| b.text.chars().any(|c| !c.is_whitespace())).map(|b| (b, b.rect.mid().y)));
-    // Bottom-up observations often include several runs at the same height.
-    // Reverse the rows, preserving the input order of equal midpoints.
-    if matches!(sorted.as_slice(), [first, .., last] if first.1.total_cmp(&last.1).is_gt())
-        && sorted.windows(2).all(|w| w[0].1.total_cmp(&w[1].1).is_ge())
-    {
+    let descending = matches!(sorted.as_slice(), [first, .., last] if first.1.total_cmp(&last.1).is_gt());
+    let ordered = if descending {
+        try_local_sort(&mut sorted, |a, b| a.total_cmp(&b).is_gt())
+    } else {
+        try_local_sort(&mut sorted, |a, b| a.total_cmp(&b).is_lt())
+    };
+    if !ordered {
+        sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
+    } else if descending {
+        // Reverse the rows, preserving input order at equal midpoints.
         sorted.reverse();
         for row in sorted.chunk_by_mut(|a, b| a.1.total_cmp(&b.1).is_eq()) {
             row.reverse();
         }
-    } else {
-        sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
     }
     sorted
 }
@@ -196,7 +222,13 @@ fn contiguous_rows(sorted: &[(&TextBox, f64)]) -> Option<Vec<Row>> {
             start = i;
             rect = *r;
         } else if vertical_overlap(&rect, r) >= 0.5 {
-            rect = rect.union(r);
+            // Both rectangles are nonempty. Only the vertical part of
+            // Rect::union is used here and for paragraph spacing. Rebuild
+            // height from the edges even if one run encloses the other.
+            let top = rect.min_y().min(r.min_y());
+            let bottom = rect.max_y().max(r.max_y());
+            rect.origin.y = top;
+            rect.size.height = bottom - top;
         } else {
             return None;
         }
@@ -214,7 +246,11 @@ fn ordered_lines<'a>(boxes: impl Iterator<Item = &'a TextBox> + Clone) -> Option
         let r = &b.rect;
         // Strictly interior midpoints exclude ties, even with rounded edges.
         let mid = r.mid().y;
-        if !(r.min_y() >= bottom && r.min_y() < mid && mid < r.max_y()) || b.text.chars().all(char::is_whitespace) {
+        if !(r.min_y() >= bottom && r.min_y() < mid && mid < r.max_y()) {
+            return None;
+        }
+        // A printable ASCII first byte already proves the line is nonblank.
+        if !b.text.as_bytes().first().is_some_and(u8::is_ascii_graphic) && b.text.chars().all(char::is_whitespace) {
             return None;
         }
         bottom = r.max_y();
@@ -448,6 +484,59 @@ mod tests {
     fn sorts_into_reading_order() {
         let boxes = vec![tb("world", 0.4, 0.1, 0.2), tb("second line", 0.1, 0.15, 0.4), tb("Hello", 0.1, 0.1, 0.2)];
         assert_eq!(assemble(&boxes), "Hello world\nsecond line");
+    }
+
+    #[test]
+    fn midpoint_ties_survive_local_moves_and_late_sort_fallback() {
+        for direction in [1.0, -1.0] {
+            // The first two rows need local moves. A reversed middle
+            // section exhausts the shift budget after some moves succeed.
+            let mut boxes: Vec<_> = (0..16)
+                .flat_map(|row| [0, 2, 1, 2].map(move |dy| 10 * row + dy))
+                .enumerate()
+                .map(|(i, y)| TextBox::new(i.to_string(), Rect::new(0.0, direction * y as f64, 1.0, 6.0)))
+                .collect();
+            for disorder in [false, true] {
+                if disorder {
+                    boxes[8..56].reverse();
+                }
+                let mut expected: Vec<_> = boxes.iter().collect();
+                expected.sort_by(|a, b| a.rect.mid().y.total_cmp(&b.rect.mid().y));
+                let actual: Vec<_> = sorted_runs(&boxes).into_iter().map(|(b, _)| b).collect();
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn one_late_run_can_cross_a_long_ordered_prefix() {
+        let mut boxes: Vec<_> = (0..48).map(|i| tb("line", 0.0, i as f64 * 0.05, 0.1)).collect();
+        boxes.insert(47, tb("late", 0.2, 0.0, 0.1));
+        let mut runs: Vec<_> = boxes.iter().map(|b| (b, b.rect.mid().y)).collect();
+        assert!(try_local_sort(&mut runs, |a, b| a.total_cmp(&b).is_lt()));
+        assert_eq!(runs[1].0.text, "late");
+        assert_eq!(assemble(&boxes), format!("line late{}", "\nline".repeat(47)));
+    }
+
+    #[test]
+    fn uneven_rows_match_full_unions_near_the_paragraph_threshold() {
+        let run = |s, x, y, h| TextBox::new(s, Rect::new(x, y, 4.0, h));
+        for top in [18.99, 19.0, 19.01] {
+            let mut boxes = [
+                run("後", 5.0, 2.0, 8.0),
+                run("前", 0.0, 0.0, 9.0),
+                run("!", 10.0, 1.0, 7.0),
+                run("end", 0.0, top, 9.0),
+            ];
+            let expected = if top > 19.0 { "前後!\n\nend" } else { "前後!\nend" };
+            for _ in 0..2 {
+                assert_eq!(assemble(&boxes), expected);
+                let mut visited = Vec::new();
+                for_each_line(&boxes, |row| visited.push(row.iter().map(|b| b.text.as_str()).collect::<String>()));
+                assert_eq!(visited, ["前後!", "end"]);
+                boxes.reverse();
+            }
+        }
     }
 
     #[test]
