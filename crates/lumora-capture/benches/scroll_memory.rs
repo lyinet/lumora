@@ -6,6 +6,7 @@
 //! result covers stitcher working memory and final export assembly.
 //! Add `-- --stitch` for timed runs with sticky bands and hints. Columns
 //! are case, sample count, P50/P95 peak bytes, P50/P95 stitch nanoseconds.
+//! `-- --stitch-6` also times upward scrolling with a fixed left sidebar.
 //! `-- --memory-2` also covers short captures, small steps and reversals.
 //! `-- --memory-3` repeats the short peak-memory set after the first-growth
 //! reservation change.
@@ -19,7 +20,7 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use lumora_core::scroll_capture::{Frame, Push, ScrollHint, ScrollStitcher, MAX_HEIGHT};
+use lumora_core::scroll_capture::{Frame, Push, ScrollHint, ScrollStitcher, CELLS, MAX_HEIGHT};
 
 struct TrackingAllocator;
 
@@ -81,11 +82,12 @@ static ALLOCATOR: TrackingAllocator = TrackingAllocator;
 
 const DEFAULT_SAMPLES: usize = 9;
 
-fn page(width: usize, height: usize) -> Vec<u8> {
+fn page(width: usize, height: usize, sidebar: usize) -> Vec<u8> {
     let mut data = Vec::with_capacity(height * width * 4);
     for y in 0..height {
         for x in 0..width {
-            let v = ((y * 31 + x / 8 * 7 + (y * x) % 13) % 251) as u8;
+            let row = if x < sidebar { 0 } else { y };
+            let v = ((row * 31 + x / 8 * 7 + (row * x) % 13) % 251) as u8;
             data.extend_from_slice(&[v, v / 2, v.saturating_add(32), 255]);
         }
     }
@@ -108,6 +110,7 @@ struct Case {
     height: usize,
     header: usize,
     footer: usize,
+    sidebar: usize,
     step: usize,
     positions: &'static [usize],
 }
@@ -153,6 +156,9 @@ impl Case {
             let push = stitcher.push_hinted(frame, hint);
             ns += start.elapsed().as_nanos();
             assert_eq!(push, expected);
+            if self.sidebar != 0 && i > 0 {
+                assert_eq!(stitcher.last_match().unwrap().fixed_cells, self.sidebar * CELLS / self.width);
+            }
         }
         let start = Instant::now();
         let output = black_box(stitcher.into_image_checked().unwrap());
@@ -166,7 +172,7 @@ impl Case {
     }
 
     fn report<const SAMPLES: usize>(&self, name: &str, timed: bool) {
-        let page = page(self.width, self.height + self.positions.iter().max().unwrap() * self.step);
+        let page = page(self.width, self.height + self.positions.iter().max().unwrap() * self.step, self.sidebar);
         if timed {
             self.sample(&page, true);
         }
@@ -197,12 +203,13 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
 }
 
 fn main() {
+    let sixth = std::env::args().any(|arg| arg == "--stitch-6");
     let fifth = std::env::args().any(|arg| arg == "--memory-5");
     let memory =
         fifth || std::env::args().any(|arg| matches!(arg.as_str(), "--memory-2" | "--memory-3" | "--memory-4"));
-    let timed = memory || std::env::args().any(|arg| arg == "--stitch");
+    let timed = memory || sixth || std::env::args().any(|arg| arg == "--stitch");
     let (width, height, header, footer, step) = if timed { (1280, 800, 32, 16, 240) } else { (256, 120, 0, 0, 37) };
-    let down = Case { width, height, header, footer, step, positions: &[0, 1, 2, 3, 4, 5, 6, 7] };
+    let down = Case { width, height, header, footer, sidebar: 0, step, positions: &[0, 1, 2, 3, 4, 5, 6, 7] };
     let up = Case { positions: &[7, 6, 5, 4, 3, 2, 1, 0], ..down };
     let mixed = Case { positions: &[2, 1, 0, 1, 2, 3, 4, 5], ..down };
     // Unequal signature cell widths exercise the general path.
@@ -245,5 +252,8 @@ fn main() {
     if timed {
         mixed.report::<DEFAULT_SAMPLES>("mixed", true);
         uneven.report::<DEFAULT_SAMPLES>("uneven", true);
+    }
+    if sixth {
+        Case { sidebar: width / 4, ..up }.report::<DEFAULT_SAMPLES>("sidebar", true);
     }
 }

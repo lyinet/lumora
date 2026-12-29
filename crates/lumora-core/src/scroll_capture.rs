@@ -680,10 +680,15 @@ impl Sig {
         // so ordinary capture widths also use the single-block mean.
         if f.bpp == 4 && f.width <= cells * BLOCK_PIXELS {
             for row in rows {
-                for &(start, end, n) in bounds.iter() {
+                // Let Vec check spare capacity once per row of known length.
+                data.extend(bounds.iter().map(|&(start, end, n)| {
                     let cell = &row[start..end];
-                    data.push(if short { short_colour_mean(cell) } else { colour_mean(cell, n as u32) });
-                }
+                    if short {
+                        short_colour_mean(cell)
+                    } else {
+                        colour_mean(cell, n as u32)
+                    }
+                }));
             }
         } else {
             for row in rows {
@@ -708,7 +713,8 @@ impl Sig {
 }
 
 fn same(a: u8, b: u8) -> bool {
-    a.abs_diff(b) <= CELL_TOLERANCE
+    // Keep the absolute difference in byte lanes when vectorizing differences().
+    a.max(b) - a.min(b) <= CELL_TOLERANCE
 }
 
 fn rows_equal(a: &[u8], b: &[u8]) -> bool {
@@ -764,22 +770,27 @@ impl Cmp<'_> {
     /// Score the row pairs `(ya, yb)`; gives up (returning `None`) once more
     /// than `limit` of the possible cells differ.
     fn score(&self, pairs: impl Iterator<Item = (usize, usize)> + Clone, limit: f64) -> Option<Score> {
-        let possible = pairs.clone().count() * self.cols.len();
+        let count = self.cols.len();
+        let possible = pairs.clone().count() * count;
         let allowed = (possible as f64 * limit) as usize;
+        // Columns are nonempty, sorted and unique. Fixed sidebars can leave
+        // one contiguous span that still benefits from a dense comparison.
+        let first = self.cols[0];
+        let end = self.cols[count - 1] + 1;
         let mut s = Score::default();
         for (ya, yb) in pairs {
             let (ra, rb) = (self.a.row(ya), self.b.row(yb));
-            if self.plain_a[ya] && self.plain_b[yb] && same(ra[self.cols[0]], rb[self.cols[0]]) {
+            if self.plain_a[ya] && self.plain_b[yb] && same(ra[first], rb[first]) {
                 continue; // blank in both: no evidence either way
             }
-            let bad = if self.cols.len() == ra.len() {
-                differences(ra, rb)
+            let bad = if end - first == count {
+                differences(&ra[first..end], &rb[first..end])
             } else {
                 self.cols.iter().filter(|&&c| !same(ra[c], rb[c])).count()
             };
             s.bad += bad;
-            s.total += self.cols.len();
-            if bad * 8 <= self.cols.len() && !(self.plain_a[ya] && self.plain_b[yb]) {
+            s.total += count;
+            if bad * 8 <= count && !(self.plain_a[ya] && self.plain_b[yb]) {
                 s.info += 1;
             }
             if s.bad > allowed {
@@ -2314,6 +2325,37 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn byte_differences_match_scalar_tolerance_for_all_pairs() {
+        let values: Vec<u8> = (0..=u8::MAX).collect();
+        for a in 0..=u8::MAX {
+            let row = [a; CELLS];
+            for chunk in values.chunks(CELLS) {
+                let mut bad = 0;
+                for (i, &b) in chunk.iter().enumerate() {
+                    let equal = a.abs_diff(b) <= CELL_TOLERANCE;
+                    assert_eq!(same(a, b), equal);
+                    bad += usize::from(!equal);
+                    assert_eq!(differences(&row[..=i], &chunk[..=i]), bad, "a={a} b={b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scores_count_only_selected_columns_with_or_without_gaps() {
+        let a = Sig { height: 1, cells: 8, data: vec![0, 30, 60, 90, 120, 150, 180, 210] };
+        let b = Sig { height: 1, cells: 8, data: vec![7, 36, 50, 91, 128, 150, 173, 215] };
+        for mask in 1..=u8::MAX {
+            let cols: Vec<usize> = (0..a.cells).filter(|c| mask & (1 << c) != 0).collect();
+            let cmp = Cmp { a: &a, b: &b, cols: &cols, plain_a: vec![false], plain_b: vec![false] };
+            let expected = cols.iter().filter(|&&c| a.data[c].abs_diff(b.data[c]) > CELL_TOLERANCE).count();
+            let score = cmp.score(std::iter::once((0, 0)), 1.0).unwrap();
+            assert_eq!((score.bad, score.total), (expected, cols.len()), "mask={mask}");
+            assert_eq!(cmp.score(std::iter::once((0, 0)), 0.0).is_some(), expected == 0);
         }
     }
 
