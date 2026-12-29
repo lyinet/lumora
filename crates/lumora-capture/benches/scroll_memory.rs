@@ -15,6 +15,8 @@
 //! five measured samples per case.
 //! `-- --memory-6` also covers large jumps in both directions and
 //! crossing the starting point after a large jump.
+//! `-- --memory-7` adds near-limit jumps and long reversals that
+//! grow either buffer during export.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -206,7 +208,8 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
 
 fn main() {
     let sidebar = std::env::args().any(|arg| arg == "--stitch-6");
-    let large_jumps = std::env::args().any(|arg| arg == "--memory-6");
+    let long_reversals = std::env::args().any(|arg| arg == "--memory-7");
+    let large_jumps = long_reversals || std::env::args().any(|arg| arg == "--memory-6");
     let fine_steps = large_jumps || std::env::args().any(|arg| arg == "--memory-5");
     let memory =
         fine_steps || std::env::args().any(|arg| matches!(arg.as_str(), "--memory-2" | "--memory-3" | "--memory-4"));
@@ -251,8 +254,15 @@ fn main() {
                 ("long_up", Case { step: 480, positions: &[4, 3, 2, 1, 0], ..down }),
                 ("jump_both", Case { step: 544, positions: &[1, 0, 1, 2], ..down }),
             ];
-            let count = if large_jumps { jumps.len() } else { 0 };
-            report_cases::<5>(cases.into_iter().chain(extra).chain(jumps.into_iter().take(count)));
+            let reversals = [
+                ("edge_down", Case { step: 560, positions: &[0, 1, 2], ..down }),
+                ("edge_up", Case { step: 560, positions: &[2, 1, 0], ..down }),
+                ("deep_down", Case { step: 480, positions: &[4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8], ..down }),
+                ("deep_up", Case { step: 480, positions: &[5, 6, 7, 6, 5, 4, 3, 2, 1, 0], ..down }),
+            ];
+            let jumps = jumps.into_iter().filter(|_| large_jumps);
+            let reversals = reversals.into_iter().filter(|_| long_reversals);
+            report_cases::<5>(cases.into_iter().chain(extra).chain(jumps).chain(reversals));
         } else {
             report_cases::<DEFAULT_SAMPLES>(cases.into_iter());
         }

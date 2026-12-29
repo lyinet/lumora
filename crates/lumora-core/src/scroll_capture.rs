@@ -1230,6 +1230,39 @@ fn reverse_rows(data: &mut [u8], row_bytes: usize) {
     }
 }
 
+// Share the row-copy loop across strip growth, preview and export.
+#[inline(never)]
+fn append_reversed_rows(dest: &mut Vec<u8>, rows: &[u8], row_bytes: usize) {
+    for row in rows.rchunks_exact(row_bytes) {
+        dest.extend_from_slice(row);
+    }
+}
+
+/// Transfer the top of the image first, releasing each chunk before the
+/// next reservation. For long reversals shift the lower bitmap just once.
+fn merge_up_rows(down: &mut Vec<u8>, header: usize, mut up: Vec<u8>, chunk: usize, row_bytes: usize) {
+    let len = up.len();
+    let rotate = len > 2 * chunk;
+    loop {
+        let keep = up.len().saturating_sub(chunk);
+        let rows = &up[keep..];
+        if rotate {
+            down.reserve_exact(rows.len());
+            append_reversed_rows(down, rows, row_bytes);
+        } else {
+            insert_up_rows(down, header + (len - up.len()), rows, row_bytes);
+        }
+        if keep == 0 {
+            break;
+        }
+        up.truncate(keep);
+        up.shrink_to_fit();
+    }
+    if rotate {
+        down[header..].rotate_right(len);
+    }
+}
+
 /// Insert a strip stored nearest-row first into a display-order bitmap.
 fn insert_up_rows(down: &mut Vec<u8>, at: usize, rows: &[u8], row_bytes: usize) {
     let n = rows.len();
@@ -1339,9 +1372,7 @@ impl ScrollStitcher {
         let mut out = Vec::with_capacity(self.height() * rb);
         let (header, rest) = self.down.split_at(self.bands.map_or(0, |(hd, _)| hd * rb));
         out.extend_from_slice(header);
-        for row in self.up.chunks_exact(rb.max(1)).rev() {
-            out.extend_from_slice(row);
-        }
+        append_reversed_rows(&mut out, &self.up, rb.max(1));
         out.extend_from_slice(rest);
         out
     }
@@ -1365,40 +1396,31 @@ impl ScrollStitcher {
             let shift = match_info.and_then(|info| info.dy).unwrap_or(0).unsigned_abs();
             let overlap = last.map_or(0, |sig| sig.height.saturating_sub(shift)) * row_bytes;
             let needs_growth = required > up.capacity().max(down.capacity());
-            let first_chunk = |len: usize| {
-                if !needs_growth || len <= overlap {
+            let chunk_size = |len: usize| {
+                if !needs_growth {
                     return len;
                 }
-                // Transfer at least half, then release those rows before
-                // reserving the rest. A larger overlap saves a longer drain.
-                ((len / row_bytes).div_ceil(2) * row_bytes).max(overlap)
+                // Reuse the overlap for each transfer. Bound the number of
+                // reallocations even for a long capture ending in a large jump.
+                const MAX_CHUNKS: usize = 6;
+                ((len / row_bytes).div_ceil(MAX_CHUNKS) * row_bytes).max(overlap).min(len)
             };
             if up.capacity() >= required || (down.capacity() < required && up.capacity() > down.capacity()) {
-                let first = first_chunk(down.len()).max(header_bytes);
-                up.reserve_exact(first);
-                for row in down[..header_bytes].rchunks_exact(row_bytes) {
-                    up.extend_from_slice(row);
-                }
+                let chunk = chunk_size(down.len()).max(header_bytes);
+                up.reserve_exact(chunk);
+                append_reversed_rows(&mut up, &down[..header_bytes], row_bytes);
                 reverse_rows(&mut up, row_bytes);
-                up.extend_from_slice(&down[header_bytes..first]);
-                if first < down.len() {
-                    down.drain(..first);
+                up.extend_from_slice(&down[header_bytes..chunk]);
+                while chunk < down.len() {
+                    down.drain(..chunk);
                     down.shrink_to_fit();
-                    up.reserve_exact(down.len());
-                    up.extend_from_slice(&down);
+                    let next = chunk.min(down.len());
+                    up.reserve_exact(next);
+                    up.extend_from_slice(&down[..next]);
                 }
                 up
             } else {
-                let mut at = header_bytes;
-                let keep = up_len - first_chunk(up_len);
-                if keep != 0 {
-                    // The last rows in up are the first ones on screen.
-                    insert_up_rows(&mut down, at, &up[keep..], row_bytes);
-                    at += up_len - keep;
-                    up.truncate(keep);
-                    up.shrink_to_fit();
-                }
-                insert_up_rows(&mut down, at, &up, row_bytes);
+                merge_up_rows(&mut down, header_bytes, up, chunk_size(up_len), row_bytes);
                 down
             }
         };
@@ -1553,19 +1575,24 @@ impl ScrollStitcher {
         );
         let packed = take + footer;
         let overlap = frame.height - packed;
+        debug_assert!(overlap > 0); // A successful match keeps at least min_overlap rows.
         if required - self.down.capacity() > overlap * rb {
             // Growing all at once would use more than the released overlap.
             // Close any gap left by the height cap, then move the last
-            // `overlap` rows over the discarded prefix. The packed input is
-            // now [tail, first], so releasing `first` needs no second move.
+            // `overlap` rows over the discarded prefix. Keep that tail in
+            // place and release each preceding chunk before growing again.
             if take < new {
                 frame.data.copy_within(from * rb..(from + take) * rb, overlap * rb);
             }
             frame.data.copy_within(packed * rb.., 0);
             frame.retain_strip(0, packed, 0);
-            self.down.reserve_exact((packed - overlap) * rb);
-            self.down.extend_from_slice(frame.rows(overlap, packed));
-            frame.retain_strip(0, overlap, 0);
+            while frame.height > overlap {
+                let chunk = overlap.min(frame.height - overlap);
+                self.down.reserve_exact(chunk * rb);
+                self.down.extend_from_slice(frame.rows(overlap, overlap + chunk));
+                frame.data.copy_within((overlap + chunk) * rb.., overlap * rb);
+                frame.retain_strip(0, frame.height - chunk, 0);
+            }
         } else {
             frame.retain_strip(from, take, footer);
         }
@@ -1581,7 +1608,9 @@ impl ScrollStitcher {
         let start = end - take;
         let required = self.up.len() + take * rb;
         if required > self.up.capacity() {
-            let split = required - self.up.capacity() > (frame.height - end) * rb;
+            let overlap = frame.height - end;
+            debug_assert!(overlap > 0);
+            let split = required - self.up.capacity() > overlap * rb;
             if split && self.up.is_empty() {
                 // Reverse through the nearest row first. The header and any
                 // rows beyond the cap land at the tail, so reusing this buffer
@@ -1594,22 +1623,17 @@ impl ScrollStitcher {
             let both_ends = self.down.len() > frame.height * rb;
             let capacity = self.up_growth.capacity(required, take * rb, limit - self.down.len(), both_ends, false);
             frame.retain_strip(0, end, 0);
-            if split {
+            while split && end - start > overlap {
                 // Release the nearest rows before reserving the rest. The
                 // higher rows stay in place, even with a partial last strip.
-                let first = take / 2;
-                self.up.reserve_exact(first * rb);
-                for row in frame.rows(end - first, end).rchunks_exact(rb) {
-                    self.up.extend_from_slice(row);
-                }
-                end -= first;
+                self.up.reserve_exact(overlap * rb);
+                append_reversed_rows(&mut self.up, frame.rows(end - overlap, end), rb);
+                end -= overlap;
                 frame.retain_strip(0, end, 0);
             }
             self.up.reserve_exact(capacity - self.up.len());
         }
-        for row in frame.rows(start, end).rchunks_exact(rb) {
-            self.up.extend_from_slice(row);
-        }
+        append_reversed_rows(&mut self.up, frame.rows(start, end), rb);
     }
 
     /// Fit `frame`, shifted by `off.dy` from the last kept frame, into the
@@ -2040,6 +2064,43 @@ mod tests {
     }
 
     #[test]
+    fn long_reversals_export_uneven_chunks_into_either_buffer() {
+        let p = page(800, 31);
+        // With 38 rows of overlap, both transfers need six chunks and
+        // finish with a short one. Force both allocations to grow on export.
+        for grow_up in [false, true] {
+            let mut s = ScrollStitcher::new(MAX_HEIGHT);
+            let (start, end) = if grow_up { (5, 7) } else { (5, 10) };
+            let positions: Vec<_> = if grow_up {
+                (start..=end).chain((0..end).rev()).collect()
+            } else {
+                (0..=start).rev().chain(1..=end).collect()
+            };
+            for pos in positions {
+                assert!(!s.push(view(&p, pos * 63, 101, 7, 6)).is_final());
+            }
+            assert_eq!((s.summary().rows_up, s.summary().rows_down), (start * 63, (end - start) * 63));
+            s.up = s.up.into_boxed_slice().into_vec();
+            s.down = s.down.into_boxed_slice().into_vec();
+            assert_eq!(s.up.capacity() > s.down.capacity(), grow_up);
+            let want = expected(&p, 0, end * 63, 101, 7, 6);
+            assert_eq!(s.image(), want);
+            assert_eq!(s.into_image_checked().unwrap(), (31, 101 + end * 63, want));
+        }
+    }
+
+    #[test]
+    fn merging_up_rows_preserves_pixels_across_the_two_chunk_cutoff() {
+        // Three bytes per row make a reversed pixel distinguishable from a reversed row.
+        let up = vec![10, 11, 12, 7, 8, 9, 4, 5, 6, 1, 2, 3];
+        for chunk_rows in 1..=4 {
+            let mut down = vec![90, 91, 92, 13, 14, 15];
+            merge_up_rows(&mut down, 3, up.clone(), chunk_rows * 3, 3);
+            assert_eq!(down, [90, 91, 92, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        }
+    }
+
+    #[test]
     fn inserting_up_rows_handles_tails_shorter_than_equal_to_or_longer_than_the_strip() {
         for tail in 0..=5 {
             let mut down: Vec<u8> = (0..3 + tail * 3).collect();
@@ -2194,6 +2255,21 @@ mod tests {
             want[0] += 2;
             assert_eq!(s.image(), want);
             assert_eq!(s.into_image_checked().unwrap(), (37, 121 + added, want));
+        }
+    }
+
+    #[test]
+    fn large_fixed_bands_leave_only_a_short_overlap_for_capped_jumps() {
+        let p = page(300, 37);
+        for (hd, ft, positions) in [(1, 40, [0, 64, 128]), (40, 1, [128, 64, 0])] {
+            let mut s = ScrollStitcher::new(127 + 64 + 61);
+            assert_eq!(s.push(view(&p, positions[0], 127, hd, ft)), Push::Started);
+            let second = if hd == 1 { Push::Appended(64) } else { Push::Prepended(64) };
+            assert_eq!(s.push(view(&p, positions[1], 127, hd, ft)), second);
+            assert_eq!(s.push(view(&p, positions[2], 127, hd, ft)), Push::Capped(61));
+            let from = if hd == 1 { 0 } else { 3 };
+            let want = expected(&p, from, from + 125, 127, hd, ft);
+            assert_eq!(s.into_image_checked().unwrap(), (37, 252, want));
         }
     }
 
