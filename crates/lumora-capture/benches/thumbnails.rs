@@ -30,6 +30,9 @@ enum Grid {
     First,
     Repeat,
     Filtered,
+    Narrow,
+    Clear,
+    Partial,
 }
 
 // A grid rebuild with decoded images already resident. Include key lookup
@@ -39,6 +42,9 @@ fn memory(baseline: bool, grid: Grid) {
         Grid::First => ("memory_first_120", 1, ""),
         Grid::Repeat => ("memory_repeat_120", 1, ""),
         Grid::Filtered => ("memory_filtered_120", 5, "截图"),
+        Grid::Narrow => ("memory_narrow_120", 5, "截图"),
+        Grid::Clear => ("memory_clear_120", 5, "截图"),
+        Grid::Partial => ("memory_partial_120", 5, "截图"),
     };
     let meta = FileMeta { len: 35612, created: 4, modified: 5 };
     let items = Rc::new(
@@ -55,20 +61,36 @@ fn memory(baseline: bool, grid: Grid) {
     let mut search = HistorySearch::new(items.clone(), Filter::All, query);
     for n in 0..=SAMPLES {
         // Restore original recency before each non-contiguous hit sequence.
-        if n == 0 || matches!(grid, Grid::Filtered) {
+        if n == 0 || stride > 1 {
             cache = ThumbnailCache::default();
             for (i, item) in items.iter().enumerate() {
                 cache.insert(item.thumb_key(), i);
             }
         }
-        if !matches!(grid, Grid::Repeat) {
+        // Retain the previous grid's references until the rebuild finishes.
+        // Narrow/clear start from five pages. Partial starts from just one.
+        let mut previous = Vec::new();
+        if matches!(grid, Grid::Narrow | Grid::Clear | Grid::Partial) {
+            search = HistorySearch::new(items.clone(), Filter::All, "");
+            let limit = if matches!(grid, Grid::Partial) { PAGE } else { items.len() };
+            previous.extend(search.thumbnail_rows(limit).map(|(_, key)| key));
+            assert_eq!(previous.len(), limit);
+            assert!(search.set_query(query));
+            if matches!(grid, Grid::Clear) {
+                previous.clear();
+                previous.extend(search.thumbnail_rows(PAGE).map(|(_, key)| key));
+                assert_eq!(previous.len(), PAGE);
+                assert!(search.set_query(""));
+            }
+        } else if !matches!(grid, Grid::Repeat) {
             search = HistorySearch::new(items.clone(), Filter::All, query);
         }
-        assert_eq!(search.len(), PAGE);
+        let step = if matches!(grid, Grid::Clear) { 1 } else { stride };
+        assert_eq!(search.len(), items.len() / step);
         let start = Instant::now();
         let mut displayed: HashMap<Rc<str>, usize> = HashMap::with_capacity(PAGE);
         if baseline {
-            for item in search.iter() {
+            for item in search.iter().take(PAGE) {
                 let key: Rc<str> = item.thumb_key().into();
                 let image = *cache.get(key.as_ref()).unwrap();
                 displayed.insert(key, image);
@@ -80,8 +102,9 @@ fn memory(baseline: bool, grid: Grid) {
             }
         }
         let elapsed = start.elapsed();
+        drop(previous);
         assert_eq!(displayed.len(), PAGE);
-        for (i, item) in items.iter().enumerate().step_by(stride) {
+        for (i, item) in items.iter().enumerate().step_by(step).take(PAGE) {
             assert_eq!(displayed[item.thumb_key().as_str()], i);
         }
         if n > 0 {
@@ -273,6 +296,9 @@ fn main() {
     memory(baseline, Grid::Repeat);
     if cache_only {
         memory(false, Grid::Filtered);
+        memory(false, Grid::Narrow);
+        memory(false, Grid::Clear);
+        memory(false, Grid::Partial);
         arrivals();
         return;
     }

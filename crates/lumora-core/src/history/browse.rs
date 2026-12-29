@@ -21,9 +21,8 @@ pub struct HistorySearch {
     // A primary path identifies one capture in HistoryIndex. Only hits can
     // enter this set, including hits beyond the last materialised page.
     selected: HashSet<PathBuf>,
-    // One shared key per grid slot, tagged with the item index in this
-    // snapshot. Size is bounded by the largest displayed prefix, even across
-    // searches. Rc clones keep rebuilds from reallocating the 16-byte key.
+    // Each shared key is tagged with its item index in this snapshot.
+    // The slot count is bounded by the largest displayed prefix across searches.
     thumbnail_keys: RefCell<Vec<ThumbnailSlot>>,
 }
 
@@ -107,17 +106,34 @@ impl HistorySearch {
     /// Resolve keys lazily for the displayed prefix, avoiding repeated
     /// hashing of paths and hex formatting on every grid rebuild.
     pub fn thumbnail_rows(&self, limit: usize) -> impl ExactSizeIterator<Item = (&HistoryItem, Rc<str>)> {
-        let shown = self.hits.len().min(limit);
-        if self.thumbnail_keys.borrow().len() < shown {
-            self.thumbnail_keys.borrow_mut().resize_with(shown, || None);
+        let rows = &self.hits[..self.hits.len().min(limit)];
+        let mut keys = self.thumbnail_keys.borrow_mut();
+        if keys.len() < rows.len() {
+            keys.resize_with(rows.len(), || None);
         }
+        // Hits are sorted. If all indices fit, filtering and clearing can
+        // share the original slots without displacing any hidden rows.
+        let by_item = rows.last().is_some_and(|&i| i < keys.len());
+        drop(keys);
+
         let mut common_prefix = None;
-        self.hits[..shown].iter().enumerate().map(move |(slot, &i)| {
+        rows.iter().enumerate().map(move |(row, &i)| {
             let item = &self.items[i];
             let mut keys = self.thumbnail_keys.borrow_mut();
-            if let Some((index, key)) = &keys[slot] {
-                if *index == i {
-                    return (item, key.clone());
+            let slot = if by_item { i } else { row };
+            let cached = |pos: usize| {
+                let (index, key) = keys.get(pos)?.as_ref()?;
+                (*index == i).then(|| key.clone())
+            };
+            if let Some(key) = cached(slot) {
+                return (item, key);
+            }
+            // Sparse results can extend past the cache. Pack them in
+            // grid order, reclaiming any original key before hashing.
+            if slot < i {
+                if let Some(key) = cached(i) {
+                    keys.swap(slot, i);
+                    return (item, key);
                 }
             }
             let prefix = common_prefix.get_or_insert_with(|| ThumbPrefix::new(&item.path));
@@ -729,6 +745,60 @@ mod tests {
             assert_eq!(key.as_ref(), item.thumb_key());
             assert!(Rc::ptr_eq(&key, &again));
         }
+    }
+
+    #[test]
+    fn filtering_and_clearing_reuse_keys_including_hidden_rows() {
+        let mut search = HistorySearch::new(Rc::new(sample()), Filter::All, "");
+        let original: Vec<_> = search.thumbnail_rows(usize::MAX).map(|(_, key)| key).collect();
+        assert!(search.set_query("MOV"));
+        let (item, key) = search.thumbnail_rows(1).next().unwrap();
+        let index = search.hits[0];
+        assert_ne!(index, 0);
+        assert!(Rc::ptr_eq(&original[index], &key));
+        assert_eq!(key.as_ref(), item.thumb_key());
+        assert!(search.set_query(""));
+        let restored = search.thumbnail_rows(usize::MAX);
+        assert_eq!(restored.len(), original.len());
+        for ((_, key), previous) in restored.zip(original) {
+            assert!(Rc::ptr_eq(&previous, &key));
+        }
+    }
+
+    #[test]
+    fn sparse_results_reuse_the_overlap_and_stay_within_the_page() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let items = (0..12)
+            .map(|i| {
+                let name = if i % 3 == 0 { "截图" } else { "Capture" };
+                HistoryItem::new(format!("{name}-{i}.png").into(), ItemKind::Screenshot, meta)
+            })
+            .collect();
+        let mut search = HistorySearch::new(Rc::new(items), Filter::All, "");
+        let original: Vec<_> = search.thumbnail_rows(4).map(|(_, key)| key).collect();
+        assert!(search.set_query("截图"));
+        let filtered: Vec<_> = search.thumbnail_rows(4).map(|(_, key)| key).collect();
+        assert_eq!(filtered.len(), 4);
+        assert!(Rc::ptr_eq(&filtered[0], &original[0]));
+        assert!(Rc::ptr_eq(&filtered[1], &original[3]));
+        for ((item, key), previous) in search.thumbnail_rows(4).zip(filtered) {
+            assert!(Rc::ptr_eq(&previous, &key));
+            assert_eq!(key.as_ref(), item.thumb_key());
+        }
+        // A shorter traversal uses slot 3 for item 3 while the full
+        // page needs that same slot for item 9. Recheck it on resume.
+        {
+            let mut page = search.thumbnail_rows(4);
+            let (item, key) = search.thumbnail_rows(2).nth(1).unwrap();
+            assert_eq!(key.as_ref(), item.thumb_key());
+            let (item, key) = page.nth(3).unwrap();
+            assert_eq!(key.as_ref(), item.thumb_key());
+        }
+        assert!(search.set_query(""));
+        for (item, key) in search.thumbnail_rows(4) {
+            assert_eq!(key.as_ref(), item.thumb_key());
+        }
+        assert_eq!(search.thumbnail_keys.borrow().len(), 4);
     }
 
     #[test]
