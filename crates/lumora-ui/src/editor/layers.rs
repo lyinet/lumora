@@ -47,6 +47,25 @@ pub(super) struct Cached<L> {
     pub layer: L,
 }
 
+// Moving a layer or a contiguous block rotates the interval between
+// its old and new positions. IDs identify children, not their contents.
+// Verify the whole interval before moving anything so a failed match
+// leaves the original cache intact for the general reconciliation.
+fn align_rotation<L>(old: &mut [Cached<L>], new: &[Annotation]) -> bool {
+    // Either block may be the shorter one. The first crossing gives
+    // the only possible split because document IDs are unique.
+    let Some(offset) = old.iter().zip(new).position(|(c, a)| c.item.id == new[0].id || a.id == old[0].item.id) else {
+        return false;
+    };
+    let split = if old[offset].item.id == new[0].id { offset } else { old.len() - offset };
+    let (left, right) = old.split_at(split);
+    if !right.iter().chain(left).zip(new).all(|(c, a)| c.item.id == a.id) {
+        return false;
+    }
+    old.rotate_left(split);
+    true
+}
+
 pub(super) enum LayerUpdate<L> {
     Unchanged,
     Insert {
@@ -411,10 +430,23 @@ impl<L> Layers<L> {
                     }
                 }
                 if self.entries.get(i).is_some_and(|c| c.item.id != item.id) {
-                    // An insertion, deletion or reorder: index only the displaced
-                    // suffix. Appending and editing in place never need a map.
-                    moved.extend(self.entries.drain(i..).map(|c| (c.item.id, c)));
                     changed = true;
+                    // The prefix already matched. Trim the common suffix by ID
+                    // only, then keep checking content, scale and steps below.
+                    let old = &mut self.entries[i..];
+                    let new = &doc.items()[i..];
+                    let common = old.iter().rev().zip(new.iter().rev()).take_while(|(c, a)| c.item.id == a.id).count();
+                    match (old.len() - common, new.len() - common) {
+                        (0, 1) => {
+                            self.entries.insert(i, Cached { item: item.clone(), step, layer: build(item, step) });
+                            continue;
+                        }
+                        (removed, 0) => {
+                            self.entries.drain(i..i + removed);
+                        }
+                        (n, m) if n == m && align_rotation(&mut old[..n], &new[..m]) => {}
+                        _ => moved.extend(self.entries.drain(i..).map(|c| (c.item.id, c))),
+                    }
                 }
                 if i == self.entries.len() {
                     if let Some(c) = moved.remove(&item.id) {
@@ -902,15 +934,11 @@ mod tests {
         assert!(matches!(update, LayerUpdate::Replace { index: 1, old: 1 }));
     }
 
-    #[test]
-    fn reorder_reconciles_missed_edits_scale_and_visibility_changes() {
-        let mut doc = Document::new(Size::new(160.0, 90.0));
-        let text =
-            Shape::Text { origin: Point::ZERO, text: "Lumora".into(), size: Size::new(90.0, 20.0), background: false };
-        let ids = doc.add_many(vec![text; 3], Style::default());
+    // Serial numbers distinguish reused children from identical rebuilds.
+    fn check_reloads() -> impl FnMut(&Document, f64, Option<AnnotationId>, &[usize]) {
         let mut cache = Layers::new();
         let mut serial = 0;
-        let mut check = |doc: &Document, scale, editing, expected: [usize; 3]| {
+        move |doc, scale, editing, expected| {
             let update = cache.sync(
                 doc,
                 scale,
@@ -922,20 +950,83 @@ mod tests {
                 |layer, hidden| layer.1.set(hidden),
             );
             assert!(matches!(update, LayerUpdate::Reload));
-            for ((entry, item), number) in cache.entries().iter().zip(doc.items()).zip(expected) {
-                assert_eq!(&entry.item, item);
-                assert_eq!(entry.layer.0, number);
-                assert_eq!(entry.layer.1.get(), Some(item.id) == editing);
+            assert_eq!(cache.entries().len(), expected.len());
+            for ((c, (item, step)), &number) in cache.entries().iter().zip(doc.items_with_steps()).zip(expected) {
+                assert_eq!((&c.item, c.step, c.layer.0), (item, step, number));
+                assert_eq!(c.layer.1.get(), editing == Some(item.id));
             }
-        };
-        check(&doc, 1.0, Some(ids[0]), [1, 2, 3]);
+            let badges = doc.items().iter().filter(|a| matches!(a.shape, Shape::Step { .. }));
+            let newest = badges.clone().map(|a| a.id).max().unwrap_or(0);
+            assert_eq!((cache.badge_count, cache.badge_id_bound), (badges.count() as u32, newest));
+        }
+    }
+
+    #[test]
+    fn reorder_reconciles_missed_edits_scale_and_visibility_changes() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let text =
+            Shape::Text { origin: Point::ZERO, text: "Lumora".into(), size: Size::new(90.0, 20.0), background: false };
+        let ids = doc.add_many(vec![text; 3], Style::default());
+        let mut check = check_reloads();
+        check(&doc, 1.0, Some(ids[0]), &[1, 2, 3]);
         assert!(doc.send_to_back(ids[1]));
-        check(&doc, 1.0, Some(ids[1]), [2, 1, 3]);
+        check(&doc, 1.0, Some(ids[1]), &[2, 1, 3]);
         assert!(doc.bring_to_front(ids[1]));
-        check(&doc, 2.0, Some(ids[1]), [4, 5, 6]);
+        check(&doc, 2.0, Some(ids[1]), &[4, 5, 6]);
         assert!(doc.update(ids[0], |a| a.style.opacity = 45));
         assert!(doc.send_to_back(ids[1]));
-        check(&doc, 2.0, Some(ids[1]), [6, 7, 5]);
+        check(&doc, 2.0, Some(ids[1]), &[6, 7, 5]);
+    }
+
+    #[test]
+    fn missed_block_moves_keep_children_but_recheck_the_common_suffix() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let style = Style::default();
+        let badge = Shape::Step { center: Point::ZERO };
+        doc.add(badge.clone(), style);
+        let mask = doc.add(redaction(1), style);
+        let second = doc.add(badge.clone(), style);
+        let text = doc.add(
+            Shape::Text { origin: Point::ZERO, text: "Lumora".into(), size: Size::new(90.0, 20.0), background: false },
+            style,
+        );
+        let third = doc.add(badge, style);
+        doc.add(redaction(2), style);
+
+        let mut check = check_reloads();
+        check(&doc, 1.0, Some(text), &[1, 2, 3, 4, 5, 6]);
+        assert!(doc.send_to_back(text) && doc.send_to_back(second));
+        assert!(doc.update(third, |a| a.style.opacity = 45));
+        check(&doc, 1.0, Some(text), &[3, 4, 1, 2, 7, 6]);
+        assert!(doc.undo() && doc.undo() && doc.undo());
+        check(&doc, 2.0, Some(text), &[8, 2, 9, 10, 11, 6]);
+
+        // The first ID still suggests a rotation, but the remainder
+        // disagrees. Fall back without losing the hidden child.
+        assert!(doc.send_to_back(second) && doc.bring_to_front(mask));
+        check(&doc, 2.0, None, &[9, 8, 10, 11, 6, 2]);
+    }
+
+    #[test]
+    fn missed_splices_renumber_survivors_on_both_sides_of_the_gap() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let badge = Shape::Step { center: Point::ZERO };
+        let first = doc.add(badge.clone(), Style::default());
+        let mask = doc.add(redaction(1), Style::default());
+        let second = doc.add(badge.clone(), Style::default());
+        doc.add(badge, Style::default());
+        assert!(doc.send_to_back(second));
+
+        let mut check = check_reloads();
+        check(&doc, 1.0, None, &[1, 2, 3, 4]);
+        assert!(doc.update(first, |a| a.style.opacity = 45) && doc.remove(first));
+        check(&doc, 1.0, None, &[5, 3, 6]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, None, &[7, 8, 3, 9]);
+        assert!(doc.remove(first) && doc.remove(mask));
+        check(&doc, 1.0, None, &[10, 11]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, None, &[12, 13, 14, 15]);
     }
 
     #[test]

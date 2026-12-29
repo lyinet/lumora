@@ -14,6 +14,7 @@
 //! Pass `-- --layer-stroke-live` to borrow the ops as the native layer builder does.
 //! Pass `-- --layer-tail` for smart redaction batches and their undo / redo.
 //! Pass `-- --layer-replay` for empty canvases and the redaction reuse limit.
+//! Pass `-- --layer-reconcile --short` for cache sync after two edits between frames.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 // Native-only fields are passed to black_box with the whole update so the
@@ -139,6 +140,54 @@ fn check_frame(cache: &Layers<Vec<RenderOp>>, doc: &Document) {
     for (c, (id, ops)) in cache.entries().iter().zip(doc.render_all()) {
         assert_eq!(c.item.id, id);
         assert_eq!(c.layer, ops);
+    }
+}
+
+// Miss two revisions between frames. Time only cache reconciliation and
+// preparing the parent's child list. Each sample covers eight edits and
+// eight returns to the original frame, with the same warm cache.
+fn reconcile_layers(count: usize) {
+    let (warmup, samples) = iterations();
+    let mut doc = fixture(count);
+    let mut cache = Layers::new();
+    sync_layers(&mut cache, &doc, true);
+    let mid = count / 2 + 1; // A rectangle in the rotated fixture.
+    let id = doc.items()[mid].id;
+    let next = doc.items()[mid + 1].id;
+    let other = doc.items()[count / 4].id;
+    let restyle = |doc: &mut Document, id| doc.update(id, |a| a.style.opacity = 45);
+    for case in ["back", "front", "block", "splice", "mixed", "style"] {
+        let mut times = Vec::with_capacity(samples);
+        for sample in 0..warmup + samples {
+            let mut elapsed = std::time::Duration::ZERO;
+            for frame in 0..16 {
+                if frame % 2 == 0 {
+                    assert!(match case {
+                        "back" => restyle(&mut doc, other) && doc.send_to_back(id),
+                        "front" => restyle(&mut doc, other) && doc.bring_to_front(id),
+                        "block" => doc.send_to_back(next) && doc.send_to_back(id),
+                        "splice" => restyle(&mut doc, other) && doc.remove(id),
+                        "mixed" => doc.send_to_back(id) && doc.bring_to_front(other),
+                        "style" => restyle(&mut doc, other) && restyle(&mut doc, id),
+                        _ => unreachable!(),
+                    });
+                } else {
+                    assert!(doc.undo() && doc.undo());
+                }
+                let start = Instant::now();
+                let update = sync_layers(&mut cache, &doc, true);
+                assert!(matches!(update, LayerUpdate::Reload));
+                black_box(cache.entries().iter().map(|c| &c.layer).collect::<Vec<_>>());
+                elapsed += start.elapsed();
+                if sample == 0 || frame == 15 {
+                    check_frame(&cache, &doc);
+                }
+            }
+            if sample >= warmup {
+                times.push(elapsed.as_secs_f64() * 1_000.0);
+            }
+        }
+        report(&format!("reconcile_{case}_{count}"), times);
     }
 }
 
@@ -846,6 +895,12 @@ fn native() {
 
 fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
+    if std::env::args().any(|s| s == "--layer-reconcile") {
+        for count in [32, 1024] {
+            reconcile_layers(count);
+        }
+        return;
+    }
     if std::env::args().any(|s| s == "--layer-replay") {
         for (count, batch) in [(0, 1), (0, 8), (0, 32), (32, 32), (32, 33), (1024, 32)] {
             tail_layers(count, batch);
