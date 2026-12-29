@@ -715,7 +715,7 @@ impl<'a> SuffixIndex<'a> {
     // to literal suffixes and keys entirely inside the varying directory.
     fn export_folder(paths: &HashSet<PathBuf>) -> Option<(PathWindow, usize)> {
         // For small sets the ordinary component scan is cheap.
-        if paths.len() < 64 {
+        if paths.len() < EXPORT_FOLDER_MIN {
             return None;
         }
         let mut iter = paths.iter().map(|p| p.as_os_str().as_encoded_bytes());
@@ -1111,6 +1111,10 @@ impl<'a> SuffixIndex<'a> {
     }
 }
 
+// Minimum remaining selection for the literal folder and filename scans.
+#[cfg(unix)]
+pub(crate) const EXPORT_FOLDER_MIN: usize = 64;
+
 // At medium density, rebuilding a drained set after a collision can cost
 // more than a direct scan. Estimate key diversity on a few borrowed paths
 // before trying the full index. Sampling only chooses a scan strategy.
@@ -1149,7 +1153,7 @@ pub(crate) fn export_sample_is_distinct(selected: &HashSet<PathBuf>) -> bool {
 pub(crate) fn drain_indexed_primary<'a>(
     items: &'a [HistoryItem],
     selected: &mut HashSet<PathBuf>,
-) -> Option<impl Iterator<Item = (&'a HistoryItem, PathBuf)>> {
+) -> Option<impl Iterator<Item = (&'a HistoryItem, PathBuf, Option<FileClass>)>> {
     let (window, width) = SuffixIndex::export_folder(selected).or_else(|| SuffixIndex::window(selected.iter()))?;
     let mut paths: Vec<_> = selected.drain().collect();
     let Some(index) = SuffixIndex::from_window(&paths, window, width) else {
@@ -1157,8 +1161,15 @@ pub(crate) fn drain_indexed_primary<'a>(
         return None;
     };
     let hits = index.export_hits(items);
+    // Both folder builders verified one filename across all requests. Full
+    // path equality preserves that component even for differently spelled
+    // rows. Cache negative classifications too, but check each row's kind.
+    let shared_class = matches!(index.window, PathWindow::Folder { .. }).then(|| classify(&paths[0]));
     // The index borrows the paths. Move them only after the last lookup.
-    Some(hits.into_iter().map(move |(slot, row)| (row, std::mem::take(&mut paths[slot]))))
+    Some(hits.into_iter().map(move |(slot, row)| {
+        let class = shared_class.unwrap_or_else(|| classify(&row.path));
+        (row, std::mem::take(&mut paths[slot]), class)
+    }))
 }
 
 #[cfg(unix)]

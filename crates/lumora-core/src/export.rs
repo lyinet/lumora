@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+#[cfg(unix)]
+use crate::history::EXPORT_FOLDER_MIN;
 use crate::history::{classify, find_primary, FileClass, HistoryItem, ItemKind};
 
 mod copy;
@@ -22,11 +24,11 @@ pub struct ExportSource {
 
 impl ExportSource {
     pub fn from_item(item: &HistoryItem) -> Option<Self> {
-        Self::snapshot(item, None)
+        Self::snapshot(item, None, classify(&item.path))
     }
 
-    fn snapshot(item: &HistoryItem, selected: Option<PathBuf>) -> Option<Self> {
-        match (item.kind, classify(&item.path)?) {
+    fn snapshot(item: &HistoryItem, selected: Option<PathBuf>, class: Option<FileClass>) -> Option<Self> {
+        match (item.kind, class?) {
             (ItemKind::Screenshot, FileClass::Image) | (ItemKind::Recording, FileClass::Movie) => {
                 // Path equality ignores some separators and dot components.
                 // Preserve the exact spelling from the first history row.
@@ -44,6 +46,21 @@ impl ExportSource {
     }
 }
 
+// Crowded directory keys can defeat the index even when the filename is
+// constant. Require a literal final component, including its separator.
+#[cfg(unix)]
+fn common_file_class(selected: &HashSet<PathBuf>) -> Option<FileClass> {
+    let mut paths = selected.iter();
+    let first = paths.next()?;
+    let bytes = first.as_os_str().as_encoded_bytes();
+    let suffix = &bytes[bytes.iter().rposition(|&b| b == b'/')?..];
+    if matches!(suffix, b"/" | b"/." | b"/..") {
+        return None;
+    }
+    let class = classify(first)?;
+    paths.all(|p| p.as_os_str().as_encoded_bytes().ends_with(suffix)).then_some(class)
+}
+
 /// Resolve a selection once in history order, including rows beyond the
 /// first page. Removing matches handles duplicate index rows as well.
 pub fn selected_sources(items: &[HistoryItem], mut selected: HashSet<PathBuf>) -> Vec<ExportSource> {
@@ -53,33 +70,45 @@ pub fn selected_sources(items: &[HistoryItem], mut selected: HashSet<PathBuf>) -
     if selected.len() == 1 {
         let path = selected.into_iter().next().unwrap();
         if let Some(item) = find_primary(items, &path) {
-            sources.extend(ExportSource::snapshot(item, Some(path)));
+            sources.extend(ExportSource::snapshot(item, Some(path), classify(&item.path)));
         }
         return sources;
     }
     let mut rows = items.iter();
     #[cfg(unix)]
-    let mut try_index = selected.len() < items.len();
+    let mut common = None;
+    #[cfg(not(unix))]
+    let common: Option<FileClass> = None;
+    #[cfg(unix)]
+    let mut try_index = selected.len() <= items.len();
     while !selected.is_empty() {
         let Some(item) = rows.next() else { break };
         if let Some(path) = selected.take(&item.path) {
-            if let Some(source) = ExportSource::snapshot(item, Some(path)) {
+            let class = common.or_else(|| classify(&item.path));
+            if let Some(source) = ExportSource::snapshot(item, Some(path), class) {
                 sources.push(source);
             }
-            continue;
+            // Keep small prefixes on the direct scan. For large selections
+            // even a full prefix can amortize the folder index.
+            #[cfg(unix)]
+            if selected.len() < EXPORT_FOLDER_MIN {
+                continue;
+            }
         }
-        // A contiguous prefix needs no index. After the first miss,
-        // base the probe on the requests and rows still to be scanned.
         #[cfg(unix)]
         if try_index {
             try_index = false;
-            if selected.len() == 1
-                || (selected.len() > rows.len() / 4 && !crate::history::export_sample_is_distinct(&selected))
-            {
+            if selected.len() == 1 {
+                continue;
+            }
+            if selected.len() > rows.len() / 4 && !crate::history::export_sample_is_distinct(&selected) {
+                if selected.len() >= EXPORT_FOLDER_MIN {
+                    common = common_file_class(&selected);
+                }
                 continue;
             }
             if let Some(hits) = crate::history::drain_indexed_primary(rows.as_slice(), &mut selected) {
-                sources.extend(hits.filter_map(|(row, path)| ExportSource::snapshot(row, Some(path))));
+                sources.extend(hits.filter_map(|(row, path, class)| ExportSource::snapshot(row, Some(path), class)));
                 break;
             }
         }

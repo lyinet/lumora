@@ -205,7 +205,7 @@ fn shared_endings_index_first_rows_in_history_order() {
         let selected: HashSet<_> = (0..13).map(path).collect();
         let mut indexed = selected.clone();
         let hits = drain_indexed_primary(&rows, &mut indexed).expect("distinguishable paths");
-        assert_eq!(hits.map(|(row, _)| row.size_bytes).collect::<Vec<_>>(), (100..112).rev().collect::<Vec<_>>());
+        assert_eq!(hits.map(|(row, ..)| row.size_bytes).collect::<Vec<_>>(), (100..112).rev().collect::<Vec<_>>());
         assert!(indexed.is_empty());
         let sources = selected_sources(&rows, selected);
         let expected: Vec<_> = rows[65..].iter().step_by(2).filter_map(ExportSource::from_item).collect();
@@ -269,7 +269,7 @@ fn deep_selection_matches_short_and_non_utf8_folders_across_aliases() {
         path(b"a/long02/X/Y/Z/same.png"),
     ]);
     let hits = drain_indexed_primary(&rows, &mut selected).expect("distinct two-byte directory keys");
-    assert_eq!(hits.map(|(item, _)| item.size_bytes).collect::<Vec<_>>(), [6, 7]);
+    assert_eq!(hits.map(|(item, ..)| item.size_bytes).collect::<Vec<_>>(), [6, 7]);
     assert!(selected.is_empty());
 }
 
@@ -301,7 +301,8 @@ fn common_directory_ending_keeps_export_in_history_order() {
         });
         let hits = drain_indexed_primary(&rows, &mut selected).expect("distinct directory prefixes");
         let sizes: Vec<_> = hits
-            .map(|(row, path)| {
+            .map(|(row, path, class)| {
+                assert_eq!(class, classify(&row.path));
                 assert_eq!(row.path, path);
                 row.size_bytes
             })
@@ -422,6 +423,68 @@ fn dense_selection_keeps_the_first_row_across_raw_and_aliased_folders() {
     }
     let moved = actual.iter().find(|s| s.path() == exact(12)).unwrap();
     assert_eq!(moved.path().as_os_str().as_encoded_bytes().as_ptr(), storage);
+}
+
+#[cfg(unix)]
+#[test]
+fn crowded_folders_require_a_literal_filename_before_sharing_classification() {
+    let paths = |a: &str, b: &str| [PathBuf::from(a), PathBuf::from(b)].into_iter().collect();
+    assert_eq!(common_file_class(&paths("a/shot.PNG", "b//shot.PNG")), Some(FileClass::Image));
+    for (a, b) in [
+        ("a/shot.png", "b/.shot.png"),
+        ("a/shot.png/.", "b/clip.mov/."),
+        ("a/shot.png/", "b/clip.mov/"),
+        ("a/shot.png", "b/shot.PNG"),
+        ("a/shot.png", "shot.png"),
+    ] {
+        assert_eq!(common_file_class(&paths(a, b)), None);
+    }
+    let mut rows = Vec::new();
+    for i in 0..128 {
+        let file = if i == 98 { ".shot.png" } else { "shot.png" };
+        let path = format!("shots/{i:04}/{:02}/{file}", i % 4).into();
+        rows.push(HistoryItem::new(path, ItemKind::Screenshot, FileMeta { len: i, modified: 2, created: 1 }));
+    }
+    let selected = rows.iter().map(|row| row.path.clone()).collect();
+    let expected: Vec<_> = rows.iter().filter_map(ExportSource::from_item).collect();
+    assert_eq!(expected.len(), 127);
+    assert_eq!(selected_sources(&rows, selected), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn full_selection_keeps_first_matches_even_when_requests_are_stale() {
+    let path = |i| PathBuf::from(format!("shots/{i:04}/shared/clip.MOV"));
+    let row = |i, kind, len| HistoryItem::new(path(i), kind, FileMeta { len, modified: len, created: 1 });
+    for count in [64, 65, 66, 128] {
+        let selected: HashSet<_> = (0..count).map(path).collect();
+        let mut rows: Vec<_> = (0..count - 2).rev().map(|i| row(i, ItemKind::Recording, i)).collect();
+        rows[3].kind = ItemKind::Screenshot;
+        rows[4].path.push(".");
+        rows.push(row(count - 6, ItemKind::Recording, 900));
+        rows.push(row(count - 7, ItemKind::Recording, 901));
+        assert_eq!(rows.len(), selected.len());
+        let expected: Vec<_> = rows[..rows.len() - 2].iter().filter_map(ExportSource::from_item).collect();
+        let actual = selected_sources(&rows, selected);
+        assert_eq!(actual, expected);
+        assert_eq!(actual[3].path().as_os_str(), rows[4].path.as_os_str());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn folder_classification_rejects_hidden_files_and_checks_mixed_names_individually() {
+    for (name, last) in [(".hidden.png", ".hidden.png"), ("shot.png", "shot.mov"), ("clip.mov", "shot.png")] {
+        let mut rows = Vec::new();
+        for i in 0..128 {
+            let file = if i == 127 { last } else { name };
+            let path = format!("shots/{i:04}/shared/{file}").into();
+            rows.push(HistoryItem::new(path, ItemKind::Screenshot, FileMeta { len: i, modified: 2, created: 1 }));
+        }
+        let selected = rows.iter().map(|row| row.path.clone()).collect();
+        let expected: Vec<_> = rows.iter().filter_map(ExportSource::from_item).collect();
+        assert_eq!(selected_sources(&rows, selected), expected);
+    }
 }
 
 #[test]

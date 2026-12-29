@@ -1,5 +1,5 @@
 //! Short, paired comparison within this build. No real captures are read.
-//! Use --queue-4 through --queue-9 on both revisions for selection only, optionally with --reverse.
+//! Use --queue-4 through --queue-10 on both revisions for selection only, optionally with --reverse.
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
@@ -222,6 +222,23 @@ fn selection_cases(rounds: usize, reverse: bool) {
                         ("short_dense", &short_folder, ROWS, DENSE),
                         ("shifted_dense", &deep_collision, ROWS, DENSE),
                     ]);
+                    if rounds >= 10 {
+                        cases.extend([
+                            ("prefix_64", &repeated, 64, 64),
+                            ("prefix_65", &repeated, 65, 65),
+                            ("prefix_quarter", &repeated, ROWS / 4, ROWS / 4),
+                            ("middle_gap", &repeated, ROWS, ROWS - 1),
+                            ("unique_prefix", &unique, ROWS / 2, ROWS / 2),
+                            ("mixed_all", &mixed, ROWS, ROWS),
+                            ("daily_all", &daily, ROWS, ROWS),
+                            ("deep_all", &deep, ROWS, ROWS),
+                            ("alias_all", &deep_alias, ROWS, ROWS),
+                            ("short_all", &short_folder, ROWS, ROWS),
+                            ("shifted_all", &deep_collision, ROWS, ROWS),
+                            ("groups_all", &groups, ROWS, ROWS),
+                            ("crowded_all", &crowded, ROWS, ROWS),
+                        ]);
+                    }
                 }
             }
         }
@@ -241,6 +258,7 @@ fn selection_cases(rounds: usize, reverse: bool) {
                 .enumerate()
                 .filter(|(i, _)| match metric {
                     "spread_dense" => i % 4 != 0,
+                    "middle_gap" => *i != end / 2,
                     "late_gap" => *i != end - 2,
                     _ => *i >= start && (end - i - 1) % stride == 0,
                 })
@@ -250,7 +268,9 @@ fn selection_cases(rounds: usize, reverse: bool) {
             let requests: Vec<PathBuf> = expected
                 .iter()
                 .map(|s| match metric {
-                    "daily_alias" | "deep_alias" | "alias_half" | "alias_dense" => s.path().components().collect(),
+                    "daily_alias" | "deep_alias" | "alias_half" | "alias_dense" | "alias_all" => {
+                        s.path().components().collect()
+                    }
                     _ => s.path().to_owned(),
                 })
                 .collect();
@@ -321,7 +341,7 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    for rounds in (4..=9).rev() {
+    for rounds in (4..=10).rev() {
         let flag = format!("--queue-{rounds}");
         if args.contains(&flag) {
             return selection_cases(rounds, args.iter().any(|arg| arg == "--reverse"));
