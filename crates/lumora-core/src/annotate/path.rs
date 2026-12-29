@@ -392,6 +392,10 @@ pub(super) fn append_smoothed(path: &mut Path, points: &[Point]) {
     } else {
         // The third sample turns the initial straight line into a curve.
         *last = PathEl::CubicTo(a + smooth_offset(a, b), b - delta, b);
+        // Start the live curve at six elements. With geometric growth the
+        // path then expands between the point buffer's 4, 8, 16, ... slots
+        // instead of copying both buffers on the same pointer event.
+        path.els.reserve_exact(4);
     }
     path.cubic_to(b + delta, c - smooth_offset(b, c), c);
 }
@@ -690,10 +694,13 @@ mod tests {
     fn appending_one_sample_matches_full_smoothing_at_every_length() {
         let mut path = Path::new();
         let mut points = Vec::new();
-        for i in 0..=1024 {
+        for i in 0..=2560 {
             let t = f64::from(i / 2); // Include repeated samples and changes of direction.
             points.push(p((t % 17.0 - 8.0) * 1.125, t / 3.0 - t % 11.0));
             append_smoothed(&mut path, &points);
+            if points.len() == 3 {
+                assert!(path.els.capacity() >= 6);
+            }
             assert_eq!(path, smooth(&points), "length {}", points.len());
         }
     }

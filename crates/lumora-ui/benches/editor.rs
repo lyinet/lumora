@@ -14,6 +14,7 @@
 //! Pass `-- --layer-finish` for gesture release and crop history with a warm cache.
 //! Pass `-- --layer-stroke` for the original owned stroke display lists.
 //! Pass `-- --layer-stroke-live` to borrow the ops as the native layer builder does.
+//! Pass `-- --layer-stroke-growth --short` for continuous drags across buffer growth.
 //! Pass `-- --layer-tail` for smart redaction batches and their undo / redo.
 //! Pass `-- --layer-replay` for empty canvases and the redaction reuse limit.
 //! Pass `-- --layer-reconcile --short` for cache sync after two edits between frames.
@@ -595,54 +596,60 @@ fn tail_layers(count: usize, batch: usize) {
     }
 }
 
+fn stroke_sample(i: usize) -> Point {
+    Point::new(32.0 + 2.0 * (i % 768).abs_diff(384) as f64, 64.0 + (i % 5) as f64)
+}
+
+// Borrow the preview as the native builder does. Only retain full
+// display lists when validating the frame outside the timed runs.
+fn sync_live_stroke(cache: &mut Layers<Vec<RenderOp>>, editor: &Editor, validate: bool) -> LayerUpdate<Vec<RenderOp>> {
+    let doc = black_box(editor.document());
+    let build = |item: &Annotation, step| {
+        let consume = |ops: &[RenderOp]| {
+            black_box(ops);
+            if validate {
+                ops.to_vec()
+            } else {
+                Vec::new()
+            }
+        };
+        match editor.live_stroke(item.id) {
+            Some(ops) => consume(ops),
+            None => consume(&lumora_core::annotate::render::render(item, doc.canvas(), step)),
+        }
+    };
+    cache.sync(doc, 2.0, None, build, |_, _| unreachable!())
+}
+
 // Time 32 pointer events on a displayed stroke. The suffix is the number
 // of points already drawn, independent of the 31 background layers.
 fn stroke_layers(tool: Tool, name: &str, points: usize, live: bool) {
     const EVENTS: usize = 32;
-    let sample = |i: usize| Point::new(32.0 + 2.0 * (i % 768).abs_diff(384) as f64, 64.0 + (i % 5) as f64);
     let samples = if std::env::args().any(|s| s == "--bench") { 9 } else { 1 };
     let mut jitter = Vec::new();
     let mut draw = Vec::new();
     for run in 0..=samples {
         let mut editor = Editor::with_document(fixture(31));
         editor.set_tool(tool);
-        editor.handle(Input::Down { at: sample(0), clicks: 1, shift: false });
+        editor.handle(Input::Down { at: stroke_sample(0), clicks: 1, shift: false });
         for i in 1..points {
-            editor.handle(Input::Drag { at: sample(i), shift: false });
+            editor.handle(Input::Drag { at: stroke_sample(i), shift: false });
         }
         let mut cache = Layers::new();
-        // Borrow through the same interface as the native builder. Keep the
-        // full lists on the validation pass, without timing an artificial
-        // deep copy on every drag. The original owned control still renders
-        // each changed layer in full.
         let sync = |cache: &mut Layers<Vec<RenderOp>>, editor: &Editor, incremental| {
-            if !live {
-                return sync_layers(cache, editor.document(), incremental);
+            if live {
+                sync_live_stroke(cache, editor, run == 0)
+            } else {
+                sync_layers(cache, editor.document(), incremental)
             }
-            let doc = black_box(editor.document());
-            let build = |item: &Annotation, step| {
-                let consume = |ops: &[RenderOp]| {
-                    black_box(ops);
-                    if run == 0 {
-                        ops.to_vec()
-                    } else {
-                        Vec::new()
-                    }
-                };
-                match editor.live_stroke(item.id) {
-                    Some(ops) => consume(ops),
-                    None => consume(&lumora_core::annotate::render::render(item, doc.canvas(), step)),
-                }
-            };
-            cache.sync(doc, 2.0, None, build, |_, _| unreachable!())
         };
         sync(&mut cache, &editor, false);
-        let last = sample(points - 1);
+        let last = stroke_sample(points - 1);
         for (accepted, times) in [(false, &mut jitter), (true, &mut draw)] {
             let revision = editor.document().revision();
             let start = Instant::now();
             for i in 0..EVENTS {
-                let at = if accepted { sample(points + i) } else { Point::new(last.x + 0.25, last.y) };
+                let at = if accepted { stroke_sample(points + i) } else { Point::new(last.x + 0.25, last.y) };
                 let effect = editor.handle(black_box(Input::Drag { at, shift: false }));
                 let update = sync(&mut cache, &editor, true);
                 black_box((&effect, &update));
@@ -674,6 +681,64 @@ fn stroke_layers(tool: Tool, name: &str, points: usize, live: bool) {
     }
     report(&format!("{name}_draw_{points}"), draw);
     report(&format!("{name}_jitter_{points}"), jitter);
+}
+
+// Keep the same cache from pointer down. Measure both sides of the
+// 2,048-point boundary so a shifted allocation cannot disappear from
+// the comparison. Each window is named for its starting point count.
+fn stroke_growth(tool: Tool, name: &str) {
+    const BATCH: usize = 32;
+    const ENDS: [usize; 2] = [1920, 2560];
+    const WINDOWS: [usize; 4] = [768, 1024, 1536, 2048];
+    let (warmup, samples) = iterations();
+    let mut totals = ENDS.map(|_| Vec::with_capacity(samples));
+    let mut peaks = ENDS.map(|_| Vec::with_capacity(samples));
+    let mut windows = WINDOWS.map(|_| Vec::with_capacity(samples));
+    for run in 0..warmup + samples {
+        let mut editor = Editor::with_document(fixture(31));
+        editor.set_tool(tool);
+        editor.handle(Input::Down { at: stroke_sample(0), clicks: 1, shift: false });
+        let revision = editor.document().revision();
+        let mut cache = Layers::new();
+        sync_live_stroke(&mut cache, &editor, false);
+        let mut batches = [0.0; ENDS[1] / BATCH];
+        for (batch, duration) in batches.iter_mut().enumerate() {
+            let first = batch * BATCH;
+            let start = Instant::now();
+            // The first sample was the press. The first batch has 31 drags.
+            for i in first.max(1)..first + BATCH {
+                let effect = editor.handle(black_box(Input::Drag { at: stroke_sample(i), shift: false }));
+                let update = sync_live_stroke(&mut cache, &editor, false);
+                black_box((&effect, &update));
+            }
+            *duration = start.elapsed().as_secs_f64() * 1_000.0;
+            if run < warmup || batch + 1 == ENDS[1] / BATCH {
+                let doc = editor.document();
+                let item = &doc.items()[31];
+                assert_eq!(doc.revision() - revision, (first + BATCH - 1) as u64);
+                assert_eq!(cache.entries()[31].item, *item);
+                let expected = lumora_core::annotate::render::render(item, doc.canvas(), None);
+                assert_eq!(editor.live_stroke(item.id), Some(expected.as_slice()));
+            }
+        }
+        if run >= warmup {
+            for (i, end) in ENDS.into_iter().enumerate() {
+                let times = &batches[..end / BATCH];
+                totals[i].push(times.iter().sum());
+                peaks[i].push(times.iter().copied().fold(0.0, f64::max));
+            }
+            for (i, start) in WINDOWS.into_iter().enumerate() {
+                windows[i].push(batches[start / BATCH]);
+            }
+        }
+    }
+    for (end, (total, peak)) in ENDS.into_iter().zip(totals.into_iter().zip(peaks)) {
+        report(&format!("{name}_total_{end}"), total);
+        report(&format!("{name}_peak_{end}"), peak);
+    }
+    for (start, times) in WINDOWS.into_iter().zip(windows) {
+        report(&format!("{name}_window_{start}"), times);
+    }
 }
 
 // Traverse the same history in both directions. Keep fixture construction,
@@ -986,6 +1051,15 @@ fn main() {
                 tail_layers(count, batch);
             }
         }
+        return;
+    }
+    if std::env::args().any(|s| s == "--layer-stroke-growth") {
+        for points in [80, 960] {
+            stroke_layers(Tool::Pen, "pen", points, true);
+            stroke_layers(Tool::Highlighter, "highlighter", points, true);
+        }
+        stroke_growth(Tool::Pen, "pen");
+        stroke_growth(Tool::Highlighter, "highlighter");
         return;
     }
     let live = std::env::args().any(|s| s == "--layer-stroke-live");
