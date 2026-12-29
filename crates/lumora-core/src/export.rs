@@ -59,7 +59,7 @@ pub fn selected_sources(items: &[HistoryItem], mut selected: HashSet<PathBuf>) -
     }
     let mut rows = items.iter();
     #[cfg(unix)]
-    let mut try_index = selected.len() > 1 && selected.len() <= items.len() / 2;
+    let mut try_index = selected.len() < items.len();
     while !selected.is_empty() {
         let Some(item) = rows.next() else { break };
         if let Some(path) = selected.take(&item.path) {
@@ -68,12 +68,14 @@ pub fn selected_sources(items: &[HistoryItem], mut selected: HashSet<PathBuf>) -
             }
             continue;
         }
-        // Try the index once after the first miss. Contiguous prefixes
-        // and selections larger than half the history stay on the direct path.
+        // A contiguous prefix needs no index. After the first miss,
+        // base the probe on the requests and rows still to be scanned.
         #[cfg(unix)]
         if try_index {
             try_index = false;
-            if selected.len() > items.len() / 4 && !crate::history::export_sample_is_distinct(&selected) {
+            if selected.len() == 1
+                || (selected.len() > rows.len() / 4 && !crate::history::export_sample_is_distinct(&selected))
+            {
                 continue;
             }
             if let Some(hits) = crate::history::drain_indexed_primary(rows.as_slice(), &mut selected) {

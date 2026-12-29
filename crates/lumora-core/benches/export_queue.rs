@@ -1,5 +1,5 @@
 //! Short, paired comparison within this build. No real captures are read.
-//! Use --queue-4 through --queue-8 on both revisions for selection only, optionally with --reverse.
+//! Use --queue-4 through --queue-9 on both revisions for selection only, optionally with --reverse.
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
@@ -200,6 +200,29 @@ fn selection_cases(rounds: usize, reverse: bool) {
                     ("tail_half", &repeated, ROWS, ROWS / 2),
                     ("above_half", &repeated, ROWS, ROWS / 2 + 1),
                 ]);
+                if rounds >= 9 {
+                    const DENSE: usize = ROWS * 3 / 4;
+                    cases.extend([
+                        ("three_quarters", &repeated, ROWS, DENSE),
+                        ("spread_dense", &repeated, ROWS, DENSE),
+                        ("offset_dense", &repeated, DENSE + 1, DENSE),
+                        ("prefix_dense", &repeated, DENSE, DENSE),
+                        ("seven_eighths", &repeated, ROWS, ROWS * 7 / 8),
+                        ("except_first", &repeated, ROWS, ROWS - 1),
+                        ("late_gap", &repeated, ROWS, ROWS - 1),
+                        ("unique_dense", &unique, ROWS, DENSE),
+                        ("mixed_dense", &mixed, ROWS, DENSE),
+                        ("mixed_except_first", &mixed, ROWS, ROWS - 1),
+                        ("daily_dense", &daily, ROWS, DENSE),
+                        ("deep_dense", &deep, ROWS, DENSE),
+                        ("alias_dense", &deep_alias, ROWS, DENSE),
+                        ("groups_dense", &groups, ROWS, DENSE),
+                        ("crowded_dense", &crowded, ROWS, DENSE),
+                        ("medium_dense", &medium, 64, 48),
+                        ("short_dense", &short_folder, ROWS, DENSE),
+                        ("shifted_dense", &deep_collision, ROWS, DENSE),
+                    ]);
+                }
             }
         }
     }
@@ -209,18 +232,25 @@ fn selection_cases(rounds: usize, reverse: bool) {
     println!("round\tmetric\tselected\tsamples\tp50_us\tp95_us");
     for round in 1..=rounds {
         for &(metric, items, end, count) in &cases {
-            let start = match metric {
-                "offset_half" | "tail_half" | "above_half" => end - count,
-                _ => 0,
-            };
-            let stride = (end - start) / count;
-            let expected: Vec<_> =
-                items[start..end].iter().skip(stride - 1).step_by(stride).filter_map(ExportSource::from_item).collect();
+            // At exactly half density, tail_half takes a contiguous
+            // block while half takes alternate rows.
+            let stride = if metric == "tail_half" { 1 } else { end / count };
+            let start = end - count * stride;
+            let expected: Vec<_> = items[..end]
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| match metric {
+                    "spread_dense" => i % 4 != 0,
+                    "late_gap" => *i != end - 2,
+                    _ => *i >= start && (end - i - 1) % stride == 0,
+                })
+                .filter_map(|(_, item)| ExportSource::from_item(item))
+                .collect();
             assert_eq!(expected.len(), count);
             let requests: Vec<PathBuf> = expected
                 .iter()
                 .map(|s| match metric {
-                    "daily_alias" | "deep_alias" | "alias_half" => s.path().components().collect(),
+                    "daily_alias" | "deep_alias" | "alias_half" | "alias_dense" => s.path().components().collect(),
                     _ => s.path().to_owned(),
                 })
                 .collect();
@@ -290,9 +320,11 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 }
 
 fn main() {
-    for (flag, rounds) in [("--queue-8", 8), ("--queue-7", 7), ("--queue-6", 6), ("--queue-5", 5), ("--queue-4", 4)] {
-        if std::env::args().any(|arg| arg == flag) {
-            return selection_cases(rounds, std::env::args().any(|arg| arg == "--reverse"));
+    let args: Vec<_> = std::env::args().collect();
+    for rounds in (4..=9).rev() {
+        let flag = format!("--queue-{rounds}");
+        if args.contains(&flag) {
+            return selection_cases(rounds, args.iter().any(|arg| arg == "--reverse"));
         }
     }
     let root = std::env::temp_dir().join(format!("lumora-export-bench-{}", std::process::id()));

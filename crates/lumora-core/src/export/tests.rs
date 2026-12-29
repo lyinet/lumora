@@ -388,6 +388,42 @@ fn crowded_half_selection_scans_all_requests_in_history_order() {
     assert_eq!(selected_sources(&rows, selected), expected);
 }
 
+#[cfg(unix)]
+#[test]
+fn dense_selection_keeps_the_first_row_across_raw_and_aliased_folders() {
+    use std::os::unix::ffi::OsStringExt;
+    let path = |i, suffix: &str| {
+        let mut bytes = format!("shots/{i:03}").into_bytes();
+        bytes.push(0xff);
+        bytes.extend_from_slice(suffix.as_bytes());
+        PathBuf::from(std::ffi::OsString::from_vec(bytes))
+    };
+    let exact = |i| path(i, "/A/Images/same.png");
+    let row = |p, kind, len| HistoryItem::new(p, kind, FileMeta { len, modified: len, created: 1 });
+    let selected: HashSet<_> = (0..81).map(exact).collect();
+    let storage = selected.get(&exact(12)).unwrap().as_os_str().as_encoded_bytes().as_ptr();
+    let mut rows = vec![row(exact(0), ItemKind::Screenshot, 0), row(exact(99), ItemKind::Screenshot, 1)];
+    // Request 80 is stale. An ineligible first row consumes request 7.
+    for i in (1..80).rev() {
+        let p = if i == 12 { exact(i) } else { path(i, "//A/./Images//same.png/.") };
+        let kind = if i == 7 { ItemKind::Recording } else { ItemKind::Screenshot };
+        rows.push(row(p, kind, i));
+    }
+    rows.push(row(exact(7), ItemKind::Screenshot, 100));
+    rows.push(row(exact(8), ItemKind::Screenshot, 101));
+    let mut pending = selected.clone();
+    let expected: Vec<_> =
+        rows.iter().filter(|r| pending.remove(&r.path)).filter_map(ExportSource::from_item).collect();
+    assert_eq!(expected.len(), 79);
+    let actual = selected_sources(&rows, selected);
+    assert_eq!(actual, expected);
+    for (a, b) in actual.iter().zip(&expected) {
+        assert_eq!(a.path().as_os_str(), b.path().as_os_str());
+    }
+    let moved = actual.iter().find(|s| s.path() == exact(12)).unwrap();
+    assert_eq!(moved.path().as_os_str().as_encoded_bytes().as_ptr(), storage);
+}
+
 #[test]
 fn fifo_one_worker_at_a_time_across_folders_and_window_lifetimes() {
     let d = Scratch::new();

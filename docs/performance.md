@@ -1,11 +1,236 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [AF8 · TSV](performance-history-cleanup-8.tsv) · [AF9 · TSV](performance-history-cleanup-9.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [AU7-scroll · TSV](performance-scroll-memory-7.tsv) · [AU8-scroll · TSV](performance-scroll-memory-8.tsv) · [AU9-scroll · TSV](performance-scroll-memory-9.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AW7 · TSV](performance-recording-encoding-7.tsv) · [AW8 · TSV](performance-recording-encoding-8.tsv) · [AW9 · TSV](performance-recording-encoding-9.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [AX7 · TSV](performance-recording-recovery-7.tsv) · [AX8 · TSV](performance-recording-recovery-8.tsv) · [AX9 · TSV](performance-recording-recovery-9.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [AT7 · TSV](performance-ocr-batch-7.tsv) · [AT8 · TSV](performance-ocr-batch-8.tsv) · [AT9 · TSV](performance-ocr-batch-9.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU9 · TSV](performance-editor-undo-9.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [R8 · TSV](performance-thumbnail-r8.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [AS9 · TSV](performance-recording-frames-9.tsv) · [AS9 · A/B](performance-recording-frames-9-ab.tsv) · [AS8 · TSV](performance-recording-frames-8.tsv) · [AS7 · TSV](performance-recording-frames-7.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ9 · TSV](performance-share-upload-9.tsv) · [AZ8 · TSV](performance-share-upload-8.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY9 · TSV](performance-share-links-9.tsv) · [AY9-P · TSV](performance-share-links-9-paired.tsv) · [AY8 · TSV](performance-share-links-8.tsv) · [AY7-FU · TSV](performance-share-links-7-followup.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [AJ7 · TSV](performance-scroll-stitch-7.tsv) · [AJ8 · TSV](performance-scroll-stitch-8.tsv) · [V · TSV](performance-gif.tsv) · [BB9 · TSV](performance-gif-estimate-9.tsv) · [BB8 · TSV](performance-gif-estimate-8.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [W8 · TSV](performance-first-frame-r8.tsv) · [W9 · TSV](performance-first-frame-r9.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7R · TSV](performance-editor-stroke-review-7.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [X8R · TSV](performance-editor-stroke-review-8.tsv) · [X9R · TSV](performance-editor-stroke-review-9.tsv) · [X10 · TSV](performance-editor-reconcile-10.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [BF8 · TSV](performance-export-queue-8.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [AF8 · TSV](performance-history-cleanup-8.tsv) · [AF9 · TSV](performance-history-cleanup-9.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [AU7-scroll · TSV](performance-scroll-memory-7.tsv) · [AU8-scroll · TSV](performance-scroll-memory-8.tsv) · [AU9-scroll · TSV](performance-scroll-memory-9.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AW7 · TSV](performance-recording-encoding-7.tsv) · [AW8 · TSV](performance-recording-encoding-8.tsv) · [AW9 · TSV](performance-recording-encoding-9.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [AX7 · TSV](performance-recording-recovery-7.tsv) · [AX8 · TSV](performance-recording-recovery-8.tsv) · [AX9 · TSV](performance-recording-recovery-9.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [AT7 · TSV](performance-ocr-batch-7.tsv) · [AT8 · TSV](performance-ocr-batch-8.tsv) · [AT9 · TSV](performance-ocr-batch-9.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU9 · TSV](performance-editor-undo-9.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [R8 · TSV](performance-thumbnail-r8.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [AS9 · TSV](performance-recording-frames-9.tsv) · [AS9 · A/B](performance-recording-frames-9-ab.tsv) · [AS8 · TSV](performance-recording-frames-8.tsv) · [AS7 · TSV](performance-recording-frames-7.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ9 · TSV](performance-share-upload-9.tsv) · [AZ8 · TSV](performance-share-upload-8.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY9 · TSV](performance-share-links-9.tsv) · [AY9-P · TSV](performance-share-links-9-paired.tsv) · [AY8 · TSV](performance-share-links-8.tsv) · [AY7-FU · TSV](performance-share-links-7-followup.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [AJ7 · TSV](performance-scroll-stitch-7.tsv) · [AJ8 · TSV](performance-scroll-stitch-8.tsv) · [V · TSV](performance-gif.tsv) · [BB9 · TSV](performance-gif-estimate-9.tsv) · [BB8 · TSV](performance-gif-estimate-8.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [W8 · TSV](performance-first-frame-r8.tsv) · [W9 · TSV](performance-first-frame-r9.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7R · TSV](performance-editor-stroke-review-7.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [X8R · TSV](performance-editor-stroke-review-8.tsv) · [X9R · TSV](performance-editor-stroke-review-9.tsv) · [X10 · TSV](performance-editor-reconcile-10.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [BF8 · TSV](performance-export-queue-8.tsv) · [BF9 · TSV](performance-export-queue-9.tsv) · [BF9 · 8](performance-export-queue-9-focus.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
+
+## Export queue, ninth pass · 导出队列第九轮 · 匯出佇列第九輪
+
+**BF9** · [Main TSV · 主测数据 · 主測資料](performance-export-queue-9.tsv) · [Follow-up TSV · 复测数据 · 複測資料](performance-export-queue-9-focus.tsv) · [Rust](../crates/lumora-core/benches/export_queue.rs) · [Queue · 队列 · 佇列](../crates/lumora-core/src/export.rs) · [Index · 索引 · 索引](../crates/lumora-core/src/history.rs) · `fb9700b` (BF8) → BF9 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+**English** · Selecting the last 513 of 1,024 rows (`above_half`) took 91.4720 → 43.6905 µs at P50. With short directory names and 768 requests (`short_dense`), P50 fell from 139.7140 to 64.7070 µs (2.16×). The sum of P50s fell 7.98% on the original 48 cases and 18.07% on all 66. Each sum counts one invocation per case. Only `selected_sources` is timed. Set construction, output checks, file copying and the UI are outside the timer.
+
+**简体中文** · 在 1,024 行中选择末尾 513 行（`above_half`），P50 从 91.4720 降至 43.6905 微秒。目录名较短且选中 768 项时（`short_dense`），P50 从 139.7140 降至 64.7070 微秒（2.16 倍）。原 48 项 P50 之和下降 7.98%，全部 66 项下降 18.07%。每种场景按调用一次求和。仅计时 `selected_sources`，不含集合构建、结果校验、文件复制和界面操作。
+
+**繁體中文** · 在 1,024 列中選取最後 513 列（`above_half`），P50 從 91.4720 降至 43.6905 微秒。目錄名稱較短且選取 768 項時（`short_dense`），P50 從 139.7140 降至 64.7070 微秒（2.16 倍）。原有 48 項 P50 總和下降 7.98%，全部 66 項下降 18.07%。每個情境按呼叫一次加總。僅計時 `selected_sources`，不含集合建立、結果驗證、檔案複製及介面操作。
+
+| Cases · 场景 · 情境 | Σ P50 µs · A → B | P50 Δ | Σ P95 µs · A → B | P95 Δ | Lower P50 · P50 降低 · P50 降低 | 4/4 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 48 · Original · 原有 · 原有 | 2098.7355 → 1931.3315 | +7.98% | 2559.2595 → 2361.5535 | +7.73% | 34 | 24 |
+| 18 · Added · 新增 · 新增 | 2463.9300 → 1806.6820 | +26.67% | 2967.6760 → 2264.9500 | +23.68% | 16 | 14 |
+| 66 · All · 全部 · 全部 | 4562.6655 → 3738.0135 | +18.07% | 5526.9355 → 4626.5035 | +16.29% | 50 | 38 |
+
+**English** · On Unix, a selection smaller than the history may try the index once after the first miss, even above half density. One pending request stays on the direct scan. Above a quarter of the remaining rows, the probe requires at least 32 pending requests and 16 distinct sampled keys. For 64 or more pending paths, the index first checks for an identical filename and trailing folders in one pass. It narrows the key to at most eight bytes inside the shortest varying folder. Ambiguous endings or spellings use the general window search. Full path equality decides matches. The first matching row supplies eligibility, spelling and metadata.
+
+**简体中文** · 在 Unix 上，只要选中数少于历史总行数，即使超过一半，也可在首次未命中后尝试一次索引。仅剩一项时继续直接扫描。待处理数超过剩余行数的四分之一时，要求至少还有 32 项，且抽取的 16 个键互异。待处理路径达到 64 条时，索引先遍历一次，核对文件名及末级目录是否完全相同，取最短差异目录名内至多 8 字节作为键。遇到难以区分的结尾或拼写时回到通用窗口查找。最终按完整路径判等，首个匹配行决定导出资格、路径拼写和元数据。
+
+**繁體中文** · 在 Unix 上，只要選取數少於歷史總列數，即使超過一半，也可在首次未命中後嘗試一次索引。僅剩一項時繼續直接掃描。待處理數超過剩餘列數的四分之一時，須至少還有 32 項，且抽取的 16 個鍵互異。待處理路徑達 64 條時，索引先走訪一次，核對檔名及末層目錄是否完全相同，取最短相異目錄名稱內至多 8 位元組作為鍵。遇到難以區分的結尾或拼法時回到通用視窗查找。最後按完整路徑判等，首筆符合的記錄決定匯出資格、路徑拼法與中繼資料。
+
+<details>
+<summary>All 66 cases · 全部 66 项 · 全部 66 項</summary>
+
+**English** · The 18 additions start at `three_quarters`. Most select the last 768 of 1,024 rows. `spread_dense` skips the first row in each group of four. `offset_dense` skips the first row of a 769-row range. `prefix_dense` starts at row one. `late_gap` skips only the penultimate row. `medium_dense` selects 48 of 64. The benchmark checks complete snapshots and raw path spellings after every call.
+
+**简体中文** · 从 `three_quarters` 开始新增 18 项，多数选择 1,024 行中的末尾 768 行。`spread_dense` 每四行跳过首行，`offset_dense` 跳过前 769 行中的首行，`prefix_dense` 从首行开始，`late_gap` 仅跳过倒数第二行，`medium_dense` 从 64 行中选择 48 行。每次调用后核对完整快照和原始路径拼写。
+
+**繁體中文** · 從 `three_quarters` 開始新增 18 項，多數選取 1,024 列中的最後 768 列。`spread_dense` 每四列跳過首列，`offset_dense` 跳過前 769 列中的首列，`prefix_dense` 從首列開始，`late_gap` 僅跳過倒數第二列，`medium_dense` 從 64 列中選取 48 列。每次呼叫後核對完整快照及原始路徑拼法。
+
+| Case · 场景 · 情境 | Selected · 选中 · 選取 | P50 µs · A → B | P50 Δ | P95 µs · A → B | P95 Δ | P50 wins · 胜次 · 勝次 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `first` | 1 | 0.1000 → 0.1010 | -1.00% | 0.1100 → 0.1110 | -0.91% | 0/4 |
+| `last` | 1 | 6.0740 → 6.0690 | +0.08% | 6.0890 → 6.1845 | -1.57% | 2/4 |
+| `mixed_last` | 1 | 17.9270 → 17.8970 | +0.17% | 19.7000 → 18.8290 | +4.42% | 4/4 |
+| `sparse` | 16 | 8.5930 → 8.8530 | -3.03% | 8.8185 → 9.3590 | -6.13% | 1/4 |
+| `partial` | 128 | 21.6120 → 19.4495 | +10.01% | 26.7700 → 21.5525 | +19.49% | 4/4 |
+| `all` | 1024 | 115.2985 → 115.9040 | -0.53% | 139.4600 → 145.5990 | -4.40% | 1/4 |
+| `unique_last` | 1 | 6.0790 → 6.0790 | +0.00% | 6.0900 → 6.0890 | +0.02% | 1/4 |
+| `unique_partial` | 128 | 12.8995 → 12.9940 | -0.73% | 13.7955 → 14.0465 | -1.82% | 1/4 |
+| `unique_all` | 1024 | 111.5025 → 111.4925 | +0.01% | 141.3675 → 139.3495 | +1.43% | 3/4 |
+| `pair` | 2 | 5.5980 → 5.7730 | -3.13% | 5.8390 → 6.0490 | -3.60% | 1/4 |
+| `prefix` | 128 | 14.1910 → 14.2360 | -0.32% | 14.9925 → 15.2930 | -2.00% | 1/4 |
+| `quarter` | 256 | 34.4370 → 32.8250 | +4.68% | 37.9665 → 40.8760 | -7.66% | 4/4 |
+| `half` | 512 | 61.2720 → 53.8160 | +12.17% | 84.2720 → 67.5260 | +19.87% | 4/4 |
+| `mixed_partial` | 128 | 26.8300 → 22.0885 | +17.67% | 30.0850 → 25.3175 | +15.85% | 4/4 |
+| `unique_sparse` | 16 | 3.7205 → 3.7560 | -0.95% | 3.9150 → 3.9010 | +0.36% | 0/4 |
+| `collision` | 128 | 25.9440 → 22.5190 | +13.20% | 28.9340 → 25.3035 | +12.55% | 4/4 |
+| `nested_sparse` | 16 | 11.0415 → 11.1865 | -1.31% | 11.4470 → 11.5570 | -0.96% | 1/4 |
+| `daily_sparse` | 16 | 8.3430 → 8.2175 | +1.50% | 8.7530 → 8.7535 | -0.01% | 4/4 |
+| `daily_partial` | 128 | 18.9985 → 19.3190 | -1.69% | 20.3510 → 20.9115 | -2.75% | 1/4 |
+| `daily_alias` | 128 | 26.8155 → 26.8100 | +0.02% | 28.0870 → 36.6550 | -30.51% | 2/4 |
+| `template` | 128 | 18.1720 → 18.1070 | +0.36% | 20.1355 → 20.8360 | -3.48% | 3/4 |
+| `deep` | 128 | 28.3480 → 23.8160 | +15.99% | 31.3070 → 25.6385 | +18.11% | 4/4 |
+| `varied` | 128 | 19.4290 → 16.3745 | +15.72% | 19.9850 → 17.0510 | +14.68% | 4/4 |
+| `deep_pair` | 2 | 8.6930 → 8.4025 | +3.34% | 9.2035 → 8.8585 | +3.75% | 2/4 |
+| `deep_sparse` | 16 | 12.5040 → 12.3085 | +1.56% | 12.9695 → 12.7495 | +1.70% | 4/4 |
+| `deep_alias` | 128 | 89.6440 → 85.3430 | +4.80% | 110.9420 → 107.4260 | +3.17% | 4/4 |
+| `deep_mixed` | 128 | 22.4440 → 17.2660 | +23.07% | 24.9925 → 18.2625 | +26.93% | 4/4 |
+| `archive` | 128 | 34.7670 → 28.4275 | +18.23% | 41.3020 → 36.6300 | +11.31% | 4/4 |
+| `short_folder` | 128 | 25.7890 → 21.3320 | +17.28% | 34.4965 → 22.6040 | +34.47% | 4/4 |
+| `deep_collision` | 128 | 28.1225 → 27.6670 | +1.62% | 35.8840 → 30.6660 | +14.54% | 4/4 |
+| `small_half` | 8 | 1.4275 → 1.4125 | +1.05% | 1.6530 → 1.5930 | +3.63% | 2/4 |
+| `edge_half` | 16 | 2.7645 → 2.7595 | +0.18% | 3.0850 → 3.0400 | +1.46% | 2/4 |
+| `medium_half` | 32 | 5.0920 → 5.0680 | +0.47% | 5.2780 → 5.2830 | -0.09% | 2/4 |
+| `above_quarter` | 257 | 28.5530 → 24.5870 | +13.89% | 39.0740 → 25.3880 | +35.03% | 4/4 |
+| `third` | 341 | 38.4030 → 33.1250 | +13.74% | 47.9820 → 36.7505 | +23.41% | 4/4 |
+| `unique_half` | 512 | 39.9045 → 40.0750 | -0.43% | 50.7210 → 51.0565 | -0.66% | 1/4 |
+| `mixed_half` | 512 | 81.6330 → 63.9060 | +21.72% | 109.1790 → 83.4705 | +23.55% | 4/4 |
+| `daily_half` | 512 | 66.7300 → 67.5960 | -1.30% | 87.5265 → 93.8805 | -7.26% | 1/4 |
+| `deep_half` | 512 | 77.5965 → 61.3925 | +20.88% | 99.7795 → 76.7750 | +23.06% | 4/4 |
+| `alias_half` | 512 | 282.8350 → 269.7950 | +4.61% | 326.4450 → 335.0230 | -2.63% | 4/4 |
+| `shifted_half` | 512 | 77.5060 → 76.3090 | +1.54% | 99.0080 → 96.9255 | +2.10% | 4/4 |
+| `masked_half` | 512 | 97.6110 → 97.7320 | -0.12% | 121.6475 → 126.8855 | -4.31% | 2/4 |
+| `groups_half` | 512 | 98.3780 → 98.0175 | +0.37% | 119.7700 → 122.2030 | -2.03% | 3/4 |
+| `crowded_half` | 512 | 123.8010 → 123.3200 | +0.39% | 146.4250 → 150.6860 | -2.91% | 2/4 |
+| `prefix_half` | 512 | 57.4760 → 57.5565 | -0.14% | 70.9570 → 68.2325 | +3.84% | 2/4 |
+| `offset_half` | 512 | 48.4475 → 40.7660 | +15.86% | 67.4460 → 49.7345 | +26.26% | 4/4 |
+| `tail_half` | 512 | 53.9160 → 45.7940 | +15.06% | 71.1670 → 55.5085 | +22.00% | 4/4 |
+| `above_half` | 513 | 91.4720 → 43.6905 | +52.24% | 114.0560 → 55.1330 | +51.66% | 4/4 |
+| `three_quarters` | 768 | 116.4950 → 65.0225 | +44.18% | 139.7400 → 84.2165 | +39.73% | 4/4 |
+| `spread_dense` | 768 | 122.3285 → 63.6305 | +47.98% | 147.9675 → 81.0865 | +45.20% | 4/4 |
+| `offset_dense` | 768 | 96.3445 → 61.2320 | +36.44% | 116.8855 → 72.2080 | +38.22% | 4/4 |
+| `prefix_dense` | 768 | 96.5300 → 96.3345 | +0.20% | 116.7150 → 120.0805 | -2.88% | 2/4 |
+| `seven_eighths` | 896 | 124.1060 → 73.6205 | +40.68% | 164.7970 → 95.2780 | +42.18% | 4/4 |
+| `except_first` | 1023 | 115.6390 → 86.4345 | +25.25% | 137.7670 → 106.9855 | +22.34% | 4/4 |
+| `late_gap` | 1023 | 116.0340 → 115.5335 | +0.43% | 141.6680 → 151.7830 | -7.14% | 3/4 |
+| `unique_dense` | 768 | 107.3765 → 54.5615 | +49.19% | 131.8475 → 74.4820 | +43.51% | 4/4 |
+| `mixed_dense` | 768 | 123.2155 → 80.1155 | +34.98% | 148.0720 → 98.8935 | +33.21% | 4/4 |
+| `mixed_except_first` | 1023 | 121.8885 → 106.2795 | +12.81% | 146.3650 → 133.3500 | +8.89% | 4/4 |
+| `daily_dense` | 768 | 134.3915 → 88.4825 | +34.16% | 160.5560 → 112.8245 | +29.73% | 4/4 |
+| `deep_dense` | 768 | 139.7395 → 73.0045 | +47.76% | 162.8495 → 97.9265 | +39.87% | 4/4 |
+| `alias_dense` | 768 | 470.6470 → 394.3070 | +16.22% | 538.9995 → 471.1175 | +12.59% | 4/4 |
+| `groups_dense` | 768 | 125.7340 → 126.6550 | -0.73% | 154.0915 → 165.3180 | -7.29% | 0/4 |
+| `crowded_dense` | 768 | 151.9285 → 152.9600 | -0.68% | 174.1015 → 190.2055 | -9.25% | 1/4 |
+| `medium_dense` | 48 | 7.2860 → 6.2045 | +14.84% | 7.8065 → 6.5395 | +16.23% | 4/4 |
+| `short_dense` | 768 | 139.7140 → 64.7070 | +53.69% | 165.7540 → 82.6850 | +50.12% | 4/4 |
+| `shifted_dense` | 768 | 154.5320 → 97.5970 | +36.84% | 211.6930 → 119.9700 | +43.33% | 4/4 |
+
+</details>
+
+**English** · The largest relative P50 regression was `pair` (+3.13% time). The largest P95 regression was `daily_alias` (+30.51% time), with two faster and two slower pairs. A separate eight-case run using the same libraries showed an 8.87% P95 reduction there. The direction varied. Both runs showed slightly higher P50s for `groups_dense` and `crowded_dense`. The follow-up stays separate from the main totals.
+
+**简体中文** · P50 相对回退最大的是 `pair`（耗时增加 3.13%）。P95 相对回退最大的是 `daily_alias`（耗时增加 30.51%），四对中两快两慢。复用同一组库单独复测 8 项时，该项 P95 下降 8.87%，两次方向不一致。`groups_dense` 和 `crowded_dense` 的 P50 两次均略有上升。复测未计入主测汇总。
+
+**繁體中文** · P50 相對退步最大的是 `pair`（耗時增加 3.13%）。P95 相對退步最大的是 `daily_alias`（耗時增加 30.51%），四對中兩快兩慢。沿用同一組程式庫單獨複測 8 項時，該項 P95 下降 8.87%，兩次方向不一致。`groups_dense` 與 `crowded_dense` 的 P50 兩次皆略有上升。複測未計入主測總和。
+
+<details>
+<summary>Eight-case follow-up · 8 项复测 · 8 項複測</summary>
+
+| Case · 场景 · 情境 | Selected · 选中 · 選取 | P50 µs · A → B | P50 Δ | P95 µs · A → B | P95 Δ | P50 wins · 胜次 · 勝次 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sparse` | 16 | 9.3840 → 9.4445 | -0.64% | 10.2955 → 9.7445 | +5.35% | 3/4 |
+| `pair` | 2 | 6.1090 → 6.1745 | -1.07% | 6.8400 → 6.3800 | +6.73% | 2/4 |
+| `daily_alias` | 128 | 27.5870 → 26.8300 | +2.74% | 38.6530 → 35.2230 | +8.87% | 3/4 |
+| `above_half` | 513 | 92.8990 → 47.5920 | +48.77% | 122.9645 → 63.7010 | +48.20% | 4/4 |
+| `mixed_except_first` | 1023 | 122.5990 → 97.4910 | +20.48% | 156.6105 → 121.2370 | +22.59% | 4/4 |
+| `groups_dense` | 768 | 126.8150 → 127.8570 | -0.82% | 158.0525 → 153.2000 | +3.07% | 2/4 |
+| `crowded_dense` | 768 | 151.4075 → 154.7325 | -2.20% | 192.8495 → 187.1860 | +2.94% | 0/4 |
+| `short_dense` | 768 | 141.9285 → 69.2390 | +51.22% | 172.6945 → 87.1710 | +49.52% | 4/4 |
+
+</details>
+
+**English** · A is the baseline, B the working tree. Run AB and BA in each case order. Each process runs nine rounds per case, with three warm-ups and 21 timed calls per round. P50 and P95 are samples 11 and 20 in ascending order. Tables show the median of each percentile over 36 rounds per version. Positive Δ means lower latency. A win compares the paired processes’ nine-round P50 medians. The 4/4 column counts cases that won every pair.
+
+**简体中文** · A 为基线，B 为工作区，场景正逆序各跑 AB、BA。每进程每项九轮，每轮预热 3 次、计时 21 次。P50 和 P95 取升序第 11、20 个样本。表中各分位数为每版 36 轮对应值的中位数，Δ 为正表示耗时下降。每对进程比较各自九轮 P50 的中位数，4/4 列统计四对均胜的场景数。
+
+**繁體中文** · A 為基準，B 為工作區，情境正逆序各跑 AB、BA。每個行程每項九輪，每輪暖身 3 次、計時 21 次。P50 和 P95 取升冪第 11、20 個樣本。表中各百分位數為每版 36 輪對應值的中位數，Δ 為正代表耗時下降。每對行程比較各自九輪 P50 的中位數，4/4 欄統計四對皆勝的情境數。
+
+<details>
+<summary>Reproduce BF9 · 复测 BF9 · 複測 BF9</summary>
+
+**Workspace · 工作区 · 工作區**
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib export:: -- --test-threads=1
+cargo test --locked -j 1 -p lumora-core --lib history::tests::export_folder -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-core --bench export_queue -- --queue-9
+```
+
+**Measured build · 实测构建 · 實測建置**
+
+**English** · Set `DEPS` to a directory with one compatible rlib per dependency. The measured build used libc 0.2.191, serde 1.0.229 (derive), serde_json 1.0.154 (float_roundtrip) and thiserror 2.0.21. The script builds the relevant modules in isolation. It writes separate main and follow-up reports under `target`.
+
+**简体中文** · 将 `DEPS` 指向每项依赖各含一份兼容 rlib 的目录。实测使用 libc 0.2.191、serde 1.0.229（derive）、serde_json 1.0.154（float_roundtrip）和 thiserror 2.0.21。脚本隔离构建相关模块，在 `target` 下分别生成主测和复测报告。
+
+**繁體中文** · 將 `DEPS` 指向每項相依套件各含一份相容 rlib 的目錄。實測使用 libc 0.2.191、serde 1.0.229（derive）、serde_json 1.0.154（float_roundtrip）及 thiserror 2.0.21。指令碼隔離建置相關模組，在 `target` 下分別產生主測及複測報告。
+
+```bash
+taskset -c 1 bash <<'BF9'
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d "$PWD/target/export-9.XXXXXX")
+echo "$d"
+export TMPDIR="$d" CARGO_PKG_VERSION=0.7.0
+src=$PWD/crates/lumora-core/src
+deps=${DEPS:-target/export-4/target/debug/deps}
+flags=(--edition=2021 -O -Ccodegen-units=1 -Dwarnings -Ldependency="$deps")
+for lib in libc serde serde_json thiserror; do
+  libs=("$deps/lib$lib-"*.rlib)
+  [[ ${#libs[@]} == 1 && -f ${libs[0]} ]] || { echo "Check DEPS ($lib)" >&2; exit 1; }
+  flags+=(--extern "$lib=${libs[0]}")
+done
+for v in base work; do
+  out="$d/$v"
+  mkdir -p "$out/export"
+  for mod in annotate color.rs geometry.rs selection.rs snap.rs lumora_doc.rs filename.rs click_log.rs history format.rs i18n.rs beautify.rs; do
+    ln -s "$src/$mod" "$out/$mod"
+  done
+  for mod in export.rs export/copy.rs history.rs; do
+    if [[ $v == base ]]; then
+      git show "fb9700b:crates/lumora-core/src/$mod" > "$out/$mod"
+    else
+      cp "$src/$mod" "$out/$mod"
+    fi
+  done
+  {
+    printf 'pub mod %s;\n' annotate color geometry selection snap i18n lumora_doc beautify filename click_log history export format
+    echo 'pub use geometry::{Point, Rect, Size};'
+    echo 'pub mod transcript { use std::path::{Path, PathBuf};'
+    sed -n '/^pub fn sidecar_path(/,/^}/p' "$src/transcript/mod.rs"
+    echo '} pub mod tutorial { use std::path::{Path, PathBuf};'
+    sed -n '/^fn stem_of(/,/^}/p; /^pub fn sidecar_path(/,/^}/p; /^pub fn image_dir(/,/^}/p' "$src/tutorial/mod.rs"
+    echo '}'
+  } > "$out/lib.rs"
+  rustc "${flags[@]}" --crate-name lumora_core --crate-type=rlib "$out/lib.rs" -o "$out/liblumora_core.rlib"
+  rustc "${flags[@]}" --extern lumora_core="$out/liblumora_core.rlib" crates/lumora-core/benches/export_queue.rs -o "$out/bench"
+done
+run_pairs() {
+  out="$d/report.tsv"
+  printf 'pair\torder\tdirection\tvariant\tround\tmetric\tselected\tsamples\tp50_us\tp95_us\n' >"$out"
+  pair=0
+  for dir in forward reverse; do
+    flags=(--queue-9)
+    if [[ $dir == reverse ]]; then flags+=(--reverse); fi
+    for order in AB BA; do
+      ((++pair))
+      variants=(base work)
+      if [[ $order == BA ]]; then variants=(work base); fi
+      for variant in "${variants[@]}"; do
+        log="$d/$pair-$variant.tsv"
+        "$d/$variant/bench" "${flags[@]}" > "$log"
+        awk -v prefix="$pair\t$order\t$dir\t$variant" 'NR>1 {print prefix "\t" $0}' "$log" >>"$out"
+      done
+    done
+  done
+  wc -l "$out"
+}
+run_pairs
+r=$d
+f="$d/focus"
+mkdir -p "$f"
+sed '/^    if reverse {/i\    cases.retain(|c| matches!(c.0, "pair" | "sparse" | "daily_alias" | "above_half" | "mixed_except_first" | "groups_dense" | "crowded_dense" | "short_dense"));' crates/lumora-core/benches/export_queue.rs > "$f/focus.rs"
+for v in base work; do
+ mkdir -p "$f/$v"
+ rustc --edition=2021 -O -Ccodegen-units=1 -Dwarnings -Ldependency="$deps" --extern lumora_core="$r/$v/liblumora_core.rlib" "$f/focus.rs" -o "$f/$v/bench"
+done
+d=$f
+run_pairs
+BF9
+```
+
+</details>
 
 ## Export queue, eighth pass · 导出队列第八轮 · 匯出佇列第八輪
 

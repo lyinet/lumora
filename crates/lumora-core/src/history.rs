@@ -703,6 +703,60 @@ impl<'a> SuffixIndex<'a> {
         Self::from_window(paths, window, width)
     }
 
+    // A folder containing a fixed filename (and possibly a shared subtree)
+    // can be checked in one pass over the selection. Restrict the shortcut
+    // to literal suffixes and keys entirely inside the varying directory.
+    fn export_folder(paths: &HashSet<PathBuf>) -> Option<(PathWindow, usize)> {
+        // For small sets the ordinary component scan is cheap.
+        if paths.len() < 64 {
+            return None;
+        }
+        let mut iter = paths.iter().map(|p| p.as_os_str().as_encoded_bytes());
+        let first = iter.next()?;
+        let mut parts = first.rsplit(|&b| b == b'/');
+        let mut second = iter.next()?.rsplit(|&b| b == b'/');
+        let file = parts.next()?;
+        if matches!(file, b"" | b"." | b"..") || file != second.next()? {
+            return None;
+        }
+        let mut shared = Vec::new();
+        let mut tail = file.len() + 1;
+        for part in parts {
+            if matches!(part, b"" | b"." | b"..") {
+                return None;
+            }
+            let other = second.next()?;
+            if part == other {
+                shared.push(part.len());
+                tail += part.len() + 1;
+                continue;
+            }
+            // Let the general window handle long shared endings.
+            if part.last_chunk::<8>().is_some_and(|end| other.ends_with(end)) {
+                return None;
+            }
+            let suffix = &first[first.len() - tail..];
+            let mut width = part.len().min(other.len()).min(8);
+            for path in iter {
+                let dir = path.strip_suffix(suffix)?;
+                // Only the last 'width' bytes matter. Shorter folders
+                // shrink the window for every request.
+                let key = &dir[dir.len().saturating_sub(width)..];
+                width = key.rsplit(|&b| b == b'/').next()?.len();
+            }
+            // This also excludes a trailing slash or "/." before the
+            // shared suffix. The lookup can still accept aliased rows.
+            if width < 2 || other.ends_with(&part[part.len() - width..]) {
+                return None;
+            }
+            return Some((
+                PathWindow::Folder { name_len: file.len(), shared: shared.into_boxed_slice(), skip: 0 },
+                width,
+            ));
+        }
+        None
+    }
+
     // Choose a window while the export selection can still be borrowed.
     // Unusable folders can then fall back without draining and rehashing it.
     fn window<'p>(paths: impl Iterator<Item = &'p PathBuf> + Clone) -> Option<(PathWindow, usize)> {
@@ -1104,7 +1158,7 @@ pub(crate) fn drain_indexed_primary<'a>(
     items: &'a [HistoryItem],
     selected: &mut HashSet<PathBuf>,
 ) -> Option<impl Iterator<Item = (&'a HistoryItem, PathBuf)>> {
-    let (window, width) = SuffixIndex::window(selected.iter())?;
+    let (window, width) = SuffixIndex::export_folder(selected).or_else(|| SuffixIndex::window(selected.iter()))?;
     let mut paths: Vec<_> = selected.drain().collect();
     let Some(index) = SuffixIndex::from_window(&paths, window, width) else {
         selected.extend(paths);
@@ -2633,6 +2687,39 @@ mod tests {
         let kept = [rows[1].clone(), rows[4].clone()];
         assert!(index.remove_many(&paths));
         assert_eq!(index.items, kept);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_folder_checks_the_shortest_key_and_literal_suffix() {
+        let folder = |i: usize| format!("shots/{i:0width$}/A/Images/same.png", width = 2 + i % 10);
+        let mut paths: HashSet<PathBuf> = (0..63).map(|i| folder(i).into()).collect();
+        assert!(SuffixIndex::export_folder(&paths).is_none());
+        paths.insert(folder(63).into());
+        let (window, width) = SuffixIndex::export_folder(&paths).unwrap();
+        assert_eq!(width, 2);
+        assert!(matches!(window, PathWindow::Folder { name_len: 8, shared, skip: 0 } if *shared == [6, 1]));
+
+        for extra in [
+            "shots/7/A/Images/same.png",
+            "shots/77//A/Images/same.png",
+            "shots/77/./A/Images/same.png",
+            "shots/77/A/Images/other.png",
+            "shots/77/A/Images/same.png/.",
+        ] {
+            let mut mixed = paths.clone();
+            mixed.insert(extra.into());
+            assert!(SuffixIndex::export_folder(&mixed).is_none(), "{extra}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_folder_defers_shared_endings_to_the_shifted_window() {
+        let paths: HashSet<PathBuf> = (0..64).map(|i| format!("shots/{i:03}-processed/A/same.png").into()).collect();
+        assert!(SuffixIndex::export_folder(&paths).is_none());
+        let (window, _) = SuffixIndex::window(paths.iter()).unwrap();
+        assert!(matches!(window, PathWindow::Folder { skip: 5, .. }));
     }
 
     #[cfg(unix)]
