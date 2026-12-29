@@ -22,7 +22,13 @@ impl EstimateLabel {
         if previous.get() == Some(self) {
             return None;
         }
-        let text = Templates::get(self.language).render(self);
+        // Keep render inside each arm so the compiler knows the literal lengths
+        // and can discard the fallback for ordered translations.
+        let text = match self.language {
+            Language::En => const { Templates::localized(Language::En) }.render(self),
+            Language::ZhHans => const { Templates::localized(Language::ZhHans) }.render(self),
+            Language::ZhHant => const { Templates::localized(Language::ZhHant) }.render(self),
+        };
         previous.set(Some(self));
         Some(text)
     }
@@ -46,14 +52,7 @@ impl Templates {
         Self::new(Msg::GifEstimate.text(lang), Msg::GifCapped.text(lang))
     }
 
-    fn get(language: Language) -> &'static Self {
-        match language {
-            Language::En => &const { Self::localized(Language::En) },
-            Language::ZhHans => &const { Self::localized(Language::ZhHans) },
-            Language::ZhHant => &const { Self::localized(Language::ZhHant) },
-        }
-    }
-
+    #[inline(always)]
     fn render(&self, label: EstimateLabel) -> String {
         let GifEstimate { bytes, frames, capped } = label.estimate;
         let (w, h) = label.size;
@@ -124,7 +123,7 @@ const fn literal(bytes: &'static [u8]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lumora_core::clip::TrimRange;
+    use lumora_core::clip::{TrimRange, MAX_GIF_FRAMES};
 
     #[test]
     fn only_skip_identical_labels_in_the_same_window() {
@@ -148,8 +147,21 @@ mod tests {
     }
 
     #[test]
-    fn language_changes_match_the_standard_formatter_with_and_without_a_cap() {
+    fn language_changes_and_frame_updates_match_the_standard_formatter_through_the_cap() {
         let last = Cell::new(None);
+        let check = |seconds, fps, size, language| {
+            let e = GifEstimate::new(TrimRange::full(seconds), fps, size);
+            let label = EstimateLabel::new(e, size, language);
+            let mut expected = format_args_into(
+                Msg::GifEstimate.text(language),
+                &[&file_size(e.bytes), &e.frames, &dimensions(size.0, size.1)],
+            );
+            if e.capped {
+                expected = format!("{expected} · {}", format_args_into(Msg::GifCapped.text(language), &[&e.frames]));
+            }
+            assert_eq!(label.changed_text(&last), Some(expected), "{language:?} {e:?}");
+            assert_eq!(label.changed_text(&last), None);
+        };
         for (seconds, fps, size) in [
             (0.0, 15, (1, 1)),
             (1.0, 15, (640, 360)),
@@ -159,19 +171,13 @@ mod tests {
             (100.0, 15, (640, 360)),
             (100.0, 15, (u32::MAX, u32::MAX)),
         ] {
-            let e = GifEstimate::new(TrimRange::full(seconds), fps, size);
             for language in Language::ALL {
-                let label = EstimateLabel::new(e, size, language);
-                let mut expected = format_args_into(
-                    Msg::GifEstimate.text(language),
-                    &[&file_size(e.bytes), &e.frames, &dimensions(size.0, size.1)],
-                );
-                if e.capped {
-                    expected =
-                        format!("{expected} · {}", format_args_into(Msg::GifCapped.text(language), &[&e.frames]));
-                }
-                assert_eq!(label.changed_text(&last), Some(expected));
-                assert_eq!(label.changed_text(&last), None);
+                check(seconds, fps, size, language);
+            }
+        }
+        for language in Language::ALL {
+            for frames in 1..=MAX_GIF_FRAMES + 1 {
+                check(frames as f64, 1, (640, 360), language);
             }
         }
     }
@@ -179,7 +185,7 @@ mod tests {
     #[test]
     fn shipped_templates_use_ordered_fields() {
         for language in Language::ALL {
-            let templates = Templates::get(language);
+            let templates = Templates::localized(language);
             assert!(templates.estimate.is_ok(), "{language:?}");
             assert!(templates.capped.is_ok(), "{language:?}");
         }

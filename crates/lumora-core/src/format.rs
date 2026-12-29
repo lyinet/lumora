@@ -35,18 +35,25 @@ pub fn append_u64(out: &mut String, n: u64) {
         write!(out, "{n}").unwrap();
         return;
     }
-    let n = n as u32;
-    let digit = |value: u32| char::from(b'0' + (value % 10) as u8);
+    // Each ASCII pair is zero-padded, so 1005 can be written as "10" and "05".
+    const PAIRS: &str = concat!(
+        "0001020304050607080910111213141516171819",
+        "2021222324252627282930313233343536373839",
+        "4041424344454647484950515253545556575859",
+        "6061626364656667686970717273747576777879",
+        "8081828384858687888990919293949596979899",
+    );
+    let pair = |two: usize| &PAIRS[2 * two..2 * two + 2];
+    let n = n as usize;
     if n >= 1_000 {
-        out.push(digit(n / 1_000));
+        out.push_str(pair(n / 100));
+    } else if n >= 100 {
+        out.push(char::from(b'0' + (n / 100) as u8));
+    } else if n < 10 {
+        out.push(char::from(b'0' + n as u8));
+        return;
     }
-    if n >= 100 {
-        out.push(digit(n / 100));
-    }
-    if n >= 10 {
-        out.push(digit(n / 10));
-    }
-    out.push(digit(n));
+    out.push_str(pair(n % 100));
 }
 
 /// Append the same size as [`file_size`] without allocating a temporary label.
