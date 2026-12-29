@@ -2,6 +2,7 @@
 //! Append `-- --undo-redo` to time history traversal alone.
 //! Pass `-- --undo-splice` for single-stroke insertion and deletion replay.
 //! Pass `-- --undo-series` for runs of 64 individual insertions or deletions.
+//! Pass `-- --undo-batches` for consecutive groups, mixed additions and clears.
 //! Pass `-- --undo-selection` to replay edits with a different layer selected.
 //! Add `--short` for one warm-up and nine measured samples.
 //! Times the shared Rust work separately from the macOS bitmap compositor.
@@ -779,6 +780,53 @@ fn undo_series() {
     replay("delete_sparse_1024", doc, &before);
 }
 
+fn undo_batches() {
+    const STEPS: usize = 64;
+    let style = Style::default();
+    for layers in [32, 1024, 4096] {
+        let original = fixture(layers);
+        let before = original.items();
+        for (name, width, mixed) in [("batch1", 1, false), ("batch8", 8, false), ("mixed8", 8, true)] {
+            let mut doc = original.clone();
+            let mut delta = 0;
+            for i in 0..STEPS {
+                let y = 10.0 + 8.0 * i as f64;
+                if mixed && i % 2 == 1 {
+                    doc.add(Shape::Step { center: Point::new(16.0, y) }, style);
+                    delta += 1;
+                } else {
+                    let masks = (0..width)
+                        .map(|j| Shape::Redact {
+                            rect: Rect::new(32.0 + 30.0 * j as f64, y, 24.0, 6.0),
+                            mode: RedactMode::Blur,
+                        })
+                        .collect();
+                    assert_eq!(doc.add_many(masks, style).len(), width);
+                    delta += width as u64 + 1;
+                }
+            }
+            replay_history(&format!("{name}_{layers}"), &mut [Editor::with_document(doc)], before, STEPS, delta);
+        }
+
+        // Reverse the direction: undo restores the clear, then the individual layers.
+        if layers >= STEPS {
+            let mut doc = original.clone();
+            for item in before.iter().rev().take(STEPS - 1) {
+                assert!(doc.remove(item.id));
+            }
+            assert!(doc.clear());
+            assert!(doc.items().is_empty());
+            replay_history(
+                &format!("delete_clear_{layers}"),
+                &mut [Editor::with_document(doc)],
+                before,
+                STEPS,
+                layers as u64 + 1,
+            );
+        }
+    }
+}
+
 fn undo_selection() {
     for layers in [32, 1024, 4096] {
         let mut doc = fixture(layers);
@@ -977,6 +1025,9 @@ fn main() {
     }
     if std::env::args().any(|s| s == "--undo-series") {
         return undo_series();
+    }
+    if std::env::args().any(|s| s == "--undo-batches") {
+        return undo_batches();
     }
     if std::env::args().any(|s| s == "--undo-selection") {
         return undo_selection();

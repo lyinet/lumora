@@ -88,8 +88,6 @@ enum Step {
         start: usize,
         ids: Vec<AnnotationId>,
         detached: Vec<Annotation>,
-        /// Revision at which the group was last attached or detached.
-        verified_at: u64,
     },
 }
 
@@ -103,30 +101,43 @@ struct StrokeReplay {
     detached: Option<Shape>,
 }
 
-/// A run of successful, single-item removals next to the history cursor.
-/// The adjacent steps already hold the removed IDs. Only their exact
-/// inverses can restore them without a lookup. An intervening edit (even
-/// an untracked one) advances the revision and invalidates the run.
+/// Contiguous single-item and tail edits on either side of the cursor whose
+/// effect on the ordered IDs is known. Reversing one restores the exact ID
+/// order at the previous cursor, even if the geometry has changed. Any other
+/// edit advances the revision without carrying this proof forward.
 #[derive(Debug, Clone, Default)]
-struct RemovalRun {
+struct VerifiedSplices {
     revision: u64,
-    undo: bool,
-    len: usize,
+    undo: usize,
+    redo: usize,
 }
 
-impl RemovalRun {
-    fn can_restore(&self, revision: u64, undo: bool) -> bool {
-        self.revision == revision && self.undo != undo && self.len != 0
+impl VerifiedSplices {
+    fn covers(&self, revision: u64, undo: bool) -> bool {
+        self.revision == revision && if undo { self.undo != 0 } else { self.redo != 0 }
     }
 
-    fn extend(&mut self, revision: u64, undo: bool) {
-        if self.revision.checked_add(1) != Some(revision) || self.undo != undo {
-            self.len = 0;
+    fn pushed(&mut self, before: u64, after: u64) {
+        // Branches discard redo. At capacity the oldest step falls off.
+        self.undo = if self.revision == before { (self.undo + 1).min(HISTORY_LIMIT) } else { 1 };
+        self.redo = 0;
+        self.revision = after;
+    }
+
+    fn replayed(&mut self, before: u64, after: u64, undo: bool) {
+        if self.revision != before {
+            self.undo = 0;
+            self.redo = 0;
         }
-        // A new deletion can evict the oldest step or branch after an undo.
-        self.len = (self.len + 1).min(HISTORY_LIMIT);
-        self.revision = revision;
-        self.undo = undo;
+        // A freshly checked step can extend the range past its old boundary.
+        if undo {
+            self.undo = self.undo.saturating_sub(1);
+            self.redo += 1;
+        } else {
+            self.redo = self.redo.saturating_sub(1);
+            self.undo += 1;
+        }
+        self.revision = after;
     }
 }
 
@@ -136,7 +147,7 @@ pub struct History {
     steps: VecDeque<Step>,
     cursor: usize,
     stroke: Option<StrokeReplay>,
-    removals: RemovalRun,
+    verified: VerifiedSplices,
 }
 
 /// Oldest steps are dropped beyond this.
@@ -155,11 +166,11 @@ impl History {
         self.cursor = self.steps.len();
     }
 
-    /// Only an applied command proves an ID was removed or the inserted
+    /// Only an applied command proves the ID order or that an inserted
     /// stroke matches its snapshot. Public record() provides neither guarantee.
     fn push_applied(&mut self, cmd: Command, revision: u64) {
-        if matches!(cmd, Command::Delete { .. }) {
-            self.removals.extend(revision, false);
+        if matches!(cmd, Command::Insert { .. } | Command::Delete { .. }) {
+            self.verified.pushed(revision - 1, revision);
         }
         let stroke = matches!(&cmd, Command::Insert { item, .. } if item.is_stroke());
         self.push(Step::Command(cmd));
@@ -558,7 +569,7 @@ impl DocumentState {
         undo: bool,
         slot: usize,
         stroke: &mut Option<StrokeReplay>,
-        removals: &mut RemovalRun,
+        verified: &mut VerifiedSplices,
     ) -> bool {
         let (index, item, insert) = match cmd {
             Command::Insert { index, item } => (*index, item, !undo),
@@ -566,11 +577,11 @@ impl DocumentState {
             _ => return self.apply(cmd, undo),
         };
         // Adjacent steps may target the same ID with different geometry.
-        // The run proves ID absence only, never that a stroke can be reused.
+        // Verified slots describe ID order, never the contents of a stroke.
         let cached = stroke.as_mut().filter(|s| s.slot == slot && s.revision == self.revision);
+        let before = self.revision;
         if insert {
-            let restoring = removals.can_restore(self.revision, undo);
-            if !self.can_insert(index, item.id, restoring) {
+            if !self.can_insert(index, item.id, verified.covers(before, undo)) {
                 return false;
             }
             if item.is_stroke() {
@@ -580,23 +591,27 @@ impl DocumentState {
             } else {
                 self.insert_at(index, item.clone());
             }
-            if restoring {
-                removals.len -= 1;
-                removals.revision = self.revision;
-            }
-        } else {
+        } else if item.is_stroke() {
             let Some(removed) = self.remove_at(index, item.id) else { return false };
-            removals.extend(self.revision, undo);
-            if item.is_stroke() {
-                *stroke = cached.map(|_| StrokeReplay { slot, revision: self.revision, detached: Some(removed.shape) });
+            *stroke = cached.map(|_| StrokeReplay { slot, revision: self.revision, detached: Some(removed.shape) });
+        } else if index.checked_add(1) == Some(self.items.len()) {
+            // The command owns its snapshot. Drop a discarded top layer in
+            // place, without moving its geometry through an Option<Annotation>.
+            if self.items[index].id != item.id {
+                return false;
             }
+            self.items.truncate(index);
+            self.mark_edit(LayerEdit::Remove { index, id: item.id });
+        } else if self.remove_at(index, item.id).is_none() {
+            return false;
         }
+        verified.replayed(before, self.revision, undo);
         true
     }
 
     fn replay(&mut self, history: &mut History, slot: usize, undo: bool) -> bool {
         match &mut history.steps[slot] {
-            Step::Command(cmd) => self.replay_command(cmd, undo, slot, &mut history.stroke, &mut history.removals),
+            Step::Command(cmd) => self.replay_command(cmd, undo, slot, &mut history.stroke, &mut history.verified),
             Step::Replace { index, other } => {
                 // Untracked edits can shift a layer without changing its id.
                 if self.items.get(*index).map(|a| a.id) != Some(other.id) {
@@ -607,12 +622,10 @@ impl DocumentState {
                 self.mark_edit(LayerEdit::Replace(*index));
                 true
             }
-            Step::Tail { start, ids, detached, verified_at } => {
-                // A successful transfer proves both the suffix identity and
-                // the absence of its ids in the prefix. Any intervening edit,
-                // including an untracked gesture, requires a fresh check.
+            Step::Tail { start, ids, detached } => {
+                let before = self.revision;
                 let attached = detached.is_empty();
-                if *verified_at != self.revision {
+                if !history.verified.covers(before, undo) {
                     if attached {
                         let Some(tail) = self.items.get(*start..) else { return false };
                         if !tail.iter().map(|a| a.id).eq(ids.iter().copied()) {
@@ -641,7 +654,7 @@ impl DocumentState {
                     self.items.append(detached);
                 }
                 self.mark_tail(old_len);
-                *verified_at = self.revision;
+                history.verified.replayed(before, self.revision, undo);
                 true
             }
         }
@@ -764,14 +777,16 @@ impl Document {
             ids.push(id);
             self.state.items.push(Annotation { id, shape, style });
         }
-        self.state.mark_tail(start);
-        self.history.push(Step::Tail {
-            start,
-            ids: ids.clone(),
-            detached: Vec::new(),
-            verified_at: self.state.revision,
-        });
+        self.push_tail(start, ids.clone(), Vec::new());
         ids
+    }
+
+    fn push_tail(&mut self, old_len: usize, ids: Vec<AnnotationId>, detached: Vec<Annotation>) {
+        let start = old_len.min(self.state.items.len());
+        let before = self.state.revision;
+        self.state.mark_tail(old_len);
+        self.history.verified.pushed(before, self.state.revision);
+        self.history.push(Step::Tail { start, ids, detached });
     }
 
     pub fn remove(&mut self, id: AnnotationId) -> bool {
@@ -844,8 +859,7 @@ impl Document {
         }
         let ids = self.state.items.iter().map(|a| a.id).collect();
         let detached = std::mem::take(&mut self.state.items);
-        self.state.mark_tail(count);
-        self.history.push(Step::Tail { start: 0, ids, detached, verified_at: self.state.revision });
+        self.push_tail(count, ids, detached);
         true
     }
 
@@ -1427,7 +1441,7 @@ mod tests {
                 assert!(d.remove(id));
             }
             for _ in 0..2 {
-                assert_eq!(d.history.removals.len, items.len());
+                assert_eq!(d.history.verified.undo, items.len());
                 assert!(!d.execute(Command::Insert { index: 1, item: items[0].clone() }));
                 for id in order.into_iter().rev() {
                     let rev = d.revision();
@@ -1443,6 +1457,108 @@ mod tests {
                 assert!(d.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn recorded_insertion_cannot_discard_an_unrelated_top_layer() {
+        let mut d = doc();
+        let style = Style::default();
+        d.add_many(vec![rect_shape(0.0), rect_shape(1.0)], style);
+        let all = d.items().to_vec();
+        for index in [1, usize::MAX] {
+            d.record(Command::Insert { index, item: all[0].clone() });
+            let before = d.revision();
+            let depth = d.history().undo_len();
+            assert!(!d.undo());
+            assert_eq!(d.items(), all);
+            assert_eq!(d.revision(), before);
+            assert_eq!(d.history().undo_len(), depth);
+        }
+    }
+
+    #[test]
+    fn tail_and_single_removals_count_steps_across_different_revision_deltas() {
+        let mut d = doc();
+        let style = Style::default();
+        d.add(rect_shape(0.0), style);
+        d.add_many(vec![rect_shape(1.0), rect_shape(2.0)], style);
+        d.add(rect_shape(3.0), style);
+        d.add_many(vec![rect_shape(4.0); 3], style);
+        let all = d.items().to_vec();
+        for _ in 0..2 {
+            for (run, len, delta) in [(1, 4, 4), (2, 3, 1), (3, 1, 3)] {
+                let before = d.revision();
+                let old_len = d.items().len();
+                assert!(d.undo());
+                assert_eq!(d.revision(), before + delta);
+                assert_eq!(d.layer_tail_since(before), (delta > 1).then_some(old_len));
+                assert_eq!(d.items(), &all[..len]);
+                assert_eq!(d.history.verified.redo, run);
+            }
+            for (left, len, delta) in [(2, 3, 3), (1, 4, 1), (0, 7, 4)] {
+                let before = d.revision();
+                let old_len = d.items().len();
+                assert!(d.redo());
+                assert_eq!(d.revision(), before + delta);
+                assert_eq!(d.layer_tail_since(before), (delta > 1).then_some(old_len));
+                assert_eq!(d.items(), &all[..len]);
+                assert_eq!(d.history.verified.redo, left);
+            }
+        }
+    }
+
+    #[test]
+    fn clear_keeps_prior_deletions_restorable_even_after_branching() {
+        let mut d = doc();
+        let ids = d.add_many(vec![rect_shape(1.0); 4], Style::default());
+        let all = d.items().to_vec();
+        let mut d = Document::from_parts(d.size(), all.clone(), None).unwrap();
+        assert!(d.remove(ids[1]));
+        assert!(d.clear());
+        for _ in 0..2 {
+            assert_eq!(d.history.verified.undo, 2);
+            assert!(d.undo());
+            assert_eq!(d.history.verified.undo, 1);
+            assert!(d.undo());
+            assert_eq!(d.items(), all);
+            assert!(d.redo());
+            assert!(d.redo());
+        }
+        assert!(d.undo());
+        assert!(d.remove(ids[2]));
+        assert!(!d.redo());
+        assert!(d.clear());
+        assert_eq!(d.history.verified.undo, 3);
+        assert!(d.undo() && d.undo() && d.undo());
+        assert_eq!(d.items(), all);
+    }
+
+    #[test]
+    fn intervening_prefix_collision_breaks_a_tail_run_even_at_the_same_length() {
+        let mut d = doc();
+        let style = Style::default();
+        let base = d.add(rect_shape(0.0), style);
+        let first = d.add_many(vec![rect_shape(1.0)], style);
+        let second = d.add_many(vec![rect_shape(2.0), rect_shape(3.0)], style);
+        let saved = d.items().to_vec();
+        assert!(d.undo());
+        // Leave the first group intact but put a detached ID into its prefix.
+        d.remove_untracked(base).unwrap();
+        d.remove_untracked(first[0]).unwrap();
+        d.insert_untracked(saved[3].clone());
+        d.insert_untracked(saved[1].clone());
+        assert!(d.undo());
+        assert_eq!(d.history.verified.redo, 1);
+        assert!(d.redo());
+        let rev = d.revision();
+        assert!(!d.redo());
+        assert_eq!(d.revision(), rev);
+        assert_eq!(d.history().undo_len(), 2);
+        assert_eq!(d.items(), &[saved[3].clone(), saved[1].clone()]);
+        d.remove_untracked(second[1]).unwrap();
+        d.insert_untracked(saved[0].clone());
+        assert!(d.redo());
+        assert_eq!(d.items()[2..], saved[2..]);
     }
 
     #[test]
@@ -1471,7 +1587,7 @@ mod tests {
     }
 
     #[test]
-    fn removal_run_tracks_sparse_ids_across_eviction_and_partial_replay() {
+    fn verified_splices_track_sparse_ids_across_eviction_and_partial_replay() {
         let items: Vec<_> = (0..=HISTORY_LIMIT)
             .map(|i| Annotation { id: i as u64 * 3, shape: rect_shape(i as f64), style: Style::default() })
             .collect();
@@ -1479,7 +1595,7 @@ mod tests {
         for item in items.iter().rev() {
             assert!(d.remove(item.id));
         }
-        assert_eq!(d.history.removals.len, HISTORY_LIMIT);
+        assert_eq!(d.history.verified.undo, HISTORY_LIMIT);
         assert!(d.undo());
         assert!(d.undo());
         assert!(d.redo());
