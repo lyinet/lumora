@@ -333,6 +333,34 @@ fn repeated_pairs_defer_only_the_replacement_and_learn_its_actual_lag() {
 }
 
 #[test]
+fn pair_lag_limit_is_inclusive_for_both_history_and_the_trial() {
+    let start = Instant::now();
+    let tick = Duration::from_nanos(1);
+    for fps in 30..=60 {
+        let period = Duration::from_secs(1) / fps;
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        let limit = long / 6;
+        for first in [limit - tick, limit, limit + tick] {
+            for last in [limit - tick, limit, limit + tick] {
+                let mut slot = VideoRetry::new(fps);
+                direct(&mut slot);
+                overdue_miss(&mut slot, start, period, first);
+                direct(&mut slot);
+                overdue_miss(&mut slot, start + period * 3, period, Duration::ZERO);
+                direct(&mut slot);
+                let at = start + period * 6;
+                let expected = if first <= limit && last <= limit {
+                    Retry::Defer(long - last - VIDEO_RETRY_DELAY)
+                } else {
+                    Retry::Probe { sample: (), replacement_due: Some(at + period + VIDEO_RETRY_DELAY) }
+                };
+                assert_eq!(poll_pair(&mut slot, at, period, last), expected, "{fps} fps, {first:?}, {last:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn an_early_callback_finishes_the_short_wait_even_after_repeated_pairs() {
     for fps in [30, 60] {
         let period = Duration::from_secs(1) / fps;
@@ -444,8 +472,11 @@ fn an_overtaken_pair_trial_needs_a_quiet_second() {
     let mut slot = VideoRetry::new(60);
     let period = Duration::from_secs(1) / 60;
     let start = Instant::now();
-    for (ms, defer) in [(0, true), (700, false), (1400, false), (2400, true)] {
-        let at = start + Duration::from_millis(ms);
+    // A rejection one nanosecond early must also restart the quiet period.
+    let second = Duration::from_secs(1);
+    let early = second - Duration::from_nanos(1);
+    for (offset, defer) in [(Duration::ZERO, true), (early, false), (early * 2, false), (early * 2 + second, true)] {
+        let at = start + offset;
         prime_pairs(&mut slot, at, period);
         let trial = at + period * 6;
         let due = trial + period + VIDEO_RETRY_DELAY;

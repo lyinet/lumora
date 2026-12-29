@@ -291,16 +291,18 @@ impl<T> VideoRetry<T> {
     // An abrupt recovery can overtake a longer wait. Require a quiet
     // second or a successful long probe before another overdue trial.
     fn allow_overdue_trial(&mut self, now: Instant) -> bool {
-        let last = self.last_overdue_pattern.replace(now);
-        !last.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(1))
+        // Even a rejected attempt restarts the quiet period. An unrepresentable
+        // deadline is still in the future for every possible callback.
+        let Some(last) = self.last_overdue_pattern.replace(now) else { return true };
+        last.checked_add(Duration::from_secs(1)).is_some_and(|until| now >= until)
     }
 
     // Reserve half the quarter-frame jitter margin for the deferred callback.
-    fn pair_lag_fits(&self, lag: Duration) -> bool {
-        // The limit is below one second for every supported frame rate. Keep
-        // the comparison in the split Duration representation and avoid a
-        // u128 conversion on the replacement path.
-        lag.as_secs() == 0 && lag.subsec_nanos() <= self.pair_lag_limit_ns
+    fn pair_lag_fits(&self, now: Instant, due: Instant) -> bool {
+        // At the limit the replacement still qualifies. If the deadline
+        // would overflow, every representable callback is within the limit.
+        let Some(limit) = due.checked_add(Duration::new(0, self.pair_lag_limit_ns)) else { return true };
+        now <= limit
     }
 
     // Only replacements can defer. Keep this bookkeeping out of ordinary probes.
@@ -314,21 +316,27 @@ impl<T> VideoRetry<T> {
         if self.extended.is_some() || !matches!(self.burst, Burst::Learning(MissPattern::Pair(PairHistory::Repeated))) {
             return None;
         }
-        let lag = now - due;
-        if !self.pair_lag_fits(lag)
+        self.try_pair_wait(now, due)
+    }
+
+    // Keep the trial checks off ordinary replacements. Only a granted
+    // trial needs the exact lag to compensate the borrowed wait.
+    #[inline(never)]
+    fn try_pair_wait(&mut self, now: Instant, due: Instant) -> Option<Duration> {
+        if !self.pair_lag_fits(now, due)
             || !self.allow_overdue_trial(now)
             || self.trial_after.is_some_and(|until| now < until)
         {
             return None;
         }
-        let delay = self.late_delay - lag;
+        let delay = self.late_delay - (now - due);
         // Remember the full wait for recovery. Only the remaining part needs a timer.
         self.borrow_wait(now, delay);
         Some(delay - VIDEO_RETRY_DELAY)
     }
 
     fn overdue_hint(&self, now: Instant, latest: Instant) -> Hint {
-        let pair = if !self.pair_lag_fits(now.saturating_duration_since(latest)) {
+        let pair = if !self.pair_lag_fits(now, latest) {
             None
         } else if matches!(self.burst, Burst::Learning(MissPattern::Pair(_))) {
             Some(PairHistory::Repeated)
