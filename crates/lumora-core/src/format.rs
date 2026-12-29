@@ -29,11 +29,12 @@ pub fn file_size(bytes: u64) -> String {
 
 /// Append an unsigned integer in decimal. Most HUD values (frame count,
 /// dimensions and the whole part of a scaled file size) fit in four digits.
-#[inline]
+// Inline both appenders into the localized GIF templates so known literals
+// and small values can share the caller's buffer capacity checks.
+#[inline(always)]
 pub fn append_u64(out: &mut String, n: u64) {
     if n >= 10_000 {
-        write!(out, "{n}").unwrap();
-        return;
+        return append_large_integer(out, n);
     }
     // Each ASCII pair is zero-padded, so 1005 can be written as "10" and "05".
     const PAIRS: &str = concat!(
@@ -56,8 +57,14 @@ pub fn append_u64(out: &mut String, n: u64) {
     out.push_str(pair(n % 100));
 }
 
+// Keep the general formatters out of each inlined copy.
+#[cold]
+fn append_large_integer(out: &mut String, n: u64) {
+    write!(out, "{n}").unwrap();
+}
+
 /// Append the same size as [`file_size`] without allocating a temporary label.
-#[inline]
+#[inline(always)]
 pub fn append_file_size(out: &mut String, bytes: u64) {
     if bytes < 1000 {
         append_u64(out, bytes);
@@ -85,9 +92,14 @@ pub fn append_file_size(out: &mut String, bytes: u64) {
         out.push(' ');
         out.push_str(unit);
     } else {
-        let (v, unit) = scaled_size(bytes);
-        write!(out, "{v:.1} {unit}").unwrap();
+        append_size_at_tie(out, bytes);
     }
+}
+
+#[cold]
+fn append_size_at_tie(out: &mut String, bytes: u64) {
+    let (v, unit) = scaled_size(bytes);
+    write!(out, "{v:.1} {unit}").unwrap();
 }
 
 // Below 1 TB the error from scaling by 1000 up to three times is less

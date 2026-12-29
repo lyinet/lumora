@@ -165,6 +165,8 @@ mod tests {
         for (seconds, fps, size) in [
             (0.0, 15, (1, 1)),
             (1.0, 15, (640, 360)),
+            // 322,950 bytes hits a rounding tie and the width needs five digits.
+            (1.0, 1, (16_384, 56)),
             (999.0, 1, (999, 1_000)),
             (1_000.0, 1, (9_999, 10_000)),
             (80.0, 15, (640, 360)),
