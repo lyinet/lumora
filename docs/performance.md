@@ -8742,6 +8742,85 @@ AF6
 | `--batch-6` | `--batch-10` |
 | `AB BA BA AB` | `AB BA BA AB AB BA BA AB` |
 
+## History cleanup, eleventh pass · 历史清理第十一轮 · 歷史清理第十一輪
+
+**AF11** · [Main · 主测 · 主測](performance-history-cleanup-11.tsv) · [Recheck · 复测 · 複測](performance-history-cleanup-11-recheck.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · [History · 历史 · 歷史](../crates/lumora-core/src/history.rs) · Lumora 0.7.0 · `d2158bb` → AF11 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+**English** · In `nested_collision`, 64 requests repeat the same filename and reuse three levels of folders. Unix cleanup now tries up to three varying ancestors after the first folder key collides. Each retry builds its index from the directories already located for each request. Selection and removal were 5.88× and 5.25× faster. Full paths still decide matches. Selection keeps the first row per distinct request in request order. Removal drops all matching rows. Export keeps its previous retry policy.
+
+**简体中文** · `nested_collision` 的 64 个请求文件名相同，连续三层目录名重复。Unix 历史清理在首个目录键冲突后，最多再试三个有差异的上层目录。每次重试都直接用已定位的目录建索引。选择和移除分别提速 5.88 倍和 5.25 倍。命中仍以完整路径为准。选择按请求顺序返回每个不同路径的首条记录，移除会删除所有匹配行。导出沿用原重试策略。
+
+**繁體中文** · `nested_collision` 的 64 個請求檔名相同，連續三層資料夾名稱重複。Unix 歷史清理在首個資料夾鍵衝突後，最多再試三個有差異的上層資料夾。每次重試都直接用已定位的資料夾建立索引。選取和移除分別加快 5.88 倍和 5.25 倍。比對仍以完整路徑為準。選取按請求順序傳回每個不同路徑的首筆記錄，移除會刪除所有相符的列。匯出沿用原重試策略。
+
+| Case · 场景 · 情境 | Requests · 请求数 · 請求數 | Select · 选择 · 選取 P50 (µs) | Remove · 移除 P50 (µs) |
+|---|---:|---:|---:|
+| `first` | 4 | 0.183 → 0.191 (0.96×) | 7.016 → 7.086 (0.99×) |
+| `last` | 4 | 2.979 → 2.974 (1.00×) | 4.156 → 4.142 (1.00×) |
+| `last` | 64 | 4.800 → 4.885 (0.98×) | 8.698 → 9.033 (0.96×) |
+| `daily` | 4 | 2.810 → 2.809 (1.00×) | 5.052 → 4.817 (1.05×) |
+| `daily` | 64 | 6.040 → 6.213 (0.97×) | 10.986 → 9.660 (1.14×) |
+| `daily` | 256 | 14.644 → 15.420 (0.95×) | 28.222 → 28.823 (0.98×) |
+| `cross_month` | 64 | 6.014 → 6.246 (0.96×) | 12.093 → 11.578 (1.04×) |
+| `daily_alias` | 66 | 18.649 → 18.587 (1.00×) | 26.350 → 26.384 (1.00×) |
+| `template` | 64 | 5.819 → 5.956 (0.98×) | 12.208 → 10.280 (1.19×) |
+| `same_name` | 4 | 5.749 → 5.740 (1.00×) | 6.970 → 6.830 (1.02×) |
+| `fallback` | 64 | 12.571 → 12.445 (1.01×) | 16.756 → 16.685 (1.00×) |
+| `folder_alias` | 66 | 17.272 → 17.198 (1.00×) | 24.111 → 23.310 (1.03×) |
+| `deep` | 64 | 14.917 → 14.737 (1.01×) | 19.910 → 19.910 (1.00×) |
+| `processed` | 4 | 5.759 → 5.308 (1.08×) | 7.366 → 7.456 (0.99×) |
+| `processed` | 64 | 10.849 → 10.968 (0.99×) | 14.702 → 15.263 (0.96×) |
+| `deep_processed` | 64 | 15.498 → 15.145 (1.02×) | 19.744 → 19.609 (1.01×) |
+| `processed_alias` | 66 | 22.579 → 22.146 (1.02×) | 31.352 → 31.072 (1.01×) |
+| `folder_month` | 64 | 11.635 → 10.893 (1.07×) | 15.894 → 16.274 (0.98×) |
+| `folder_collision` | 64 | 17.960 → 17.511 (1.03×) | 22.484 → 21.918 (1.03×) |
+| `grouped` | 64 | 15.180 → 14.696 (1.03×) | 20.581 → 19.890 (1.03×) |
+| `grouped` | 256 | 26.526 → 24.741 (1.07×) | 47.866 → 46.305 (1.03×) |
+| `grouped_deep` | 64 | 23.053 → 23.152 (1.00×) | 26.995 → 26.390 (1.02×) |
+| `grouped_alias` | 63 | 32.407 → 32.924 (0.98×) | 39.064 → 41.587 (0.94×) |
+| `grouped_mixed` | 64 | 17.093 → 16.536 (1.03×) | 22.959 → 21.713 (1.06×) |
+| `grouped_collision` | 64 | 17.904 → 17.417 (1.03×) | 22.093 → 21.772 (1.01×) |
+| `nested` | 5 | 9.901 → 9.908 (1.00×) | 12.434 → 12.338 (1.01×) |
+| `nested` | 256 | 32.325 → 29.868 (1.08×) | 49.434 → 46.836 (1.06×) |
+| `nested_deep` | 64 | 29.018 → 26.983 (1.08×) | 32.208 → 30.766 (1.05×) |
+| `nested_mixed` | 64 | 26.020 → 24.626 (1.06×) | 29.684 → 28.683 (1.03×) |
+| `nested_alias` | 63 | 32.412 → 31.199 (1.04×) | 44.602 → 41.712 (1.07×) |
+| `nested_collision` | 64 | 118.176 → 20.104 (5.88×) | 123.495 → 23.520 (5.25×) |
+| `repeated` | 5 | 261.598 → 12.842 (20.37×) | 261.597 → 14.096 (18.56×) |
+| `repeated` | 256 | 144.908 → 34.246 (4.23×) | 160.640 → 47.106 (3.41×) |
+| `repeated_deep` | 64 | 187.666 → 30.587 (6.14×) | 194.917 → 34.186 (5.70×) |
+| `repeated_mixed` | 64 | 143.686 → 26.893 (5.34×) | 152.648 → 31.082 (4.91×) |
+| `repeated_alias` | 63 | 153.158 → 34.444 (4.45×) | 164.312 → 43.490 (3.78×) |
+| `repeated_collision` | 256 | 178.183 → 166.749 (1.07×) | 182.538 → 172.142 (1.06×) |
+| **Σ 30** | — | 458.570 → 447.423 (1.02×) | 641.991 → 628.122 (1.02×) |
+| **Σ 31** | — | 576.746 → 467.527 (1.23×) | 765.486 → 651.642 (1.17×) |
+| **Σ 6** | — | 1069.200 → 305.761 (3.50×) | 1116.653 → 342.102 (3.26×) |
+| **Σ 37** | — | 1645.946 → 773.287 (2.13×) | 1882.139 → 993.745 (1.89×) |
+
+**English** · Σ 30 covers the controls before `nested_collision`. Σ 31 includes that case and covers all of AF10. Its selection and removal P50 sums fell 18.94% and 14.87%. Σ 6 covers the new cases starting at `repeated`. Across all 37, the sums fell 53.02% and 47.20%, with both lower in all eight pairs. In the independent rebuild, Σ 31 fell 19.46% and 15.97%, and Σ 37 fell 52.21% and 46.38%.
+
+**简体中文** · Σ 30 为 `nested_collision` 之前的对照。Σ 31 加入该项，覆盖 AF10 全部场景，选择和移除的 P50 总和分别下降 18.94% 和 14.87%。Σ 6 为从 `repeated` 开始的新增场景。全部 37 项的两项总和分别下降 53.02% 和 47.20%，八对测量中都更低。独立重建复测中，Σ 31 分别下降 19.46% 和 15.97%，Σ 37 分别下降 52.21% 和 46.38%。
+
+**繁體中文** · Σ 30 為 `nested_collision` 之前的對照。Σ 31 加入該項，涵蓋 AF10 全部情境，選取和移除的 P50 總和分別下降 18.94% 和 14.87%。Σ 6 為從 `repeated` 開始的新增情境。全部 37 項的兩項總和分別下降 53.02% 和 47.20%，八對測量中都較低。獨立重建複測中，Σ 31 分別下降 19.46% 和 15.97%，Σ 37 分別下降 52.21% 和 46.38%。
+
+**English** · The largest main-run slowdowns were in `daily` selection with 256 requests (5.29%) and `grouped_alias` removal (6.46%). Both improved on recheck. A fourth collision can still leave a short chain or force a full-path collection. In the `repeated_collision` fallback, selection and removal took 6.42% and 5.70% less time in the main run but 0.05% and 3.37% more on recheck.
+
+**简体中文** · 主测退步最大的是 256 个请求的 `daily` 选择和 `grouped_alias` 移除，分别慢 5.29% 和 6.46%，复测时均快于基线。第四次冲突后仍可能保留短链或回退到完整路径集合。`repeated_collision` 走回退路径，主测选择和移除耗时分别下降 6.42% 和 5.70%，复测分别增加 0.05% 和 3.37%。
+
+**繁體中文** · 主測退步最大的是 256 個請求的 `daily` 選取和 `grouped_alias` 移除，分別慢 5.29% 和 6.46%，複測時均快於基線。第四次衝突後仍可能保留短鏈或退回完整路徑集合。`repeated_collision` 走回退路徑，主測選取和移除耗時分別下降 6.42% 和 5.70%，複測分別增加 0.05% 和 3.37%。
+
+**English** · Apply the substitutions below to the AF6 script. A is the baseline and B is AF11. Each process uses 1,024 synthetic rows, 1 warm-up and 5 samples per operation, with 4 selection calls per sample (128 for `first`) or 1 removal. The table uses the median of 8 process P50s per version in the main run. Ratios and equal-weight sums use unrounded values. The two runs stay separate. Timings cover in-memory work only and exclude cloning, validation, Trash, disk and UI work.
+
+**简体中文** · 按下表替换 AF6 脚本参数。A 为基线，B 为 AF11。每进程用 1,024 条合成记录，每项操作预热 1 次、采样 5 次。每个样本调用选择 4 次（`first` 为 128 次）或移除 1 次。表中取主测每版 8 个进程 P50 的中位数，用未舍入值计算倍数和等权总和。两次测量单独统计。只计内存操作，不含克隆、校验、移入废纸篓、磁盘及界面操作。
+
+**繁體中文** · 按下表替換 AF6 指令稿參數。A 為基線，B 為 AF11。每個行程用 1,024 筆合成記錄，每項操作暖機 1 次、取樣 5 次。每個樣本呼叫選取 4 次（`first` 為 128 次）或移除 1 次。表中取主測每版 8 個行程 P50 的中位數，用未捨入值計算倍數和等權總和。兩次測量分開統計。只計記憶體操作，不含複製、驗證、移入垃圾桶、磁碟及介面操作。
+
+| AF6 | AF11 |
+|---|---|
+| `c8ff64d` | `d2158bb` |
+| `cleanup-6.` | `cleanup-11.` |
+| `--batch-6` | `--batch-11` |
+| `AB BA BA AB` | `AB BA BA AB AB BA BA AB` |
+
 ## First launch and permissions · 首次引导与权限 · 首次引導與權限
 
 **AE** · [TSV](performance-onboarding.tsv) · [Guide / 引导 / 引導](onboarding.md) · [Rust](../crates/lumora-core/benches/onboarding.rs) · Linux x86_64 · CPU 1 · rustc 1.99.1

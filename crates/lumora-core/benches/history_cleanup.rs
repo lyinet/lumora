@@ -7,6 +7,7 @@
 //! `--batch-8` adds shared directory endings, aliases and a collision control.
 //! `--batch-9` adds repeated subfolders under distinct and colliding ancestors.
 //! `--batch-10` adds two repeated levels, short chains and a third collision.
+//! `--batch-11` adds three repeated levels and a fourth collision control.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -367,11 +368,11 @@ fn grouped_folders(mut index: HistoryIndex, pass: u8) {
     }
     reverse_batch(&index, "grouped_collision", &index.items[960..]);
     if pass >= 10 {
-        nested_folders(index);
+        nested_folders(index, pass);
     }
 }
 
-fn nested_folders(mut index: HistoryIndex) {
+fn nested_folders(mut index: HistoryIndex, pass: u8) {
     // Reuse grouped_collision's paths. Five requests fit in the original
     // chains, while 256 exceed the limit in both repeated directories.
     for count in [5, 256] {
@@ -401,12 +402,57 @@ fn nested_folders(mut index: HistoryIndex) {
     }
     batch(&index, "nested_alias", &paths);
 
-    // Three crowded levels must still fall back, even with a unique fourth.
+    // Three crowded levels with a distinct fourth directory.
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path =
             format!("Captures/{i:04}/run-{:02}/set-{:02}/day-{:02}/Screen.png", i / 16 % 4, i / 4 % 4, i % 4).into();
     }
     reverse_batch(&index, "nested_collision", &index.items[960..]);
+    if pass >= 11 {
+        repeated_folders(index);
+    }
+}
+
+fn repeated_folders(mut index: HistoryIndex) {
+    // Stride across runs so even the short selection varies at all three levels.
+    let short: Vec<_> = index.items.iter().rev().step_by(17).take(5).map(|row| row.path.clone()).collect();
+    batch(&index, "repeated", &short);
+    reverse_batch(&index, "repeated", &index.items[768..]);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!(
+            "Captures/{i:04}-processed/Archive/{:02}-processed/Shared/{:02}-processed/{:02}-processed/Images/Screen.png",
+            i / 16 % 4,
+            i / 4 % 4,
+            i % 4
+        )
+        .into();
+    }
+    reverse_batch(&index, "repeated_deep", &index.items[960..]);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        let region = ["East", "North", "South", "West"][i / 16 % 4];
+        let group = ["May", "June", "July", "March"][i / 4 % 4];
+        row.path = format!("Captures/{i:04}/{region}/Shared/{group}/day-{:02}/Screen.png", i % 4).into();
+    }
+    reverse_batch(&index, "repeated_mixed", &index.items[960..]);
+    let mut paths: Vec<_> = index.items.iter().rev().step_by(17).map(|row| row.path.clone()).collect();
+    paths.push(paths[0].join("."));
+    paths.push("Captures/9999/East/Shared/May/day-00/Screen.png".into());
+    for row in index.items.iter_mut().step_by(5) {
+        row.path = row.path.parent().unwrap().join("./Screen.png/");
+    }
+    batch(&index, "repeated_alias", &paths);
+    // A fourth collision exhausts the retry budget even with a distinct fifth directory.
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!(
+            "Captures/{i:04}/zone-{:02}/run-{:02}/set-{:02}/day-{:02}/Screen.png",
+            i / 64 % 4,
+            i / 16 % 4,
+            i / 4 % 4,
+            i % 4
+        )
+        .into();
+    }
+    reverse_batch(&index, "repeated_collision", &index.items[768..]);
 }
 
 // Keep the old age predicate here too, independent of the current cutoff.
@@ -438,7 +484,7 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
-    for pass in [10, 9, 8, 7, 6] {
+    for pass in [11, 10, 9, 8, 7, 6] {
         let flag = format!("--batch-{pass}");
         if std::env::args().any(|arg| arg == flag) {
             return shared_endings(pass);

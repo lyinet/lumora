@@ -655,8 +655,7 @@ enum PathWindow {
     // Skip the filename, shared directories and a common ending of the
     // first varying directory, working from the leaf up.
     Folder { name_len: usize, shared: Box<[usize]>, skip: usize },
-    // Cleanup can skip up to two varying folders and any shared directories
-    // between them. Record how to cross each component, including aliases.
+    // Record how to cross varying and shared directories, including aliases.
     Ancestor { name_len: usize, levels: Box<[FolderStep]>, skip: usize },
 }
 
@@ -701,6 +700,7 @@ struct SuffixEntry {
 #[cfg(unix)]
 impl<'a> SuffixIndex<'a> {
     const MAX_DEPTH: usize = 8;
+    const MAX_ANCESTOR_RETRIES: usize = 3;
 
     fn new(paths: &'a [PathBuf]) -> Option<Self> {
         let (window, width) = Self::window(paths.iter())?;
@@ -859,7 +859,17 @@ impl<'a> SuffixIndex<'a> {
         Self::build(paths, PathWindow::Parent, width, FolderCollision::Normal)
     }
 
-    fn build(paths: &'a [PathBuf], window: PathWindow, width: usize, mut collision: FolderCollision) -> Option<Self> {
+    fn build(paths: &'a [PathBuf], window: PathWindow, width: usize, collision: FolderCollision) -> Option<Self> {
+        Self::build_with(paths, window, width, collision, |index, slot| index.key(&paths[slot]))
+    }
+
+    fn build_with(
+        paths: &'a [PathBuf],
+        window: PathWindow,
+        width: usize,
+        mut collision: FolderCollision,
+        key_for: impl Fn(&Self, usize) -> Option<u64>,
+    ) -> Option<Self> {
         // Numbered folders can be just two or three bytes wide. Keep
         // the same chain limit and require more than one occupied bucket.
         let minimum = if matches!(window, PathWindow::Folder { .. } | PathWindow::Ancestor { .. }) { 2 } else { 4 };
@@ -878,7 +888,7 @@ impl<'a> SuffixIndex<'a> {
         };
         let mut occupied = 0;
         'insert: for (slot, path) in paths.iter().enumerate() {
-            let key = index.key(path)?;
+            let key = key_for(&index, slot)?;
             let bucket = index.bucket(key);
             let head = index.heads[bucket];
             let mut link = head;
@@ -890,7 +900,7 @@ impl<'a> SuffixIndex<'a> {
                     }
                     if let PathWindow::Folder { name_len, ref shared, skip } = index.window {
                         // A repeated subfolder can hide a distinct ancestor.
-                        // Keep the original bounded chain if both retries fail.
+                        // Keep the original bounded chain if all retries fail.
                         match collision {
                             FolderCollision::TryAncestor => {
                                 collision = FolderCollision::Normal;
@@ -949,23 +959,24 @@ impl<'a> SuffixIndex<'a> {
                 for &len in shared {
                     dir = Self::above(dir, len)?;
                 }
-                // Each call to above already trimmed the directory. Only
-                // short paths need padding, and only for unshifted keys.
-                Self::before_ending(dir, skip)
-                    .map(|key| key & self.mask)
-                    .or_else(|| (skip == 0).then(|| self.tail(dir)))
+                self.directory_key(dir, skip)
             }
             PathWindow::Ancestor { name_len, ref levels, skip } => {
                 let mut dir = Self::above(Self::trim(path), name_len)?;
                 for step in levels {
                     dir = step.ascend(dir)?;
                 }
-                Self::before_ending(dir, skip)
-                    .map(|key| key & self.mask)
-                    .or_else(|| (skip == 0).then(|| self.tail(dir)))
+                self.directory_key(dir, skip)
             }
             PathWindow::BeforeEnding(skip) => Self::before_ending(Self::trim(path), skip),
         }
+    }
+
+    #[inline]
+    fn directory_key(&self, dir: &Path, skip: usize) -> Option<u64> {
+        // The cursor is already trimmed. Only short paths need padding,
+        // and only for unshifted keys.
+        Self::before_ending(dir, skip).map(|key| key & self.mask).or_else(|| (skip == 0).then(|| self.tail(dir)))
     }
 
     #[inline]
@@ -1049,7 +1060,8 @@ impl<'a> SuffixIndex<'a> {
 
     // Start at the known collision. Even a short chain can require a full
     // path comparison on every row when a small set of folders repeats.
-    // Try at most two varying ancestors, reusing the same directory cursors.
+    // Count only varying ancestors. Reuse the cursors to build each index
+    // without walking from the filename again for every request.
     #[inline(never)]
     fn by_ancestor(paths: &'a [PathBuf], name_len: usize, shared: &[usize]) -> Option<Self> {
         let mut dirs = Vec::with_capacity(paths.len());
@@ -1057,9 +1069,9 @@ impl<'a> SuffixIndex<'a> {
             let dir = Self::above(Self::trim(path), name_len)?;
             dirs.push(shared.iter().try_fold(dir, |dir, &len| Self::above(dir, len))?);
         }
-        let mut levels = Vec::with_capacity(shared.len() + 2);
+        let mut levels = Vec::with_capacity(shared.len() + Self::MAX_ANCESTOR_RETRIES);
         levels.extend(shared.iter().copied().map(FolderStep::Fixed));
-        for _ in 0..2 {
+        for _ in 0..Self::MAX_ANCESTOR_RETRIES {
             let mut step = FolderStep::varying(&dirs)?;
             let (shortest, common) = loop {
                 for dir in &mut dirs {
@@ -1081,7 +1093,10 @@ impl<'a> SuffixIndex<'a> {
             }
             let skip = Self::ending_skip(shortest, common);
             let window = PathWindow::Ancestor { name_len, levels: levels.as_slice().into(), skip };
-            if let Some(index) = Self::build(paths, window, shortest.min(8), FolderCollision::Stop) {
+            let candidate = Self::build_with(paths, window, shortest.min(8), FolderCollision::Stop, |index, slot| {
+                index.directory_key(dirs[slot], skip)
+            });
+            if let Some(index) = candidate {
                 return Some(index);
             }
         }
@@ -2911,9 +2926,61 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn batch_third_collision_keeps_short_chains_but_never_tries_a_fourth_key() {
+    fn batch_fourth_folder_reuses_cursors_and_checks_the_full_path() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = |bytes: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+        let paths = [
+            raw(b"shots/\xff02-processed/Archive/East/Shared/May/aa/Images/photo.png"),
+            raw(b"shots/001-processed//Archive/./North/Shared/June/bb/Images/photo.png/."),
+            raw(b"shots/\xff02-processed/Archive//East/Shared/May/./aa/Images/photo.png/"),
+            raw(b"shots/003-processed/Archive/East/Shared/May/aa/Images/photo.png"),
+            raw(b"shots/004-processed/Archive/North/Shared/June/bb/Images/photo.png"),
+        ];
+        let lookup = SuffixIndex::new(&paths).unwrap();
+        assert!(matches!(lookup.window, PathWindow::Ancestor { skip: 5, ref levels, .. } if levels.len() == 6));
+        assert_eq!(lookup.entries.len(), 4);
+        let mut index = HistoryIndex::default();
+        for (i, path) in [
+            raw(b"shots/001-processed/Archive/North/Shared/June/bb/Images/photo.png"),
+            raw(b"shots/\xff02-processed/Archive/West/Shared/May/aa/Images/photo.png"),
+            raw(b"shots/\xff02-processed//Archive/./East/Shared//May/aa/Images/photo.png/."),
+            raw(b"other/001-processed/Archive/North/Shared/June/bb/Images/photo.png"),
+            paths[0].clone(),
+            raw(b"photo.png"),
+            paths[4].clone(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(lookup.slot(&path), paths.iter().position(|request| *request == path));
+            index.items.push(HistoryItem::new(path, ItemKind::Screenshot, meta(1, i as u64)));
+        }
+        let rows = &index.items;
+        let selected = selected_for_trash(rows, &paths);
+        assert_eq!(selected.len(), 3);
+        for (hit, i) in selected.iter().zip([2, 0, 6]) {
+            assert!(std::ptr::eq(*hit, &rows[i]));
+        }
+        let kept = [1, 3, 5].map(|i| rows[i].clone());
+        assert!(index.remove_many(&paths));
+        assert_eq!(index.items, kept);
+        assert!(!index.remove_many(&paths));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_fourth_collision_keeps_short_chains_but_never_tries_a_fifth_key() {
         let paths: Vec<PathBuf> = (0..64)
-            .map(|i| format!("shots/{i:04}/run-{:02}/set-{:02}/day-{:02}/photo.png", i % 2, i / 2 % 2, i % 4).into())
+            .map(|i| {
+                format!(
+                    "shots/{i:04}/part-{:02}/run-{:02}/set-{:02}/day-{:02}/photo.png",
+                    i % 4,
+                    i % 2,
+                    i / 2 % 2,
+                    i % 4
+                )
+                .into()
+            })
             .collect();
         let short = SuffixIndex::new(&paths[..5]).unwrap();
         assert!(matches!(short.window, PathWindow::Folder { .. }));
