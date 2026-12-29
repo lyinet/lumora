@@ -655,8 +655,8 @@ enum PathWindow {
     // Skip the filename, shared directories and a common ending of the
     // first varying directory, working from the leaf up.
     Folder { name_len: usize, shared: Box<[usize]>, skip: usize },
-    // Cleanup can retry at the next varying ancestor, skipping any shared
-    // directories between it and the colliding folder.
+    // Cleanup can skip up to two varying folders and any shared directories
+    // between them. Record how to cross each component, including aliases.
     Ancestor { name_len: usize, levels: Box<[FolderStep]>, skip: usize },
 }
 
@@ -668,6 +668,7 @@ enum FolderCollision {
 }
 
 #[cfg(unix)]
+#[derive(Clone, Copy)]
 enum FolderStep {
     Fixed(usize),
     Variable,
@@ -675,6 +676,12 @@ enum FolderStep {
 
 #[cfg(unix)]
 impl FolderStep {
+    fn varying(dirs: &[&Path]) -> Option<Self> {
+        let (first, rest) = dirs.split_first()?;
+        let len = search_file_name(first).len();
+        Some(if rest.iter().all(|dir| search_file_name(dir).len() == len) { Self::Fixed(len) } else { Self::Variable })
+    }
+
     #[inline]
     fn ascend<'p>(&self, path: &'p Path) -> Option<&'p Path> {
         match self {
@@ -852,12 +859,6 @@ impl<'a> SuffixIndex<'a> {
         Self::build(paths, PathWindow::Parent, width, FolderCollision::Normal)
     }
 
-    #[inline(never)]
-    fn by_ancestor(paths: &'a [PathBuf], name_len: usize) -> Option<Self> {
-        let (window, width) = Self::by_ancestor_window(paths.iter(), name_len)?;
-        Self::build(paths, window, width, FolderCollision::Stop)
-    }
-
     fn build(paths: &'a [PathBuf], window: PathWindow, width: usize, mut collision: FolderCollision) -> Option<Self> {
         // Numbered folders can be just two or three bytes wide. Keep
         // the same chain limit and require more than one occupied bucket.
@@ -887,14 +888,13 @@ impl<'a> SuffixIndex<'a> {
                     if paths[entry.slot as usize] == *path {
                         continue 'insert;
                     }
-                    if let PathWindow::Folder { name_len, skip, .. } = index.window {
+                    if let PathWindow::Folder { name_len, ref shared, skip } = index.window {
                         // A repeated subfolder can hide a distinct ancestor.
-                        // Try once for cleanup. If that key also collides,
-                        // resume the original bounded chain where possible.
+                        // Keep the original bounded chain if both retries fail.
                         match collision {
                             FolderCollision::TryAncestor => {
                                 collision = FolderCollision::Normal;
-                                if let Some(ancestor) = Self::by_ancestor(paths, name_len) {
+                                if let Some(ancestor) = Self::by_ancestor(paths, name_len, shared) {
                                     return Some(ancestor);
                                 }
                             }
@@ -1047,53 +1047,45 @@ impl<'a> SuffixIndex<'a> {
         }
     }
 
+    // Start at the known collision. Even a short chain can require a full
+    // path comparison on every row when a small set of folders repeats.
+    // Try at most two varying ancestors, reusing the same directory cursors.
     #[inline(never)]
-    fn by_ancestor_window<'p>(
-        paths: impl Iterator<Item = &'p PathBuf>,
-        name_len: usize,
-    ) -> Option<(PathWindow, usize)> {
-        if name_len == 0 {
-            return None;
-        }
-        let mut dirs = Vec::with_capacity(paths.size_hint().0);
+    fn by_ancestor(paths: &'a [PathBuf], name_len: usize, shared: &[usize]) -> Option<Self> {
+        let mut dirs = Vec::with_capacity(paths.len());
         for path in paths {
-            dirs.push(Self::above(Self::trim(path), name_len)?);
+            let dir = Self::above(Self::trim(path), name_len)?;
+            dirs.push(shared.iter().try_fold(dir, |dir, &len| Self::above(dir, len))?);
         }
-        let mut levels = Vec::new();
-        let mut skipped = false;
-        loop {
-            let mut names = dirs.iter().map(|dir| search_file_name(dir).as_encoded_bytes());
-            let first = names.next()?;
-            if first.is_empty() {
-                return None;
-            }
-            if let Some((shortest, common)) = Self::component_lengths(first, names) {
-                if skipped {
-                    if shortest < 2 || common == shortest {
-                        return None;
-                    }
-                    let skip = Self::ending_skip(shortest, common);
-                    let window = PathWindow::Ancestor { name_len, levels: levels.into_boxed_slice(), skip };
-                    return Some((window, shortest.min(8)));
-                }
-                skipped = true;
-                let step = if dirs.iter().all(|dir| search_file_name(dir).len() == first.len()) {
-                    FolderStep::Fixed(first.len())
-                } else {
-                    FolderStep::Variable
-                };
+        let mut levels = Vec::with_capacity(shared.len() + 2);
+        levels.extend(shared.iter().copied().map(FolderStep::Fixed));
+        for _ in 0..2 {
+            let mut step = FolderStep::varying(&dirs)?;
+            let (shortest, common) = loop {
                 for dir in &mut dirs {
                     *dir = step.ascend(dir)?;
                 }
                 levels.push(step);
-                continue;
+                let mut names = dirs.iter().map(|dir| search_file_name(dir).as_encoded_bytes());
+                let first = names.next()?;
+                if first.is_empty() {
+                    return None;
+                }
+                if let Some(lengths) = Self::component_lengths(first, names) {
+                    break lengths;
+                }
+                step = FolderStep::Fixed(first.len());
+            };
+            if shortest < 2 || common == shortest {
+                return None;
             }
-            let step = FolderStep::Fixed(first.len());
-            for dir in &mut dirs {
-                *dir = step.ascend(dir)?;
+            let skip = Self::ending_skip(shortest, common);
+            let window = PathWindow::Ancestor { name_len, levels: levels.as_slice().into(), skip };
+            if let Some(index) = Self::build(paths, window, shortest.min(8), FolderCollision::Stop) {
+                return Some(index);
             }
-            levels.push(step);
         }
+        None
     }
 
     fn export_hits<'r>(&self, items: &'r [HistoryItem]) -> Vec<(usize, &'r HistoryItem)> {
@@ -2844,15 +2836,18 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn batch_second_folder_collision_keeps_bounded_chains_or_falls_back() {
+    fn batch_second_folder_collision_uses_a_distinct_third_folder() {
         let paths: Vec<_> =
             (0..64).map(|i| format!("shots/{i:04}/set-{:02}/day-{:02}/photo.png", i / 4 % 4, i % 4).into()).collect();
-        // A failed retry must not discard a usable chain or try a third key.
-        let short = SuffixIndex::new(&paths[..5]).unwrap();
-        assert!(matches!(short.window, PathWindow::Folder { .. }));
-        assert_eq!(short.slot(&paths[0]), Some(0));
-        assert_eq!(short.slot(&paths[4]), Some(4));
-        assert!(SuffixIndex::new(&paths).is_none());
+        for requests in [&paths[..5], &paths[..]] {
+            let lookup = SuffixIndex::new(requests).unwrap();
+            assert!(matches!(lookup.window, PathWindow::Ancestor { ref levels, .. } if levels.len() == 2));
+            for (slot, path) in requests.iter().enumerate() {
+                assert_eq!(lookup.slot(path), Some(slot));
+            }
+        }
+        let (window, width) = SuffixIndex::window(paths.iter()).unwrap();
+        assert!(SuffixIndex::from_window(&paths, window, width).is_none());
         let mut index = HistoryIndex::default();
         for i in [63, 1, 0, 1] {
             index.items.push(HistoryItem::new(paths[i].clone(), ItemKind::Screenshot, meta(1, i as u64)));
@@ -2861,6 +2856,70 @@ mod tests {
         assert_eq!(selected_for_trash(rows, &paths), [&rows[2], &rows[1], &rows[0]]);
         assert!(index.remove_many(&paths));
         assert!(index.items.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_third_folder_handles_aliases_mixed_widths_and_shifted_keys() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = |bytes: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+        let paths = [
+            raw(b"shots/\xff02-processed/Archive/East/Shared/May/Images/photo.png"),
+            raw(b"shots/001-processed//Archive/./North/Shared/June/Images/photo.png/."),
+            raw(b"shots/\xff02-processed/Archive//East/./Shared/May/Images/photo.png/"),
+            raw(b"shots/003-processed/Archive/East/Shared/May/Images/photo.png"),
+        ];
+        let lookup = SuffixIndex::new(&paths).unwrap();
+        assert!(matches!(lookup.window, PathWindow::Ancestor { skip: 5, ref levels, .. } if levels.len() == 5));
+        assert_eq!(lookup.entries.len(), 3);
+        let mut index = HistoryIndex::default();
+        for (i, path) in [
+            raw(b"shots/001-processed/Archive/North/Shared/June/Images/photo.png"),
+            raw(b"shots/\xff02-processed/Archive/West/Shared/May/Images/photo.png"),
+            raw(b"shots/\xff02-processed//Archive/East/Shared//May/./Images/photo.png/."),
+            raw(b"other/\xff02-processed/Archive/East/Shared/May/Images/photo.png"),
+            paths[0].clone(),
+            raw(b"photo.png"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(lookup.slot(&path), paths.iter().position(|request| *request == path));
+            index.items.push(HistoryItem::new(path, ItemKind::Screenshot, meta(1, i as u64)));
+        }
+        let rows = &index.items;
+        let selected = selected_for_trash(rows, &paths);
+        assert_eq!(selected.len(), 2);
+        assert!(std::ptr::eq(selected[0], &rows[2]));
+        assert!(std::ptr::eq(selected[1], &rows[0]));
+        let kept = [1, 3, 5].map(|i| rows[i].clone());
+        assert!(index.remove_many(&paths));
+        assert_eq!(index.items, kept);
+        assert!(!index.remove_many(&paths));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_third_collision_keeps_short_chains_but_never_tries_a_fourth_key() {
+        let paths: Vec<PathBuf> = (0..64)
+            .map(|i| format!("shots/{i:04}/run-{:02}/set-{:02}/day-{:02}/photo.png", i % 2, i / 2 % 2, i % 4).into())
+            .collect();
+        let short = SuffixIndex::new(&paths[..5]).unwrap();
+        assert!(matches!(short.window, PathWindow::Folder { .. }));
+        assert_eq!(short.slot(&paths[0]), Some(0));
+        assert_eq!(short.slot(&paths[4]), Some(4));
+        assert!(SuffixIndex::new(&paths).is_none());
+        let mut index = HistoryIndex::default();
+        for i in [4, 0, 4] {
+            index.items.push(HistoryItem::new(paths[i].clone(), ItemKind::Screenshot, meta(1, i as u64)));
+        }
+        for requests in [&paths[..5], &paths[..]] {
+            let rows = &index.items;
+            assert_eq!(selected_for_trash(rows, requests), [&rows[1], &rows[0]]);
+            let mut copy = index.clone();
+            assert!(copy.remove_many(requests));
+            assert!(copy.items.is_empty());
+        }
     }
 
     #[cfg(unix)]
