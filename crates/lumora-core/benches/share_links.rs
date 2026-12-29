@@ -9,9 +9,22 @@ use std::hint::black_box;
 use std::path::PathBuf;
 use std::time::Instant;
 
-const WARM: usize = 3;
-const SAMPLES: usize = 21;
-const ROUNDS: usize = 5;
+#[derive(Clone, Copy)]
+struct BenchConfig {
+    warmup: usize,
+    samples: usize,
+    rounds: usize,
+}
+
+impl BenchConfig {
+    fn from_args() -> Self {
+        if std::env::args().any(|arg| arg == "--short") {
+            Self { warmup: 1, samples: 9, rounds: 2 }
+        } else {
+            Self { warmup: 3, samples: 21, rounds: 5 }
+        }
+    }
+}
 
 struct Scratch(PathBuf);
 
@@ -21,11 +34,15 @@ impl Drop for Scratch {
     }
 }
 
-fn measure<Value>(mut run: impl FnMut() -> Result<Value, ShareError>, check: impl Fn(Value)) -> (u128, u128) {
-    for _ in 0..WARM {
+fn measure<Value>(
+    config: BenchConfig,
+    mut run: impl FnMut() -> Result<Value, ShareError>,
+    check: impl Fn(Value),
+) -> (u128, u128) {
+    for _ in 0..config.warmup {
         check(run().unwrap());
     }
-    let mut samples = [0; SAMPLES];
+    let mut samples = vec![0; config.samples];
     for sample in &mut samples {
         let start = Instant::now();
         let result = run().unwrap();
@@ -33,14 +50,14 @@ fn measure<Value>(mut run: impl FnMut() -> Result<Value, ShareError>, check: imp
         check(result);
     }
     samples.sort_unstable();
-    (samples[SAMPLES / 2], samples[(95 * SAMPLES).div_ceil(100) - 1])
+    (samples[config.samples / 2], samples[(95 * config.samples).div_ceil(100) - 1])
 }
 
-fn publish_batch(store: &LocalFileShareAdapter, path: &std::path::Path) -> Vec<LocalShare> {
+fn publish_batch(store: &LocalFileShareAdapter, path: &std::path::Path, config: BenchConfig) -> Vec<LocalShare> {
     fs::write(path, b"export").unwrap();
     let source = ShareSource::from_capture(path).unwrap();
     let mut expected = Vec::new();
-    for index in 0..WARM + SAMPLES {
+    for index in 0..config.warmup + config.samples {
         let options = if index % 2 == 0 {
             ShareOptions { privacy: SharePrivacy::Private, expires_in_secs: Some(60) }
         } else {
@@ -54,30 +71,31 @@ fn publish_batch(store: &LocalFileShareAdapter, path: &std::path::Path) -> Vec<L
     expected
 }
 
-fn report(method: &str, (p50, p95): (u128, u128)) {
-    println!("{method}\t{WARM}\t{SAMPLES}\t{p50}\t{p95}");
+fn report(config: BenchConfig, method: &str, (p50, p95): (u128, u128)) {
+    println!("{method}\t{}\t{}\t{p50}\t{p95}", config.warmup, config.samples);
 }
 
-fn manage(store: &LocalFileShareAdapter, path: &std::path::Path) {
-    let expected = publish_batch(store, path);
+fn manage(store: &LocalFileShareAdapter, path: &std::path::Path, config: BenchConfig) {
+    let expected = publish_batch(store, path, config);
     println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
     let private = &expected.last().unwrap().link;
-    report("validate", measure(|| store.validate_at(black_box(private), 130), |()| {}));
-    report("list", measure(|| store.list(), |shares| assert!(shares == expected)));
-    report("sweep", measure(|| store.purge_and_next(130), |result| assert_eq!(result, (0, Some(160)))));
+    report(config, "validate", measure(config, || store.validate_at(black_box(private), 130), |()| {}));
+    report(config, "list", measure(config, || store.list(), |shares| assert!(shares == expected)));
+    report(config, "sweep", measure(config, || store.purge_and_next(130), |result| assert_eq!(result, (0, Some(160)))));
     let mut shares = expected.iter();
-    report("revoke", measure(|| store.revoke(&shares.next().unwrap().link), |()| {}));
+    report(config, "revoke", measure(config, || store.revoke(&shares.next().unwrap().link), |()| {}));
     assert!(store.list().unwrap().is_empty());
     assert_eq!(fs::read_dir(store.root()).unwrap().count(), 0);
 }
 
-fn revoke(store: &LocalFileShareAdapter, path: &std::path::Path) {
+fn revoke(store: &LocalFileShareAdapter, path: &std::path::Path, config: BenchConfig) {
     println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
     for (prefix, fresh) in [("reuse", false), ("fresh", true)] {
-        let batch = publish_batch(store, path);
+        let batch = publish_batch(store, path, config);
         let run = |case: &str, orphan: bool| {
             let mut shares = batch.iter();
             let timings = measure(
+                config,
                 || {
                     let link = &shares.next().unwrap().link;
                     Ok(if fresh {
@@ -94,7 +112,7 @@ fn revoke(store: &LocalFileShareAdapter, path: &std::path::Path) {
                     }
                 },
             );
-            report(&format!("{prefix}_{case}"), timings);
+            report(config, &format!("{prefix}_{case}"), timings);
         };
         run("present", false);
         assert_eq!(fs::read_dir(store.root()).unwrap().count(), 0);
@@ -118,16 +136,17 @@ fn revoke(store: &LocalFileShareAdapter, path: &std::path::Path) {
 }
 
 fn main() {
+    let config = BenchConfig::from_args();
     let path = std::env::temp_dir().join(format!("lumora-links-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let scratch = Scratch(path);
     let store = LocalFileShareAdapter::new(scratch.0.join("分享 #1"));
     let path = scratch.0.join("export.png");
     if std::env::args().any(|arg| arg == "--revoke") {
-        return revoke(&store, &path);
+        return revoke(&store, &path, config);
     }
     if std::env::args().any(|arg| arg == "--manage") {
-        return manage(&store, &path);
+        return manage(&store, &path, config);
     }
     println!("round\tbytes\tprivacy\tmethod\twarmup\tsamples\tp50_ns\tp95_ns");
     for (len, privacy) in
@@ -149,20 +168,21 @@ fn main() {
         altered.expires_at = None;
         assert!(store.validate_at(&altered, 160).is_err() && store.open_at(&altered, 160).is_err());
 
-        for round in 1..=ROUNDS {
+        for round in 1..=config.rounds {
             for read in [round % 2 == 1, round % 2 == 0] {
                 let (method, (p50, p95)) = if read {
                     (
                         "open",
                         measure(
+                            config,
                             || store.open_at(black_box(&saved), black_box(159)).map(|data| drop(black_box(data))),
                             |()| {},
                         ),
                     )
                 } else {
-                    ("validate", measure(|| store.validate_at(black_box(&saved), black_box(159)), |()| {}))
+                    ("validate", measure(config, || store.validate_at(black_box(&saved), black_box(159)), |()| {}))
                 };
-                println!("{round}\t{len}\t{privacy:?}\t{method}\t{WARM}\t{SAMPLES}\t{p50}\t{p95}");
+                println!("{round}\t{len}\t{privacy:?}\t{method}\t{}\t{}\t{p50}\t{p95}", config.warmup, config.samples);
             }
         }
         store.revoke(&saved).unwrap();

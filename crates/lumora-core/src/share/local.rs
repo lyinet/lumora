@@ -7,6 +7,7 @@ use serde::Deserialize;
 use std::borrow::Cow;
 use std::fs;
 use std::io::{ErrorKind, Read};
+use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
 
 /// A managed copy and its original download name. No source path or payload.
@@ -78,13 +79,21 @@ impl PartialEq<ShareLink> for ManifestLink<'_> {
 }
 
 struct ManifestBuffer {
-    small: [u8; 1024],
+    // `read_bytes` initializes every byte it returns and rejects short reads.
+    // Avoid clearing this scratch space when a one-shot link check starts.
+    small: MaybeUninit<[u8; 1024]>,
     large: Vec<u8>,
 }
 
 impl ManifestBuffer {
     fn new() -> Self {
-        Self { small: [0; 1024], large: Vec::new() }
+        Self { small: MaybeUninit::uninit(), large: Vec::new() }
+    }
+
+    fn small_mut(small: &mut MaybeUninit<[u8; 1024]>) -> &mut [u8] {
+        // SAFETY: `read_bytes` writes each returned byte before exposing it,
+        // and this byte array has no drop invariants.
+        unsafe { std::slice::from_raw_parts_mut(small.as_mut_ptr().cast::<u8>(), 1024) }
     }
 }
 
@@ -129,7 +138,7 @@ impl LocalFileShareAdapter {
         buffer: &'a mut ManifestBuffer,
     ) -> Result<ReadManifest<'a>, ShareError> {
         let (file, metadata) = open_manifest(path)?;
-        let bytes = read_bytes(file, metadata.len(), &mut buffer.small, &mut buffer.large)?;
+        let bytes = read_bytes(file, metadata.len(), ManifestBuffer::small_mut(&mut buffer.small), &mut buffer.large)?;
         let manifest: ReadManifest = serde_json::from_slice(bytes)?;
         let link = &manifest.link;
         // The expected id already passed ShareId validation. Preserve the
