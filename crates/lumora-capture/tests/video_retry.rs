@@ -203,6 +203,138 @@ fn overdue_miss(slot: &mut VideoRetry<()>, start: Instant, period: Duration, lag
     assert_eq!(slot.poll_retry(now), Retry::Empty);
 }
 
+fn poll_pair(slot: &mut VideoRetry<()>, at: Instant, period: Duration, lag: Duration) -> Retry<()> {
+    assert_eq!(slot.on_frame(true, || at, || ()), Some(VIDEO_RETRY_DELAY));
+    assert_eq!(slot.on_frame(true, || at + period, || ()), None);
+    slot.poll_retry(at + period + VIDEO_RETRY_DELAY + lag)
+}
+
+fn prime_pairs(slot: &mut VideoRetry<()>, start: Instant, period: Duration) {
+    direct(slot);
+    for offset in [0, 3] {
+        overdue_miss(slot, start + period * offset, period, Duration::ZERO);
+        direct(slot);
+    }
+}
+
+#[test]
+fn repeated_pairs_defer_only_the_replacement_and_learn_its_actual_lag() {
+    for fps in [30, 60] {
+        let period = Duration::from_secs(1) / fps;
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        for lag in [Duration::ZERO, Duration::from_millis(1), long / 6] {
+            let mut slot = VideoRetry::new(fps);
+            let start = Instant::now();
+            prime_pairs(&mut slot, start, period);
+            let at = start + period * 6;
+            let delay = long - lag;
+            assert_eq!(poll_pair(&mut slot, at, period, lag), Retry::Defer(delay - VIDEO_RETRY_DELAY));
+            let due = at + period + long;
+            assert_eq!(slot.poll_retry(due), Retry::Probe { sample: (), replacement_due: None });
+            assert_eq!(slot.poll_retry(due), Retry::Empty);
+            slot.on_retry_written(due);
+            direct(&mut slot);
+            assert_eq!(busy(&mut slot, at + period * 3), delay);
+        }
+    }
+}
+
+#[test]
+fn both_pair_hints_need_one_direct_write_and_expire_from_the_miss() {
+    let ns = Duration::from_nanos(1);
+    for fps in [30, 60] {
+        let period = Duration::from_secs(1) / fps;
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        for step in [0, 1] {
+            for reason in ["limit", "expired", "twice", "late", "no_direct"] {
+                let mut slot = VideoRetry::new(fps);
+                direct(&mut slot);
+                let mut at = Instant::now();
+                for i in 0..2 {
+                    let lag = if i == step && reason == "late" { long / 6 + ns } else { Duration::ZERO };
+                    overdue_miss(&mut slot, at, period, lag);
+                    if i != step || reason != "no_direct" {
+                        direct(&mut slot);
+                    }
+                    if i == step && reason == "twice" {
+                        direct(&mut slot);
+                    }
+                    // Exercise the missing direct write while the shorter hint is still live.
+                    if i == step && reason == "no_direct" {
+                        at += period * 2;
+                    } else {
+                        at += period + VIDEO_RETRY_DELAY + lag + long * 8 / 3;
+                        if i == step && reason == "expired" {
+                            at += ns;
+                        }
+                    }
+                }
+                let retry = poll_pair(&mut slot, at, period, Duration::ZERO);
+                let expected = if reason == "limit" {
+                    Retry::Defer(long - VIDEO_RETRY_DELAY)
+                } else {
+                    Retry::Probe { sample: (), replacement_due: Some(at + period + VIDEO_RETRY_DELAY) }
+                };
+                assert_eq!(retry, expected, "{fps} {step} {reason}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_confirmed_pair_still_probes_a_lone_frame_or_large_spike_without_deferring() {
+    for fps in [30, 60] {
+        let period = Duration::from_secs(1) / fps;
+        let limit = Duration::from_micros(750_000 / u64::from(fps)) / 6;
+        let mut slot = VideoRetry::new(fps);
+        let start = Instant::now();
+        prime_pairs(&mut slot, start, period);
+        let at = start + period * 6;
+        assert_eq!(slot.on_frame(true, || at, || ()), Some(VIDEO_RETRY_DELAY));
+        assert_eq!(slot.poll_retry(at + VIDEO_RETRY_DELAY), Retry::Probe { sample: (), replacement_due: None });
+        slot.on_retry_written(at + VIDEO_RETRY_DELAY);
+        prime_pairs(&mut slot, at + period * 2, period);
+        overdue_miss(&mut slot, at + period * 8, period, limit + Duration::from_nanos(1));
+    }
+}
+
+#[test]
+fn a_lone_short_miss_does_not_extend_the_next_long_replacement_twice() {
+    for fps in [30, 60] {
+        let period = Duration::from_secs(1) / fps;
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        let start = Instant::now();
+        let mut slot = VideoRetry::new(fps);
+        prime_pairs(&mut slot, start, period);
+        short_miss(&mut slot, start + period * 6, Duration::ZERO);
+        let at = start + period * 7;
+        assert_eq!(slot.on_frame(true, || at, || ()), Some(long));
+        assert_eq!(slot.on_frame(true, || at + period, || ()), None);
+        let due = at + period + long;
+        assert_eq!(slot.poll_retry(due), Retry::Probe { sample: (), replacement_due: Some(due) });
+    }
+}
+
+#[test]
+fn an_overtaken_pair_trial_needs_a_quiet_second() {
+    let mut slot = VideoRetry::new(60);
+    let period = Duration::from_secs(1) / 60;
+    let start = Instant::now();
+    for (ms, defer) in [(0, true), (700, false), (1400, false), (2400, true)] {
+        let at = start + Duration::from_millis(ms);
+        prime_pairs(&mut slot, at, period);
+        let trial = at + period * 6;
+        let due = trial + period + VIDEO_RETRY_DELAY;
+        if defer {
+            assert_eq!(poll_pair(&mut slot, trial, period, Duration::ZERO), Retry::Defer(Duration::from_micros(4500)));
+            direct(&mut slot);
+            assert_eq!(slot.poll_retry(due + period), Retry::Empty);
+        } else {
+            overdue_miss(&mut slot, trial, period, Duration::ZERO);
+        }
+    }
+}
+
 #[test]
 fn repeated_overdue_replacement_charges_only_its_own_dispatch_lag() {
     for fps in [30, 60] {

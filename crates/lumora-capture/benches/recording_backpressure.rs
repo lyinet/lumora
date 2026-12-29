@@ -12,6 +12,7 @@
 //! Use `-- --frames-4` for a short four-round frame-drop replay.
 //! Use `-- --frames-5` for five rounds with overdue replacements, or
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
+//! Use `-- --frames-6` for one short paired-stall pass or `-- --frames-6-mixed` for seeded clips.
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
@@ -34,6 +35,8 @@ fn main() {
             "--frames-4" => return frame_drop_round4(),
             "--frames-5" => return frame_drop_round5(),
             "--frames-5-mixed" => return mixed([Policy::Shifted, Policy::Latest]),
+            "--frames-6" => return frame_drop_round6(false),
+            "--frames-6-mixed" => return frame_drop_round6(true),
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
@@ -202,6 +205,101 @@ fn frame_drop_round5() {
             }
         }
         policies.reverse();
+    }
+}
+
+// Run this driver against both video_retry.rs revisions. Keep the old policy
+// out of the live recorder. --baseline selects only the expected results.
+fn frame_drop_round6(mixed: bool) {
+    let baseline = std::env::args().any(|arg| arg == "--baseline");
+    const CLIP: usize = 120;
+    let (frames, clips) = if mixed { (CLIP, 128) } else { (3072, 1) };
+    let mut seed = 42u32;
+    println!("case\tfps\tclip\tframes\telapsed_us\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us");
+    for (fps, busy, late, extra) in [(30, 24, 34, 10), (60, 12, 17, 5)] {
+        for case in ["pair", "varying", "blocked_pair", "early", "fast", "switch_pair", "late_again", "mixed"] {
+            if (case == "mixed") != mixed {
+                continue;
+            }
+            for clip in 1..=clips {
+                // Each pair shares a timer, followed by a directly writable frame.
+                // A 12-frame cycle includes four pairs. Mixed clips use 40 pairs.
+                let mut stalls = [0; CLIP];
+                let mut lag = [0; CLIP];
+                for i in (0..CLIP).step_by(3) {
+                    stalls[i] = busy;
+                    stalls[i + 1] = busy;
+                    lag[i] = late;
+                    match case {
+                        "varying" => {
+                            stalls[i + 1] -= 2;
+                            lag[i] += (i / 3 % 2) as u64;
+                        }
+                        "blocked_pair" => stalls[i + 1] = 40,
+                        "early" => lag[i] -= 2,
+                        "fast" => stalls[i + 1] = 2,
+                        "switch_pair" | "late_again" if i % 12 == 9 => {
+                            stalls[i + 1] = 2;
+                            // The extra lag affects either the original or the deferred callback.
+                            let callback = if case == "late_again" { i + 1 } else { i };
+                            lag[callback] += extra;
+                        }
+                        "mixed" => {
+                            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                            if seed < u32::MAX / 3 {
+                                stalls[i + 1] = 2;
+                                lag[i] += extra;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let lag = lag.map(Duration::from_millis);
+                let start = Instant::now();
+                let (ids, probes, deferred, peak, held) = replay(Policy::Latest, fps, stalls, lag, frames);
+                let elapsed_us = start.elapsed().as_micros();
+                let count = ids.len();
+                if mixed {
+                    // The old slot wrote only direct frames and fast replacements.
+                    let expected = (0..frames as u32).filter(|&id| matches!(stalls[id as usize], 0 | 2));
+                    if baseline {
+                        assert!(ids.iter().copied().eq(expected));
+                    } else {
+                        assert!(count >= expected.count(), "{fps} clip {clip}");
+                        assert!((2..frames as u32).step_by(3).all(|id| ids.binary_search(&id).is_ok()));
+                    }
+                } else {
+                    let expected = (0..frames as u32).filter(|&id| {
+                        id % 3 == 2
+                            || match case {
+                                "pair" | "varying" => !baseline && id >= 10 && id % 3 == 1,
+                                "early" => id >= 10 && id % 3 == 1,
+                                "blocked_pair" => false,
+                                "fast" => id % 3 == 1,
+                                // The first successful trial saves 19, then its borrowed wait loses 22.
+                                "switch_pair" if !baseline => id == 19 || (id % 12 == 10 && id != 22),
+                                "switch_pair" => id % 12 == 10,
+                                "late_again" => id % 12 == 10 && (baseline || id != 10),
+                                _ => unreachable!(),
+                            }
+                    });
+                    assert!(ids.iter().copied().eq(expected), "{case} {fps} {count}");
+                    assert_eq!(probes, 1024 - u32::from(!baseline && matches!(case, "switch_pair" | "late_again")));
+                    let deferrals = match case {
+                        "early" => 1024,
+                        "fast" => 0,
+                        _ => u32::from(!baseline),
+                    };
+                    assert_eq!(deferred, deferrals, "{case} {fps}");
+                }
+                assert_eq!(peak, 1);
+                println!(
+                    "{case}\t{fps}\t{clip}\t{frames}\t{elapsed_us}\t{probes}\t{deferred}\t{count}\t{}\t{peak}\t{}",
+                    frames - count,
+                    held.as_micros()
+                );
+            }
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [V · TSV](performance-gif.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [V · TSV](performance-gif.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1074,6 +1074,91 @@ In `switch`, every other group recovers quickly while the callback runs late. Th
 **繁體中文** · `overdue` 每四格中前三格持續忙碌，30 fps 時為 24 毫秒，60 fps 時為 12 毫秒。第一個回呼分別延遲 34 或 17 毫秒，已超過替換畫格本身的截止時間。若上次替換畫格逾時後短探測也失敗，中間僅有一次直接寫入，再次逾時時就依替換畫格的實際延遲調整下一次等待。每次重播多寫入 2,043 格，掉格減少 66.50%，探測次數不變，最多保留一格。模擬持格總時間在 30 和 60 fps 下分別增加 65.17% 和 25.19%。
 
 `switch` 每隔一組就會快速恢復寫入，但回呼仍延遲。首次延長等待會掉落編號 14 的畫格（從零計數）。連續一秒未出現同類情況，或長探測寫入成功後，才會再次嘗試。其餘七個情境的計數和持格時間與基線一致。兩種策略均使用完整寫入回饋，五輪交替執行順序。基準逐格核對寫入編號，並檢查探測次數、延後次數和持格峰值，每輪計數一致。每種畫格率另測 256 段固定種子的 128 格短片，加入 0 至 40 毫秒的排程延遲尖峰，每段寫入數均持平。虛擬重播未測 macOS 原生擷取和編碼吞吐量，`elapsed_us` 僅記錄主機重播耗時。
+
+## Recording frame drops, sixth pass · 录屏丢帧第六轮 · 錄影掉格第六輪
+
+**AS6** · [Six rounds · 六轮原始数据 · 六輪原始資料](performance-recording-frames-6.tsv) · [Mixed clips · 混合短片 · 混合短片](performance-recording-frames-6-mixed.tsv) · [Rust](../crates/lumora-capture/benches/recording_backpressure.rs) · [VideoRetry](../crates/lumora-capture/src/recorder/video_retry.rs) · `ec01877` → `paired`
+
+Lumora 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1 · 3,072 frames / 帧 / 格 · 6 × 2
+
+| Case · 场景 · 情境 | fps | Written · 写入 · 寫入 | Dropped · 丢帧 · 掉格 | Probes · 探测 · 探測 | Deferrals · 延后 · 延後 | Held total (s) · 持帧总秒数 · 持格總秒數 | Host P50 (µs) · 主机回放 · 主機重播 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| pair | 30 | 1,024 → 2,045 | 2,048 → 1,027 | 1,024 → 1,024 | 0 → 1 | 43.008 → 59.684 | 69.5 → 83.0 |
+| pair | 60 | 1,024 → 2,045 | 2,048 → 1,027 | 1,024 → 1,024 | 0 → 1 | 25.600 → 29.854 | 62.0 → 63.0 |
+| varying | 30 | 1,024 → 2,045 | 2,048 → 1,027 | 1,024 → 1,024 | 0 → 1 | 43.520 → 59.175 | 63.5 → 64.5 |
+| varying | 60 | 1,024 → 2,045 | 2,048 → 1,027 | 1,024 → 1,024 | 0 → 1 | 26.112 → 29.345 | 62.0 → 63.0 |
+| blocked_pair | 30 | 1,024 → 1,024 | 2,048 → 2,048 | 1,024 → 1,024 | 0 → 1 | 43.008 → 43.024 | 63.5 → 104.0 |
+| blocked_pair | 60 | 1,024 → 1,024 | 2,048 → 2,048 | 1,024 → 1,024 | 0 → 1 | 25.600 → 25.604 | 62.0 → 103.0 |
+| early | 30 | 2,045 → 2,045 | 1,027 → 1,027 | 1,024 → 1,024 | 1,024 → 1,024 | 59.682 → 59.682 | 70.0 → 75.0 |
+| early | 60 | 2,045 → 2,045 | 1,027 → 1,027 | 1,024 → 1,024 | 1,024 → 1,024 | 29.853 → 29.853 | 65.0 → 74.0 |
+| fast | 30 | 2,048 → 2,048 | 1,024 → 1,024 | 1,024 → 1,024 | 0 → 0 | 43.008 → 43.008 | 48.0 → 58.0 |
+| fast | 60 | 2,048 → 2,048 | 1,024 → 1,024 | 1,024 → 1,024 | 0 → 0 | 25.600 → 25.600 | 47.0 → 57.0 |
+| switch_pair | 30 | 1,280 → 1,280 | 1,792 → 1,792 | 1,024 → 1,023 | 0 → 1 | 45.568 → 45.599 | 62.0 → 104.5 |
+| switch_pair | 60 | 1,280 → 1,280 | 1,792 → 1,792 | 1,024 → 1,023 | 0 → 1 | 26.880 → 26.887 | 62.5 → 88.5 |
+| late_again | 30 | 1,280 → 1,279 | 1,792 → 1,793 | 1,024 → 1,023 | 0 → 1 | 43.008 → 43.033 | 61.5 → 92.0 |
+| late_again | 60 | 1,280 → 1,279 | 1,792 → 1,793 | 1,024 → 1,023 | 0 → 1 | 25.600 → 25.608 | 61.5 → 89.5 |
+
+| Mixed · 混合短片 · 混合短片 | Better / equal / worse · 多 / 平 / 少 · 多 / 平 / 少 | Written · 写入 · 寫入 | Dropped · 丢帧 · 掉格 | Probes · 探测 · 探測 | Deferrals · 延后 · 延後 | Held total (s) · 持帧总秒数 · 持格總秒數 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 fps | 98 / 30 / 0 | 6,780 → 7,174 | 8,580 → 8,186 | 5,120 → 4,935 | 0 → 190 | 231.640 → 243.810 |
+| 60 fps | 89 / 39 / 0 | 6,816 → 7,087 | 8,544 → 8,273 | 5,120 → 4,987 | 0 → 135 | 136.480 → 138.607 |
+
+**English** · In `pair`, two busy frames precede one direct write. At 30 / 60 fps the writer stays busy for 24 / 12 ms and the first callback runs 34 / 17 ms late. After two missed replacements, each followed by one direct write, the next short timer waits for evidence of another replacement. If the replacement is at most one eighth of a frame interval past its own deadline, the callback can defer once to three quarters of an interval from replacement arrival. A successful write lets the next pair reuse the compensated delay. A second direct write or a gap of more than two intervals from the miss clears the hint.
+
+Each replay saves 1,021 frames (49.85% fewer drops) with one extra deferral, the same number of probes and one retained sample at most. Total hold time rises 38.77% / 16.62%. `varying` shortens the second stall by 2 ms and adds 1 ms of lag on alternate pairs. `blocked_pair` keeps the replacement busy for 40 ms, `early` removes 2 ms of lag and `fast` recovers in 2 ms. All three controls keep their write counts.
+
+Every fourth pair in `switch_pair` and `late_again` recovers in 2 ms. Adding 10 / 5 ms to the first callback saves frame 19 but loses 22. Adding it to the deferred callback instead loses frame 10 (zero-based). A quiet second or a successful long probe allows another overdue trial. Mixed clips use seed 42 and a one-third chance of the first kind of switch per pair, with 128 clips of 120 frames per rate. Drops fall 4.59% / 3.17%. Six alternating runs per revision reproduce all fixed-case counts and frame IDs. Mixed clips run once per revision. Host replay P50 increased in all 14 case and frame rate combinations. The replay uses a virtual clock. It measures neither native macOS capture nor encoder throughput.
+
+**简体中文** · `pair` 每两帧忙碌后有一帧直接写入。30 / 60 fps 下，写入端忙碌 24 / 12 毫秒，首个回调迟到 34 / 17 毫秒。若连续两次替换帧探测失败，且每次之后恰有一帧直接写入，下一次短定时器会等到确实出现替换帧才尝试延后。替换帧自身的截止时间刚过且迟到不超过帧间隔的八分之一时，可延后一次，到替换帧到达后四分之三个帧间隔再探测。成功后下一组可沿用补偿后的等待时间。连续两帧直接写入，或从探测失败起间隔超过两个帧周期，都会清除提示。
+
+每次回放多写 1,021 帧，丢帧减少 49.85%，多延后一次，探测次数不变，最多保留一帧。持帧总时间分别增加 38.77% / 16.62%。`varying` 将第二帧忙碌时间缩短 2 毫秒，每隔一组多迟到 1 毫秒。`blocked_pair` 的替换帧忙碌 40 毫秒，`early` 少迟到 2 毫秒，`fast` 在 2 毫秒后恢复，三个对照场景写入数均持平。
+
+`switch_pair` 和 `late_again` 每第四组在 2 毫秒后恢复。首个回调额外迟到 10 / 5 毫秒时，多写编号 19、少写编号 22。若第二次回调额外迟到，则少写编号 10（从零计数）。一秒内没有同类情况或长探测成功后才可再次试探。混合短片使用种子 42，每组有三分之一概率发生第一种切换。每种帧率各 128 段、每段 120 帧，丢帧分别减少 4.59% / 3.17%。两个版本交替运行六轮，固定场景每轮计数和写入编号一致，混合短片每版跑一次。14 个场景与帧率组合的主机回放 P50 均上升。虚拟回放未测 macOS 原生采集和编码吞吐。
+
+**繁體中文** · `pair` 每兩格忙碌後有一格直接寫入。30 / 60 fps 下，寫入端忙碌 24 / 12 毫秒，第一個回呼延遲 34 / 17 毫秒。若連續兩次替換畫格探測失敗，且每次之後恰有一格直接寫入，下一次短計時器會等到確實出現替換畫格才嘗試延後。替換畫格本身的截止時間剛過且延遲不超過畫格間隔的八分之一時，可延後一次，在替換畫格抵達後四分之三個畫格間隔再探測。成功後下一組可沿用補償後的等待時間。連續兩格直接寫入，或從探測失敗起間隔超過兩個畫格週期，都會清除提示。
+
+每次重播多寫 1,021 格，掉格減少 49.85%，多延後一次，探測次數不變，最多保留一格。持格總時間分別增加 38.77% / 16.62%。`varying` 將第二格忙碌時間縮短 2 毫秒，每隔一組多延遲 1 毫秒。`blocked_pair` 的替換畫格忙碌 40 毫秒，`early` 少延遲 2 毫秒，`fast` 在 2 毫秒後恢復，三個對照情境寫入數均持平。
+
+`switch_pair` 和 `late_again` 每第四組在 2 毫秒後恢復。第一個回呼額外延遲 10 / 5 毫秒時，多寫編號 19、少寫編號 22。若第二次回呼額外延遲，則少寫編號 10（從零計數）。一秒內沒有同類情況或長探測成功後才可再次試探。混合短片使用種子 42，每組有三分之一機率發生第一種切換。每種影格率各 128 段、每段 120 格，掉格分別減少 4.59% / 3.17%。兩個版本交替執行六輪，固定情境每輪計數與寫入編號一致，混合短片每版執行一次。14 個情境與影格率組合的主機重播 P50 均上升。虛擬重播未測 macOS 原生擷取及編碼吞吐。
+
+**Reproduce from the AS6 checkout · 在 AS6 项目根目录复现 · 在 AS6 專案根目錄重現** · Bash · Linux
+
+```bash
+set -euo pipefail
+mkdir -p target
+d=$(mktemp -d target/frame-drop-r6.XXXXXX)
+echo "$d"
+c=crates/lumora-capture
+taskset -c 1 rustc --edition=2021 --test -O -C codegen-units=1 "$c/tests/video_retry.rs" -o "$d/tests"
+taskset -c 1 "$d/tests" --test-threads=1 --quiet
+for rev in ec01877 paired; do
+  p="$d/$rev"
+  mkdir -p "$p/benches" "$p/src/recorder"
+  cp "$c/benches/recording_backpressure.rs" "$p/benches/"
+  if [[ $rev == paired ]]; then
+    cp "$c/src/recorder/video_retry.rs" "$p/src/recorder/"
+  else
+    git show "$rev:$c/src/recorder/video_retry.rs" > "$p/src/recorder/video_retry.rs"
+  fi
+  taskset -c 1 rustc --edition=2021 -O -C codegen-units=1 -C target-cpu=native \
+    "$p/benches/recording_backpressure.rs" -o "$p/bench"
+done
+for round in {1..6}; do
+  order=(ec01877 paired)
+  if (( round % 2 == 0 )); then order=(paired ec01877); fi
+  for rev in "${order[@]}"; do
+    args=()
+    if [[ $rev == ec01877 ]]; then args=(--baseline); fi
+    for mode in frames-6 frames-6-mixed; do
+      if [[ $mode == frames-6-mixed && $round != 1 ]]; then continue; fi
+      taskset -c 1 "$d/$rev/bench" "--$mode" "${args[@]}" |
+        awk -v r="$round" -v p="$rev" 'BEGIN {OFS="\t"}
+          NR==1 {if(r==1 && p=="ec01877") print "round","policy",$0; next}
+          {print r,p,$0}' >> "$d/$mode.tsv"
+    done
+  done
+done
+```
 
 ## Multipart uploads, second pass · 分享分片第二轮 · 分享分段第二輪
 
