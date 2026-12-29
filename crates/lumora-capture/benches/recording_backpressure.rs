@@ -14,6 +14,7 @@
 //! Use `-- --frames-5` for five rounds with overdue replacements, or
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
 //! Use `-- --frames-6` for one short paired-stall pass or `-- --frames-6-mixed` for seeded clips.
+//! Use `-- --frames-7` for seven short paired-policy rounds.
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
@@ -38,6 +39,7 @@ fn main() {
             "--frames-5-mixed" => return mixed([Policy::Shifted, Policy::Latest]),
             "--frames-6" => return frame_drop_round6(false),
             "--frames-6-mixed" => return frame_drop_round6(true),
+            "--frames-7" => return frame_drop_round7(),
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),
@@ -300,6 +302,83 @@ fn frame_drop_round6(mixed: bool) {
                     frames - count,
                     held.as_micros()
                 );
+            }
+        }
+    }
+}
+
+// AS7 keeps the replay short and compares the historical direct-drop control
+// with the current retry path. Each round reverses process order. The exact
+// frame sequence is checked before the timed clips so host timing cannot hide
+// a policy regression.
+fn frame_drop_round7() {
+    const CLIPS: usize = 128;
+    const FRAMES: usize = 255;
+    println!(
+        "round\tpolicy\tcase\tfps\tclips\tframes\telapsed_us\tprobes\tdeferred\twritten\tdropped\tpeak_retains\theld_us"
+    );
+    for round in 1..=7 {
+        let policies = if round % 2 == 0 {
+            [(Policy::Latest, "latest"), (Policy::Fixed, "fixed")]
+        } else {
+            [(Policy::Fixed, "fixed"), (Policy::Latest, "latest")]
+        };
+        for (fps, busy, late) in [(30, 24, 34), (60, 12, 17)] {
+            for (case, stalls, lag) in [
+                ("ready", [0, 0, 0], [0, 0, 0]),
+                ("pair", [busy, busy, 0], [late, 0, 0]),
+                ("fast", [busy, 2, 0], [late, 0, 0]),
+                ("blocked_pair", [busy, 40, 0], [late, 0, 0]),
+            ] {
+                let lag = lag.map(Duration::from_millis);
+                for (mode, policy) in policies {
+                    let (ids, probes, deferred, peak, _held) = replay(mode, fps, stalls, lag, FRAMES);
+                    let expected = (0..FRAMES as u32).filter(|&id| {
+                        if case == "ready" {
+                            true
+                        } else if id % 3 == 2 {
+                            true
+                        } else if case == "fast" && id % 3 == 1 {
+                            true
+                        } else if mode == Policy::Latest && case == "pair" {
+                            id >= 10 && id % 3 == 1
+                        } else {
+                            false
+                        }
+                    });
+                    assert!(ids.iter().copied().eq(expected), "{case} {fps} {policy}");
+                    let expected_probes = if case == "ready" { 0 } else { (FRAMES + 2) / 3 };
+                    assert_eq!(probes as usize, expected_probes, "{case} {fps} {policy}");
+                    let expected_deferred =
+                        u32::from(mode == Policy::Latest && matches!(case, "pair" | "blocked_pair"));
+                    assert_eq!(deferred, expected_deferred, "{case} {fps} {policy}");
+                    let expected_peak = if case == "ready" {
+                        0
+                    } else if mode == Policy::Fixed {
+                        2
+                    } else {
+                        1
+                    };
+                    assert_eq!(peak, expected_peak, "{case} {fps} {policy}");
+
+                    let start = Instant::now();
+                    let mut written = 0usize;
+                    let mut timed_probes = 0u64;
+                    let mut held_us = 0u128;
+                    for _ in 0..CLIPS {
+                        let (ids, attempts, _, _, held) = replay(mode, fps, stalls, lag, FRAMES);
+                        written += ids.len();
+                        timed_probes += u64::from(attempts);
+                        held_us += held.as_micros();
+                    }
+                    let elapsed_us = start.elapsed().as_micros();
+                    std::hint::black_box((written, timed_probes, held_us, elapsed_us));
+                    println!(
+                        "{round}\t{policy}\t{case}\t{fps}\t{CLIPS}\t{FRAMES}\t{elapsed_us}\t{timed_probes}\t{}\t{written}\t{}\t{peak}\t{held_us}",
+                        u64::from(expected_deferred) * CLIPS as u64,
+                        CLIPS * (FRAMES - ids.len()),
+                    );
+                }
             }
         }
     }
