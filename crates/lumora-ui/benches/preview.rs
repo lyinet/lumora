@@ -3,7 +3,8 @@
 //! Run again with --custom-name in a fresh process to time a user template.
 //! Add --occupied to reserve the original PNG and the second document.
 //! Fixed-template checks use --dense (128 conflicts), --gap (missing #33),
-//! --mixed (32 conflicts plus unrelated files) or --crowded (over 256 entries).
+//! --mixed (32 conflicts plus unrelated files), --crowded (over 256 entries)
+//! or --early / --sparse (8 / 16 conflicts, document #64, 384 unrelated files).
 //! Add --lazy-flight to compare the previous once-per-process flight solve.
 //! Add --uncached to --first-frame for the original three independent solves.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
@@ -269,16 +270,18 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("lumora-preview-{}", std::process::id()));
     std::fs::create_dir(&dir).expect("exclusive empty fixture");
     // Reserve a prefix, optionally leave a gap and add unrelated files.
-    let (conflicts, last, unrelated) = std::env::args()
+    let (conflicts, last, unrelated, extra_doc) = std::env::args()
         .find_map(|arg| match arg.as_str() {
-            "--dense" => Some((128, 128, 0)),
-            "--gap" => Some((32, 128, 0)),
-            "--mixed" => Some((32, 34, 128)),
-            "--crowded" => Some((128, 128, 384)),
-            "--occupied" => Some((2, 2, 0)),
+            "--dense" => Some((128, 128, 0, None)),
+            "--gap" => Some((32, 128, 0, None)),
+            "--mixed" => Some((32, 34, 128, None)),
+            "--crowded" => Some((128, 128, 384, None)),
+            "--early" => Some((8, 8, 384, Some(64))),
+            "--sparse" => Some((16, 16, 384, Some(64))),
+            "--occupied" => Some((2, 2, 0, None)),
             _ => None,
         })
-        .unwrap_or((0, 0, 0));
+        .unwrap_or((0, 0, 0, None));
     let fixed = conflicts > 2;
     let (template, stem) = if fixed {
         ("{kind}", "Screenshot")
@@ -303,6 +306,9 @@ fn main() {
         // Interleave unrelated entries even on insertion-ordered filesystems.
         let others = (n - 1) * unrelated / last..n * unrelated / last;
         occupied.extend(others.map(|i| dir.join(format!("other-{i}.png"))));
+    }
+    if let Some(n) = extra_doc {
+        occupied.push(name(n, "lumora"));
     }
     for file in &occupied {
         std::fs::File::create_new(file).unwrap();
