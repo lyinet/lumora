@@ -210,6 +210,20 @@ fn publish(store: Store, expected: &[Call]) -> Result<(), ShareError> {
 
 const P: usize = PART_BYTES;
 
+#[cfg(unix)]
+#[test]
+fn upload_object_keys_preserve_id_padding_and_prefix_boundaries() {
+    for value in [0, 1, 0xabcd, 1 << 120, u128::MAX] {
+        let id = ShareId::from_bytes(value.to_be_bytes());
+        let expected = format!("{value:032x}");
+        assert!(id.as_str() == expected);
+        for (prefix, directory) in [("", ""), ("///", ""), ("/exports/", "exports/"), ("//a/b//", "a/b/")] {
+            let adapter = S3CompatibleShareAdapter::new((), prefix);
+            assert!(adapter.object_key(&id) == format!("{directory}{expected}/payload"));
+        }
+    }
+}
+
 #[test]
 fn one_put_for_small_files_and_legacy_stores() {
     for len in [0, 1, P] {

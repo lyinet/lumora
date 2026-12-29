@@ -183,6 +183,16 @@ impl ShareSource {
 pub struct ShareId(String);
 
 impl ShareId {
+    #[cfg(unix)]
+    fn from_bytes(bytes: [u8; 16]) -> Self {
+        use std::fmt::Write;
+
+        // Reserve the full width even when the formatter emits leading zeros separately.
+        let mut id = String::with_capacity(32);
+        write!(id, "{:032x}", u128::from_be_bytes(bytes)).expect("writing to a String cannot fail");
+        Self(id)
+    }
+
     /// Parse an identifier received from persisted share metadata.
     pub fn from_string(value: impl Into<String>) -> Result<Self, ShareError> {
         let value = value.into();
@@ -352,9 +362,9 @@ impl<S> S3CompatibleShareAdapter<S> {
 
     fn object_key(&self, id: &ShareId) -> String {
         if self.prefix.is_empty() {
-            format!("{id}/{PAYLOAD_FILE_NAME}")
+            [id.as_str(), PAYLOAD_FILE_NAME].join("/")
         } else {
-            format!("{}/{id}/{PAYLOAD_FILE_NAME}", self.prefix)
+            [self.prefix.as_str(), id.as_str(), PAYLOAD_FILE_NAME].join("/")
         }
     }
 }
@@ -617,7 +627,7 @@ fn new_share_id() -> Result<ShareId, ShareError> {
     {
         let mut bytes = [0_u8; 16];
         File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        Ok(ShareId(format!("{:032x}", u128::from_be_bytes(bytes))))
+        Ok(ShareId::from_bytes(bytes))
     }
     #[cfg(not(unix))]
     {
