@@ -1,6 +1,7 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench preview
 //! Add -- --first-frame for a short path, shutter timing and card entry check.
 //! Run again with --custom-name in a fresh process to time a user template.
+//! Add --occupied to reserve the original PNG and the second document.
 //! Add --lazy-flight to compare the previous once-per-process flight solve.
 //! Add --uncached to --first-frame for the original three independent solves.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
@@ -51,13 +52,12 @@ fn screenshot_path_with(dir: &Path, template: &str, exists: impl Fn(&Path) -> bo
     unique_screenshot_path(dir, black_box(template), black_box(&DATE), exists)
 }
 
-// Isolate naming from filesystem latency. Keep both the image and sidecar
-// paths observable, even though the simulated directory is always empty.
-fn naming(dir: &Path, template: &str, expected: &Path) {
+// Replay the same conflicts in memory, keeping every probe observable.
+fn naming(dir: &Path, template: &str, expected: &Path, occupied: &[PathBuf]) {
     let build = || {
         screenshot_path_with(black_box(dir), template, |p| {
-            black_box(p);
-            false
+            let path = black_box(p);
+            occupied.iter().any(|file| file.as_os_str() == path.as_os_str())
         })
     };
     assert_eq!(build(), expected);
@@ -266,12 +266,22 @@ fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
     let dir = std::env::temp_dir().join(format!("lumora-preview-{}", std::process::id()));
     std::fs::create_dir(&dir).expect("exclusive empty fixture");
-    let (template, filename) = if std::env::args().any(|s| s == "--custom-name") {
-        ("{kind}_{YYYY}{MM}{DD}-{hh}{mm}{ss}", "Screenshot_20261227-080907.png")
+    let (template, stem) = if std::env::args().any(|s| s == "--custom-name") {
+        ("{kind}_{YYYY}{MM}{DD}-{hh}{mm}{ss}", "Screenshot_20261227-080907")
     } else {
-        (DEFAULT_TEMPLATE, "Lumora 2026-12-27 at 08.09.07.png")
+        (DEFAULT_TEMPLATE, "Lumora 2026-12-27 at 08.09.07")
     };
-    let expected = dir.join(filename);
+    let mut occupied = Vec::new();
+    let expected = if std::env::args().any(|s| s == "--occupied") {
+        occupied.push(dir.join(format!("{stem}.png")));
+        occupied.push(dir.join(format!("{stem} (2).lumora")));
+        for file in &occupied {
+            std::fs::File::create_new(file).unwrap();
+        }
+        dir.join(format!("{stem} (3).png"))
+    } else {
+        dir.join(format!("{stem}.png"))
+    };
     measure("preview_path", || {
         let start = Instant::now();
         let path = black_box(screenshot_path(black_box(&dir), template));
@@ -288,13 +298,16 @@ fn main() {
             shutter_prep(&dir, template, &expected, motion::animation_duration);
         }
         first_frame();
-        naming(&dir, template, &expected);
+        naming(&dir, template, &expected, &occupied);
     } else {
         layout();
     }
     #[cfg(target_os = "macos")]
     if std::env::var("LUMORA_BENCH_PREVIEW").as_deref() == Ok("1") {
         native(&dir, template, short);
+    }
+    for file in occupied {
+        std::fs::remove_file(file).unwrap();
     }
     std::fs::remove_dir(dir).unwrap();
 }

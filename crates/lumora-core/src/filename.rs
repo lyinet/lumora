@@ -57,6 +57,7 @@ const DEFAULT_STEM_LEN: usize = "Lumora 0000-00-00 at 00.00.00".len();
 
 // Leave room for numbering, the extension and the longer document suffix.
 const MAX_STEM_BYTES: usize = 240;
+const LAST_NUMBER: u32 = 9_999;
 
 // Keep the usual formatting rules for wider fields and signed years.
 #[inline]
@@ -185,11 +186,7 @@ pub fn unique_path(dir: &Path, stem: &str, ext: &str, exists: impl Fn(&Path) -> 
     if !exists(&first) {
         return first;
     }
-    numbered_path(dir, stem, ext, exists).unwrap_or(first)
-}
-
-fn numbered_path(dir: &Path, stem: &str, ext: &str, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    (2..10_000).map(|n| dir.join(format!("{stem} ({n}).{ext}"))).find(|p| !exists(p))
+    (2..=LAST_NUMBER).map(|n| dir.join(format!("{stem} ({n}).{ext}"))).find(|p| !exists(p)).unwrap_or(first)
 }
 
 /// Check both the screenshot and its matching document for name conflicts.
@@ -203,10 +200,9 @@ pub fn unique_screenshot_path(
     use crate::lumora_doc::{pair_taken, EXTENSION};
 
     let png = CaptureKind::Screenshot.extension();
-    let taken = |p: &Path| pair_taken(p, &exists);
     let general = || {
         let stem = render(template, t, CaptureKind::Screenshot);
-        unique_path(dir, &stem, png, taken)
+        unique_path(dir, &stem, png, |p| pair_taken(p, &exists))
     };
     // Unix joins the sanitised name with a single separator when needed.
     // Use PathBuf for other platforms and non-UTF-8 directories. Keep
@@ -215,7 +211,8 @@ pub fn unique_screenshot_path(
     if !cfg!(unix) || template.len() > MAX_STEM_BYTES {
         return general();
     }
-    let mut file = String::with_capacity(prefix.len() + template.len().max(DEFAULT_STEM_LEN) + EXTENSION.len() + 2);
+    let capacity = prefix.len() + template.len().max(DEFAULT_STEM_LEN) + " (9999)".len() + EXTENSION.len() + 2;
+    let mut file = String::with_capacity(capacity);
     file.push_str(prefix);
     if !prefix.is_empty() && !prefix.ends_with('/') {
         file.push('/');
@@ -229,19 +226,36 @@ pub fn unique_screenshot_path(
     if &file[stem_start..stem_end] == "." {
         return general();
     }
-    file.push('.');
-    let ext_start = file.len();
-    let mut probe = |ext: &str| {
-        file.truncate(ext_start);
-        file.push_str(ext);
-        exists(Path::new(&file))
-    };
-    if probe(png) || probe(EXTENSION) {
-        if let Some(path) = numbered_path(dir, &file[stem_start..stem_end], png, taken) {
-            return path;
+    // Keep the directory and stem intact across same-second captures.
+    // Only the number and extension change between probes.
+    let mut numbers = 2..=LAST_NUMBER;
+    loop {
+        file.push('.');
+        let ext_start = file.len();
+        let mut probe = |ext: &str| {
+            file.truncate(ext_start);
+            file.push_str(ext);
+            exists(Path::new(&file))
+        };
+        if !probe(png) && !probe(EXTENSION) {
+            file.truncate(ext_start);
+            break;
         }
+
+        file.truncate(stem_end);
+        let Some(n) = numbers.next() else {
+            // All numbers are taken. Restore the original, unnumbered PNG.
+            file.push('.');
+            break;
+        };
+        file.push_str(" (");
+        if n < 10 {
+            file.push(char::from(b'0' + n as u8));
+        } else {
+            push_pair(&mut file, n);
+        }
+        file.push(')');
     }
-    file.truncate(ext_start);
     file.push_str(png);
     file.into()
 }
@@ -401,6 +415,26 @@ mod tests {
             assert_eq!(path, name(" (3).png"));
             assert_eq!(seen.take(), probes.map(name));
         }
+    }
+
+    #[test]
+    fn screenshot_retries_preserve_the_stem_through_the_last_number() {
+        let dir = Path::new("相片//");
+        let stem = "图.".repeat(60);
+        let last = dir.join(format!("{stem} (9999).png"));
+        let last_doc = last.with_extension("lumora");
+        let expected = (1..=9999).flat_map(|n| {
+            let name = if n == 1 { stem.clone() } else { format!("{stem} ({n})") };
+            [dir.join(format!("{name}.png")), dir.join(format!("{name}.lumora"))]
+        });
+        let probes = std::cell::RefCell::new(expected);
+        let path = unique_screenshot_path(dir, &stem, &T, |p| {
+            let next = probes.borrow_mut().next().unwrap();
+            assert_eq!(p.as_os_str(), next.as_os_str());
+            p.extension().unwrap() == "lumora" && p != last_doc
+        });
+        assert!(probes.into_inner().next().is_none());
+        assert_eq!(path.as_os_str(), last.as_os_str());
     }
 
     #[test]
