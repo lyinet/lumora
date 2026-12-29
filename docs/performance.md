@@ -471,6 +471,44 @@ Linux x86_64 · CPU 1 · rustc 1.99.1 · 3 process runs · 3 rounds per run · 1
 
 **繁體中文** · 兩個版本使用同一個可執行程式依序執行三種情境，每次含三輪，外層連續執行三次。原始檔案記錄 108 行計時結果。`steady` 使用兩個 12 毫秒阻塞，`alternating` 使用 12/40 毫秒交替阻塞，`jitter` 使用 12/10 毫秒阻塞並讓每隔一格延遲 5 毫秒。每次重播都檢查畫格編號遞增，保留畫格最多一張。工作區鎖定建置仍缺少 `toml`，因此本短測使用基準和獨立 `video_retry` 測試的直接 `rustc -O` 建置。
 
+## Recording encoder backpressure, seventh pass · 录屏编码背压第七轮 · 錄影編碼背壓第七輪
+
+**AW7** · [Raw data · 原始数据 · 原始資料](performance-recording-encoding-7.tsv) · [Replay · 回放 · 重播](../crates/lumora-capture/benches/recording_backpressure.rs) · [VideoRetry](../crates/lumora-capture/src/recorder/video_retry.rs) · [Tests · 测试 · 測試](../crates/lumora-capture/tests/video_retry.rs) · `bce8b53` + Δ · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1
+
+**English** · `pair_lag_fits` now compares the split seconds and nanoseconds fields of `Duration`. The replacement path avoids constructing a `u128` nanosecond value. `--encoding-7` runs eight cases for seven internal rounds, including paired stalls, with 128 clips of 128 frames at 60 fps for each of the `shifted` and `latest` policies. The replay checks exact frame IDs, probe counts, deferrals and peak retention before timing. The old and new sources were each built once with direct `rustc -O` and run three times in alternating order.
+
+| Case · 场景 · 情境 | Policy · 策略 · 策略 | Base P50 µs | After P50 µs | Reduction · 降幅 · 降幅 | Written / probes · 写入 / 检查 · 寫入 / 檢查 |
+|---|---|---:|---:|---:|---:|
+| `steady` | `shifted` | 436.0 | 434.0 | 0.46% | 16,256 / 16,384 |
+| `steady` | `latest` | 460.0 | 431.0 | 6.30% | 16,256 / 16,384 |
+| `alternating` | `shifted` | 450.0 | 441.0 | 2.00% | 7,552 / 16,384 |
+| `alternating` | `latest` | 467.0 | 444.0 | 4.93% | 7,552 / 16,384 |
+| `jitter` | `shifted` | 478.0 | 456.0 | 4.60% | 8,192 / 8,320 |
+| `jitter` | `latest` | 468.0 | 455.0 | 2.78% | 8,192 / 8,320 |
+| `blocked` | `shifted` | 542.0 | 521.0 | 3.87% | 0 / 16,384 |
+| `blocked` | `latest` | 543.0 | 517.0 | 4.79% | 0 / 16,384 |
+| `blocked_lag` | `shifted` | 545.0 | 530.0 | 2.75% | 0 / 16,384 |
+| `blocked_lag` | `latest` | 542.0 | 519.0 | 4.24% | 0 / 16,384 |
+| `overdue` | `shifted` | 516.0 | 474.0 | 8.14% | 4,096 / 8,192 |
+| `overdue` | `latest` | 445.0 | 377.0 | 15.28% | 11,648 / 8,192 |
+| `pair` | `shifted` | 421.0 | 403.0 | 4.28% | 5,376 / 5,504 |
+| `pair` | `latest` | 371.0 | 364.0 | 1.89% | 10,496 / 5,504 |
+| `blocked_pair` | `shifted` | 403.0 | 411.0 | −1.99% | 5,376 / 5,504 |
+| `blocked_pair` | `latest` | 566.0 | 553.0 | 2.30% | 5,376 / 5,504 |
+
+**简体中文** · `pair_lag_fits` 现在直接比较 `Duration` 拆分出的秒和纳秒字段，替换帧路径不再构造 `u128` 纳秒值。`--encoding-7` 对 `shifted` 和 `latest` 两种策略各运行八个场景、七轮内部回放，包含成对阻塞，每轮包含 128 段、每段 128 帧，帧率为 60 fps。计时前核对完整帧编号、检查次数、延期次数和持帧峰值。旧版和新版源码各用直接 `rustc -O` 构建一次，按交替顺序各运行三次。
+
+三次运行合并后，`latest` 的 P50 从 518.5 微秒降至 454.0 微秒，降幅 12.44%。`shifted` 从 477.5 微秒降至 454.5 微秒，降幅 4.82%。`blocked_pair` 的 `shifted` 路径变慢 1.99%，短测结果不能代表原生编码吞吐或端到端录屏延迟。
+
+**繁體中文** · `pair_lag_fits` 現在直接比較 `Duration` 拆分出的秒和奈秒欄位，替換影格路徑不再建立 `u128` 奈秒值。`--encoding-7` 對 `shifted` 和 `latest` 兩種策略各執行八個情境、七輪內部重播，包含成對阻塞，每輪包含 128 段、每段 128 格，影格率為 60 fps。計時前核對完整影格編號、檢查次數、延期次數和持格峰值。舊版和新版原始碼各用直接 `rustc -O` 建置一次，依交替順序各執行三次。
+
+三次執行合併後，`latest` 的 P50 從 518.5 微秒降至 454.0 微秒，降幅 12.44%。`shifted` 從 477.5 微秒降至 454.5 微秒，降幅 4.82%。`blocked_pair` 的 `shifted` 路徑變慢 1.99%，短測結果不能代表原生編碼吞吐量或端到端錄影延遲。
+
+```sh
+cargo test --locked -j 1 -p lumora-capture --test video_retry -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-capture --bench recording_backpressure -- --encoding-7
+```
+
 ## Recording encoder backpressure, sixth pass · 录屏编码背压第六轮 · 錄影編碼背壓第六輪
 
 **AW6** · [Raw data · 原始数据 · 原始資料](performance-recording-encoding-6.tsv) · [Replay · 回放 · 重播](../crates/lumora-capture/benches/recording_backpressure.rs) · [VideoRetry](../crates/lumora-capture/src/recorder/video_retry.rs) · [Tests · 测试 · 測試](../crates/lumora-capture/tests/video_retry.rs) · `eee2f91` → AW6 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1

@@ -10,6 +10,7 @@
 //! Use `-- --encoding-4` for four rounds including blocked input, optionally with `--reverse`.
 //! Use `-- --encoding-5` for five rounds with dispatch lag and overdue replacements.
 //! Use `-- --encoding-6` for six short rounds including paired stalls, optionally with `--reverse`.
+//! Use `-- --encoding-7` for seven short rounds including paired stalls.
 //! Use `-- --frames-4` for a short four-round frame-drop replay.
 //! Use `-- --frames-5` for five rounds with overdue replacements, or
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
@@ -47,6 +48,7 @@ fn main() {
             "--encoding-4" => return encoding_rounds(4),
             "--encoding-5" => return encoding_rounds(5),
             "--encoding-6" => return encoding_rounds(6),
+            "--encoding-7" => return encoding_rounds(7),
             _ => {}
         }
     }
@@ -554,7 +556,7 @@ fn encoding_rounds(rounds: u8) {
         policies.reverse();
     }
     println!("round\tcase\tpolicy\tfps\tclips\tframes\telapsed_us\twritten\tprobes\theld_us");
-    if rounds == 6 && reverse {
+    if rounds >= 6 && reverse {
         encoding_cases(rounds, &pairs, policies);
     }
     if rounds >= 5 && reverse {
@@ -564,13 +566,19 @@ fn encoding_rounds(rounds: u8) {
     if rounds >= 5 && !reverse {
         encoding_cases(rounds, &extra, policies);
     }
-    if rounds == 6 && !reverse {
+    if rounds >= 6 && !reverse {
         encoding_cases(rounds, &pairs, policies);
     }
 }
 
 fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N])], policies: [(Policy, &str); 2]) {
-    let clips: usize = if rounds == 6 { 512 } else { 1_024 };
+    let clips: usize = if rounds == 6 {
+        512
+    } else if rounds >= 7 {
+        128
+    } else {
+        1_024
+    };
     const FRAMES: usize = 128;
     for &(case, stalls, lag) in cases {
         let lag = lag.map(Duration::from_millis);

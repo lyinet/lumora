@@ -280,7 +280,10 @@ impl<T> VideoRetry<T> {
 
     // Reserve half the quarter-frame jitter margin for the deferred callback.
     fn pair_lag_fits(&self, lag: Duration) -> bool {
-        lag.as_nanos() <= u128::from(self.pair_lag_limit_ns)
+        // The limit is below one second for every supported frame rate. Keep
+        // the comparison in the split Duration representation and avoid a
+        // u128 conversion on the replacement path.
+        lag.as_secs() == 0 && lag.subsec_nanos() <= self.pair_lag_limit_ns
     }
 
     // Only replacements can defer. Keep this bookkeeping out of ordinary probes.
