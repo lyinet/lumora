@@ -11,6 +11,7 @@
 //! Use `-- --encoding-5` for five rounds with dispatch lag and overdue replacements.
 //! Use `-- --encoding-6` for six short rounds including paired stalls, optionally with `--reverse`.
 //! Use `-- --encoding-7` for seven short rounds including paired stalls.
+//! Use `-- --encoding-8` for eight short rounds of the same cases, optionally with `--reverse`.
 //! Use `-- --frames-4` for a short four-round frame-drop replay.
 //! Use `-- --frames-5` for five rounds with overdue replacements, or
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
@@ -51,6 +52,7 @@ fn main() {
             "--encoding-5" => return encoding_rounds(5),
             "--encoding-6" => return encoding_rounds(6),
             "--encoding-7" => return encoding_rounds(7),
+            "--encoding-8" => return encoding_rounds(8),
             _ => {}
         }
     }
@@ -346,20 +348,13 @@ fn frame_drop_rounds(rounds: usize) {
                 for (mode, policy) in policies {
                     let (ids, probes, deferred, peak, _held) = replay(mode, fps, stalls, lag, FRAMES);
                     let expected = (0..FRAMES as u32).filter(|&id| {
-                        if case == "ready" {
-                            true
-                        } else if id % 3 == 2 {
-                            true
-                        } else if case == "fast" && id % 3 == 1 {
-                            true
-                        } else if mode == Policy::Latest && case == "pair" {
-                            id >= 10 && id % 3 == 1
-                        } else {
-                            false
-                        }
+                        case == "ready"
+                            || id % 3 == 2
+                            || (case == "fast" && id % 3 == 1)
+                            || (mode == Policy::Latest && case == "pair" && id >= 10 && id % 3 == 1)
                     });
                     assert!(ids.iter().copied().eq(expected), "{case} {fps} {policy}");
-                    let expected_probes = if case == "ready" { 0 } else { (FRAMES + 2) / 3 };
+                    let expected_probes = if case == "ready" { 0 } else { FRAMES.div_ceil(3) };
                     assert_eq!(probes as usize, expected_probes, "{case} {fps} {policy}");
                     let expected_deferred =
                         u32::from(mode == Policy::Latest && matches!(case, "pair" | "blocked_pair"));

@@ -125,6 +125,49 @@ fn subtract_dispatch_lateness_without_probing_earlier_than_eight_ms() {
 }
 
 #[test]
+fn compensated_wait_matches_duration_arithmetic_at_every_frame_rate() {
+    let ns = Duration::from_nanos(1);
+    for fps in (29..=61).chain([0, u32::MAX]) {
+        let long = Duration::from_micros(750_000 / u64::from(fps.clamp(30, 60)));
+        let cutoff = long - VIDEO_RETRY_DELAY;
+        for lag in [
+            Duration::ZERO,
+            ns,
+            cutoff - ns,
+            cutoff,
+            cutoff + ns,
+            long,
+            Duration::from_secs(1) - ns,
+            Duration::from_secs(1),
+            Duration::from_secs(2) + ns,
+            Duration::new(u64::MAX, 1),
+            Duration::MAX,
+        ] {
+            let mut slot = VideoRetry::new(fps);
+            slot.backoff(lag);
+            let expected = long.saturating_sub(lag).max(VIDEO_RETRY_DELAY);
+            assert_eq!(slot.on_frame(true, || unreachable!(), || ()), Some(expected), "{fps} fps, lag {lag:?}");
+        }
+    }
+}
+
+#[test]
+fn regular_backoff_consumes_a_pending_hint_without_reading_the_clock() {
+    let mut slot = VideoRetry::new(60);
+    let start = Instant::now();
+    direct(&mut slot);
+    assert_eq!(missed_probe(&mut slot, start, Duration::ZERO), VIDEO_RETRY_DELAY);
+    // The next busy frame takes the regular long delay, superseding the
+    // short-miss hint. A long miss must not leave that hint for a later frame.
+    let long = Duration::from_micros(12_500);
+    assert_eq!(slot.on_frame(true, || unreachable!(), || ()), Some(long));
+    let due = start + Duration::from_millis(17) + long;
+    assert_eq!(slot.poll_retry(due), Retry::Probe { sample: (), replacement_due: None });
+    slot.on_retry_busy(due, due, None);
+    assert_eq!(slot.on_frame(true, || unreachable!(), || ()), Some(VIDEO_RETRY_DELAY));
+}
+
+#[test]
 fn prolonged_stalls_extend_only_one_short_wait_per_five_failed_pairs() {
     for (fps, late) in [(30, 25_000), (60, 12_500)] {
         let mut queue = VideoRetry::new(fps);

@@ -119,8 +119,11 @@ impl<T> VideoRetry<T> {
         now: impl FnOnce() -> Instant,
         retain: impl FnOnce() -> T,
     ) -> Option<Duration> {
-        // Drop first: assigning Some(retain()) directly briefly owns both.
-        self.latest = None;
+        // A drained timer leaves the slot empty. Only clear a pending
+        // sample, always before retain() so the two surfaces never overlap.
+        if self.latest.is_some() {
+            self.latest = None;
+        }
         if !busy {
             // A direct write can separate two busy pairs. A second direct
             // write clears the hint, even when callbacks arrive in a burst.
@@ -143,7 +146,10 @@ impl<T> VideoRetry<T> {
         self.latest = Some(retain());
         match self.timer {
             Timer::Idle => {
-                self.apply_hint(now);
+                // Sustained stalls usually have no hint to take or expire.
+                if self.hint.is_some() {
+                    self.apply_hint(now);
+                }
                 self.timer = Timer::Armed;
                 Some(self.extended.unwrap_or(VIDEO_RETRY_DELAY))
             }
@@ -324,6 +330,7 @@ impl<T> VideoRetry<T> {
     /// Alternating busy and direct frames never get to use the normal
     /// backoff. Require two short misses across single direct writes before
     /// borrowing the adjusted delay. A single miss is often just jitter.
+    #[inline]
     pub(crate) fn backoff_after_miss(&mut self, now: Instant, due: Instant, replacement_due: Option<Instant>) {
         if matches!(self.burst, Burst::Learning(_) | Burst::Confirming(_)) {
             self.learn_after_miss(now, due, replacement_due);
@@ -383,9 +390,11 @@ impl<T> VideoRetry<T> {
         if self.extended.is_some() && self.finish_long_miss() {
             return;
         }
-        // Dispatch may already be providing some or all of the extra wait.
-        let delay = self.late_delay.saturating_sub(lateness);
-        self.extended = (delay > VIDEO_RETRY_DELAY).then_some(delay);
+        // Both waits are at most 25 ms. Any whole second of dispatch lag
+        // consumes the entire extension, regardless of its fractional part.
+        let remaining_ns = self.late_delay.subsec_nanos().saturating_sub(lateness.subsec_nanos());
+        self.extended = (lateness.as_secs() == 0 && remaining_ns > VIDEO_RETRY_DELAY.subsec_nanos())
+            .then_some(Duration::new(0, remaining_ns));
     }
 
     /// Consume the timer even if the input is still busy. Only a new
