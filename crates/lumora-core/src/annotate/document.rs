@@ -107,10 +107,11 @@ struct StrokeReplay {
     detached: Option<Shape>,
 }
 
-/// Contiguous single-item and tail edits on either side of the cursor whose
-/// effect on the ordered IDs is known. Reversing one restores the exact ID
-/// order at the previous cursor, even if the geometry has changed. Any other
-/// edit advances the revision without carrying this proof forward.
+/// Contiguous steps on either side of the cursor whose effects on the
+/// ordered IDs are reversible. Replacements and crops leave IDs alone,
+/// and reversing a checked reorder restores their exact positions. Count
+/// those steps too so a later splice can still skip the collision scan.
+/// Untracked changes, public record() and general batches break the run.
 #[derive(Debug, Clone, Default)]
 struct VerifiedSplices {
     revision: u64,
@@ -128,6 +129,20 @@ impl VerifiedSplices {
         self.undo = if self.revision == before { (self.undo + 1).min(HISTORY_LIMIT) } else { 1 };
         self.redo = 0;
         self.revision = after;
+    }
+
+    // There is no collision check to save until a splice starts a run.
+    // A stale stamp also keeps an untracked change from reviving either side.
+    fn pushed_edit(&mut self, revision: u64) {
+        if self.undo != 0 && self.revision == revision - 1 {
+            self.pushed(revision - 1, revision);
+        }
+    }
+
+    fn replayed_edit(&mut self, revision: u64, undo: bool) {
+        if self.revision == revision - 1 {
+            self.replayed(revision - 1, revision, undo);
+        }
     }
 
     fn replayed(&mut self, before: u64, after: u64, undo: bool) {
@@ -175,14 +190,23 @@ impl History {
     /// Only an applied command proves the ID order or that an inserted
     /// stroke matches its snapshot. Public record() provides neither guarantee.
     fn push_applied(&mut self, cmd: Command, revision: u64) {
-        if matches!(cmd, Command::Insert { .. } | Command::Delete { .. }) {
-            self.verified.pushed(revision - 1, revision);
+        match cmd {
+            Command::Insert { .. } | Command::Delete { .. } => self.verified.pushed(revision - 1, revision),
+            Command::Replace { .. } | Command::Reorder { .. } | Command::Crop { .. } => {
+                self.verified.pushed_edit(revision)
+            }
+            Command::Batch(_) => {}
         }
         let stroke = matches!(&cmd, Command::Insert { item, .. } if item.is_stroke());
         self.push(Step::Command(cmd));
         if stroke {
             self.stroke = Some(StrokeReplay { slot: self.cursor - 1, revision, detached: None });
         }
+    }
+
+    fn push_replace(&mut self, index: usize, other: Annotation, revision: u64) {
+        self.verified.pushed_edit(revision);
+        self.push(Step::Replace { index, other });
     }
 
     pub fn can_undo(&self) -> bool {
@@ -620,7 +644,14 @@ impl DocumentState {
         let (index, item, insert) = match cmd {
             Command::Insert { index, item } => (*index, item, !undo),
             Command::Delete { index, item } => (*index, item, undo),
-            _ => return self.apply(cmd, undo),
+            Command::Batch(_) => return self.apply(cmd, undo),
+            Command::Replace { .. } | Command::Reorder { .. } | Command::Crop { .. } => {
+                if !self.apply(cmd, undo) {
+                    return false;
+                }
+                verified.replayed_edit(self.revision, undo);
+                return true;
+            }
         };
         // Adjacent steps may target the same ID with different geometry.
         // Verified slots describe ID order, never the contents of a stroke.
@@ -666,6 +697,7 @@ impl DocumentState {
                 }
                 std::mem::swap(&mut self.items[*index], other);
                 self.mark_edit(LayerEdit::Replace(*index));
+                history.verified.replayed_edit(self.revision, undo);
                 true
             }
             Step::Tail { start, ids, detached } => {
@@ -858,8 +890,8 @@ impl Document {
             return false;
         }
         let other = std::mem::replace(&mut self.state.items[index], after);
-        self.history.push(Step::Replace { index, other });
         self.state.mark_edit(LayerEdit::Replace(index));
+        self.history.push_replace(index, other, self.state.revision);
         true
     }
 
@@ -867,10 +899,10 @@ impl Document {
     pub(super) fn record_change(&mut self, before: Annotation) {
         let Some(index) = self.index_of(before.id) else { return };
         if self.state.items[index] != before {
-            self.history.push(Step::Replace { index, other: before });
             // The live gesture already advanced layer_revision. Preserve the
             // replacement hint for consumers tracking individual revisions.
             self.state.revision += 1;
+            self.history.push_replace(index, before, self.state.revision);
             self.state.layer_hint =
                 LayerHint::Single { at: self.state.revision, edit: LayerEdit::Replace(index), previous: None };
         }
@@ -1831,6 +1863,70 @@ mod tests {
     }
 
     #[test]
+    fn crop_and_replace_preserve_splice_checks_until_an_untracked_collision() {
+        let mut d = doc();
+        let id = d.add(rect_shape(0.0), Style::default());
+        let kept = d.add(rect_shape(1.0), Style::default());
+        let saved = d.items().to_vec();
+        assert!(d.remove(id));
+        let before = saved[1].clone();
+        let after = Annotation { shape: rect_shape(2.0), ..before.clone() };
+        assert!(d.execute(Command::Replace { before, after }));
+        assert!(d.set_crop(Some(Rect::new(0.0, 0.0, 50.0, 50.0))));
+        assert!(d.history.verified.covers(d.revision(), true));
+        assert_eq!(d.history.verified.undo, 5);
+        for _ in 0..3 {
+            assert!(d.undo());
+        }
+        assert_eq!(d.items(), saved);
+        assert_eq!(d.history.verified.redo, 3);
+        for _ in 0..3 {
+            assert!(d.redo());
+        }
+
+        // Replaying the crop and replacement must not revalidate the old deletion.
+        d.insert_untracked(saved[0].clone());
+        assert!(d.undo());
+        assert!(d.undo());
+        assert_eq!(d.get(kept), Some(&saved[1]));
+        let revision = d.revision();
+        assert!(!d.undo());
+        assert_eq!(d.revision(), revision);
+        assert_eq!(d.history().undo_len(), 3);
+        d.remove_untracked(id).unwrap();
+        assert!(d.undo());
+        assert_eq!(d.items(), saved);
+    }
+
+    #[test]
+    fn mixed_replay_does_not_extend_verification_across_batches_or_public_records() {
+        let mut d = doc();
+        let id = d.add(rect_shape(0.0), Style::default());
+        let item = d.items()[0].clone();
+        d.record(Command::Delete { index: 0, item: item.clone() });
+        assert!(!d.history.verified.covers(d.revision(), true));
+        // Start a fresh run so the batch must break it independently.
+        d.add(rect_shape(1.0), Style::default());
+        assert!(d.history.verified.covers(d.revision(), true));
+        let crop = Some(Rect::new(1.0, 1.0, 30.0, 30.0));
+        assert!(d.execute(Command::Batch(vec![Command::Crop { before: None, after: crop }])));
+        assert!(!d.history.verified.covers(d.revision(), true));
+        assert!(d.update(id, |a| a.shape = rect_shape(2.0)));
+        assert!(!d.history.verified.covers(d.revision(), true));
+        assert!(d.undo());
+        assert!(d.undo());
+        assert!(!d.history.verified.covers(d.revision(), false));
+        assert!(d.undo());
+        assert!(!d.undo());
+        assert_eq!(d.items(), &[item]);
+        assert!(d.redo());
+        assert!(d.redo());
+        assert!(d.redo());
+        assert!(!d.history.verified.covers(d.revision(), true));
+        assert_eq!(d.crop(), crop);
+    }
+
+    #[test]
     fn mixed_history_round_trips_in_order_with_batch_revisions() {
         let mut d = doc();
         let style = Style::default();
@@ -1855,6 +1951,7 @@ mod tests {
 
         let deltas = [3, 3, 1, 1, 1, 4];
         assert_eq!(d.revision(), deltas.iter().sum::<u64>());
+        assert_eq!(d.history.verified.undo, deltas.len());
         for _ in 0..3 {
             for (i, delta) in deltas.iter().enumerate().rev() {
                 let revision = d.revision();
@@ -1862,6 +1959,9 @@ mod tests {
                 assert_eq!(d.revision(), revision + delta);
                 assert_eq!(d.items(), states[i]);
                 assert_eq!(d.history().undo_len(), i);
+                assert!(d.history.verified.covers(d.revision(), false));
+                assert_eq!(d.history.verified.undo, i);
+                assert_eq!(d.history.verified.redo, deltas.len() - i);
             }
             assert!(!d.undo());
             assert!(!d.clear());
@@ -1872,6 +1972,9 @@ mod tests {
                 assert!(d.redo());
                 assert_eq!(d.revision(), revision + delta);
                 assert_eq!(d.items(), states[i + 1]);
+                assert!(d.history.verified.covers(d.revision(), true));
+                assert_eq!(d.history.verified.undo, i + 1);
+                assert_eq!(d.history.verified.redo, deltas.len() - i - 1);
             }
             assert!(!d.redo());
         }

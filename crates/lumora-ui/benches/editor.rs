@@ -2,6 +2,7 @@
 //! Append `-- --undo-redo` to time history traversal alone.
 //! Pass `-- --undo-splice` for single-stroke insertion and deletion replay.
 //! Pass `-- --undo-series` for runs of 64 individual insertions or deletions.
+//! Pass `-- --undo-interleaved --short` for splices alternating with other edits.
 //! Pass `-- --undo-batches` for consecutive groups, mixed additions and clears.
 //! Pass `-- --undo-batch-selection` for batch replay with different layers selected.
 //! Pass `-- --undo-selection` to replay edits with a different layer selected.
@@ -863,6 +864,61 @@ fn undo_series() {
     replay("delete_sparse_1024", doc, &before);
 }
 
+fn redaction_row(y: f64, width: usize) -> Vec<Shape> {
+    (0..width)
+        .map(|j| Shape::Redact { rect: Rect::new(32.0 + 30.0 * j as f64, y, 24.0, 6.0), mode: RedactMode::Blur })
+        .collect()
+}
+
+fn undo_interleaved() {
+    const PAIRS: usize = 32;
+    for layers in [32, 1024, 4096] {
+        let original = fixture(layers);
+        let before = original.items();
+        let replay = |name: &str, doc: Document, start: &[Annotation], revisions: u64| {
+            let mut editor = Editor::with_document(doc);
+            let id = before[layers / 2].id;
+            assert_eq!(editor.select(Some(id)), Effect::Redraw);
+            assert_eq!(editor.selected(), Some(id));
+            replay_history(&format!("{name}_{layers}"), &mut [editor], start, PAIRS * 2, PAIRS as u64 * revisions);
+        };
+        let style = Style::default();
+        let mut doc = original.clone();
+        for i in 0..PAIRS {
+            let center = Point::new(32.0 + i as f64 * 24.0, 80.0);
+            let id = doc.add(Shape::Step { center }, style);
+            assert!(doc.update(id, |a| a.shape = a.shape.translated(1.0, 0.0)));
+        }
+        let added = doc.items().to_vec();
+        replay("add_nudge", doc, before, 2);
+
+        // Reload with no history. Alternating crops end on the original crop.
+        let mut doc = Document::from_parts(original.size(), added.clone(), original.crop()).unwrap();
+        for (i, item) in added[layers..].iter().rev().enumerate() {
+            assert!(doc.remove(item.id));
+            assert!(doc.set_crop(if i % 2 == 0 { None } else { original.crop() }));
+        }
+        assert_eq!(doc.items(), before);
+        assert_eq!(doc.crop(), original.crop());
+        replay("delete_crop", doc, &added, 2);
+
+        let mut doc = original.clone();
+        for i in 0..PAIRS {
+            let ids = doc.add_many(redaction_row(10.0 + 8.0 * i as f64, 8), style);
+            assert!(doc.bring_to_front(ids[0]));
+        }
+        replay("batch8_order", doc, before, 10);
+
+        // Control for the cost of tracking history across replacements alone.
+        let mut doc = original.clone();
+        let id = before[layers / 2 + 1].id;
+        for _ in 0..PAIRS * 2 {
+            assert!(doc.update(id, |a| a.shape = a.shape.translated(1.0, 0.0)));
+        }
+        replay("nudge_only", doc, before, 2);
+    }
+}
+
 fn batch_history(mut doc: Document, steps: usize, width: usize, mixed: bool) -> (Editor, u64) {
     let style = Style::default();
     let mut delta = 0;
@@ -872,12 +928,7 @@ fn batch_history(mut doc: Document, steps: usize, width: usize, mixed: bool) -> 
             doc.add(Shape::Step { center: Point::new(16.0, y) }, style);
             delta += 1;
         } else {
-            let masks = (0..width)
-                .map(|j| Shape::Redact {
-                    rect: Rect::new(32.0 + 30.0 * j as f64, y, 24.0, 6.0),
-                    mode: RedactMode::Blur,
-                })
-                .collect();
+            let masks = redaction_row(y, width);
             assert_eq!(doc.add_many(masks, style).len(), width);
             delta += width as u64 + 1;
         }
@@ -1158,6 +1209,9 @@ fn main() {
     }
     if std::env::args().any(|s| s == "--undo-series") {
         return undo_series();
+    }
+    if std::env::args().any(|s| s == "--undo-interleaved") {
+        return undo_interleaved();
     }
     if std::env::args().any(|s| s == "--undo-batch-selection") {
         return undo_batch_selection();
