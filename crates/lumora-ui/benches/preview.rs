@@ -1,5 +1,6 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench preview
 //! Add -- --first-frame for a short path, shutter timing and card entry check.
+//! Run again with --custom-name in a fresh process to time a user template.
 //! Add --lazy-flight to compare the previous once-per-process flight solve.
 //! Add --uncached to --first-frame for the original three independent solves.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
@@ -42,19 +43,19 @@ fn sample(name: &str, warmup: usize, samples: usize, mut run: impl FnMut() -> Du
     println!("{name}\t{samples}\t{:.6}\t{p95:.6}", times[samples / 2]);
 }
 
-fn screenshot_path(dir: &Path) -> PathBuf {
-    screenshot_path_with(dir, Path::exists)
+fn screenshot_path(dir: &Path, template: &str) -> PathBuf {
+    screenshot_path_with(dir, template, Path::exists)
 }
 
-fn screenshot_path_with(dir: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
-    unique_screenshot_path(dir, black_box(DEFAULT_TEMPLATE), black_box(&DATE), exists)
+fn screenshot_path_with(dir: &Path, template: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    unique_screenshot_path(dir, black_box(template), black_box(&DATE), exists)
 }
 
 // Isolate naming from filesystem latency. Keep both the image and sidecar
 // paths observable, even though the simulated directory is always empty.
-fn naming(dir: &Path, expected: &Path) {
+fn naming(dir: &Path, template: &str, expected: &Path) {
     let build = || {
-        screenshot_path_with(black_box(dir), |p| {
+        screenshot_path_with(black_box(dir), template, |p| {
             black_box(p);
             false
         })
@@ -83,7 +84,7 @@ fn lazy_flight_duration(spring: Spring) -> f64 {
 
 // shutter::play installs separate x, y and scale animations before the card
 // is ordered front. Each crosses spring_animation's runtime parameter boundary.
-fn shutter_prep(dir: &Path, expected_path: &Path, duration: impl Fn(Spring) -> f64) {
+fn shutter_prep(dir: &Path, template: &str, expected_path: &Path, duration: impl Fn(Spring) -> f64) {
     let flight_durations = || std::array::from_fn(|_| duration(black_box(motion::FLY)));
     // 6980fae's last outside sample was tick 541. Keep its exact time grid.
     let expected = [(0..542).fold(0.0, |t, _| t + 0.001); 3];
@@ -97,7 +98,7 @@ fn shutter_prep(dir: &Path, expected_path: &Path, duration: impl Fn(Spring) -> f
     let expected_frame = motion::screenshot_frame(offscreen_left(expected_slot, visible), expected_slot);
     let prepare = || {
         let start = Instant::now();
-        let path = black_box(screenshot_path(black_box(dir)));
+        let path = black_box(screenshot_path(black_box(dir), template));
         let (screen, visible, capture) = black_box((screen, visible, capture));
         let image = Size::new(capture.width(), capture.height());
         let card = card_size(image, size::CARD_WIDTH, size::CARD_MIN_HEIGHT, size::CARD_MAX_HEIGHT);
@@ -196,7 +197,7 @@ fn layout() {
 }
 
 #[cfg(target_os = "macos")]
-fn native(dir: &Path, first_frame: bool) {
+fn native(dir: &Path, template: &str, first_frame: bool) {
     use std::rc::Rc;
 
     use lumora_ui::quick_access::{CardContent, QuickAccess};
@@ -224,7 +225,7 @@ fn native(dir: &Path, first_frame: bool) {
                     id: 1,
                     image: Some(image.clone()),
                     point_size,
-                    file: screenshot_path(dir),
+                    file: screenshot_path(dir, template),
                     video_duration: None,
                     tutorial: false,
                 },
@@ -265,30 +266,35 @@ fn main() {
     println!("metric\tsamples\tp50_ms\tp95_ms");
     let dir = std::env::temp_dir().join(format!("lumora-preview-{}", std::process::id()));
     std::fs::create_dir(&dir).expect("exclusive empty fixture");
-    let expected = dir.join("Lumora 2026-12-27 at 08.09.07.png");
+    let (template, filename) = if std::env::args().any(|s| s == "--custom-name") {
+        ("{kind}_{YYYY}{MM}{DD}-{hh}{mm}{ss}", "Screenshot_20261227-080907.png")
+    } else {
+        (DEFAULT_TEMPLATE, "Lumora 2026-12-27 at 08.09.07.png")
+    };
+    let expected = dir.join(filename);
     measure("preview_path", || {
         let start = Instant::now();
-        let path = black_box(screenshot_path(black_box(&dir)));
+        let path = black_box(screenshot_path(black_box(&dir), template));
         let elapsed = start.elapsed();
         assert_eq!(path, expected);
         elapsed
     });
     if short {
         if std::env::args().any(|s| s == "--uncached") {
-            shutter_prep(&dir, &expected, |s| s.settling_time(motion::SETTLE_EPSILON));
+            shutter_prep(&dir, template, &expected, |s| s.settling_time(motion::SETTLE_EPSILON));
         } else if std::env::args().any(|s| s == "--lazy-flight") {
-            shutter_prep(&dir, &expected, lazy_flight_duration);
+            shutter_prep(&dir, template, &expected, lazy_flight_duration);
         } else {
-            shutter_prep(&dir, &expected, motion::animation_duration);
+            shutter_prep(&dir, template, &expected, motion::animation_duration);
         }
         first_frame();
-        naming(&dir, &expected);
+        naming(&dir, template, &expected);
     } else {
         layout();
     }
     #[cfg(target_os = "macos")]
     if std::env::var("LUMORA_BENCH_PREVIEW").as_deref() == Ok("1") {
-        native(&dir, short);
+        native(&dir, template, short);
     }
     std::fs::remove_dir(dir).unwrap();
 }

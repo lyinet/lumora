@@ -15,6 +15,7 @@
 //! The date/time parts are passed in by the caller (the app reads them from
 //! the system calendar in the user's time zone), keeping this module pure.
 
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_TEMPLATE: &str = "Lumora {date} at {time}";
@@ -54,34 +55,41 @@ impl CaptureKind {
 
 const DEFAULT_STEM_LEN: usize = "Lumora 0000-00-00 at 00.00.00".len();
 
-/// The default name has fixed separators and seven pairs of decimal digits.
-/// Keep the usual formatting rules for wider fields and signed years.
-fn push_default_stem(out: &mut String, t: &DateTimeParts) {
-    use std::fmt::Write;
+// Leave room for numbering, the extension and the longer document suffix.
+const MAX_STEM_BYTES: usize = 240;
 
-    fn push_pair(out: &mut String, n: u32) {
-        out.push(char::from(b'0' + (n / 10) as u8));
-        out.push(char::from(b'0' + (n % 10) as u8));
-    }
-
-    if !(0..=9999).contains(&t.year) || [t.month, t.day, t.hour, t.minute, t.second].iter().any(|&n| n > 99) {
-        write!(
-            out,
-            "Lumora {:04}-{:02}-{:02} at {:02}.{:02}.{:02}",
-            t.year, t.month, t.day, t.hour, t.minute, t.second
-        )
-        .expect("writing to a String");
+// Keep the usual formatting rules for wider fields and signed years.
+#[inline]
+fn push_pair(out: &mut String, n: u32) {
+    if n > 99 {
+        write!(out, "{n}").expect("writing to a String");
         return;
     }
-    let year = t.year as u32;
-    out.push_str("Lumora ");
-    push_pair(out, year / 100);
-    push_pair(out, year % 100);
+    out.push(char::from(b'0' + (n / 10) as u8));
+    out.push(char::from(b'0' + (n % 10) as u8));
+}
+
+#[inline]
+fn push_year(out: &mut String, year: i32) {
+    if (0..=9999).contains(&year) {
+        push_pair(out, year as u32 / 100);
+        push_pair(out, year as u32 % 100);
+    } else {
+        write!(out, "{year:04}").expect("writing to a String");
+    }
+}
+
+#[inline]
+fn push_date(out: &mut String, t: &DateTimeParts) {
+    push_year(out, t.year);
     out.push('-');
     push_pair(out, t.month);
     out.push('-');
     push_pair(out, t.day);
-    out.push_str(" at ");
+}
+
+#[inline]
+fn push_time(out: &mut String, t: &DateTimeParts) {
     push_pair(out, t.hour);
     out.push('.');
     push_pair(out, t.minute);
@@ -89,39 +97,77 @@ fn push_default_stem(out: &mut String, t: &DateTimeParts) {
     push_pair(out, t.second);
 }
 
+fn push_default_stem(out: &mut String, t: &DateTimeParts) {
+    out.push_str("Lumora ");
+    push_date(out, t);
+    out.push_str(" at ");
+    push_time(out, t);
+}
+
 /// Expand `template` into a file stem (no extension). The result is
 /// sanitised for Finder: `/` and `:` become `-`, control characters are
 /// dropped, and leading dots are removed so files are never hidden.
 pub fn render(template: &str, t: &DateTimeParts, kind: CaptureKind) -> String {
+    let mut stem = String::with_capacity(template.len().max(DEFAULT_STEM_LEN));
+    push_stem(&mut stem, template, t, kind);
+    stem
+}
+
+#[inline]
+fn push_stem(out: &mut String, template: &str, t: &DateTimeParts, kind: CaptureKind) {
     if template == DEFAULT_TEMPLATE {
-        let mut stem = String::with_capacity(DEFAULT_STEM_LEN);
-        push_default_stem(&mut stem, t);
-        return stem;
-    }
-    let date = format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
-    let time = format!("{:02}.{:02}.{:02}", t.hour, t.minute, t.second);
-    let out = template
-        .replace("{date}", &date)
-        .replace("{time}", &time)
-        .replace("{YYYY}", &format!("{:04}", t.year))
-        .replace("{MM}", &format!("{:02}", t.month))
-        .replace("{DD}", &format!("{:02}", t.day))
-        .replace("{hh}", &format!("{:02}", t.hour))
-        .replace("{mm}", &format!("{:02}", t.minute))
-        .replace("{ss}", &format!("{:02}", t.second))
-        .replace("{kind}", kind.word());
-    let cleaned: String =
-        out.chars().filter(|c| !c.is_control()).map(|c| if c == '/' || c == ':' { '-' } else { c }).collect();
-    let cleaned = cleaned.trim().trim_start_matches('.').trim().to_string();
-    // Finder limits names to 255 bytes; leave room for " (999).png".
-    let mut s = cleaned;
-    while s.len() > 240 {
-        s.pop();
-    }
-    if s.is_empty() {
-        render(DEFAULT_TEMPLATE, t, kind)
+        push_default_stem(out, t);
     } else {
-        s
+        push_custom_stem(out, template, t, kind);
+    }
+}
+
+fn push_custom_stem(out: &mut String, template: &str, t: &DateTimeParts, kind: CaptureKind) {
+    fn literal(out: &mut String, text: &str) {
+        out.extend(text.chars().filter(|c| !c.is_control()).map(|c| if c == '/' || c == ':' { '-' } else { c }));
+    }
+
+    // Split at every opening brace so an unknown or unfinished token cannot
+    // hide a later valid one. Only literal text needs Finder sanitisation.
+    let start = out.len();
+    let mut parts = template.split('{');
+    literal(out, parts.next().unwrap());
+    for part in parts {
+        let (field, rest) = part.split_once('}').unwrap_or(("", part));
+        match field {
+            "date" => push_date(out, t),
+            "time" => push_time(out, t),
+            "YYYY" => push_year(out, t.year),
+            "MM" => push_pair(out, t.month),
+            "DD" => push_pair(out, t.day),
+            "hh" => push_pair(out, t.hour),
+            "mm" => push_pair(out, t.minute),
+            "ss" => push_pair(out, t.second),
+            "kind" => out.push_str(kind.word()),
+            _ => {
+                out.push('{');
+                literal(out, part);
+                continue;
+            }
+        }
+        literal(out, rest);
+    }
+
+    // Trim only the appended stem. The directory can contain dots, spaces
+    // and non-ASCII characters and must survive byte-for-byte.
+    let stem = &out[start..];
+    let trimmed = stem.trim_start().trim_start_matches('.').trim_start();
+    let skip = stem.len() - trimmed.len();
+    let mut len = trimmed.trim_end().len().min(MAX_STEM_BYTES);
+    while !trimmed.is_char_boundary(len) {
+        len -= 1;
+    }
+    out.truncate(start + skip + len);
+    if skip != 0 {
+        out.drain(start..start + skip);
+    }
+    if len == 0 {
+        push_default_stem(out, t);
     }
 }
 
@@ -162,21 +208,27 @@ pub fn unique_screenshot_path(
         let stem = render(template, t, CaptureKind::Screenshot);
         unique_path(dir, &stem, png, taken)
     };
-    if template != DEFAULT_TEMPLATE {
+    // Unix joins the sanitised name with a single separator when needed.
+    // Use PathBuf for other platforms and non-UTF-8 directories. Keep
+    // oversized templates out of the storage retained by the final path.
+    let Some(prefix) = dir.to_str() else { return general() };
+    if !cfg!(unix) || template.len() > MAX_STEM_BYTES {
         return general();
     }
-
-    // Pushing an empty component adds a separator only where needed.
-    // Reuse its storage for the default stem, both probes and the result.
-    let mut prefix = PathBuf::with_capacity(dir.as_os_str().len() + DEFAULT_STEM_LEN + EXTENSION.len() + 2);
-    prefix.push(dir);
-    prefix.push("");
-    let Ok(mut file) = prefix.into_os_string().into_string() else {
-        return general(); // Preserve non-UTF-8 directory names verbatim.
-    };
+    let mut file = String::with_capacity(prefix.len() + template.len().max(DEFAULT_STEM_LEN) + EXTENSION.len() + 2);
+    file.push_str(prefix);
+    if !prefix.is_empty() && !prefix.ends_with('/') {
+        file.push('/');
+    }
     let stem_start = file.len();
-    push_default_stem(&mut file, t);
+    push_stem(&mut file, template, t, CaptureKind::Screenshot);
     let stem_end = file.len();
+    // `Path::with_extension` treats a basename made only of dots specially.
+    // For the single-dot stem, `..png` pairs with `..`, so the direct
+    // `<stem>.lumora` probe below would not preserve the document rule.
+    if &file[stem_start..stem_end] == "." {
+        return general();
+    }
     file.push('.');
     let ext_start = file.len();
     let mut probe = |ext: &str| {
@@ -235,6 +287,33 @@ mod tests {
     }
 
     #[test]
+    fn custom_fields_keep_unknown_braces_and_sanitise_literals_after_matching() {
+        let template = " ..{{kind}}/{YY}:{mm}{mm}{} {h\nh} {open{date} {time}} {";
+        assert_eq!(
+            render(template, &T, CaptureKind::Screenshot),
+            "{Screenshot}-{YY}-3030{} {hh} {open2026-11-15 04.30.12} {"
+        );
+    }
+
+    #[test]
+    fn custom_names_trim_before_truncating_at_a_character_boundary() {
+        for (len, suffix) in [(236, "📷"), (237, ""), (239, ""), (240, "")] {
+            let prefix = "a".repeat(len);
+            let template = format!("\u{3000}...  {prefix}📷{{kind}} ");
+            assert_eq!(render(&template, &T, CaptureKind::Recording), format!("{prefix}{suffix}"));
+        }
+    }
+
+    #[test]
+    fn custom_fields_preserve_wide_numbers_and_signed_years() {
+        let t = DateTimeParts { year: -1, month: 100, second: u32::MAX, ..T };
+        assert_eq!(
+            render("{date} {time} {YYYY} {MM} {ss}", &t, CaptureKind::Recording),
+            "-001-100-15 04.30.4294967295 -001 100 4294967295"
+        );
+    }
+
+    #[test]
     fn sanitises() {
         assert_eq!(render("..a/b:c\n", &T, CaptureKind::Screenshot), "a-b-c");
         assert_eq!(render("...", &T, CaptureKind::Screenshot), "Lumora 2026-11-15 at 04.30.12");
@@ -280,6 +359,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn custom_screenshot_trims_only_the_stem_and_checks_the_truncated_sidecar() {
+        let dir = Path::new(" .相片 /...//");
+        // The template fits in 240 bytes, but its expanded stem does not.
+        let template = format!(" ...  {}📷", "{kind}".repeat(24));
+        let stem = "Screenshot".repeat(24);
+        let doc = dir.join(format!("{stem}.lumora"));
+        let path = unique_screenshot_path(dir, &template, &T, |p| p.as_os_str() == doc.as_os_str());
+        assert_eq!(path.as_os_str(), dir.join(format!("{stem} (2).png")).as_os_str());
+    }
+
+    #[test]
+    fn dot_stem_uses_the_same_document_pairing_as_unique_path() {
+        let dir = Path::new("");
+        let image = Path::new("..png");
+        let document = crate::lumora_doc::doc_path_for(image);
+        assert_eq!(document, Path::new(".."));
+        let path = unique_screenshot_path(dir, " .. .", &T, |p| p == document);
+        assert_eq!(path, Path::new(". (2).png"));
     }
 
     #[test]
