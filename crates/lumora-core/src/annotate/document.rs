@@ -91,6 +91,12 @@ enum Step {
     },
 }
 
+/// Only add_many groups can leave a prefix. Their IDs are consecutive,
+/// so the offset works even for a group spanning the end of the ID space.
+fn added_group_contains(ids: &[AnnotationId], id: AnnotationId) -> bool {
+    id.wrapping_sub(ids[0]) < ids.len() as u64
+}
+
 /// Keep at most one extra point buffer, independent of the history limit.
 /// `detached: None` means the live stroke still matches the command at
 /// this revision. The command always retains its own immutable snapshot.
@@ -359,6 +365,31 @@ impl Document {
     pub fn layer_tail_since(&self, revision: u64) -> Option<usize> {
         let LayerHint::Tail { before, old_len } = self.state.layer_hint else { return None };
         (before == revision).then_some(old_len)
+    }
+
+    /// Did the last undo or redo remove an ID that was live just before it?
+    pub(super) fn removed_by_replay(&self, before: u64, id: AnnotationId) -> bool {
+        match self.layer_changes_since(before) {
+            LayerChanges::Single(LayerEdit::Remove { id: removed, .. }) => return removed == id,
+            LayerChanges::Single(_) | LayerChanges::Unchanged => return false,
+            LayerChanges::Reconcile => {}
+        }
+        if let Some(old_len) = self.layer_tail_since(before) {
+            if self.items().len() >= old_len {
+                return false;
+            }
+            if self.is_empty() {
+                return true;
+            }
+            // Only undoing add_many removes a suffix while leaving a prefix.
+            // That step now heads the redo stack. Check both bounds since
+            // untracked edits may have put higher IDs in the prefix.
+            if let Some(Step::Tail { ids, .. }) = self.history.steps.get(self.history.cursor) {
+                return added_group_contains(ids, id);
+            }
+        }
+        // An arbitrary batch can remove and reinsert the same ID.
+        self.get(id).is_none()
     }
 
     /// Index of the only annotation that may have changed in place since
@@ -650,13 +681,9 @@ impl DocumentState {
                         if self.items.len() != *start {
                             return false;
                         }
-                        // Only add_many can leave a prefix. Its ids are consecutive,
-                        // so check for collisions in a single pass before restoring.
-                        if *start != 0 {
-                            let range = ids[0]..=ids[ids.len() - 1];
-                            if self.items.iter().any(|a| range.contains(&a.id)) {
-                                return false;
-                            }
+                        // Check for collisions in the surviving prefix before restoring.
+                        if *start != 0 && self.items.iter().any(|a| added_group_contains(ids, a.id)) {
+                            return false;
                         }
                     }
                 }
@@ -1015,6 +1042,48 @@ mod tests {
         assert!(d.update(pen, |a| a.style.opacity = 45));
         assert_eq!(d.stroke_append_since(drawn + 2), None);
         assert_eq!(d.layer_edit_pair_since(drawn + 1), Some([LayerEdit::Replace(0); 2]));
+    }
+
+    #[test]
+    fn removed_by_replay_checks_both_group_bounds_and_falls_back_after_missed_edits() {
+        let mut d = doc();
+        let style = Style::default();
+        let old = d.add(rect_shape(0.0), style);
+        let ids = d.add_many(vec![rect_shape(1.0), rect_shape(2.0)], style);
+        assert!(d.undo());
+
+        // Replace the prefix while the group is detached. The surviving ID
+        // can now be higher than every ID in the removed group.
+        let earlier = d.revision();
+        d.remove_untracked(old).unwrap();
+        let new = d.new_id();
+        d.insert_untracked(Annotation { id: new, shape: rect_shape(3.0), style });
+        assert!(d.redo());
+        let attached = d.revision();
+        assert!(d.undo());
+        assert!(!d.removed_by_replay(attached, new));
+        assert!(d.removed_by_replay(attached, ids[1]));
+        assert!(d.removed_by_replay(earlier, old));
+    }
+
+    #[test]
+    fn wrapped_group_ids_preserve_selection_and_collision_checks() {
+        let mut d = doc();
+        let style = Style::default();
+        let prefix = d.add(rect_shape(0.0), style);
+        // Model the group directly so this also runs with overflow checks on.
+        let ids = vec![AnnotationId::MAX, 0];
+        d.state.items.extend(ids.iter().map(|&id| Annotation { id, shape: rect_shape(1.0), style }));
+        d.push_tail(1, ids, Vec::new());
+        let before = d.revision();
+        assert!(d.undo());
+        assert!(!d.removed_by_replay(before, prefix));
+        assert!(d.removed_by_replay(before, AnnotationId::MAX));
+        assert!(d.removed_by_replay(before, 0));
+        d.remove_untracked(prefix).unwrap();
+        d.insert_untracked(Annotation { id: 0, shape: rect_shape(2.0), style });
+        assert!(!d.redo());
+        assert!(d.history().can_redo());
     }
 
     #[test]

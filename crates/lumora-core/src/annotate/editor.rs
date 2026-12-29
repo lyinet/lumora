@@ -15,7 +15,7 @@
 
 use crate::geometry::{Handle, Point, Rect, Size};
 
-use super::document::{Annotation, AnnotationId, Document, LayerChanges, LayerEdit};
+use super::document::{Annotation, AnnotationId, Document};
 use super::path::{append_smoothed, simplify, snap_angle, within_gap};
 use super::render::{render, RenderOp};
 use super::shape::{resize_rect, EditHandle, RedactMode, Shape};
@@ -437,17 +437,8 @@ impl Editor {
         if !action(&mut self.doc) {
             return Effect::None;
         }
-        if let Some(selected) = self.selected {
-            // Only removal can invalidate a live id in a single edit.
-            // A batch can remove and reinsert the same id, so check its result.
-            let removed = match self.doc.layer_changes_since(before) {
-                LayerChanges::Single(LayerEdit::Remove { id, .. }) => id == selected,
-                LayerChanges::Single(_) | LayerChanges::Unchanged => false,
-                LayerChanges::Reconcile => self.doc.get(selected).is_none(),
-            };
-            if removed {
-                self.selected = None;
-            }
+        if self.selected.is_some_and(|id| self.doc.removed_by_replay(before, id)) {
+            self.selected = None;
         }
         if self.tool == Tool::Crop {
             self.pending_crop = Some(self.doc.visible_rect());
@@ -1568,6 +1559,49 @@ mod tests {
         assert_eq!(e.redo(), Effect::Redraw);
         assert_eq!(e.selected(), Some(first));
         assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.selected(), None);
+    }
+
+    #[test]
+    fn replay_preserves_only_selections_outside_the_removed_group() {
+        let step = Shape::Step { center: p(40.0, 20.0) };
+        for count in [1, 3] {
+            let mut doc = Document::new(Size::new(200.0, 100.0));
+            let prefix = doc.add(step.clone(), Style::default());
+            let group = doc.add_many(vec![step.clone(); count], Style::default());
+            let mut e = Editor::with_document(doc);
+            for id in group {
+                e.select(Some(id));
+                assert_eq!(e.selected(), Some(id));
+                assert_eq!(e.undo(), Effect::Redraw);
+                assert_eq!(e.selected(), None);
+                assert_eq!(e.redo(), Effect::Redraw);
+                assert_eq!(e.selected(), None);
+            }
+            e.select(Some(prefix));
+            assert_eq!(e.undo(), Effect::Redraw);
+            assert_eq!(e.selected(), Some(prefix));
+            assert_eq!(e.redo(), Effect::Redraw);
+            assert_eq!(e.selected(), Some(prefix));
+        }
+    }
+
+    #[test]
+    fn replay_clears_selection_even_with_unordered_sparse_ids() {
+        let items = [12, 90, 2].map(|id| Annotation {
+            id,
+            shape: Shape::Step { center: p(10.0, 20.0) },
+            style: Style::default(),
+        });
+        let mut doc = Document::from_parts(Size::new(200.0, 100.0), items.into(), None).unwrap();
+        assert!(doc.clear());
+        let mut e = Editor::with_document(doc);
+        assert_eq!(e.undo(), Effect::Redraw);
+        e.select(Some(90));
+        assert_eq!(e.selected(), Some(90));
+        assert_eq!(e.redo(), Effect::Redraw);
+        assert_eq!(e.selected(), None);
+        assert_eq!(e.undo(), Effect::Redraw);
         assert_eq!(e.selected(), None);
     }
 

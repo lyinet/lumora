@@ -3,6 +3,7 @@
 //! Pass `-- --undo-splice` for single-stroke insertion and deletion replay.
 //! Pass `-- --undo-series` for runs of 64 individual insertions or deletions.
 //! Pass `-- --undo-batches` for consecutive groups, mixed additions and clears.
+//! Pass `-- --undo-batch-selection` for batch replay with different layers selected.
 //! Pass `-- --undo-selection` to replay edits with a different layer selected.
 //! Add `--short` for one warm-up and nine measured samples.
 //! Times the shared Rust work separately from the macOS bitmap compositor.
@@ -780,32 +781,56 @@ fn undo_series() {
     replay("delete_sparse_1024", doc, &before);
 }
 
+fn batch_history(mut doc: Document, steps: usize, width: usize, mixed: bool) -> (Editor, u64) {
+    let style = Style::default();
+    let mut delta = 0;
+    for i in 0..steps {
+        let y = 10.0 + 8.0 * i as f64;
+        if mixed && i % 2 == 1 {
+            doc.add(Shape::Step { center: Point::new(16.0, y) }, style);
+            delta += 1;
+        } else {
+            let masks = (0..width)
+                .map(|j| Shape::Redact {
+                    rect: Rect::new(32.0 + 30.0 * j as f64, y, 24.0, 6.0),
+                    mode: RedactMode::Blur,
+                })
+                .collect();
+            assert_eq!(doc.add_many(masks, style).len(), width);
+            delta += width as u64 + 1;
+        }
+    }
+    (Editor::with_document(doc), delta)
+}
+
+fn undo_batch_selection() {
+    const STEPS: usize = 64;
+    for layers in [32, 1024, 4096] {
+        let doc = fixture(layers);
+        let before = doc.items();
+        let (editor, delta) = batch_history(doc.clone(), STEPS, 8, false);
+        // Select after building the history, as when picking a background
+        // layer after smart redaction. Keep an unselected control per size.
+        for (name, index) in
+            [("none", None), ("first", Some(0)), ("middle", Some(layers / 2)), ("last", Some(layers - 1))]
+        {
+            let mut editor = editor.clone();
+            let id = index.map(|i| before[i].id);
+            editor.select(id);
+            assert_eq!(editor.selected(), id);
+            replay_history(&format!("batch8_{name}_{layers}"), &mut [editor], before, STEPS, delta);
+        }
+    }
+}
+
 fn undo_batches() {
     const STEPS: usize = 64;
-    let style = Style::default();
     for layers in [32, 1024, 4096] {
         let original = fixture(layers);
         let before = original.items();
         for (name, width, mixed) in [("batch1", 1, false), ("batch8", 8, false), ("mixed8", 8, true)] {
-            let mut doc = original.clone();
-            let mut delta = 0;
-            for i in 0..STEPS {
-                let y = 10.0 + 8.0 * i as f64;
-                if mixed && i % 2 == 1 {
-                    doc.add(Shape::Step { center: Point::new(16.0, y) }, style);
-                    delta += 1;
-                } else {
-                    let masks = (0..width)
-                        .map(|j| Shape::Redact {
-                            rect: Rect::new(32.0 + 30.0 * j as f64, y, 24.0, 6.0),
-                            mode: RedactMode::Blur,
-                        })
-                        .collect();
-                    assert_eq!(doc.add_many(masks, style).len(), width);
-                    delta += width as u64 + 1;
-                }
-            }
-            replay_history(&format!("{name}_{layers}"), &mut [Editor::with_document(doc)], before, STEPS, delta);
+            let (editor, delta) = batch_history(original.clone(), STEPS, width, mixed);
+            replay_history(&format!("{name}_{layers}"), &mut [editor], before, STEPS, delta);
         }
 
         // Reverse the direction: undo restores the clear, then the individual layers.
@@ -1025,6 +1050,9 @@ fn main() {
     }
     if std::env::args().any(|s| s == "--undo-series") {
         return undo_series();
+    }
+    if std::env::args().any(|s| s == "--undo-batch-selection") {
+        return undo_batch_selection();
     }
     if std::env::args().any(|s| s == "--undo-batches") {
         return undo_batches();
