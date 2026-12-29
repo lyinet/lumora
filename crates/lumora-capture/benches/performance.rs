@@ -6,6 +6,7 @@
 //! Append `-- --ocr-batch-4` for short assembly and current-policy history measurements.
 //! Append `-- --ocr-batch-5` for short split-run assembly and history measurements.
 //! Append `-- --ocr-batch-6` for short uneven-row assembly and history measurements.
+//! Append `-- --ocr-batch-7` to include wider rows and locally reordered columns.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -291,7 +292,7 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
             }
         }
         measure("rows", &split, &pages.expected);
-        if pass == 6 {
+        if pass >= 6 {
             // Bottom-up by row, left-to-right within each row. Unlike
             // reversing the whole page, midpoint ties keep column order.
             vary_runs(&mut split);
@@ -303,11 +304,11 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
             b.rect.origin.y = (1.0 - y - height) * 2160.0;
             b.rect.size.height = height * 2160.0;
         }
-        measure(if pass == 6 { "fractional_uneven" } else { "fractional" }, &split, &pages.expected);
+        measure(if pass >= 6 { "fractional_uneven" } else { "fractional" }, &split, &pages.expected);
         split.clone_from(&pages.split);
         vary_runs(&mut split);
         measure("uneven", &split, &pages.expected);
-        if pass == 6 {
+        if pass >= 6 {
             // A misplaced observation near the end can invalidate an
             // otherwise locally ordered page. Keep the original oracle.
             let mut outliers = split.clone();
@@ -319,6 +320,34 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
         }
         shuffle_runs(&mut split);
         measure("shuffled", &split, &pages.expected);
+        if pass == 7 {
+            // Two copies of each line give eight runs per row. Keep the
+            // page direction, then disturb only the order within rows.
+            let mut wide = Vec::with_capacity(pages.split.len());
+            for (i, page) in pages.split.iter().enumerate() {
+                let mut rows = Vec::with_capacity(page.len() * 2);
+                for row in page.chunk_by(|a, b| a.rect.min_y() == b.rect.min_y()) {
+                    for offset in if i % 2 == 0 { [0.0, 560.0] } else { [560.0, 0.0] } {
+                        rows.extend(row.iter().cloned().map(|mut b| {
+                            b.rect.origin.x += offset;
+                            b
+                        }));
+                    }
+                }
+                wide.push(rows);
+            }
+            let expected: Vec<_> = pages
+                .expected
+                .iter()
+                .map(|page| page.lines().map(|s| format!("{s} {s}")).collect::<Vec<_>>().join("\n"))
+                .collect();
+            vary_runs(&mut wide);
+            measure("wide", &wide, &expected);
+            for row in wide.iter_mut().flat_map(|page| page.chunks_exact_mut(8)) {
+                row.rotate_left(3);
+            }
+            measure("columns", &wide, &expected);
+        }
         return;
     }
     let mut varied = pages.whole.clone();
@@ -358,7 +387,7 @@ fn ocr_batch_refresh(pass: u8) {
     let OcrPages { whole, split, expected } = batch;
     let (mut pages, unused) = if pass >= 5 { (split, whole) } else { (whole, split) };
     drop(unused);
-    if pass == 6 {
+    if pass >= 6 {
         vary_runs(&mut pages);
     }
     let mut order = [pass - 1, pass];
@@ -916,6 +945,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-7") {
+        ocr_batch_refresh(7);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-6") {

@@ -65,23 +65,26 @@ pub(crate) struct Line<'a> {
 }
 
 /// Uneven baselines often scramble the midpoints only within a row.
-/// Allow two shifts per run on average. A lone late observation can still
-/// move across the page, but even the last unsuccessful scan costs O(n).
+/// Allow two shifts per run plus a small initial allowance so even a
+/// reversed first row of eight runs (28 shifts) needn't trigger a full
+/// sort. Including the last unsuccessful insertion, work stays O(n).
 fn try_local_sort(runs: &mut [(&TextBox, f64)], before: impl Fn(f64, f64) -> bool) -> bool {
     let mut shifts = 0;
     for i in 1..runs.len() {
+        let run = runs[i];
         let mut j = i;
-        while j > 0 && before(runs[i].1, runs[j - 1].1) {
+        while j > 0 && before(run.1, runs[j - 1].1) {
+            runs[j] = runs[j - 1];
             j -= 1;
         }
         if j < i {
+            // Finish the insertion even on fallback. Only strictly ordered
+            // keys crossed, so the stable sort still sees the original ties.
+            runs[j] = run;
             shifts += i - j;
-            if shifts > 2 * i {
+            if shifts > 2 * i + 16 {
                 return false;
             }
-            // Only cross strictly ordered keys. If we later give up, the
-            // stable sort still sees all tied runs in their original order.
-            runs[j..=i].rotate_right(1);
         }
     }
     true
@@ -505,6 +508,30 @@ mod tests {
                 let actual: Vec<_> = sorted_runs(&boxes).into_iter().map(|(b, _)| b).collect();
                 assert_eq!(actual, expected);
             }
+        }
+    }
+
+    #[test]
+    fn reversed_first_row_stays_local_and_fallback_keeps_the_last_insertion() {
+        for direction in [1.0, -1.0] {
+            let boxes: Vec<_> = [8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 20]
+                .into_iter()
+                .enumerate()
+                .map(|(i, y)| TextBox::new(i.to_string(), Rect::new(0.0, direction * y as f64, 1.0, 10.0)))
+                .collect();
+            let runs: Vec<_> = boxes.iter().map(|b| (b, b.rect.mid().y)).collect();
+            let before = |a: f64, b: f64| (direction * a).total_cmp(&(direction * b)).is_lt();
+            let mut row = runs[..8].to_vec();
+            assert!(try_local_sort(&mut row, before));
+            assert!(row.iter().map(|r| r.0).eq(boxes[..8].iter().rev()));
+
+            // The ninth run crosses the whole prefix and exhausts the budget.
+            let mut partial = runs.clone();
+            assert!(!try_local_sort(&mut partial, before));
+            assert_eq!(partial[0], runs[8]);
+            let mut expected = runs;
+            expected.sort_by(|a, b| a.1.total_cmp(&b.1));
+            assert_eq!(sorted_runs(&boxes), expected);
         }
     }
 
