@@ -222,6 +222,11 @@ fn published_urls_match_full_payload_paths_after_restart() {
     let fixture = Fixture::new();
     let source = fixture.source();
     for name in [b"plain".as_slice(), "分享 % #?//".as_bytes(), b"nested/./child", b"non-utf8-\xff"] {
+        // APFS stores directory names as UTF-8 and rejects other bytes with
+        // EILSEQ. Linux can still publish under a non-UTF-8 root.
+        if cfg!(target_os = "macos") && std::str::from_utf8(name).is_err() {
+            continue;
+        }
         let root = fixture.0.join(std::ffi::OsStr::from_bytes(name));
         let store = LocalFileShareAdapter::new(root.clone());
         let link = store.publish_at(&source, PRIVATE, 1).unwrap();
