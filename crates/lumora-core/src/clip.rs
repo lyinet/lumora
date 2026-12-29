@@ -229,12 +229,15 @@ impl GifEstimate {
 }
 
 fn gif_frame_count(range: TrimRange, fps: u32) -> (usize, bool) {
-    // Length is nonnegative. Add half a frame before truncating. The only
-    // half-frame where this can round up early is 0.5, already covered by
-    // the one-frame minimum. Saturation at u32::MAX is well above the cap.
-    let rounded = (range.len() * f64::from(fps) + 0.5) as u32;
-    let wanted = rounded as usize;
-    (wanted.clamp(1, MAX_GIF_FRAMES), wanted > MAX_GIF_FRAMES)
+    let frames = range.len() * f64::from(fps);
+    // Round-half-up first exceeds the cap at MAX_GIF_FRAMES + 0.5.
+    if frames >= MAX_GIF_FRAMES as f64 + 0.5 {
+        return (MAX_GIF_FRAMES, true);
+    }
+    // The only half-frame where adding 0.5 can round up early is 0.5,
+    // already covered by the one-frame minimum.
+    let rounded = (frames + 0.5) as u32;
+    (rounded.max(1) as usize, false)
 }
 
 // ImageIO writes whole frames. Allow for LZW on screen content, a local
@@ -469,7 +472,7 @@ mod tests {
     #[test]
     fn gif_estimate_matches_export_at_rounding_and_cap_boundaries() {
         for fps in [0, 10, 15, 20, 50, u32::MAX] {
-            for wanted in [0.0, 0.01, 1.5, 1199.49, 1200.0, 1200.49, 1200.51, 1e6] {
+            for wanted in [0.0, 0.01, 1.5, 1199.49, 1200.0, 1200.49, 1200.5, 1200.51, 1e6] {
                 let range = TrimRange::full(wanted / fps.clamp(1, 50) as f64);
                 let size = (640, 360);
                 let estimate = GifEstimate::new(range, fps, size);

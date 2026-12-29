@@ -3,8 +3,8 @@
 use std::cell::Cell;
 
 use lumora_core::clip::GifEstimate;
-use lumora_core::format::{append_file_size, append_u64};
-use lumora_core::i18n::{Language, Msg};
+use lumora_core::format::{append_file_size, append_u64, dimensions, file_size};
+use lumora_core::i18n::{format_args_into, Language, Msg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EstimateLabel {
@@ -22,64 +22,109 @@ impl EstimateLabel {
         if previous.get() == Some(self) {
             return None;
         }
-        // Write all fields, including the optional warning, into one buffer.
-        let frames = Field::Frames(self.estimate.frames);
-        let mut text = String::with_capacity(96);
-        append_fields(
-            &mut text,
-            Msg::GifEstimate.text(self.language),
-            &[Field::Bytes(self.estimate.bytes), frames, Field::Dimensions(self.size)],
-        );
-        if self.estimate.capped {
-            text.push_str(" · ");
-            append_fields(&mut text, Msg::GifCapped.text(self.language), &[frames]);
-        }
+        let text = Templates::get(self.language).render(self);
         previous.set(Some(self));
         Some(text)
     }
 }
 
-#[derive(Clone, Copy)]
-enum Field {
-    Bytes(u64),
-    Frames(usize),
-    Dimensions((u32, u32)),
+// N literals surround N - 1 ordered fields. Keep the original translation
+// for the general formatter when fields are missing, repeated or reordered.
+type Template<const N: usize> = Result<[&'static str; N], &'static str>;
+
+struct Templates {
+    estimate: Template<4>,
+    capped: Template<2>,
 }
 
-// These two templates only have single-digit fields with numeric labels.
-// Append in translation order without rebuilding the string for each field.
-fn append_fields(out: &mut String, mut template: &str, fields: &[Field]) {
-    while let Some((literal, tail)) = template.split_once('{') {
-        out.push_str(literal);
-        let field = match tail.as_bytes() {
-            [digit @ b'0'..=b'9', b'}', ..] => fields.get(usize::from(digit - b'0')),
-            _ => None,
-        };
-        if let Some(&value) = field {
-            match value {
-                Field::Bytes(n) => append_file_size(out, n),
-                Field::Frames(n) => append_u64(out, n as u64),
-                Field::Dimensions((w, h)) => {
-                    append_u64(out, u64::from(w));
-                    out.push_str(" × ");
-                    append_u64(out, u64::from(h));
-                }
-            }
-            template = &tail[2..];
-        } else {
-            out.push('{');
-            template = tail;
+impl Templates {
+    const fn new(estimate: &'static str, capped: &'static str) -> Self {
+        Self { estimate: split_ordered(estimate), capped: split_ordered(capped) }
+    }
+
+    const fn localized(lang: Language) -> Self {
+        Self::new(Msg::GifEstimate.text(lang), Msg::GifCapped.text(lang))
+    }
+
+    fn get(language: Language) -> &'static Self {
+        match language {
+            Language::En => &const { Self::localized(Language::En) },
+            Language::ZhHans => &const { Self::localized(Language::ZhHans) },
+            Language::ZhHant => &const { Self::localized(Language::ZhHant) },
         }
     }
-    out.push_str(template);
+
+    fn render(&self, label: EstimateLabel) -> String {
+        let GifEstimate { bytes, frames, capped } = label.estimate;
+        let (w, h) = label.size;
+        let mut text = match self.estimate {
+            Ok([prefix, before_frames, before_dimensions, suffix]) => {
+                let mut text = String::with_capacity(96);
+                text.push_str(prefix);
+                append_file_size(&mut text, bytes);
+                text.push_str(before_frames);
+                append_u64(&mut text, frames as u64);
+                text.push_str(before_dimensions);
+                append_u64(&mut text, u64::from(w));
+                text.push_str(" × ");
+                append_u64(&mut text, u64::from(h));
+                text.push_str(suffix);
+                text
+            }
+            Err(template) => format_args_into(template, &[&file_size(bytes), &frames, &dimensions(w, h)]),
+        };
+        if capped {
+            text.push_str(" · ");
+            match self.capped {
+                Ok([prefix, suffix]) => {
+                    text.push_str(prefix);
+                    append_u64(&mut text, frames as u64);
+                    text.push_str(suffix);
+                }
+                Err(template) => text.push_str(&format_args_into(template, &[&frames])),
+            }
+        }
+        text
+    }
+}
+
+// Split once at compile time so dragging only writes the literals and values.
+const fn split_ordered<const N: usize>(template: &'static str) -> Template<N> {
+    let mut parts = [""; N];
+    let mut rest = template.as_bytes();
+    let (mut i, mut n) = (0, 0);
+    while i + 2 < rest.len() {
+        if rest[i] == b'{' && rest[i + 2] == b'}' {
+            if n + 1 >= N || rest[i + 1] != b'0' + n as u8 {
+                return Err(template);
+            }
+            parts[n] = literal(rest.split_at(i).0);
+            n += 1;
+            rest = rest.split_at(i + 3).1;
+            i = 0;
+        } else {
+            i += 1;
+        }
+    }
+    if n + 1 != N {
+        return Err(template);
+    }
+    parts[n] = literal(rest);
+    Ok(parts)
+}
+
+// Both cuts are at ASCII braces, hence also at UTF-8 boundaries.
+const fn literal(bytes: &'static [u8]) -> &'static str {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(_) => panic!("field splits a UTF-8 character"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use lumora_core::clip::TrimRange;
-    use lumora_core::format::{dimensions, file_size};
-    use lumora_core::i18n::format_args_into;
 
     #[test]
     fn only_skip_identical_labels_in_the_same_window() {
@@ -132,13 +177,25 @@ mod tests {
     }
 
     #[test]
+    fn shipped_templates_use_ordered_fields() {
+        for language in Language::ALL {
+            let templates = Templates::get(language);
+            assert!(templates.estimate.is_ok(), "{language:?}");
+            assert!(templates.capped.is_ok(), "{language:?}");
+        }
+    }
+
+    #[test]
+    fn adjacent_fields_and_multibyte_literals_split_at_character_boundaries() {
+        assert_eq!(split_ordered("約{0}{1}畫格{2}"), Ok(["約", "", "畫格", ""]));
+        assert_eq!(split_ordered::<4>("{0} {2}"), Err("{0} {2}"));
+        assert_eq!(split_ordered::<2>("{0}{0}"), Err("{0}{0}"));
+    }
+
+    #[test]
     fn fields_can_repeat_or_move_and_unknown_braces_stay_literal() {
-        let mut text = String::new();
-        append_fields(
-            &mut text,
-            "{2} · {1} · {0} {1} {3} {x} {",
-            &[Field::Bytes(1_250), Field::Frames(2), Field::Dimensions((640, 360))],
-        );
-        assert_eq!(text, "640 × 360 · 2 · 1.2 KB 2 {3} {x} {");
+        let label = EstimateLabel::new(GifEstimate { frames: 2, capped: true, bytes: 1_250 }, (640, 360), Language::En);
+        let template = Templates::new("{2} · {1} · {0} {1} {3} {x} {", "{0}/{0}");
+        assert_eq!(template.render(label), "640 × 360 · 2 · 1.2 KB 2 {3} {x} { · 2/2");
     }
 }
