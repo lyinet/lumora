@@ -17,6 +17,8 @@
 //! crossing the starting point after a large jump.
 //! `-- --memory-7` adds near-limit jumps and long reversals that
 //! grow either buffer during export.
+//! `-- --memory-8` adds sustained fine steps and captures that slow
+//! from large jumps to short strips at either end.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -208,7 +210,8 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
 
 fn main() {
     let sidebar = std::env::args().any(|arg| arg == "--stitch-6");
-    let long_reversals = std::env::args().any(|arg| arg == "--memory-7");
+    let slow_finish = std::env::args().any(|arg| arg == "--memory-8");
+    let long_reversals = slow_finish || std::env::args().any(|arg| arg == "--memory-7");
     let large_jumps = long_reversals || std::env::args().any(|arg| arg == "--memory-6");
     let fine_steps = large_jumps || std::env::args().any(|arg| arg == "--memory-5");
     let memory =
@@ -260,9 +263,19 @@ fn main() {
                 ("deep_down", Case { step: 480, positions: &[4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8], ..down }),
                 ("deep_up", Case { step: 480, positions: &[5, 6, 7, 6, 5, 4, 3, 2, 1, 0], ..down }),
             ];
+            let fine_finishes = [
+                ("slow_down", Case { step: 16, positions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], ..down }),
+                ("settle_down", Case { step: 8, positions: &[0, 40, 80, 120, 121, 122, 123], ..down }),
+                ("settle_up", Case { step: 8, positions: &[123, 83, 43, 3, 2, 1, 0], ..down }),
+                (
+                    "settle_both",
+                    Case { step: 8, positions: &[80, 40, 0, 40, 80, 120, 160, 200, 201, 202, 203], ..down },
+                ),
+            ];
             let jumps = jumps.into_iter().filter(|_| large_jumps);
             let reversals = reversals.into_iter().filter(|_| long_reversals);
-            report_cases::<5>(cases.into_iter().chain(extra).chain(jumps).chain(reversals));
+            let fine_finishes = fine_finishes.into_iter().filter(|_| slow_finish);
+            report_cases::<5>(cases.into_iter().chain(extra).chain(jumps).chain(reversals).chain(fine_finishes));
         } else {
             report_cases::<DEFAULT_SAMPLES>(cases.into_iter());
         }
