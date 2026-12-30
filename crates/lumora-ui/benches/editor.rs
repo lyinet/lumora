@@ -3,6 +3,7 @@
 //! Pass `-- --undo-splice` for single-stroke insertion and deletion replay.
 //! Pass `-- --undo-stroke-edits --short` for strokes replayed with adjacent edits.
 //! Pass `-- --undo-stroke-splices --short` for strokes mixed with edits to other layers.
+//! Pass `-- --undo-stroke-pairs --short` for consecutive pen and highlighter edits.
 //! Pass `-- --undo-series` for runs of 64 individual insertions or deletions.
 //! Pass `-- --undo-interleaved --short` for splices alternating with other edits.
 //! Pass `-- --undo-batches` for consecutive groups, mixed additions and clears.
@@ -942,6 +943,30 @@ fn undo_stroke_splices() {
     }
 }
 
+fn undo_stroke_pairs() {
+    for (layers, long) in [(32, 32), (1024, 2048)] {
+        let original = fixture(layers);
+        let path = |len| (0..len).map(|i| Point::new(f64::from(i) / 4.0, f64::from(i % 31))).collect();
+        let replay = |name: &str, doc: Document, start: &[Annotation]| {
+            let mut editors = vec![Editor::with_document(doc); 8];
+            replay_history(&format!("{name}_{layers}"), &mut editors, start, 2, 2);
+        };
+        for (order, pen, marker) in [("long_short", long, 8), ("short_long", 8, long), ("equal", long, long)] {
+            let mut doc = original.clone();
+            let first = doc.add(Shape::Pen { points: path(pen) }, Style::default());
+            let second = doc.add(Shape::Highlighter { points: path(marker) }, Style::default());
+            let loaded = doc.items().to_vec();
+            replay(&format!("add_{order}"), doc, original.items());
+
+            // Delete from the top of a freshly loaded document, reversing the order.
+            let mut doc = Document::from_parts(original.size(), loaded.clone(), original.crop()).unwrap();
+            assert!(doc.remove(second) && doc.remove(first));
+            assert_eq!(doc.items(), original.items());
+            replay(&format!("delete_{order}"), doc, &loaded);
+        }
+    }
+}
+
 fn undo_series() {
     const STEPS: usize = 64;
     // Individual changes advance the revision once each, with no enclosing batch.
@@ -1350,6 +1375,9 @@ fn main() {
     }
     if std::env::args().any(|s| s == "--undo-stroke-splices") {
         return undo_stroke_splices();
+    }
+    if std::env::args().any(|s| s == "--undo-stroke-pairs") {
+        return undo_stroke_pairs();
     }
     if std::env::args().any(|s| s == "--undo-series") {
         return undo_series();

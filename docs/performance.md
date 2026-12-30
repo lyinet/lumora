@@ -6890,6 +6890,82 @@ The driver alternated the second-pass source and the current source in one relea
 
 指令程式在同一個 release 二進位檔中交替執行第二輪原始碼和目前原始碼。每個情境有三組配對，每個版本每組暖身 3 次並計時 41 次。計時外核對位元組數、請求數、完成、中止和重試行為。隔離建置省略設定模組和 TOML 測試，使用快取相依套件。
 
+## Editor undo and redo, fifteenth pass · 编辑器撤销与重做第十五轮 · 編輯器復原與重做第十五輪
+
+**AU15** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-15.tsv) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs) · [Document](../crates/lumora-core/src/annotate/document.rs) · Lumora 0.7.0 · A = `ed4d9c4c0730` · B = `work`
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate:: -- --test-threads=1
+for suite in undo-stroke-pairs undo-stroke-splices undo-stroke-edits undo-splice undo-interleaved; do
+    cargo bench --locked -j 1 -p lumora-ui --bench editor -- "--$suite" --short
+done
+```
+
+| Group or case · 分组或用例 · 分組或案例 | Σ P50 µs · A → B | A/B | Δ time · 耗时 · 耗時 | B < A |
+|---|---:|---:|---:|---:|
+| AU15 (24) | 92.4335 → 36.8700 | 2.51× | -60.11% | 556/768 |
+| Restore · 恢复笔迹 · 復原筆跡 (12) | 83.4155 → 27.8870 | 2.99× | -66.57% | 375/384 |
+| Remove · 移除笔迹 · 移除筆跡 (12) | 9.0180 → 8.9830 | 1.00× | -0.39% | 181/384 |
+| 32 layers · 32 层 · 32 層 (12) | 8.7490 → 7.5410 | 1.16× | -13.81% | 249/384 |
+| 1,024 layers · 1,024 层 · 1,024 層 (12) | 83.6845 → 29.3290 | 2.85× | -64.95% | 307/384 |
+| AU14 (16) | 9.4815 → 9.4405 | 1.00× | -0.43% | 231/512 |
+| AU13 (16) | 11.1890 → 11.1925 | 1.00× | +0.03% | 222/512 |
+| AU7 (8) | 2.9245 → 2.9240 | 1.00× | -0.02% | 95/256 |
+| AU12 (24) | 43.1500 → 42.4275 | 1.02× | -1.67% | 464/768 |
+| Controls · 旧项合计 · 舊項合計 (64) | 66.7450 → 65.9845 | 1.01× | -1.14% | 1012/2048 |
+| All · 全部 (88) | 159.1785 → 102.8545 | 1.55× | -35.38% | 1568/2816 |
+| `undo_add_long_short_32` | 0.5705 → 0.5710 | 1.00× | +0.09% | 14/32 |
+| `redo_add_long_short_32` | 0.8515 → 0.6505 | 1.31× | -23.61% | 29/32 |
+| `undo_delete_long_short_32` | 0.9010 → 0.6960 | 1.29× | -22.75% | 30/32 |
+| `redo_delete_long_short_32` | 0.5410 → 0.5810 | 0.93× | +7.39% | 4/32 |
+| `undo_add_short_long_32` | 0.5710 → 0.5610 | 1.02× | -1.75% | 15/32 |
+| `redo_add_short_long_32` | 0.8215 → 0.6410 | 1.28× | -21.97% | 31/32 |
+| `undo_delete_short_long_32` | 0.9065 → 0.6310 | 1.44× | -30.39% | 31/32 |
+| `redo_delete_short_long_32` | 0.5555 → 0.5610 | 0.99× | +0.99% | 8/32 |
+| `undo_add_equal_32` | 0.5610 → 0.5510 | 1.02× | -1.78% | 19/32 |
+| `redo_add_equal_32` | 0.9420 → 0.7410 | 1.27× | -21.34% | 31/32 |
+| `undo_delete_equal_32` | 0.9665 → 0.7765 | 1.24× | -19.66% | 31/32 |
+| `redo_delete_equal_32` | 0.5610 → 0.5800 | 0.97× | +3.39% | 6/32 |
+| `undo_add_long_short_1024` | 0.9065 → 0.9510 | 0.95× | +4.91% | 12/32 |
+| `redo_add_long_short_1024` | 10.0550 → 0.9220 | 10.91× | -90.83% | 32/32 |
+| `undo_delete_long_short_1024` | 10.2350 → 0.9865 | 10.38× | -90.36% | 32/32 |
+| `redo_delete_long_short_1024` | 1.0010 → 0.9315 | 1.07× | -6.94% | 26/32 |
+| `undo_add_short_long_1024` | 0.8665 → 0.9110 | 0.95× | +5.14% | 13/32 |
+| `redo_add_short_long_1024` | 9.8295 → 0.8915 | 11.03× | -90.93% | 32/32 |
+| `undo_delete_short_long_1024` | 9.9350 → 0.9615 | 10.33× | -90.32% | 32/32 |
+| `redo_delete_short_long_1024` | 0.8460 → 0.8810 | 0.96× | +4.14% | 13/32 |
+| `undo_add_equal_1024` | 0.9765 → 0.9115 | 1.07× | -6.66% | 24/32 |
+| `redo_add_equal_1024` | 18.7330 → 9.5040 | 1.97× | -49.27% | 32/32 |
+| `undo_delete_equal_1024` | 19.2390 → 10.4855 | 1.83× | -45.50% | 32/32 |
+| `redo_delete_equal_1024` | 1.0615 → 0.9920 | 1.07× | -6.55% | 27/32 |
+| `redo_delete_pen_32` | 0.3200 → 0.3410 | 0.94× | +6.56% | 2/32 |
+| `undo_insert_pen_32` | 0.3205 → 0.3400 | 0.94× | +6.08% | 3/32 |
+| `redo_delete_crop_1024` | 1.2020 → 1.2520 | 0.96× | +4.16% | 5/32 |
+
+**English** · Time across the 24 new cases fell 60.11% (2.51×). Restoring strokes accounted for most of the gain. At 1,024 layers, redoing a short pen stroke followed by a long highlighter stroke fell from 9.8295 to 0.8915 µs. With two equally long strokes it fell from 18.7330 to 9.5040 µs. History can keep only one extra point buffer. It can let one different stroke of equal or shorter length pass, then switch on the next restore miss.
+
+Seven new cases slowed down, all on removal. The largest increase was 7.39% for `redo_delete_long_short_32` (+0.0400 µs). Of 64 controls, 25 slowed down. The table includes the three largest relative increases among controls. New cases improved in both batches (−59.65%, −60.75%). Controls changed direction (+0.85%, −3.02%), so their combined −1.14% is inconclusive.
+
+Each sample times two undos or two redos in each of eight editors, including redraw signal checks. The pen precedes the highlighter on insertion. Deletion reverses that order in a freshly loaded document. Names give pen length first. Short strokes have 8 points. Long strokes have 32 points at 32 background layers and 2,048 at 1,024. Equal pairs use two long strokes. Setup, state checks and drawing are outside the timer.
+
+The commands above target a workspace with dependencies installed. Offline resolution lacked `toml`. Both isolated builds used the same updated driver and differed only in `document.rs`. The isolated tests omitted the TOML preference test. Both builds used `itoa` 1.0.18 and `syn` 3.0.9. The workspace locks 1.0.19 and 3.0.10 respectively. Native macOS drawing was outside scope. Linux x86_64, AMD EPYC 9D25, CPU 1, rustc 1.99.1, thin LTO, one codegen unit. Runs 1–4 are the original measurements and 5–8 the repeat after rebuilding identical binaries. Each run used AB BA BA AB, with one warm-up and nine samples per case per process. For each build and case, take the median of 32 process P50s in milliseconds, convert to µs and sum before rounding. Wins compare paired P50s. Groups overlap.
+
+**简体中文** · 新增 24 项的合计耗时下降 60.11%（2.51×），主要收益来自恢复笔迹。在 1,024 个背景图层上，重做先加短画笔再加长荧光笔的两步操作，耗时从 9.8295 降至 0.8915 µs。两条同为长笔迹时，从 18.7330 降至 9.5040 µs。历史最多额外保留一份点缓冲。恢复另一条较短或等长的笔迹时，可以保留原缓冲一次，下一次恢复仍未命中就切换。
+
+新增用例中有 7 项变慢，均为移除笔迹，最大回退是 `redo_delete_long_short_32`，增加 7.39%（0.0400 µs）。64 个旧项中有 25 项变慢，表中列出相对增幅最大的 3 项。两批新增项耗时均下降（−59.65%、−60.75%）。旧项两批方向相反（+0.85%、−3.02%），合计下降 1.14%，尚不能确认有稳定收益。
+
+每个样本计时 8 个编辑器各撤销或重做两步，包括检查重绘信号。新增时先画笔后荧光笔，删除时重新加载文档并按相反顺序操作。名称先列画笔长度。短笔迹为 8 点，32 和 1,024 个背景图层下的长笔迹分别为 32 和 2,048 点，等长组使用两条长笔迹。准备、状态核对和绘制不计时。
+
+上方命令供依赖齐全的工作区复现。离线环境缺少 `toml`，两版隔离构建使用同一新版驱动，仅 `document.rs` 不同。隔离测试跳过了 TOML 语言偏好测试，未测 macOS 原生绘制。两版均使用 `itoa` 1.0.18 和 `syn` 3.0.9，工作区分别锁定在 1.0.19 和 3.0.10。环境为 Linux x86_64、AMD EPYC 9D25、CPU 1、rustc 1.99.1、thin LTO、单代码生成单元。第 1–4 组为首测，第 5–8 组在重建并确认两版二进制各自一致后复测。每组顺序为 AB BA BA AB，每进程每项预热 1 次、采样 9 次。每版每项取 32 个进程 P50 的中位数，从毫秒换算为微秒，先求和再舍入。胜数逐对比较 P50，分组有重叠。
+
+**繁體中文** · 新增 24 項的合計耗時下降 60.11%（2.51×），主要收益來自復原筆跡。在 1,024 個背景圖層上，重做先加短畫筆再加長螢光筆的兩步操作，耗時從 9.8295 降至 0.8915 µs。兩條同為長筆跡時，從 18.7330 降至 9.5040 µs。歷程最多額外保留一份點緩衝區。復原另一條較短或等長的筆跡時，可以保留原緩衝區一次，下一次復原仍未命中就切換。
+
+新增案例中有 7 項變慢，均為移除筆跡，最大回退是 `redo_delete_long_short_32`，增加 7.39%（0.0400 µs）。64 個舊項中有 25 項變慢，表中列出相對增幅最大的 3 項。兩批新增項耗時均下降（−59.65%、−60.75%）。舊項兩批方向相反（+0.85%、−3.02%），合計下降 1.14%，尚無法確認有穩定收益。
+
+每個樣本計時 8 個編輯器各復原或重做兩步，包含檢查重繪訊號。新增時先畫筆後螢光筆，刪除時重新載入文件並按相反順序操作。名稱先列畫筆長度。短筆跡為 8 點，32 和 1,024 個背景圖層下的長筆跡分別為 32 和 2,048 點，等長組使用兩條長筆跡。準備、狀態核對和繪製不計時。
+
+上方指令供相依套件齊全的工作區重現。離線環境缺少 `toml`，兩版隔離建置使用同一新版驅動，僅 `document.rs` 不同。隔離測試略過了 TOML 語言偏好測試，未測 macOS 原生繪製。兩版均使用 `itoa` 1.0.18 和 `syn` 3.0.9，工作區分別鎖定在 1.0.19 和 3.0.10。環境為 Linux x86_64、AMD EPYC 9D25、CPU 1、rustc 1.99.1、thin LTO、單一程式碼產生單元。第 1–4 組為初測，第 5–8 組在重新建置並確認兩版執行檔各自一致後複測。每組順序為 AB BA BA AB，每個行程每項預熱 1 次、取樣 9 次。每版每項取 32 個行程 P50 的中位數，從毫秒換算為微秒，先求和再捨入。勝數逐對比較 P50，分組有重疊。
+
 ## Editor undo and redo, fourteenth pass · 编辑器撤销与重做第十四轮 · 編輯器復原與重做第十四輪
 
 **AU14** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-14.tsv) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs) · [Document](../crates/lumora-core/src/annotate/document.rs) · Lumora 0.7.0 · A = `8afd6be` · B = `work`
