@@ -4,6 +4,8 @@
 //! Use `-- --parts-short` for the same cases with one warmup and nine samples.
 //! Use `-- --parts-reuse-short` to retain a multipart buffer across each case's ten calls.
 //! On Linux, `-- --parts-reads` counts reads separately from the timing runs.
+//! Add `--parts-resize` to the short or read runs to change the file during begin.
+//! Add `--expect-late-abort` only when measuring the pre-check baseline.
 
 use std::fs::{self, File};
 use std::hint::black_box;
@@ -21,11 +23,18 @@ const LARGE: usize = 4 * PART_BYTES + TAIL;
 const RUNS: usize = 9;
 
 #[derive(Clone, Copy)]
+struct Resize {
+    len: usize,
+    expect_late_abort: bool,
+}
+
+#[derive(Clone, Copy)]
 struct Case {
     name: &'static str,
     len: usize,
     fail_part: usize,
     failures: usize,
+    resize: Option<Resize>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +50,7 @@ struct Stats {
 struct Sink {
     case: Case,
     multipart: bool,
+    writer: Option<File>,
     stats: Mutex<Stats>,
 }
 
@@ -96,6 +106,9 @@ impl MultipartStore for Sink {
     ) -> Result<Box<dyn MultipartUpload + '_>, ShareError> {
         assert_eq!(len, self.case.len as u64);
         self.stats.lock().unwrap().begins += 1;
+        if let Some(resize) = self.case.resize {
+            self.writer.as_ref().unwrap().set_len(resize.len as u64)?;
+        }
         Ok(Box::new(self))
     }
 }
@@ -120,6 +133,18 @@ impl MultipartUpload for &Sink {
 impl Case {
     // Independently account for bytes through the failed part, including its final byte.
     fn expected(self, enabled: bool) -> Stats {
+        if let Some(resize) = self.resize {
+            // A short final part cannot be sent. Growth used to be caught
+            // only after the last announced byte had already been sent.
+            let sent = if !resize.expect_late_abort {
+                0
+            } else if resize.len < self.len {
+                resize.len / PART_BYTES * PART_BYTES
+            } else {
+                self.len
+            };
+            return Stats { begins: 1, aborts: 1, puts: sent.div_ceil(PART_BYTES), sent, ..Stats::default() };
+        }
         let multipart = enabled && self.len > PART_BYTES;
         let success = self.failures < 3;
         let prefix = (self.fail_part - 1) * PART_BYTES;
@@ -137,8 +162,9 @@ impl Case {
         }
     }
 
-    fn measure(self, source: &ShareSource, multipart: bool, buffer: Option<&mut MultipartBuffer>) -> u128 {
-        let store = Sink { case: self, multipart, stats: Mutex::default() };
+    fn measure(self, source: &ShareSource, multipart: bool, buffer: Option<&mut MultipartBuffer>) -> (u128, Stats) {
+        let writer = self.resize.map(|_| File::options().write(true).open(source.path()).unwrap());
+        let store = Sink { case: self, multipart, writer, stats: Mutex::default() };
         let adapter = S3CompatibleShareAdapter::new(store, "bench");
         let start = Instant::now();
         let result = match buffer {
@@ -146,16 +172,25 @@ impl Case {
             None => adapter.publish_at(source, ShareOptions::default(), 100),
         };
         let nanos = start.elapsed().as_nanos();
-        if self.failures < 3 {
+        let store = adapter.into_store();
+        if let Some(resize) = self.resize {
+            store.writer.unwrap().set_len(self.len as u64).unwrap();
+            if resize.len < self.len {
+                assert!(matches!(result, Err(ShareError::Io(e)) if e.kind() == ErrorKind::UnexpectedEof));
+            } else {
+                assert!(matches!(result, Err(ShareError::InvalidSource(_))));
+            }
+        } else if self.failures < 3 {
             black_box(result.unwrap());
         } else {
             assert!(matches!(result, Err(ShareError::Io(e)) if e.kind() == ErrorKind::ConnectionReset));
         }
-        assert_eq!(adapter.into_store().stats.into_inner().unwrap(), self.expected(multipart));
-        nanos
+        let stats = store.stats.into_inner().unwrap();
+        assert_eq!(stats, self.expected(multipart));
+        (nanos, stats)
     }
 
-    fn run_reads(self, source: &ShareSource) {
+    fn run_reads(self, source: &ShareSource, report_parts: bool) {
         // One read per snapshot, including the read counted by the next snapshot.
         fn syscr() -> u64 {
             let mut buf = [0; 1024];
@@ -175,9 +210,13 @@ impl Case {
             let mut buffer = (mode == "reuse").then(MultipartBuffer::default);
             for sample in 0..=RUNS {
                 let start = syscr();
-                self.measure(source, true, buffer.as_mut());
+                let (_, stats) = self.measure(source, true, buffer.as_mut());
                 let reads = syscr() - start - 1;
-                println!("{mode}\tupload_{}\t{sample}\t{reads}", self.name);
+                if report_parts {
+                    println!("{mode}\tupload_{}\t{sample}\t{reads}\t{}\t{}", self.name, stats.puts, stats.sent);
+                } else {
+                    println!("{mode}\tupload_{}\t{sample}\t{reads}", self.name);
+                }
             }
         }
     }
@@ -189,7 +228,7 @@ impl Case {
         }
         let mut times = [0; SAMPLES];
         for sample in &mut times {
-            *sample = self.measure(source, true, buffer.as_mut());
+            *sample = self.measure(source, true, buffer.as_mut()).0;
         }
         times.sort_unstable();
         let p50 = times[SAMPLES / 2] as f64 / 1e6;
@@ -203,7 +242,7 @@ impl Case {
         for round in 0..=RUNS {
             for order in 0..2 {
                 let mode = (group + round + order) % 2;
-                let nanos = self.measure(source, mode == 1, None);
+                let (nanos, _) = self.measure(source, mode == 1, None);
                 if round > 0 {
                     samples[mode][round - 1] = nanos;
                 }
@@ -232,6 +271,8 @@ impl Case {
 
 fn main() {
     let reads = std::env::args().any(|arg| arg == "--parts-reads");
+    let resize = std::env::args().any(|arg| arg == "--parts-resize");
+    let expect_late_abort = std::env::args().any(|arg| arg == "--expect-late-abort");
     assert!(!reads || cfg!(target_os = "linux"), "Linux only · 仅限 Linux · 僅限 Linux");
     let path = std::env::temp_dir().join(format!("lumora-upload-bench-{}.mp4", std::process::id()));
     let mut file = File::create_new(&path).unwrap();
@@ -246,7 +287,11 @@ fn main() {
     let reuse = std::env::args().any(|arg| arg == "--parts-reuse-short");
     let short = reuse || std::env::args().any(|arg| arg == "--parts-short");
     let parts_only = reads || short || std::env::args().any(|arg| arg == "--parts");
-    if reads {
+    assert!(!resize || short || reads);
+    assert!(!expect_late_abort || resize);
+    if reads && resize {
+        println!("mode\tmetric\tsample\tsyscr\tputs\tsent_bytes");
+    } else if reads {
         println!("mode\tmetric\tsample\tsyscr");
     } else if parts_only {
         println!("metric\tsamples\tp50_ms\tp95_ms");
@@ -257,7 +302,7 @@ fn main() {
     }
     let run = |case: Case| {
         if reads {
-            case.run_reads(&source);
+            case.run_reads(&source, resize);
         } else if short {
             case.run_parts::<RUNS>(&source, 1, reuse);
         } else if parts_only {
@@ -268,17 +313,23 @@ fn main() {
             }
         }
     };
+    let clean = Case { name: "clean", len: LARGE, fail_part: 1, failures: 0, resize: None };
     for (name, fail_part, failures) in
         [("clean", 1, 0), ("middle", 3, 1), ("tail", 5, 1), ("twice", 5, 2), ("exhausted", 5, 3)]
     {
-        run(Case { name, len: LARGE, fail_part, failures });
+        run(Case { name, fail_part, failures, ..clean });
+    }
+    if resize {
+        for (name, len) in [("shrink", LARGE - 1), ("grow", LARGE + 1)] {
+            run(Case { name, resize: Some(Resize { len, expect_late_abort }), ..clean });
+        }
     }
     let shrink = |len: usize| fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(len as u64).unwrap();
     if parts_only {
         shrink(PART_BYTES + 1);
-        run(Case { name: "boundary", len: PART_BYTES + 1, fail_part: 1, failures: 0 });
+        run(Case { name: "boundary", len: PART_BYTES + 1, ..clean });
     }
     shrink(TAIL);
-    run(Case { name: "small", len: TAIL, fail_part: 1, failures: 0 });
+    run(Case { name: "small", len: TAIL, ..clean });
     fs::remove_file(path).unwrap();
 }

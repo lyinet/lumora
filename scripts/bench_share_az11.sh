@@ -6,21 +6,30 @@ pairs=4
 round=az11
 portable=0
 reads=0
-if [[ ${1:-} == --az12 ]]; then
-  base=f2fcd5e
-  pairs=6
-  round=az12
+resize=0
+metrics="clean middle tail twice exhausted boundary small"
+if [[ ${1:-} == --az12 || ${1:-} == --az13 ]]; then
+  round=${1#--}
+  if [[ $round == az13 ]]; then
+    base=8948891
+    resize=1
+    metrics="clean middle tail twice exhausted shrink grow boundary small"
+  else
+    base=f2fcd5e
+    az12_work=c40a6bc
+    pairs=6
+  fi
   shift
   if [[ ${1:-} == --portable ]]; then
     portable=1
-    round=az12-portable
+    round+=-portable
     shift
   fi
   if [[ ${1:-} == --reads ]]; then reads=1; shift; fi
 fi
 if (( !reads )) && [[ ${1:-} == --smoke ]]; then pairs=1; shift; fi
 if (( $# )); then
-  echo "Usage · 使用方法 · 使用方式  bash scripts/bench_share_az11.sh { [--smoke] | --az12 [--portable] [--smoke | --reads] }" >&2
+  echo "Usage · 使用方法 · 使用方式  bash scripts/bench_share_az11.sh { [--smoke] | { --az12 | --az13 } [--portable] [--smoke | --reads] }" >&2
   exit 2
 fi
 
@@ -36,6 +45,11 @@ taskset -pc "${CPU:-1}" $$ >/dev/null
 pkg=crates/lumora-core
 git archive "$base:$pkg" benches/share_upload.rs src/share.rs src/share/{local,policy_tests,upload,upload_tests}.rs |
   tar -xm -C "$d"
+if ((resize)); then
+  cp "$pkg/benches/share_upload.rs" "$d/benches/"
+elif ((reads)); then
+  git show "$az12_work:$pkg/benches/share_upload.rs" > "$d/benches/share_upload.rs"
+fi
 git show "$base:$pkg/src/lumora_doc.rs" | sed -n '
   /^use std::path::{Path, PathBuf};$/p
   /^pub fn temp_path_for(/,/^}/p
@@ -72,6 +86,16 @@ build_variant() {
   if [[ $v != base ]] && cmp -s "$d/base" "$d/$v"; then exit 1; fi
 }
 
+run_driver() {
+  local v=$1
+  local -a args=("$2")
+  if ((resize)); then
+    args+=(--parts-resize)
+    if [[ $v == base ]]; then args+=(--expect-late-abort); fi
+  fi
+  "$d/$v" "${args[@]}"
+}
+
 # Within each pass alternate AB and BA. Swap which mode goes first
 # for the second block so each version runs at every position.
 run_series() {
@@ -88,9 +112,9 @@ run_series() {
       if [[ $mode == reuse ]]; then flag=--parts-reuse-short; fi
       for pos in 0 1; do
         v=${order[pos]}
-        "$d/$v" "$flag" | tee "$dir/$series-$pair-$mode-$v.log" |
-          awk -v s="$series" -v p="$pair" -v i="$((pos+1))" -v m="$mode" -v v="$v" '
-            BEGIN { FS=OFS="\t"; n=split("clean middle tail twice exhausted boundary small",names," ") }
+        run_driver "$v" "$flag" | tee "$dir/$series-$pair-$mode-$v.log" |
+          awk -v s="$series" -v p="$pair" -v i="$((pos+1))" -v m="$mode" -v v="$v" -v metrics="$metrics" '
+            BEGIN { FS=OFS="\t"; n=split(metrics,names," ") }
             NR==1 { if ($0!="metric\tsamples\tp50_ms\tp95_ms") exit 1; next }
             {
               if (NF!=4 || $1!=("upload_" names[NR-1]) || $2!=9) exit 1
@@ -104,6 +128,8 @@ run_series() {
 }
 compare() {
   local dir=$1 candidate=$2 series_count=1
+  local -a cases
+  read -r -a cases <<< "$metrics"
   mkdir -p "$dir"
   printf 'series\tpair\torder\tmode\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$dir/results.tsv"
   run_series "$dir" "$candidate" first 0 fresh reuse
@@ -122,7 +148,7 @@ compare() {
       run_series "$dir" "$candidate" reuse_first 0 reuse fresh
     fi
   fi
-  test "$(wc -l < "$dir/results.tsv")" -eq $((1 + 28 * pairs * series_count))
+  test "$(wc -l < "$dir/results.tsv")" -eq $((1 + 4 * ${#cases[@]} * pairs * series_count))
   echo "$dir/results.tsv"
 }
 
@@ -132,31 +158,45 @@ cp "$upload" "$d/base.rs"
 if [[ $round != az11 ]]; then
   # Compare just upload.rs. Optionally exercise the bounded read_to_end
   # fallback on Linux in both builds, leaving other platform choices intact.
-  cp "$pkg/src/share/upload.rs" "$d/work.rs"
-  if ((reads)); then
-    # Keep probe code out of the frozen timing driver.
-    cp "$pkg/benches/share_upload.rs" "$d/benches/"
-    printf 'version\tmode\tmetric\tsample\tsyscr\n' > "$d/reads.tsv"
+  if ((resize)); then
+    cp "$pkg/src/share/upload.rs" "$d/work.rs"
+  else
+    # The AZ12 parent module predates the shared read_into_spare helper.
+    git show "$az12_work:$pkg/src/share/upload.rs" > "$d/work.rs"
   fi
   for v in base work; do
     if ((portable)); then
-      sed -e 's/^#\[cfg(unix)\]$/#[cfg(any())]/' -e '/^#\[cfg(not(unix))\]$/d' "$d/$v.rs" > "$upload"
+      # The cfg attributes moved inside read_first_part after AZ12.
+      sed -e 's/^\([[:blank:]]*\)#\[cfg(unix)\]$/\1#[cfg(any())]/' \
+          -e '/^[[:blank:]]*#\[cfg(not(unix))\]$/d' "$d/$v.rs" > "$upload"
+      grep -q 'file.take(len as u64).read_to_end(buffer)' "$upload"
+      if grep -q '#\[cfg(unix)\]' "$upload"; then exit 1; fi
     else
       cp "$d/$v.rs" "$upload"
     fi
     build_variant "$v"
-    if ((reads)); then
-      "$d/$v" --parts-reads | awk -v v="$v" '
-        BEGIN { FS=OFS="\t" }
-        NR==1 { if ($0!="mode\tmetric\tsample\tsyscr") exit 1; next }
+  done
+  if ((!reads)); then compare "$d" work; fi
+  # AZ13 records calls and bytes from the same binaries, outside timing.
+  if ((reads || resize)); then
+    header=$'mode\tmetric\tsample\tsyscr'
+    if ((resize)); then header+=$'\tputs\tsent_bytes'; fi
+    printf 'version\t%s\n' "$header" > "$d/reads.tsv"
+    for v in base work; do
+      run_driver "$v" --parts-reads | awk -v v="$v" -v metrics="$metrics" -v header="$header" '
+        BEGIN { FS=OFS="\t"; n=split(metrics,names," "); cols=split(header,fields,"\t") }
+        NR==1 { if ($0!=header) exit 1; next }
         {
-          if (NF!=4 || $1!~/^(fresh|reuse)$/ || $3!=(NR-2)%10 || $4!~/^[1-9][0-9]*$/) exit 1
+          i=NR-2
+          if (NF!=cols || $1!=(i%20<10?"fresh":"reuse") || $2!=("upload_" names[int(i/20)+1])) exit 1
+          if ($3!=i%10 || $4!~/^[1-9][0-9]*$/) exit 1
+          if (cols==6 && ($5!~/^[0-9]+$/ || $6!~/^[0-9]+$/)) exit 1
           print v,$0
         }
-        END { if (NR!=141) exit 1 }' >> "$d/reads.tsv"
-    fi
-  done
-  if ((reads)); then echo "$d/reads.tsv"; else compare "$d" work; fi
+        END { if (NR!=1+n*20) exit 1 }' >> "$d/reads.tsv"
+    done
+    echo "$d/reads.tsv"
+  fi
   exit 0
 fi
 

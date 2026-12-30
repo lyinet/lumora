@@ -25,7 +25,7 @@ enum Fault {
     Start,
     Finish,
     Link,
-    TruncateOnBegin,
+    ResizeOnBegin(u64),
     TruncateAndRetry(u32),
     Resize(u32, u64),
 }
@@ -152,8 +152,8 @@ impl MultipartStore for Store {
         if self.fault == Fault::Start {
             return Err(Error::from(ErrorKind::TimedOut).into());
         }
-        if self.fault == Fault::TruncateOnBegin {
-            fs::OpenOptions::new().write(true).open(self.source.path())?.set_len(17)?;
+        if let Fault::ResizeOnBegin(len) = self.fault {
+            fs::OpenOptions::new().write(true).open(self.source.path())?.set_len(len)?;
         }
         Ok(Box::new(self))
     }
@@ -251,9 +251,9 @@ fn batch_reuses_storage_across_short_tails_failures_and_different_payloads() {
         result
     };
 
-    // A failed first read must leave both cold and initialized buffers reusable.
+    // A failed start must leave both cold and initialized buffers reusable.
     for tail in [1, 13] {
-        let err = send(Store::new(P + tail, Fault::TruncateOnBegin), &[Begin, Abort]).unwrap_err();
+        let err = send(Store::new(P + tail, Fault::ResizeOnBegin(17)), &[Begin, Abort]).unwrap_err();
         assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
         send(Store::new(P + tail, Fault::None), &[Begin, Part(1, P), Part(2, tail), Complete, Url]).unwrap();
     }
@@ -351,9 +351,11 @@ fn permanent_error_and_lifecycle_failures_do_not_replay() {
 }
 
 #[test]
-fn short_first_read_aborts_without_sending_partial_bytes() {
-    let err = publish(Store::new(P + 1, Fault::TruncateOnBegin), &[Begin, Abort]).unwrap_err();
+fn resize_during_begin_aborts_before_sending_even_a_complete_first_part() {
+    let err = publish(Store::new(P + 1, Fault::ResizeOnBegin(P as u64)), &[Begin, Abort]).unwrap_err();
     assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
+    let err = publish(Store::new(P + 1, Fault::ResizeOnBegin(P as u64 + 2)), &[Begin, Abort]).unwrap_err();
+    assert!(matches!(err, ShareError::InvalidSource(_)));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Sequential uploads. The store owns the upload ID and the ordered part receipts.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 use std::time::Duration;
 
 use super::{S3CompatibleStore, ShareError, ShareObjectMetadata, ShareSource};
@@ -96,7 +96,7 @@ pub(super) fn put(
 }
 
 // A part can only be sent in full, even when the file shrinks mid-read.
-fn read_first_part(file: &mut File, buffer: &mut Vec<u8>, len: usize) -> std::io::Result<()> {
+fn read_first_part(file: &mut File, buffer: &mut Vec<u8>, len: usize) -> io::Result<()> {
     let start = buffer.len();
     #[cfg(unix)]
     let read = super::read_into_spare(file, buffer, len)?;
@@ -104,13 +104,13 @@ fn read_first_part(file: &mut File, buffer: &mut Vec<u8>, len: usize) -> std::io
     let read = file.take(len as u64).read_to_end(buffer)?;
     if read != len {
         buffer.truncate(start);
-        return Err(std::io::ErrorKind::UnexpectedEof.into());
+        return Err(io::ErrorKind::UnexpectedEof.into());
     }
     Ok(())
 }
 
 impl MultipartBuffer {
-    fn read_part(&mut self, file: &mut File, len: usize) -> std::io::Result<&[u8]> {
+    fn read_part(&mut self, file: &mut File, len: usize) -> io::Result<&[u8]> {
         let buffer = &mut self.bytes;
         if !buffer.is_empty() {
             // Keep a full part initialized across tails and uploads. Only the
@@ -144,6 +144,15 @@ fn send_parts(
     total_bytes: u64,
     scratch: Option<&mut MultipartBuffer>,
 ) -> Result<(), ShareError> {
+    // Starting a remote upload can take long enough for the source to change.
+    // Check the open file before allocating or sending any doomed parts.
+    let length_changed = || ShareError::InvalidSource("file length changed during upload".into());
+    match file.metadata()?.len().cmp(&total_bytes) {
+        std::cmp::Ordering::Less => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
+        std::cmp::Ordering::Greater => return Err(length_changed()),
+        std::cmp::Ordering::Equal => {}
+    }
+
     // Keep the single-use allocation local so it drops before complete or abort.
     let mut local = MultipartBuffer::default();
     let buffer = scratch.unwrap_or(&mut local);
@@ -158,7 +167,7 @@ fn send_parts(
     }
     // A resize can also occur while the transport is sending the last part.
     if file.metadata()?.len() != total_bytes {
-        return Err(ShareError::InvalidSource("file length changed during upload".into()));
+        return Err(length_changed());
     }
     Ok(())
 }
@@ -197,8 +206,28 @@ fn first_part_rejects_early_eof_without_publishing_a_prefix() {
     let mut buffer = Vec::with_capacity(8);
     buffer.push(99);
     let err = read_first_part(&mut file, &mut buffer, 3).unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
     assert_eq!(buffer, [99]);
+    drop(file);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn failed_first_read_leaves_scratch_ready_for_another_upload() {
+    let path = std::env::temp_dir().join(format!("lumora-short-part-{}", super::new_share_id().unwrap()));
+    fs::write(&path, [1, 2]).unwrap();
+    let mut scratch = MultipartBuffer::default();
+    let mut file = File::open(&path).unwrap();
+    let err = scratch.read_part(&mut file, PART_BYTES).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    assert!(scratch.bytes.is_empty());
+    drop(file);
+
+    fs::write(&path, vec![7; PART_BYTES]).unwrap();
+    let mut file = File::open(&path).unwrap();
+    let part = scratch.read_part(&mut file, PART_BYTES).unwrap();
+    assert_eq!(part.len(), PART_BYTES);
+    assert!(part.iter().all(|&b| b == 7));
     drop(file);
     fs::remove_file(path).unwrap();
 }
