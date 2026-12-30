@@ -299,6 +299,19 @@ impl HistorySearch {
         if count == 0 {
             return;
         }
+        // A filter applied after loading several pages can leave keys at
+        // snapshot indices. Gather them before row alignment trims the cache.
+        // Hits increase, so moving a key left cannot overwrite a later source.
+        if keys.len() > count && previous.len() < previous.items.len() {
+            for (row, &index) in previous.hits.iter().enumerate() {
+                if index >= keys.len() {
+                    break;
+                }
+                if index != row && matches!(keys[index], Some((tag, _)) if tag == index) {
+                    keys[row] = keys[index].take();
+                }
+            }
+        }
         if same_cells {
             // same_cell already checked the visible rows. A slot can still
             // belong to an earlier search or a partially consumed page.
@@ -1409,8 +1422,7 @@ mod tests {
                 match row {
                     0 => assert!(Rc::ptr_eq(&old[0], &key)),
                     1 | 2 => assert!(!old.iter().any(|k| Rc::ptr_eq(k, &key))),
-                    _ if filter == Filter::Screenshots => assert!(Rc::ptr_eq(old.last().unwrap(), &key)),
-                    _ => {}
+                    _ => assert!(Rc::ptr_eq(old.last().unwrap(), &key)),
                 }
             }
         }
@@ -1458,6 +1470,32 @@ mod tests {
     }
 
     #[test]
+    fn filtered_refresh_keeps_snapshot_keys_except_for_changed_files() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let mut items: Vec<_> = (0..18)
+            .map(|i| {
+                let name = if i % 3 == 2 { "截图" } else { "Capture" };
+                HistoryItem::new(format!("dir/{name}-{i:02}.png").into(), ItemKind::Screenshot, meta)
+            })
+            .collect();
+        let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
+        let loaded: Vec<_> = search.thumbnail_rows(items.len()).map(|(_, k)| k).collect();
+        assert!(search.set_query("截图"));
+        let old: Vec<_> = search.thumbnail_rows(6).map(|(_, k)| k).collect();
+        assert!(old.iter().enumerate().all(|(row, k)| Rc::ptr_eq(k, &loaded[row * 3 + 2])));
+        items[5].modified_at += 1;
+        items[8].size_bytes += 1;
+        items[11].path = "dir//截图-11.png".into();
+        items.remove(0); // A hidden deletion changes every snapshot index.
+        assert!(search.replace_items(Rc::new(items), 6));
+        assert_eq!(search.thumbnail_keys.borrow().len(), 6);
+        for (row, (item, key)) in search.thumbnail_rows(6).enumerate() {
+            assert_eq!(key.as_ref(), item.thumb_key());
+            assert_eq!(Rc::ptr_eq(&old[row], &key), matches!(row, 0 | 4 | 5));
+        }
+    }
+
+    #[test]
     fn unchanged_filtered_refresh_retags_only_matching_slots() {
         let mut items = sample();
         let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
@@ -1468,7 +1506,7 @@ mod tests {
         assert!(!search.replace_items(Rc::new(items.clone()), 1));
         let (_, movie) = search.thumbnail_rows(1).next().unwrap();
         assert_eq!(movie.as_ref(), items[1].thumb_key());
-        assert_ne!(movie, keys[0]);
+        assert!(Rc::ptr_eq(&movie, &keys[2]));
         items.remove(0);
         assert!(!search.replace_items(Rc::new(items.clone()), 1));
         let (_, again) = search.thumbnail_rows(1).next().unwrap();

@@ -168,7 +168,7 @@ fn refresh() {
     // An equal number of arrivals and removals leaves the hit count unchanged.
     let offset_one = Rc::new(batch[1..PAGE + 1].to_vec());
     let offset_eight = Rc::new(batch[8..].to_vec());
-    for (metric, prior, after, redraw) in [
+    let unfiltered = [
         ("memory_prepend_120", &before, &Rc::new(added), true),
         ("memory_remove_120", &before, &Rc::new(before[1..].to_vec()), true),
         ("memory_edit_120", &before, &Rc::new(edited), true),
@@ -186,10 +186,40 @@ fn refresh() {
         ("memory_shift_right_eight_120", &offset_eight, &tail, true),
         ("memory_shift_left_120", &tail, &offset_one, true),
         ("memory_shift_left_eight_120", &tail, &offset_eight, true),
-    ] {
+    ];
+    // One screenshot per five captures. Compare the same edit after
+    // browsing all five pages and after opening the filtered grid directly.
+    let mixed = Rc::new(
+        (1..=PAGE * 5)
+            .map(|i| {
+                let mut item = capture(i);
+                if i % 5 != 0 {
+                    item.kind = ItemKind::Recording;
+                    item.path.set_extension("mov");
+                }
+                item
+            })
+            .collect::<Vec<_>>(),
+    );
+    let mut changed = mixed.as_ref().clone();
+    changed[PAGE / 2 * 5 + 4].modified_at += 1;
+    let changed = Rc::new(changed);
+    let unchanged = Rc::new(mixed.as_ref().clone());
+    let filtered = [
+        ("memory_filter_edit_120", &mixed, &changed, true, Filter::Screenshots, true),
+        ("memory_packed_edit_120", &mixed, &changed, true, Filter::Screenshots, false),
+        ("memory_filter_unchanged_120", &mixed, &unchanged, false, Filter::Screenshots, true),
+    ];
+    let cases = unfiltered.into_iter().map(|(m, a, b, redraw)| (m, a, b, redraw, Filter::All, false));
+    for (metric, prior, after, redraw, filter, preload) in cases.chain(filtered) {
         let mut times = Vec::new();
         for n in 0..=SAMPLES {
-            let mut search = HistorySearch::new(prior.clone(), Filter::All, "");
+            let mut search = HistorySearch::new(prior.clone(), filter, "");
+            if preload {
+                search.set_filter(Filter::All);
+                assert_eq!(search.thumbnail_rows(prior.len()).count(), prior.len());
+                search.set_filter(filter);
+            }
             let previous: Vec<_> = search.thumbnail_rows(PAGE).map(|(_, k)| k).collect();
             let mut cache = ThumbnailCache::default();
             for (i, item) in after.iter().enumerate() {
@@ -208,10 +238,10 @@ fn refresh() {
             let elapsed = start.elapsed();
             drop(previous);
             assert_eq!(changed, redraw);
-            assert_eq!(search.len(), after.len());
+            assert_eq!(search.len(), after.iter().filter(|item| filter.accepts(item)).count());
             if changed {
                 assert_eq!(displayed.len(), PAGE);
-                for (i, item) in after.iter().take(PAGE).enumerate() {
+                for (i, item) in after.iter().enumerate().filter(|(_, item)| filter.accepts(item)).take(PAGE) {
                     assert_eq!(displayed[item.thumb_key().as_str()], i);
                 }
             }
