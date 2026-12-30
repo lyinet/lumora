@@ -210,20 +210,39 @@ pub fn screenshot_path_on_disk(dir: &Path, template: &str, t: &DateTimeParts) ->
 // A timestamped capture rarely needs even a second candidate. Only look at
 // directory entries after a long run of conflicts (e.g. a fixed template).
 const DIRECT_PROBES: u32 = 8;
-const NUMBER_SLOTS: usize = 256;
 const SCAN_BATCH: usize = 256;
+const NUMBER_SLOTS: usize = 2 * SCAN_BATCH;
 const _: () = assert!(DIRECT_PROBES + (NUMBER_SLOTS as u32) < LAST_NUMBER);
 
+// Remember a full scan's worth of consecutive numbers in 64 bytes. A missing
+// bit (including beyond the window) always falls back to a real pair check.
+#[derive(Default)]
+struct OccupiedNumbers([u64; NUMBER_SLOTS.div_ceil(64)]);
+
+impl OccupiedNumbers {
+    fn insert(&mut self, index: usize) {
+        self.0[index / 64] |= 1 << (index % 64);
+    }
+
+    fn contains(&self, index: usize) -> bool {
+        self.0.get(index / 64).is_some_and(|word| word & (1 << (index % 64)) != 0)
+    }
+
+    fn count(&self) -> usize {
+        self.0.iter().map(|word| word.count_ones() as usize).sum()
+    }
+}
+
 #[cold]
-fn occupied_numbers(dir: &Path, stem: &str) -> Option<[bool; NUMBER_SLOTS]> {
+fn occupied_numbers(dir: &Path, stem: &str) -> Option<OccupiedNumbers> {
     use crate::lumora_doc::{pair_taken, EXTENSION};
 
-    // A lone high number after a short burst shouldn't trigger a directory
-    // read. These two hints decide whether to scan, never which name to use.
-    for n in [16, 64] {
-        if !pair_taken(&dir.join(format!("{stem} ({n}).png")), Path::exists) {
-            return None;
-        }
+    // Most short runs end well before #64. If it exists, look for evidence
+    // halfway there too, allowing a single gap at #32. These probes only
+    // decide whether to scan, never which numbers to skip.
+    let occupied = |n| pair_taken(&dir.join(format!("{stem} ({n}).png")), Path::exists);
+    if !occupied(64) || !(occupied(32) || occupied(33)) {
+        return None;
     }
     let entries = dir.read_dir().ok()?;
     let slots = entries.map(|entry| {
@@ -247,15 +266,15 @@ fn occupied_numbers(dir: &Path, stem: &str) -> Option<[bool; NUMBER_SLOTS]> {
     Some(scan_slots(slots))
 }
 
-fn scan_slots(slots: impl Iterator<Item = Option<usize>>) -> [bool; NUMBER_SLOTS] {
-    let mut taken = [false; NUMBER_SLOTS];
+fn scan_slots(slots: impl Iterator<Item = Option<usize>>) -> OccupiedNumbers {
+    let mut taken = OccupiedNumbers::default();
     // Count every directory entry against the budget, including read errors.
     // Continue only if one in eight entries marked a distinct candidate.
-    for (i, slot) in slots.take(2 * SCAN_BATCH).enumerate() {
+    for (i, slot) in slots.take(NUMBER_SLOTS).enumerate() {
         if let Some(index) = slot {
-            taken[index] = true;
+            taken.insert(index);
         }
-        if i + 1 == SCAN_BATCH && taken.iter().filter(|&&hit| hit).count() < SCAN_BATCH / 8 {
+        if i + 1 == SCAN_BATCH && taken.count() < SCAN_BATCH / 8 {
             break;
         }
     }
@@ -267,7 +286,7 @@ fn screenshot_path_with(
     template: &str,
     t: &DateTimeParts,
     exists: impl Fn(&Path) -> bool,
-    scan: impl Fn(&str) -> Option<[bool; NUMBER_SLOTS]>,
+    scan: impl Fn(&str) -> Option<OccupiedNumbers>,
 ) -> PathBuf {
     use crate::lumora_doc::{pair_taken, EXTENSION};
 
@@ -327,7 +346,7 @@ fn screenshot_path_with(
         // Slot zero describes the next candidate after the direct probes.
         // Never infer that an unseen name is free. Probe it and its document.
         if let Some(slots) = &taken {
-            while slots.get((n - DIRECT_PROBES) as usize) == Some(&true) {
+            while slots.contains((n - DIRECT_PROBES) as usize) {
                 n += 1;
             }
         }
@@ -535,17 +554,27 @@ mod tests {
         for hits in [threshold - 1, threshold] {
             let mut entries = vec![None; 2 * SCAN_BATCH + 1];
             // Repeated PNG/document pairs contribute only one occupied slot.
-            entries[..threshold].fill(Some(0));
+            entries[..threshold].fill(Some(NUMBER_SLOTS - 1));
             for i in 0..hits {
-                entries[SCAN_BATCH - 1 - i] = Some(i);
+                entries[SCAN_BATCH - 1 - i] = Some(NUMBER_SLOTS - 1 - i);
             }
             entries[2 * SCAN_BATCH - 1] = Some(threshold);
             entries[2 * SCAN_BATCH] = Some(threshold + 1);
             let mut iter = entries.into_iter();
             let taken = scan_slots(&mut iter);
             assert_eq!(iter.len(), if hits == threshold { 1 } else { SCAN_BATCH + 1 });
-            assert_eq!(taken[threshold], hits == threshold);
-            assert!(!taken[threshold + 1]);
+            assert_eq!(taken.contains(threshold), hits == threshold);
+            assert!(!taken.contains(threshold + 1));
+        }
+    }
+
+    #[test]
+    fn scan_slots_distinguish_word_boundaries_and_duplicate_pairs() {
+        let indices = [0, 62, 63, 64, 127, 128, 255, 256, NUMBER_SLOTS - 1];
+        let taken = scan_slots(indices.into_iter().chain(indices).map(Some));
+        assert_eq!(taken.count(), indices.len());
+        for i in 0..=NUMBER_SLOTS {
+            assert_eq!(taken.contains(i), indices.contains(&i), "slot {i}");
         }
     }
 
@@ -568,10 +597,7 @@ mod tests {
             |stem| {
                 assert_eq!(stem, "shot");
                 assert_eq!(probes.get(), DIRECT_PROBES);
-                let mut taken = [false; NUMBER_SLOTS];
-                taken[0] = true;
-                taken[2] = true;
-                Some(taken)
+                Some(scan_slots([Some(0), Some(2)].into_iter()))
             },
         );
         assert_eq!(path, dir.join(format!("shot ({}).png", DIRECT_PROBES + 4)));
@@ -592,7 +618,7 @@ mod tests {
                 probes.set(probes.get() + 1);
                 true
             },
-            |_| Some([true; NUMBER_SLOTS]),
+            |_| Some(scan_slots((0..NUMBER_SLOTS).map(Some))),
         );
         assert_eq!(path, Path::new("shot.png"));
         assert_eq!(probes.get(), LAST_NUMBER - NUMBER_SLOTS as u32);
@@ -620,16 +646,34 @@ mod tests {
         assert!(occupied_numbers(&dir, stem).is_none());
         let hint = file(" (64).lumora");
         File::create_new(&hint).unwrap();
+        assert!(occupied_numbers(&dir, stem).is_none());
+        let next = file(" (33).lumora");
+        File::create_new(&next).unwrap();
+        assert!(occupied_numbers(&dir, stem).is_some());
+        fs::remove_file(next).unwrap();
+        let middle = file(" (32).png");
+        File::create_new(&middle).unwrap();
+        files.push(middle);
+        for number in [264, 265, 520, 521] {
+            let path = file(&format!(" ({number}).lumora"));
+            File::create_new(&path).unwrap();
+            files.push(path);
+        }
         let near = file(" (16).png");
         fs::remove_file(&near).unwrap();
-        assert!(occupied_numbers(&dir, stem).is_none());
+        assert!(occupied_numbers(&dir, stem).is_some());
         assert_eq!(screenshot_path_on_disk(&dir, stem, &T), near);
         File::create_new(&near).unwrap();
         let gap = file(" (18).png");
         symlink("missing", &gap).unwrap();
         let taken = occupied_numbers(&dir, stem).unwrap();
         let first = (17 - DIRECT_PROBES - 1) as usize;
-        assert_eq!(&taken[first..first + 3], &[true, false, true]);
+        assert!(taken.contains(first));
+        assert!(!taken.contains(first + 1));
+        assert!(taken.contains(first + 2));
+        for number in [264, 265, 520, 521] {
+            assert_eq!(taken.contains((number - DIRECT_PROBES - 1) as usize), number <= 520);
+        }
         assert_eq!(screenshot_path_on_disk(&dir, stem, &T), gap);
         let doc = file(" (18).lumora");
         File::create_new(&doc).unwrap();

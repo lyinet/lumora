@@ -5,6 +5,8 @@
 //! Fixed-template checks use --dense (128 conflicts), --gap (missing #33),
 //! --mixed (32 conflicts plus unrelated files), --crowded (over 256 entries)
 //! or --early / --sparse (8 / 16 conflicts, document #64, 384 unrelated files).
+//! --long and --late-gap cover 512 names, full or missing #385.
+//! --overflow extends to 640 names. --mid-gap omits #32 out of 128.
 //! Add --lazy-flight to compare the previous once-per-process flight solve.
 //! Add --uncached to --first-frame for the original three independent solves.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
@@ -278,6 +280,10 @@ fn main() {
             "--crowded" => Some((128, 128, 384, None)),
             "--early" => Some((8, 8, 384, Some(64))),
             "--sparse" => Some((16, 16, 384, Some(64))),
+            "--long" => Some((512, 512, 0, None)),
+            "--late-gap" => Some((384, 512, 0, None)),
+            "--overflow" => Some((640, 640, 0, None)),
+            "--mid-gap" => Some((31, 128, 0, None)),
             "--occupied" => Some((2, 2, 0, None)),
             _ => None,
         })
