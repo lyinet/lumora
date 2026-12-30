@@ -8,6 +8,7 @@
 //! are case, sample count, P50/P95 peak bytes, P50/P95 stitch nanoseconds.
 //! `-- --stitch-6` also times upward scrolling with a fixed left sidebar.
 //! `-- --stitch-10` adds 1920 and 1919 px frames (uniform and uneven cells).
+//! `-- --stitch-11` also covers 2303, 2560 and 2559 px frames.
 //! `-- --memory-2` also covers short captures, small steps and reversals.
 //! `-- --memory-3` repeats the short peak-memory set after the first-growth
 //! reservation change.
@@ -214,7 +215,8 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
 }
 
 fn main() {
-    let wide = std::env::args().any(|arg| arg == "--stitch-10");
+    let extended = std::env::args().any(|arg| arg == "--stitch-11");
+    let wide = extended || std::env::args().any(|arg| arg == "--stitch-10");
     let sidebar = wide || std::env::args().any(|arg| arg == "--stitch-6");
     let finer_steps = std::env::args().any(|arg| arg == "--memory-10");
     let strip_boundaries = finer_steps || std::env::args().any(|arg| arg == "--memory-9");
@@ -327,7 +329,16 @@ fn main() {
     let cases = [("down", down), ("up", up), ("mixed", mixed), ("uneven", uneven)];
     let side = ("sidebar", Case { sidebar: width / 4, ..up });
     let wider = [("wide", Case { width: 1920, ..down }), ("wide_uneven", Case { width: 1919, ..down })];
+    let extra = [
+        ("w2303", Case { width: 2303, ..down }),
+        ("w2560", Case { width: 2560, ..down }),
+        ("w2559", Case { width: 2559, ..down }),
+    ];
     report_cases::<DEFAULT_SAMPLES>(
-        cases.into_iter().chain(sidebar.then_some(side)).chain(wider.into_iter().filter(|_| wide)),
+        cases
+            .into_iter()
+            .chain(sidebar.then_some(side))
+            .chain(wider.into_iter().filter(|_| wide))
+            .chain(extra.into_iter().filter(|_| extended)),
     );
 }
