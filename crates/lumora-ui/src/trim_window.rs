@@ -26,7 +26,7 @@ use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
 
 use crate::events::{EventSink, TrimAction, UiEvent};
 use crate::tokens::typography;
-use crate::trim_estimate::EstimateLabel;
+use crate::trim_estimate::{EstimateCache, EstimateLabel};
 use crate::util::{cg_rect, screen_under_mouse, weight, ActionTarget};
 
 const W: f64 = 580.0;
@@ -81,7 +81,7 @@ struct State {
     width_popup: Retained<NSPopUpButton>,
     fps_popup: Retained<NSPopUpButton>,
     estimate: Retained<NSTextField>,
-    last_estimate: Cell<Option<EstimateLabel>>,
+    estimate_cache: RefCell<EstimateCache>,
     save: Retained<NSButton>,
     gif: Retained<NSButton>,
     status: Retained<NSTextField>,
@@ -130,8 +130,10 @@ impl State {
         self.length.setStringValue(&NSString::from_str(&length));
         let size = gif_size(self.video.0, self.video.1, self.gif_width());
         let label = EstimateLabel::new(r, self.gif_fps(), size, language());
-        if let Some(text) = label.changed_text(&self.last_estimate) {
-            self.estimate.setStringValue(&NSString::from_str(&text));
+        // Release the cache borrow before AppKit can re-enter refresh.
+        let text = label.changed_text(&mut self.estimate_cache.borrow_mut()).map(NSString::from_str);
+        if let Some(text) = text {
+            self.estimate.setStringValue(&text);
         }
     }
 }
@@ -286,7 +288,7 @@ impl TrimWindow {
             width_popup,
             fps_popup,
             estimate,
-            last_estimate: Cell::new(None),
+            estimate_cache: RefCell::default(),
             save: button(mtm, tr(Msg::TrimSave), &noop),
             gif: button(mtm, tr(Msg::GifExport), &noop),
             status,

@@ -7,14 +7,13 @@
 #[path = "../src/trim_estimate.rs"]
 mod trim_estimate;
 
-use std::cell::Cell;
 use std::hint::black_box;
 use std::time::Instant;
 
 use lumora_core::clip::{GifEstimate, GifPlan, TrimRange, GIF_FPS, MAX_GIF_FRAMES};
 use lumora_core::format::{dimensions, file_size};
 use lumora_core::i18n::{language, trf, Msg};
-use trim_estimate::EstimateLabel;
+use trim_estimate::{EstimateCache, EstimateLabel};
 
 const SIZE: (u32, u32) = (640, 360);
 const COUNT: usize = 128;
@@ -88,27 +87,41 @@ fn run<const BASELINE: bool>() {
         },
     );
 
-    for (name, start, step) in [("gif_drag", 1.0, 0.005), ("gif_capped", 90.0, 0.05), ("gif_changed", 1.0, 0.1)] {
+    for (name, start, step) in
+        [("gif_drag_window", 1.0, 0.005), ("gif_capped_window", 90.0, 0.05), ("gif_changed_window", 1.0, 0.1)]
+    {
         let ranges: Vec<_> = (0..COUNT).map(|i| TrimRange::full(start + i as f64 * step)).collect();
         let expected: Vec<_> = ranges.iter().map(|&r| old_text(baseline(r, 15, size), size)).collect();
+        // Check every byte outside timing, including suppressed updates.
+        let mut cache = EstimateCache::default();
+        let mut lengths = Vec::with_capacity(COUNT);
+        for (i, &r) in ranges.iter().enumerate() {
+            let changed = i == 0 || expected[i] != expected[i - 1];
+            let label = EstimateLabel::new(r, 15, size, language());
+            let actual = label.changed_text(&mut cache);
+            assert_eq!(actual.is_some(), changed);
+            if let Some(text) = actual {
+                assert_eq!(text, expected[i]);
+            }
+            lengths.push((BASELINE || changed).then_some(expected[i].len()));
+        }
+        // Like NSString::from_str, consume the UTF-8 before the next update.
+        // Keep only lengths so the Rust buffers can be released or reused.
         measure(
             name,
             |out| {
-                let last = Cell::new(None);
+                let mut cache = EstimateCache::default();
                 for &r in black_box(&ranges) {
                     out.push(if BASELINE {
-                        Some(old_text(estimate(r, 15), size))
+                        Some(black_box(old_text(estimate(r, 15), size).as_bytes()).len())
                     } else {
-                        EstimateLabel::new(r, 15, size, language()).changed_text(&last)
+                        EstimateLabel::new(r, 15, size, language())
+                            .changed_text(&mut cache)
+                            .map(|text| black_box(text.as_bytes()).len())
                     });
                 }
             },
-            |out| {
-                for (i, update) in out.iter().enumerate() {
-                    let changed = BASELINE || i == 0 || expected[i] != expected[i - 1];
-                    assert_eq!(update.as_ref(), changed.then_some(&expected[i]));
-                }
-            },
+            |out| assert_eq!(out, lengths),
         );
     }
 }

@@ -1,7 +1,5 @@
 //! The GIF label only changes at frame boundaries or when its presentation changes.
 
-use std::cell::Cell;
-
 use lumora_core::clip::{GifEstimate, GifFrameCount, TrimRange};
 use lumora_core::format::{append_file_size, append_u64, dimensions, file_size};
 use lumora_core::i18n::{format_args_into, Language, Msg};
@@ -15,6 +13,13 @@ pub(crate) struct EstimateLabel {
     count: GifFrameCount,
 }
 
+/// Each trim window keeps the last label key and one reusable UTF-8 buffer.
+#[derive(Default)]
+pub(crate) struct EstimateCache {
+    last: Option<EstimateLabel>,
+    buffer: String,
+}
+
 impl EstimateLabel {
     pub(crate) fn new(range: TrimRange, fps: u32, size: (u32, u32), language: Language) -> Self {
         Self { size, language, count: GifFrameCount::new(range, fps) }
@@ -22,20 +27,21 @@ impl EstimateLabel {
 
     // Keep the cache hit in the caller, even with three localized render paths.
     #[inline(always)]
-    pub(crate) fn changed_text(self, previous: &Cell<Option<Self>>) -> Option<String> {
-        if previous.get() == Some(self) {
+    pub(crate) fn changed_text(self, cache: &mut EstimateCache) -> Option<&str> {
+        if cache.last == Some(self) {
             return None;
         }
         // Bytes depend only on the frame count and dimensions, both in the key.
         let estimate = self.count.estimate(self.size);
+        let text = &mut cache.buffer;
         // Keep render inside each arm so the compiler knows the literal lengths
         // and can discard the fallback for ordered translations.
-        let text = match self.language {
-            Language::En => const { Templates::localized(Language::En) }.render(estimate, self.size),
-            Language::ZhHans => const { Templates::localized(Language::ZhHans) }.render(estimate, self.size),
-            Language::ZhHant => const { Templates::localized(Language::ZhHant) }.render(estimate, self.size),
-        };
-        previous.set(Some(self));
+        match self.language {
+            Language::En => const { Templates::localized(Language::En) }.render(estimate, self.size, text),
+            Language::ZhHans => const { Templates::localized(Language::ZhHans) }.render(estimate, self.size, text),
+            Language::ZhHant => const { Templates::localized(Language::ZhHant) }.render(estimate, self.size, text),
+        }
+        cache.last = Some(self);
         Some(text)
     }
 }
@@ -59,36 +65,35 @@ impl Templates {
     }
 
     #[inline(always)]
-    fn render(&self, estimate: GifEstimate, (w, h): (u32, u32)) -> String {
+    fn render(&self, estimate: GifEstimate, (w, h): (u32, u32), text: &mut String) {
         let GifEstimate { bytes, frames, capped } = estimate;
-        let mut text = match self.estimate {
+        match self.estimate {
             Ok([prefix, before_frames, before_dimensions, suffix]) => {
-                let mut text = String::with_capacity(96);
+                text.clear();
+                text.reserve(96);
                 text.push_str(prefix);
-                append_file_size(&mut text, bytes);
+                append_file_size(text, bytes);
                 text.push_str(before_frames);
-                append_u64(&mut text, frames as u64);
+                append_u64(text, frames as u64);
                 text.push_str(before_dimensions);
-                append_u64(&mut text, u64::from(w));
+                append_u64(text, u64::from(w));
                 text.push_str(" × ");
-                append_u64(&mut text, u64::from(h));
+                append_u64(text, u64::from(h));
                 text.push_str(suffix);
-                text
             }
-            Err(template) => format_args_into(template, &[&file_size(bytes), &frames, &dimensions(w, h)]),
-        };
+            Err(template) => *text = format_args_into(template, &[&file_size(bytes), &frames, &dimensions(w, h)]),
+        }
         if capped {
             text.push_str(" · ");
             match self.capped {
                 Ok([prefix, suffix]) => {
                     text.push_str(prefix);
-                    append_u64(&mut text, frames as u64);
+                    append_u64(text, frames as u64);
                     text.push_str(suffix);
                 }
                 Err(template) => text.push_str(&format_args_into(template, &[&frames])),
             }
         }
-        text
     }
 }
 
@@ -132,32 +137,52 @@ mod tests {
 
     #[test]
     fn only_skip_identical_labels_in_the_same_window() {
-        let last = Cell::new(None);
+        let mut last = EstimateCache::default();
         let label = |seconds, size, lang| EstimateLabel::new(TrimRange::full(seconds), 20, size, lang);
         let size = (640, 360);
         let full = label(60.0, size, Language::En);
-        let first = full.changed_text(&last).unwrap();
-        assert_eq!(label(60.01, size, Language::En).changed_text(&last), None);
-        assert_eq!(full.changed_text(&Cell::new(None)), Some(first.clone()));
+        let first = full.changed_text(&mut last).unwrap().to_owned();
+        assert_eq!(label(60.01, size, Language::En).changed_text(&mut last), None);
+        assert_eq!(full.changed_text(&mut EstimateCache::default()), Some(first.as_str()));
 
         // The count and byte estimate are identical across the cap.
         let capped = label(60.03, size, Language::En);
-        assert_eq!(capped.changed_text(&last), Some(format!("{first} · only the first 1200 frames")));
-        assert_eq!(capped.changed_text(&last), None);
-        assert_eq!(full.changed_text(&last), Some(first));
+        assert_eq!(capped.changed_text(&mut last), Some(format!("{first} · only the first 1200 frames").as_str()));
+        assert_eq!(capped.changed_text(&mut last), None);
+        assert_eq!(full.changed_text(&mut last), Some(first.as_str()));
         // Same pixel count, different dimensions.
-        assert!(label(60.0, (360, 640), Language::En).changed_text(&last).unwrap().contains("360 × 640"));
-        assert!(label(1.0, (360, 640), Language::En).changed_text(&last).unwrap().contains("20 frames"));
+        assert!(label(60.0, (360, 640), Language::En).changed_text(&mut last).unwrap().contains("360 × 640"));
+        assert!(label(1.0, (360, 640), Language::En).changed_text(&mut last).unwrap().contains("20 frames"));
+    }
+
+    #[test]
+    fn a_window_reuses_its_buffer_when_a_shorter_label_replaces_a_cap_notice() {
+        let size = (640, 360);
+        let label = |seconds, language| EstimateLabel::new(TrimRange::full(seconds), 15, size, language);
+        let mut cache = EstimateCache::default();
+        let capped = label(90.0, Language::En);
+        let buffer = capped.changed_text(&mut cache).unwrap().as_ptr();
+        assert_eq!(capped.changed_text(&mut cache), None);
+        for language in Language::ALL {
+            let short = label(1.0, language);
+            let text = short.changed_text(&mut cache).unwrap();
+            assert_eq!(text.as_ptr(), buffer);
+            assert_eq!(Some(text), short.changed_text(&mut EstimateCache::default()));
+            assert_eq!(label(90.0, language).changed_text(&mut cache).unwrap().as_ptr(), buffer);
+        }
     }
 
     #[test]
     fn changing_one_label_field_at_a_time_invalidates_the_cache() {
-        let last = Cell::new(None);
+        let mut last = EstimateCache::default();
         let limit = MAX_GIF_FRAMES as f64;
         let size = (640, 360);
         for language in Language::ALL {
-            let update =
-                |seconds, size| EstimateLabel::new(TrimRange::full(seconds), 1, size, language).changed_text(&last);
+            let mut update = |seconds, size| {
+                EstimateLabel::new(TrimRange::full(seconds), 1, size, language)
+                    .changed_text(&mut last)
+                    .map(str::to_owned)
+            };
             // Each iteration ends on this same size and count, so only the language changes.
             let full = update(limit, size).unwrap();
             assert_eq!(update(limit + 0.25, size), None);
@@ -177,9 +202,9 @@ mod tests {
     #[test]
     fn different_ranges_and_rates_can_share_a_label() {
         for lang in Language::ALL {
-            let last = Cell::new(None);
-            let update = |start, end, fps| {
-                EstimateLabel::new(TrimRange { start, end }, fps, (854, 480), lang).changed_text(&last)
+            let mut last = EstimateCache::default();
+            let mut update = |start, end, fps| {
+                EstimateLabel::new(TrimRange { start, end }, fps, (854, 480), lang).changed_text(&mut last).map(|_| ())
             };
             assert!(update(0.0, 1.0, 20).is_some());
             assert_eq!(update(3.0, 5.0, 10), None);
@@ -195,8 +220,8 @@ mod tests {
 
     #[test]
     fn language_changes_and_frame_updates_match_the_standard_formatter_through_the_cap() {
-        let last = Cell::new(None);
-        let check = |seconds, fps, size, language| {
+        let mut last = EstimateCache::default();
+        let mut check = |seconds, fps, size, language| {
             let e = GifEstimate::new(TrimRange::full(seconds), fps, size);
             let label = EstimateLabel::new(TrimRange::full(seconds), fps, size, language);
             let mut expected = format_args_into(
@@ -206,8 +231,8 @@ mod tests {
             if e.capped {
                 expected = format!("{expected} · {}", format_args_into(Msg::GifCapped.text(language), &[&e.frames]));
             }
-            assert_eq!(label.changed_text(&last), Some(expected), "{language:?} {e:?}");
-            assert_eq!(label.changed_text(&last), None);
+            assert_eq!(label.changed_text(&mut last), Some(expected.as_str()), "{language:?} {e:?}");
+            assert_eq!(label.changed_text(&mut last), None);
         };
         for (seconds, fps, size) in [
             (0.0, 15, (1, 1)),
@@ -251,6 +276,8 @@ mod tests {
     fn fields_can_repeat_or_move_and_unknown_braces_stay_literal() {
         let estimate = GifEstimate { frames: 2, capped: true, bytes: 1_250 };
         let template = Templates::new("{2} · {1} · {0} {1} {3} {x} {", "{0}/{0}");
-        assert_eq!(template.render(estimate, (640, 360)), "640 × 360 · 2 · 1.2 KB 2 {3} {x} { · 2/2");
+        let mut text = String::from("previous");
+        template.render(estimate, (640, 360), &mut text);
+        assert_eq!(text, "640 × 360 · 2 · 1.2 KB 2 {3} {x} { · 2/2");
     }
 }
