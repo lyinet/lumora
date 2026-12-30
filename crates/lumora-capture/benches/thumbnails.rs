@@ -153,17 +153,28 @@ fn refresh() {
     added.insert(0, capture(0));
     let mut edited = before.as_ref().clone();
     edited[PAGE / 2].modified_at += 1;
-    for (metric, after, redraw) in [
-        ("memory_prepend_120", added, true),
-        ("memory_remove_120", before[1..].to_vec(), true),
-        ("memory_edit_120", edited, true),
-        ("memory_disjoint_120", (200..=200 + PAGE).map(capture).collect(), true),
-        ("memory_unchanged_120", before.as_ref().clone(), false),
+    let mut middle = before.as_ref().clone();
+    middle.remove(PAGE / 2);
+    // Leave a full page after deleting eight adjacent or scattered rows.
+    let batch = Rc::new((1..=PAGE + 8).map(capture).collect::<Vec<_>>());
+    let mut block = batch.as_ref().clone();
+    block.drain(PAGE / 2..PAGE / 2 + 8);
+    let scattered = batch.iter().enumerate().filter(|(i, _)| i % 16 != 0).map(|(_, item)| item.clone()).collect();
+    for (metric, prior, after, redraw) in [
+        ("memory_prepend_120", &before, added, true),
+        ("memory_remove_120", &before, before[1..].to_vec(), true),
+        ("memory_edit_120", &before, edited, true),
+        ("memory_disjoint_120", &before, (200..=200 + PAGE).map(capture).collect(), true),
+        ("memory_unchanged_120", &before, before.as_ref().clone(), false),
+        ("memory_remove_middle_120", &before, middle, true),
+        ("memory_remove_block_120", &batch, block, true),
+        ("memory_remove_scattered_120", &batch, scattered, true),
+        ("memory_remove_tail_120", &before, before[..PAGE].to_vec(), true),
     ] {
         let after = Rc::new(after);
         let mut times = Vec::new();
         for n in 0..=SAMPLES {
-            let mut search = HistorySearch::new(before.clone(), Filter::All, "");
+            let mut search = HistorySearch::new(prior.clone(), Filter::All, "");
             let previous: Vec<_> = search.thumbnail_rows(PAGE).map(|(_, k)| k).collect();
             let mut cache = ThumbnailCache::default();
             for (i, item) in after.iter().enumerate() {

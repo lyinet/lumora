@@ -281,8 +281,7 @@ impl HistorySearch {
         }
     }
 
-    // A new capture or removal often shifts the entire visible page. Use
-    // the hit count only to guess the alignment, never to identify a key.
+    // Use the hit count only to guess the alignment, never to identify a key.
     fn reuse_thumbnail_keys(&mut self, previous: &mut Self, limit: usize, same_cells: bool) {
         let mut keys = std::mem::take(previous.thumbnail_keys.get_mut());
         let count = keys.len().min(limit).min(self.len());
@@ -314,8 +313,22 @@ impl HistorySearch {
             } else if removed > 0 && removed < keys.len() && aligned(removed, 0) {
                 keys.truncate(count + removed);
                 keys.drain(..removed);
-            } else if aligned(0, 0) || aligned(count - 1, count - 1) {
+            } else if aligned(count - 1, count - 1) || (removed == 0 && aligned(0, 0)) {
+                // A matching first row alone can't rule out a deletion mid-page.
                 keys.truncate(count);
+            } else if removed > 0 {
+                // Deleting selected rows preserves the order of the survivors.
+                // Compact their slots in place, skipping at most the net loss.
+                // Mixed changes may break this alignment. Recheck every tag below.
+                keys.truncate(count + removed);
+                let mut old = 0;
+                let mut new = 0;
+                keys.retain(|_| {
+                    let keep = new < count && (old - new == removed || aligned(old, new));
+                    old += 1;
+                    new += usize::from(keep);
+                    keep
+                });
             } else {
                 // Neither end lines up. Let the cold path handle a new page.
                 return;
@@ -1176,6 +1189,65 @@ mod tests {
         assert!(search.replace_items(Rc::new(shorter), 2));
         for ((_, key), old) in search.thumbnail_rows(2).zip(keys) {
             assert!(Rc::ptr_eq(&key, &old));
+        }
+    }
+
+    #[test]
+    fn refresh_reuses_every_cached_survivor_for_all_deletion_patterns() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let items = Rc::new(
+            (0..8)
+                .map(|i| HistoryItem::new(format!("截图-{i}.png").into(), ItemKind::Screenshot, meta))
+                .collect::<Vec<_>>(),
+        );
+        for mask in 1..1 << items.len() {
+            let survivors: Vec<_> = (0..items.len()).filter(|i| mask & (1 << i) == 0).collect();
+            let after = Rc::new(survivors.iter().map(|&i| items[i].clone()).collect::<Vec<_>>());
+            for (cached, limit) in [(5, 5), (8, 3), (3, 8)] {
+                let mut search = HistorySearch::new(items.clone(), Filter::All, "");
+                let old: Vec<_> = search.thumbnail_rows(cached).map(|(_, k)| k).collect();
+                assert!(search.replace_items(after.clone(), limit));
+                assert!(search.thumbnail_keys.borrow().len() <= cached.min(limit).min(after.len()));
+                assert_eq!(search.thumbnail_rows(limit).len(), survivors.len().min(limit));
+                for ((item, key), &i) in search.thumbnail_rows(limit).zip(&survivors) {
+                    assert_eq!(item, &items[i]);
+                    assert_eq!(key.as_ref(), item.thumb_key());
+                    if i < cached {
+                        assert!(Rc::ptr_eq(&key, &old[i]), "mask={mask} cached={cached} limit={limit} i={i}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deletion_rechecks_filtered_slots_and_changed_files_after_compaction() {
+        let mut items = sample();
+        for path in ["discard.png", "a/b.png", "changed.png", "last.png"] {
+            let mut extra = items[0].clone();
+            extra.path = path.into();
+            items.push(extra);
+        }
+        let mut after = items.clone();
+        after.remove(3);
+        after[3].path = "a//b.png".into();
+        after[4].modified_at += 1;
+        for filter in [Filter::All, Filter::Screenshots] {
+            let mut search = HistorySearch::new(Rc::new(items.clone()), filter, "");
+            let old: Vec<_> = search.thumbnail_rows(items.len()).map(|(_, k)| k).collect();
+            // Exercise both hidden snapshot slots and keys packed by result row.
+            search.set_filter(Filter::Screenshots);
+            assert!(search.replace_items(Rc::new(after.clone()), 4));
+            assert_eq!(search.len(), 4);
+            for (row, (item, key)) in search.thumbnail_rows(4).enumerate() {
+                assert_eq!(key.as_ref(), item.thumb_key());
+                match row {
+                    0 => assert!(Rc::ptr_eq(&old[0], &key)),
+                    1 | 2 => assert!(!old.iter().any(|k| Rc::ptr_eq(k, &key))),
+                    _ if filter == Filter::Screenshots => assert!(Rc::ptr_eq(old.last().unwrap(), &key)),
+                    _ => {}
+                }
+            }
         }
     }
 
