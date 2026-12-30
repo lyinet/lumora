@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Reproduce the X11R short runs from the repository root on Linux.
+set -euo pipefail
+pairs=11
+case "${1:-}" in
+  --smoke) pairs=1 ;;
+  "") ;;
+  *) echo "Usage · 使用方法 · 使用方式  bash scripts/bench_editor_x11r.sh [--smoke]" >&2; exit 2 ;;
+esac
+
+base=7ecb1db
+core=crates/lumora-core/src
+mkdir -p target
+d=$(mktemp -d target/editor-x11r.XXXXXX)
+echo "$d"
+mkdir -p "$d"/{tmp,benches,src/editor}
+export TMPDIR="$PWD/$d/tmp" CARGO_TARGET_DIR="$PWD/$d/build"
+export CARGO_BUILD_JOBS=1 RAYON_NUM_THREADS=1 RUST_TEST_THREADS=1
+taskset -pc "${CPU:-1}" $$ >/dev/null
+
+# Match X10R's release settings and avoid the AppKit-only workspace.
+cat > "$d/Cargo.toml" <<'TOML'
+[workspace]
+[package]
+name = "lumora-core"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.80"
+[dependencies]
+serde = {version = "=1.0.229", features = ["derive"]}
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+[lib]
+path = "lib.rs"
+[[bench]]
+name = "editor"
+harness = false
+TOML
+cat > "$d/lib.rs" <<'RS'
+pub mod geometry;
+pub mod selection;
+pub mod color;
+pub mod snap;
+pub mod annotate;
+pub use geometry::{Point, Rect, Size};
+RS
+git archive "$base:$core" {geometry,selection,color,snap}.rs annotate/{mod,document,editor,path,render,shape,style}.rs | tar -xm -C "$d"
+git show "$base:crates/lumora-ui/src/editor/layers.rs" > "$d/src/editor/layers.rs"
+git show "$base:crates/lumora-ui/benches/editor.rs" > "$d/benches/editor.rs"
+cargo generate-lockfile --offline --manifest-path "$d/Cargo.toml"
+for version in base work; do
+  if [[ $version == work ]]; then
+    cp "$core"/annotate/{document,editor}.rs "$d/annotate/"
+  fi
+  cargo bench --manifest-path "$d/Cargo.toml" --frozen -j 1 --bench editor --no-run
+  cp "$(find "$d/build/release/deps" -type f -name 'editor-*' -executable -print -quit)" "$d/$version"
+done
+
+run_pairs() {
+  local dir=$1 reverse=$2 flag rows pair version
+  local -a order
+  local out="$dir/results.tsv"
+  mkdir -p "$dir"
+  printf 'flag\tpair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$out"
+  for flag in --layer-stroke-live --layer-stroke --layer-stroke-growth; do
+    rows=8
+    if [[ $flag == --layer-stroke-growth ]]; then rows=24; fi
+    for ((pair=1; pair<=pairs; ++pair)); do
+      order=(base work)
+      if ((pair % 2 == reverse)); then order=(work base); fi
+      for version in "${order[@]}"; do
+        "$d/$version" "$flag" --short --bench |
+          tee "$dir/$flag-$pair-$version.log" |
+          awk -v f="$flag" -v p="$pair" -v v="$version" -v n="$rows" '
+            BEGIN { OFS="\t" }
+            NR > 1 {
+              if (NF != 4 || $2 != 9 || $3 <= 0 || $4 < $3 || seen[$1]++) exit 1
+              print f,p,v,$0
+            }
+            END { if (NR != n+1) exit 1 }' >> "$out"
+      done
+    done
+  done
+  test "$(wc -l < "$out")" -eq $((1 + 80 * pairs))
+  echo "$out"
+}
+
+# In the repeat, reverse which build runs first for every pair.
+run_pairs "$d" 0
+if ((pairs > 1)); then run_pairs "$d/repeat" 1; fi

@@ -961,17 +961,17 @@ impl Document {
         }
     }
 
-    fn stroke_mut(&mut self, id: AnnotationId) -> Option<(usize, &mut Vec<Point>)> {
-        let index = self.index_of(id)?;
-        match &mut self.state.items[index].shape {
-            Shape::Pen { points } | Shape::Highlighter { points } => Some((index, points)),
+    fn stroke_mut(&mut self, index: usize) -> Option<&mut Vec<Point>> {
+        match &mut self.state.items.get_mut(index)?.shape {
+            Shape::Pen { points } | Shape::Highlighter { points } => Some(points),
             _ => None,
         }
     }
 
+    /// Append at the index resolved for this drag, before any layer reorder.
     /// Only this operation guarantees an unchanged prefix and style.
-    pub(super) fn append_stroke_untracked(&mut self, id: AnnotationId, at: Point) {
-        let Some((index, points)) = self.stroke_mut(id) else { return };
+    pub(super) fn append_stroke_untracked(&mut self, index: usize, at: Point) {
+        let Some(points) = self.stroke_mut(index) else { return };
         points.push(at);
         self.state.advance_layers(1);
         self.state.layer_hint = LayerHint::StrokeAppend { at: self.state.revision, index };
@@ -980,7 +980,8 @@ impl Document {
     /// Keep the live stroke's allocation across pointer events. The callback
     /// must report whether it changed the points so the layer hint stays valid.
     pub(super) fn edit_stroke_untracked(&mut self, id: AnnotationId, edit: impl FnOnce(&mut Vec<Point>) -> bool) {
-        let Some((index, points)) = self.stroke_mut(id) else { return };
+        let Some(index) = self.index_of(id) else { return };
+        let Some(points) = self.stroke_mut(index) else { return };
         if edit(points) {
             self.state.mark_edit(LayerEdit::Replace(index));
         }
@@ -1065,8 +1066,8 @@ mod tests {
         let mut d = doc();
         let pen = d.add(Shape::Pen { points: vec![Point::ZERO] }, Style::default());
         let drawn = d.revision();
-        d.append_stroke_untracked(pen, Point::new(1.0, 2.0));
-        d.append_stroke_untracked(pen, Point::new(3.0, 4.0));
+        d.append_stroke_untracked(0, Point::new(1.0, 2.0));
+        d.append_stroke_untracked(0, Point::new(3.0, 4.0));
         assert_eq!(d.layer_edit_pair_since(drawn), None);
         assert_eq!(d.stroke_append_since(drawn), None);
         assert_eq!(d.stroke_append_since(drawn + 1), Some(0));

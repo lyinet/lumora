@@ -216,13 +216,13 @@ struct StrokePreview {
 }
 
 impl StrokePreview {
-    fn update(&mut self, doc: &Document, id: AnnotationId, before: u64) {
-        let Some(item) = doc.get(id) else { return };
+    fn update(&mut self, doc: &Document, index: usize, before: u64) {
+        let item = &doc.items()[index];
         let (Shape::Pen { points } | Shape::Highlighter { points }) = &item.shape else { return };
         // A snapped line replaces the whole stroke. An intervening edit
         // (e.g. a style change) can also invalidate the previous frame.
         match self.ops.as_mut_slice() {
-            [RenderOp::Shape(op)] if self.revision == before && doc.stroke_append_since(before).is_some() => {
+            [RenderOp::Shape(op)] if self.revision == before && doc.stroke_append_since(before) == Some(index) => {
                 append_smoothed(&mut op.path, points)
             }
             _ => self.ops = render(item, doc.canvas(), None),
@@ -645,9 +645,16 @@ impl Editor {
         match self.gesture {
             Gesture::Idle => Effect::None,
             Gesture::Creating { id, anchor, ref mut preview } => {
-                // A creation normally stays at the top of the paint order.
-                let top = self.doc.items().last().filter(|item| item.id == id);
-                let Some(item) = top.or_else(|| self.doc.get(id)) else { return Effect::None };
+                // Resolve once per drag. Appending and refreshing the preview
+                // preserve paint order, but it can change between events.
+                let items = self.doc.items();
+                let (item, index) = match items.split_last() {
+                    Some((top, rest)) if top.id == id => (top, rest.len()),
+                    _ => {
+                        let Some(index) = self.doc.index_of(id) else { return Effect::None };
+                        (&items[index], index)
+                    }
+                };
                 if let Shape::Pen { points } | Shape::Highlighter { points } = &item.shape {
                     let straight = shift && matches!(item.shape, Shape::Highlighter { .. });
                     if !straight && within_gap(points, at, PEN_MIN_GAP) {
@@ -666,10 +673,10 @@ impl Editor {
                             true
                         });
                     } else {
-                        self.doc.append_stroke_untracked(id, at);
+                        self.doc.append_stroke_untracked(index, at);
                     }
                     if self.doc.revision() != before {
-                        preview.update(&self.doc, id, before);
+                        preview.update(&self.doc, index, before);
                     }
                 } else {
                     let shape = self.extend_shape(&item.shape, anchor, at, shift);
@@ -1195,6 +1202,39 @@ mod tests {
         assert_eq!(e.document().get(top).unwrap().shape, Shape::Pen { points: vec![at] });
         assert!(e.live_stroke(id).is_some());
         assert!(e.live_stroke(top).is_none());
+    }
+
+    #[test]
+    fn stroke_drag_resolves_the_layer_again_after_reorder_and_removal() {
+        for tool in [Tool::Pen, Tool::Highlighter] {
+            let mut e = editor();
+            let points = vec![p(300.0, 200.0)];
+            let other = if tool == Tool::Pen { Shape::Pen { points } } else { Shape::Highlighter { points } };
+            let background = e.doc.add(other, Style::default());
+            let untouched = e.doc.get(background).unwrap().clone();
+            e.set_tool(tool);
+            e.handle(Input::Down { at: p(10.0, 20.0), clicks: 1, shift: false });
+            let id = e.doc.items()[1].id;
+            for (i, index) in [1, 0, 0].into_iter().enumerate() {
+                if i == 1 {
+                    assert!(e.doc.send_to_back(id));
+                    assert!(e.live_stroke(id).is_none());
+                }
+                let before = e.doc.revision();
+                let at = p(30.0 + 10.0 * i as f64, 40.0);
+                assert_eq!(e.handle(Input::Drag { at, shift: false }), Effect::Redraw);
+                assert_eq!(e.doc.stroke_append_since(before), Some(index));
+                let item = e.doc.get(id).unwrap();
+                assert_eq!(e.live_stroke(id).unwrap(), render(item, e.doc.canvas(), None));
+                assert_eq!(e.doc.get(background), Some(&untouched));
+            }
+            e.doc.remove_untracked(id).unwrap();
+            let before = e.doc.revision();
+            assert_eq!(e.handle(Input::Drag { at: p(90.0, 70.0), shift: false }), Effect::None);
+            assert_eq!(e.doc.revision(), before);
+            assert_eq!(e.doc.items(), &[untouched]);
+            assert!(e.live_stroke(id).is_none());
+        }
     }
 
     #[test]
