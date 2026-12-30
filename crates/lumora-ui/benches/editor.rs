@@ -19,6 +19,7 @@
 //! Pass `-- --layer-finish` for gesture release and crop history with a warm cache.
 //! Pass `-- --layer-stroke` for the original owned stroke display lists.
 //! Pass `-- --layer-stroke-live` to borrow the ops as the native layer builder does.
+//! Pass `-- --layer-stroke-snap --short` for highlighter drags with Shift held.
 //! Pass `-- --layer-stroke-growth --short` for continuous drags across buffer growth.
 //! Pass `-- --layer-tail` for smart redaction batches and their undo / redo.
 //! Pass `-- --layer-replay` for empty canvases and the redaction reuse limit.
@@ -731,6 +732,51 @@ fn stroke_layers(tool: Tool, name: &str, points: usize, live: bool) {
     report(&format!("{name}_jitter_{points}"), jitter);
 }
 
+// Start with an existing two-point line. Both directions are slightly
+// off-axis so each changed endpoint goes through angle snapping.
+fn stroke_snap(name: &str, rise: f64) {
+    const EVENTS: usize = 32;
+    let (warmup, samples) = iterations();
+    let mut times = Vec::with_capacity(samples);
+    let anchor = stroke_sample(0);
+    let drag = |i: usize| {
+        let distance = 10.0 + 3.0 * i as f64;
+        Input::Drag { at: Point::new(anchor.x - distance, anchor.y + rise * distance + 1.0), shift: true }
+    };
+    for run in 0..warmup + samples {
+        let mut editor = Editor::with_document(fixture(31));
+        editor.set_tool(Tool::Highlighter);
+        editor.handle(Input::Down { at: anchor, clicks: 1, shift: true });
+        editor.handle(drag(0));
+        let mut cache = Layers::new();
+        sync_live_stroke(&mut cache, &editor, run < warmup);
+        let revision = editor.document().revision();
+        let start = Instant::now();
+        for i in 1..=EVENTS {
+            let effect = editor.handle(black_box(drag(i)));
+            let update = sync_live_stroke(&mut cache, &editor, run < warmup);
+            black_box((&effect, &update));
+            if run < warmup {
+                assert_eq!(effect, Effect::Redraw);
+                assert!(matches!(update, LayerUpdate::Replace { index: 31, .. }));
+                check_frame(&cache, editor.document());
+            }
+        }
+        let elapsed = start.elapsed();
+        let doc = editor.document();
+        let item = &doc.items()[31];
+        assert_eq!(doc.revision() - revision, EVENTS as u64);
+        assert_eq!(cache.entries()[31].item, *item);
+        assert!(matches!(&item.shape, Shape::Highlighter { points } if points.len() == 2));
+        let expected = lumora_core::annotate::render::render(item, doc.canvas(), None);
+        assert_eq!(editor.live_stroke(item.id), Some(expected.as_slice()));
+        if run >= warmup {
+            times.push(elapsed.as_secs_f64() * 1_000.0);
+        }
+    }
+    report(name, times);
+}
+
 // Keep the same cache from pointer down. Measure both sides of the
 // 2,048-point boundary so a shifted allocation cannot disappear from
 // the comparison. Each window is named for its starting point count.
@@ -1328,6 +1374,11 @@ fn main() {
                 tail_layers(count, batch);
             }
         }
+        return;
+    }
+    if std::env::args().any(|s| s == "--layer-stroke-snap") {
+        stroke_snap("highlighter_snap_horizontal", 0.0);
+        stroke_snap("highlighter_snap_diagonal", 1.0);
         return;
     }
     if std::env::args().any(|s| s == "--layer-stroke-growth") {

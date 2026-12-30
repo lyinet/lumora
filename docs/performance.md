@@ -12190,6 +12190,55 @@ CPU=1 bash scripts/bench_editor_x11r.sh --x14
 | Redraw jitter · 重绘抖动过滤 · 重繪抖動過濾 | −2.89% … −1.45% | 43/56 | −1.47% … −0.73% | 36/56 |
 | Growth windows · 扩容批次 · 擴充批次 | −0.85% … +0.84% | 62/140 | −1.18% … +0.67% | 69/140 |
 
+### Fifteen-pair live stroke review · 实时笔触十五轮复核 · 即時筆觸十五輪複核
+
+**X15R · Reverted · 已撤回 · 已撤回** · [Main · 主测 · 主測](performance-editor-stroke-review-15.tsv) · [Reverse · 反序复测 · 反序複測](performance-editor-stroke-review-15-repeat.tsv) · [Patch · 补丁 · 修補程式](performance-editor-stroke-review-15.patch) · [Script · 脚本 · 指令碼](../scripts/bench_editor_x11r.sh) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs)
+
+Lumora 0.7.0 · A = `95f0d005c782` · B = A + X15R · Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1
+
+**English** · Holding Shift while dragging the highlighter cut P50 by 26–27% in both directions. We withdrew B because the 32-point highlighter jitter control under `--layer-stroke` slowed by 6.19% and 5.05% (49 and 40 ns per batch). The rule set before timing required each snap case to save at least 5% and win at least 10/15 pairs in both runs. A correctness failure or any existing metric slowing by more than 5% in both runs ruled out adoption. Filtered events skip preview updates, so these timings cannot establish the cause of the regression.
+
+**简体中文** · 按住 Shift 拖动荧光笔时，两个方向的吸附耗时 P50 都下降了 26%–27%。但完整重绘对照 `--layer-stroke` 中，32 点荧光笔的抖动过滤慢了 6.19% 和 5.05%（每批多 49 和 40 纳秒），因此撤回 B。测前约定每个吸附场景在两轮中都至少快 5%，且各赢至少 10/15 对。正确性失败或任一原有指标两轮都慢超过 5% 即撤回。被过滤的事件会跳过预览更新，计时数据无法确定回退原因。
+
+**繁體中文** · 按住 Shift 拖曳螢光筆時，兩個方向的吸附耗時 P50 都下降了 26%–27%。但完整重繪對照 `--layer-stroke` 中，32 點螢光筆的抖動過濾慢了 6.19% 和 5.05%（每批多 49 和 40 奈秒），因此撤回 B。測前約定每個吸附情境在兩輪中都至少快 5%，且各贏至少 10/15 對。正確性檢查失敗或任一原有指標兩輪都慢超過 5% 即撤回。被過濾的事件會跳過預覽更新，計時資料無法確定退步原因。
+
+**English** · B reused the two-point path and paint in `StrokePreview::update` only while the preview revision was current. The benchmark starts with an existing line over 31 background layers and times 32 changed endpoints with layer sync. The two snap cases use the live preview. The four jitter rows below use the full redraw control with 32 filtered drags each. In a separate test, removing the revision check left the old opacity after a style change. Both original builds passed.
+
+**简体中文** · B 只在预览版本仍有效时，在 `StrokePreview::update` 中复用两点直线路径和绘制样式。基准从 31 个背景图层上的已有直线开始，计时 32 次端点变化及图层同步。两个吸附场景使用实时预览。下表四项抖动数据来自完整重绘对照，每批过滤 32 次拖动。另行测试时，去掉版本检查会在样式变化后沿用旧透明度。原始 A、B 均通过测试。
+
+**繁體中文** · B 只在預覽版本仍有效時，在 `StrokePreview::update` 中重用兩點直線路徑和繪製樣式。基準從 31 個背景圖層上的既有直線開始，計時 32 次端點變化及圖層同步。兩個吸附情境使用即時預覽。下表四項抖動資料來自完整重繪對照，每批過濾 32 次拖曳。另行測試時，移除版本檢查會在樣式變更後沿用舊透明度。原始 A、B 均通過測試。
+
+| Metric · 指标 · 指標 | P50 µs A → B | Δ | Wins · 胜 · 勝 | P95 µs A → B | Reverse P50 µs · 反序 | Δ | Wins · 胜 · 勝 | Reverse P95 µs · 反序 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `highlighter_snap_horizontal` | 7.542 → 5.478 | -27.37% | 14/15 | 7.912 → 5.798 | 7.511 → 5.478 | -27.07% | 13/15 | 8.012 → 5.729 |
+| `highlighter_snap_diagonal` | 7.571 → 5.578 | -26.32% | 15/15 | 8.352 → 6.059 | 7.542 → 5.578 | -26.04% | 13/15 | 9.044 → 5.829 |
+| `pen_jitter_32` | 0.811 → 0.851 | +4.93% | 2/15 | 1.002 → 1.051 | 0.801 → 0.842 | +5.12% | 3/15 | 1.032 → 1.052 |
+| `highlighter_jitter_32` | 0.792 → 0.841 | +6.19% | 2/15 | 0.921 → 0.981 | 0.792 → 0.832 | +5.05% | 1/15 | 0.902 → 0.911 |
+| `pen_jitter_1024` | 0.992 → 1.022 | +3.02% | 3/15 | 1.102 → 1.142 | 0.982 → 1.041 | +6.01% | 1/15 | 1.072 → 1.162 |
+| `highlighter_jitter_1024` | 0.861 → 0.921 | +6.97% | 2/15 | 1.092 → 1.111 | 0.871 → 0.902 | +3.56% | 2/15 | 1.072 → 1.112 |
+
+#### Original 46 controls · 原有 46 项对照 · 原有 46 項對照
+
+| Group · 分组 · 分組 | P50 Δ range · 变化范围 · 變化範圍 | Wins · 胜 · 勝 | Reverse P50 Δ · 反序 | Wins · 胜 · 勝 |
+|---|---:|---:|---:|---:|
+| Live draw · 实时绘制 · 即時繪製 | -3.15% … +0.25% | 88/120 | -1.91% … +0.37% | 71/120 |
+| Live jitter · 实时抖动过滤 · 即時抖動過濾 | -2.18% … +2.50% | 52/120 | -1.22% … +1.23% | 51/120 |
+| Full redraw · 完整重绘 · 完整重繪 | -6.12% … +1.11% | 31/60 | -1.30% … -0.16% | 35/60 |
+| Redraw jitter · 重绘抖动过滤 · 重繪抖動過濾 | +3.02% … +6.97% | 9/60 | +3.56% … +6.01% | 7/60 |
+| Cumulative · 累计耗时 · 累計耗時 | -1.43% … +0.79% | 42/90 | -0.82% … +0.26% | 46/90 |
+| Slowest batch · 最慢批次 · 最慢批次 | -0.17% … +6.44% | 40/90 | -1.37% … +0.56% | 44/90 |
+| Growth windows · 扩容批次 · 擴充批次 | -2.51% … +0.70% | 84/150 | -0.68% … +1.57% | 70/150 |
+
+```bash
+CPU=1 bash scripts/bench_editor_x11r.sh --x15
+```
+
+**English** · The script patches an isolated copy. A and B share all 48 metrics and the same driver. Each flag runs 15 alternating AB/BA pairs, then 15 in reverse order with the same binaries. Each process warms up once and records nine samples. Tables show medians of process percentiles in µs, with strictly lower P50 counting as a win. TSV units are ms. P95 is the maximum of nine. For 1,024-point live pen draws it rose from 9.224 to 21.352 µs, then fell from 19.549 to 11.457 µs in reverse. No samples were excluded. Timing omits pointer release and native macOS drawing.
+
+**简体中文** · 脚本只在隔离副本应用补丁。两版使用同一基准和全部 48 项指标。每个参数交替运行 15 对 AB/BA，再用相同二进制反序运行 15 对。每进程预热一次，采样九次。表中为各进程分位数的中位数，单位微秒，P50 严格更低算胜。TSV 用毫秒。P95 即九次最大值。1,024 点钢笔实时绘制的 P95 从 9.224 升至 21.352 微秒，反序则从 19.549 降至 11.457 微秒。未剔除样本。计时不含松开指针和 macOS 原生绘制。
+
+**繁體中文** · 指令碼只在隔離副本套用修補程式。兩版使用同一基準和全部 48 項指標。每個參數交替執行 15 對 AB/BA，再用相同二進位檔反序執行 15 對。每行程暖機一次，取樣九次。表中為各行程分位數的中位數，單位微秒，P50 嚴格較低算勝。TSV 用毫秒。P95 即九次最大值。1,024 點鋼筆即時繪製的 P95 從 9.224 升至 21.352 微秒，反序則從 19.549 降至 11.457 微秒。未剔除樣本。計時不含放開指標和 macOS 原生繪製。
+
 ## Live editor layers, tenth pass · 编辑器图层合成第十轮 · 編輯器圖層合成第十輪
 
 **X10** · [Raw data · 原始数据 · 原始資料](performance-editor-reconcile-10.tsv) · [Rust](../crates/lumora-ui/benches/editor.rs) · [Layers](../crates/lumora-ui/src/editor/layers.rs) · Lumora 0.7.0 · A = `f605572` · B = `work`

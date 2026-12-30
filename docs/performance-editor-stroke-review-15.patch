@@ -1,0 +1,24 @@
+--- a/crates/lumora-core/src/annotate/editor.rs
++++ b/crates/lumora-core/src/annotate/editor.rs
+@@ -226,4 +226,10 @@
+                 append_smoothed(&mut op.path, points)
+             }
++            // Repeated Shift drags replace a two-point highlighter line.
++            // Reuse its paint and path only while the preview is current.
++            [RenderOp::Shape(op)] if self.revision == before && points.len() == 2 && op.path.els.len() == 2 => {
++                op.path.els.clear();
++                op.path.move_to(points[0]).line_to(points[1]);
++            }
+             _ => self.ops = render(item, doc.canvas(), None),
+         }
+@@ -1172,7 +1178,8 @@
+                 assert_eq!(e.live_stroke(id), Some(expected.as_slice()));
+                 assert!(e.live_stroke(id + 1).is_none());
+-                if i == 40 {
++                if i == 22 || i == 40 {
++                    // Change style between snapped lines as well as during freehand drawing.
+                     e.select(Some(id));
+-                    e.set_opacity(35);
++                    e.set_opacity(if i == 22 { 45 } else { 35 });
+                     assert!(e.live_stroke(id).is_none());
+                 }
