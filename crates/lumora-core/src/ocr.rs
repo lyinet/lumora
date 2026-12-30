@@ -109,8 +109,15 @@ fn has_text(b: &TextBox) -> bool {
 }
 
 fn sorted_runs(boxes: &[TextBox]) -> Vec<(&TextBox, f64)> {
+    sorted_runs_with(boxes, |_| {})
+}
+
+fn sorted_runs_with(boxes: &[TextBox], mut visit: impl FnMut(&TextBox)) -> Vec<(&TextBox, f64)> {
     let mut sorted = Vec::with_capacity(boxes.len());
-    sorted.extend(boxes.iter().filter(|b| has_text(b)).map(|b| (b, b.rect.mid().y)));
+    sorted.extend(boxes.iter().filter(|b| has_text(b)).map(|b| {
+        visit(b);
+        (b, b.rect.mid().y)
+    }));
     let descending = matches!(sorted.as_slice(), [first, .., last] if first.1.total_cmp(&last.1).is_gt());
     let ordered = if descending {
         try_local_sort(&mut sorted, |a, b| a.total_cmp(&b).is_gt())
@@ -353,8 +360,9 @@ pub fn assemble(boxes: &[TextBox]) -> String {
             return text;
         }
     }
-    let mut sorted = sorted_runs(boxes);
-    let capacity = sorted.iter().map(|(b, _)| b.text.len() + 2).sum();
+    // Count visible bytes and separators while the input is still in page order.
+    let mut capacity = 0;
+    let mut sorted = sorted_runs_with(boxes, |b| capacity += b.text.len() + 2);
     if separate_lines(&sorted) {
         return join_whole_lines(sorted.iter().map(|(b, _)| *b), capacity);
     }
