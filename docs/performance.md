@@ -8342,6 +8342,88 @@ Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · thin LTO · 1 codegen 
 - **简体中文** · 沿用 Y 组六个场景和 5,000 条合成记录，增加 OCR 全部命中（`sCreenShot`）与同为 `ot` 结尾的无命中（`snapshot`）。计时包含已有快照上的查询更新和每步最多 120 个缩略图键。计时外核对数量、显示键和最终顺序。排除加载、识别、解码与 AppKit。
 - **繁體中文** · 沿用 Y 組六個情境與 5,000 筆合成記錄，增加 OCR 全部命中（`sCreenShot`）與同為 `ot` 結尾的無命中（`snapshot`）。計時包含既有快照的查詢更新與每步最多 120 個縮圖鍵。計時外核對數量、顯示鍵與最終順序。排除載入、辨識、解碼與 AppKit。
 
+## Screenshot preview, fifteenth pass · 捕获首帧第十五轮 · 擷取首幀第十五輪
+
+**W15 · Reverted · 已撤回** · [Main · 主测 · 主測](performance-first-frame-r15.tsv) · [Recheck · 复测 · 複測](performance-first-frame-r15-recheck.tsv) · [Naming · 命名](../crates/lumora-core/src/filename.rs) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/preview.rs) · [Linux](#preview-linux) · `8d4fe5eeae7b` → W15 · 0.7.0 · Linux x86_64 · Btrfs · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU
+
+`preview_prepare_first` · First preparation · 首次准备 · 首次準備 · `PREVIEW_PASS=15` · `PREVIEW_RECHECK=0 / 1`
+
+| Directory · 目录 · 目錄 | Template · 模板 · 範本 | P50 µs | Δ P50 | Δ P50 (0 / 1) | P95 µs | Δ P95 | Faster pairs · 更快对数 · 較快組數 | `preview_path` P50 µs | `Path::exists` calls · 次数 · 次數 | Entries read · 读取项数 · 讀取項數 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| tail-192 | fixed | 183.6005 → 153.6960 | −16.29% | −14.92% / −18.61% | 420.381 → 246.940 | −41.26% | 10/12 | 172.5535 → 149.1140 | 18 → 20 | 512 → 257 |
+| tail-512 | fixed | 254.5920 → 221.7780 | −12.89% | −10.47% / −13.70% | 358.448 → 362.734 | +1.20% | 9/12 | 243.0600 → 223.0700 | 18 → 20 | 768 → 513 |
+| tail-704 | fixed | 323.8060 → 303.8665 | −6.16% | −11.39% / −6.23% | 504.397 → 1002.595 | +98.77% | 9/12 | 323.9665 → 295.5590 | 18 → 20 | 1024 → 769 |
+| empty | default | 4.7070 → 5.7190 | +21.50% | +14.64% / +23.20% | 4.887 → 18.788 | +284.45% | 0/12 | 3.9810 → 3.9810 | 2 → 2 | 0 → 0 |
+| empty | custom | 5.0480 → 6.0240 | +19.33% | +20.01% / +1.42% | 7.582 → 8.583 | +13.20% | 3/12 | 4.2020 → 4.2115 | 2 → 2 | 0 → 0 |
+| occupied | default | 11.6475 → 12.5840 | +8.04% | +8.51% / +4.77% | 32.268 → 28.803 | −10.74% | 2/12 | 10.5810 → 10.7515 | 5 → 5 | 0 → 0 |
+| occupied | custom | 11.6630 → 12.6090 | +8.11% | +6.47% / +8.12% | 26.430 → 16.866 | −36.19% | 2/12 | 10.8460 → 10.7315 | 5 → 5 | 0 → 0 |
+| sparse | fixed | 73.0995 → 74.5215 | +1.95% | +1.38% / +16.07% | 126.429 → 124.517 | −1.51% | 2/12 | 71.5270 → 71.5270 | 32 → 32 | 0 → 0 |
+| dense | fixed | 84.8125 → 86.9955 | +2.57% | +2.80% / +2.43% | 111.327 → 158.078 | +41.99% | 3/12 | 83.1195 → 83.0145 | 18 → 18 | 128 → 128 |
+| front-gap | fixed | 204.3615 → 200.3055 | −1.98% | +3.30% / −7.37% | 256.235 → 255.934 | −0.12% | 7/12 | 192.0585 → 190.7210 | 20 → 20 | 256 → 256 |
+| quarter | fixed | 313.8560 → 321.2220 | +2.35% | +3.24% / +2.04% | 334.342 → 510.817 | +52.78% | 4/12 | 311.8030 → 315.3930 | 18 → 18 | 1024 → 1024 |
+| full-window | fixed | 328.8035 → 337.7170 | +2.71% | +1.20% / +3.75% | 505.709 → 504.066 | −0.32% | 3/12 | 332.7345 → 329.1185 | 18 → 18 | 1024 → 1024 |
+| dense-tail | fixed | 370.5210 → 432.3490 | +16.69% | +1.37% / +27.01% | 46898.170 → 536.615 | −98.86% | 2/12 | 361.6530 → 366.1545 | 20 → 20 | 1025 → 1025 |
+| past-limit | fixed | 650.1660 → 638.3530 | −1.82% | +1.20% / −3.48% | 2219.891 → 864.628 | −61.05% | 8/12 | 632.5495 → 629.4795 | 114 → 114 | 1280 → 1280 |
+| split | fixed | 334.6225 → 348.8185 | +4.24% | +3.10% / +6.67% | 400.130 → 497.777 | +24.40% | 2/12 | 326.8905 → 343.7505 | 18 → 22 | 1027 → 1027 |
+
+<details>
+<summary>Independent rerun · 独立复验 · 獨立複驗 · AMD EPYC 9D64</summary>
+
+[Main · 主测 · 主測](performance-first-frame-r15-9d64.tsv) · [Recheck · 复测 · 複測](performance-first-frame-r15-9d64-recheck.tsv) · `preview_prepare_first` · A = `8d4fe5eeae7b` · B = W15
+
+**EN** · The same workload on a different CPU also failed the acceptance criteria. The sum of target P50s rose in both runs (+2.56%, +9.34%, pooled +4.32%). Each target still saved 255 reads, yet all three pooled P50s rose. The control sum changed by −3.83% and +5.20% (pooled +0.30%). The default empty directory slowdown did not recur (pooled −0.62%). The two machines are reported separately. P95 uses the maximum for each case, including the `tail-192` observation of 49,839.673 µs.
+
+**简中** · 在另一款 CPU 上跑相同负载也未达标。两轮目标 P50 之和均上升（+2.56%、+9.34%，合并 +4.32%）。每个目标仍少读 255 项，但三项合并 P50 均上升。对照总和变化为 −3.83% 和 +5.20%（合并 +0.30%）。默认空目录的退化未复现（合并 −0.62%）。两台机器的结果分开统计。P95 保留各组最大值，包括 `tail-192` 的 49,839.673 微秒。
+
+**繁中** · 在另一款 CPU 上執行相同負載也未達標。兩輪目標 P50 之和均上升（+2.56%、+9.34%，合併 +4.32%）。每個目標仍少讀 255 項，但三項合併 P50 均上升。對照總和變化為 −3.83% 和 +5.20%（合併 +0.30%）。預設空目錄的退化未重現（合併 −0.62%）。兩台機器的結果分開統計。P95 保留各組最大值，包括 `tail-192` 的 49,839.673 微秒。
+
+A → B · P50 / P95 (µs) · Wins · 更快对数 · 較快組數
+
+```text
+9D64                     P50 A       P50 B     Δ P50        P95 A       P95 B     Wins
+fixed-tail-192         364.1120 →  417.6775   +14.71%      541.263 → 49839.673     4/12
+fixed-tail-512         497.3415 →  501.7635    +0.89%      685.339 →  1011.228     8/12
+fixed-tail-704         643.4610 →  650.4265    +1.08%     1070.037 →   851.799     6/12
+default-empty           10.5210 →   10.4560    −0.62%       13.741 →    16.755     7/12
+custom-empty            10.6810 →   10.7510    +0.66%       13.671 →    18.788     6/12
+default-occupied        26.1740 →   25.9190    −0.97%       44.227 →    47.562     7/12
+custom-occupied         26.6105 →   26.1800    −1.62%       33.790 →    65.639     7/12
+fixed-sparse           177.9420 →  162.7095    −8.56%      250.486 →   211.217    10/12
+fixed-dense            195.7440 →  189.9150    −2.98%      324.578 →   360.131     8/12
+fixed-front-gap        467.2065 →  463.7865    −0.73%      632.980 → 53872.169     4/12
+fixed-quarter          618.3135 →  773.3920   +25.08%    52291.846 →   876.436     6/12
+fixed-full-window      657.7125 →  677.9175    +3.07%      961.965 →  1074.674     4/12
+fixed-dense-tail       745.8550 →  756.6460    +1.45%      891.268 → 53490.075     3/12
+fixed-past-limit      1359.8970 → 1318.2795    −3.06%     2542.258 → 54922.667     6/12
+fixed-split            820.3320 →  716.5405   −12.65%     1148.895 →  2307.305     7/12
+```
+
+</details>
+
+**English** · EPYC 9D25 · Reverted. In an empty directory with the default template, first preparation slowed in all 12 pairs. P50 rose from 4.7070 to 5.7190 µs (+21.50%). That case never scans the directory. Path P50 was 3.9810 µs in both builds. The cause is unresolved.
+
+W15 checked for further conflicts at the end of each of the first three dense batches of 256 entries. The three targets started with 192, 512 and 704 consecutive conflicts, followed by 320, 256 and 320 unrelated files, respectively. Each saved 255 reads at the cost of two extra path checks. Their P50s summed to 761.9985 → 679.3405 µs (−10.85%, main −11.90%, recheck −11.81%). With 1,024 conflicts interrupted after entries 256, 512 and 768 (`split`), four extra checks saved no reads. The 12 control P50s summed to 2,393.3080 → 2,477.2180 µs (+3.51%, main +2.12%, recheck +4.95%). Ten control P50s and five P95s rose. The largest target P95 increase was on `tail-704` (+98.77%).
+
+Acceptance required correct paths, fewer reads, lower pooled P50 and at least 8/12 wins per target, plus a drop in the sum of target P50s of at least 10% in both runs. The rollback rule applied if the control sum rose by more than 5% in both runs or if one control rose by more than 10% and lost at least 5/6 pairs in each run. The empty directory with the default template crossed the latter limit (+14.64% and +23.20%).
+
+Each run alternated six fresh process pairs per case with a common driver. The recheck reversed the starting order. P95 is the largest of 12 first preparations. Path P50 is the median of process medians after one warmup and nine timed calls. Counts were separate. TSV times are in ms. Directory order matters. Offline Cargo lacked `toml`. The isolated Linux run covers warm path selection, card placement, geometry and flight duration. It excludes capture, AppKit and display latency.
+
+**简体中文** · EPYC 9D25 · 已撤回。默认模板空目录首次准备 12 对全部变慢，P50 从 4.7070 升至 5.7190 微秒（+21.50%）。该场景不扫描目录，两版路径 P50 均为 3.9810 微秒，原因未确定。
+
+W15 在前三个密集批次（每批 256 项）结束时先确认重名是否延续。三个目标在连续重名 192、512、704 个后分别追加 320、256、320 个无关文件。每组多查两次路径，少读 255 项。三项 P50 之和为 761.9985 → 679.3405 微秒（−10.85%，主测 −11.90%，复测 −11.81%）。在 1,024 个重名中，若在第 256、512、768 项后各插入一个无关文件（`split`），则多查四次，读取量不变。12 项对照 P50 之和为 2,393.3080 → 2,477.2180 微秒（+3.51%，主测 +2.12%，复测 +4.95%）。其中十项 P50 和五项 P95 上升。目标中 P95 增幅最大的是 `tail-704`（+98.77%）。
+
+预设门槛要求每个目标路径正确、读取项减少、合并 P50 降低且胜至少 8/12 对，两轮目标 P50 之和均降低至少 10%。若对照总和两轮均增加超过 5%，或同一对照两轮均增加超过 10% 且各慢至少 5/6 对，即撤回。默认空目录触发后一条（+14.64% 和 +23.20%）。
+
+两版共用驱动，每轮每场景交替运行六对新进程，复测反转起跑顺序。P95 取 12 次首次准备的最大值。路径 P50 取各进程中位数的中位数，每进程预热一次、计时九次。单独计数，TSV 单位为毫秒。目录顺序会影响结果。离线 Cargo 缺 `toml`。Linux 隔离测试包含预热后的选路径、卡片定位、几何和飞行动画时长计算，不含捕获、AppKit 或上屏延迟。
+
+**繁體中文** · EPYC 9D25 · 已撤回。預設範本空目錄首次準備 12 對全部變慢，P50 從 4.7070 升至 5.7190 微秒（+21.50%）。該情境不掃描目錄，兩版路徑 P50 均為 3.9810 微秒，原因未確定。
+
+W15 在前三個密集批次（每批 256 項）結束時先確認重名是否延續。三個目標在連續重名 192、512、704 個後分別附加 320、256、320 個無關檔案。每組多查兩次路徑，少讀 255 項。三項 P50 之和為 761.9985 → 679.3405 微秒（−10.85%，主測 −11.90%，複測 −11.81%）。在 1,024 個重名中，若在第 256、512、768 項後各插入一個無關檔案（`split`），則多查四次，讀取量不變。12 項對照 P50 之和為 2,393.3080 → 2,477.2180 微秒（+3.51%，主測 +2.12%，複測 +4.95%）。其中十項 P50 和五項 P95 上升。目標中 P95 增幅最大的是 `tail-704`（+98.77%）。
+
+預設門檻要求每個目標路徑正確、讀取項減少、合併 P50 降低且勝至少 8/12 對，兩輪目標 P50 之和均降低至少 10%。若對照總和兩輪均增加超過 5%，或同一對照兩輪均增加超過 10% 且各慢至少 5/6 對，即撤回。預設空目錄觸發後一條（+14.64% 和 +23.20%）。
+
+兩版共用驅動程式，每輪每個情境交替執行六對新行程，複測反轉起跑順序。P95 取 12 次首次準備的最大值。路徑 P50 取各行程中位數的中位數，每行程預熱一次、計時九次。獨立計數，TSV 單位為毫秒。目錄順序會影響結果。離線 Cargo 缺 `toml`。Linux 隔離測試包含預熱後的路徑選取、卡片定位、幾何和飛行動畫時長計算，不含擷取、AppKit 或顯示延遲。
+
 ## Screenshot preview, fourteenth pass · 捕获首帧第十四轮 · 擷取首幀第十四輪
 
 **W14** · [Main · 主测 · 主測](performance-first-frame-r14.tsv) · [Recheck · 复测 · 複測](performance-first-frame-r14-recheck.tsv) · [Naming · 命名](../crates/lumora-core/src/filename.rs) · [Capture · 捕获 · 擷取](../apps/lumora/src/capture_flow.rs) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/preview.rs) · [Linux](#preview-linux) · `1c7c159599f8` → W14 · 0.7.0 · Linux x86_64 · Btrfs · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
@@ -8770,14 +8852,14 @@ Five rounds alternated the order of nine fresh process pairs each. After warming
 
 <a id="preview-linux"></a>
 <details>
-<summary>Reproduce W5–W14 on Linux · Linux 复现 W5–W14 · Linux 重現 W5–W14</summary>
+<summary>Reproduce W5–W15 on Linux · Linux 复现 W5–W15 · Linux 重現 W5–W15</summary>
 
-W14 · `export PREVIEW_PASS=14 PREVIEW_RECHECK=0` · Recheck · 复测 · 複測 `export PREVIEW_RECHECK=1` &nbsp; W13 · `export PREVIEW_PASS=13 PREVIEW_RECHECK=0` · Recheck · 复测 · 複測 `export PREVIEW_RECHECK=1` &nbsp; W12 · `export PREVIEW_PASS=12 PREVIEW_RECHECK=0` · Recheck · 复测 · 複測 `export PREVIEW_RECHECK=1` &nbsp; W11 · `export PREVIEW_PASS=11` &nbsp; W10 · `export PREVIEW_PASS=10` &nbsp; W9 · `export PREVIEW_PASS=9` &nbsp; W8 · `export PREVIEW_PASS=8` &nbsp; W7 · `export PREVIEW_PASS=7` &nbsp; W6 · `export PREVIEW_PASS=6` &nbsp; W5 · `export PREVIEW_PASS=5`
+W15 · `export PREVIEW_PASS=15 PREVIEW_RECHECK=0` · Recheck · 复测 · 複測 `export PREVIEW_RECHECK=1` &nbsp; W14 · `export PREVIEW_PASS=14 PREVIEW_RECHECK=0` · Recheck · 复测 · 複測 `export PREVIEW_RECHECK=1` &nbsp; W13 · `export PREVIEW_PASS=13 PREVIEW_RECHECK=0` · Recheck · 复测 · 複測 `export PREVIEW_RECHECK=1` &nbsp; W12 · `export PREVIEW_PASS=12 PREVIEW_RECHECK=0` · Recheck · 复测 · 複測 `export PREVIEW_RECHECK=1` &nbsp; W11 · `export PREVIEW_PASS=11` &nbsp; W10 · `export PREVIEW_PASS=10` &nbsp; W9 · `export PREVIEW_PASS=9` &nbsp; W8 · `export PREVIEW_PASS=8` &nbsp; W7 · `export PREVIEW_PASS=7` &nbsp; W6 · `export PREVIEW_PASS=6` &nbsp; W5 · `export PREVIEW_PASS=5`
 
 ```bash
 set -euo pipefail
 mkdir -p target
-pass=${PREVIEW_PASS:-14}
+pass=${PREVIEW_PASS:-15}
 case "$pass" in
     5) base=b2a18ee; after=b8d8803 ;;
     6) base=9d5bd2f; after=4128cf3 ;;
@@ -8788,7 +8870,8 @@ case "$pass" in
     11) base=ee70ae3; after=aab1322 ;;
     12) base=0d19e90; after=abed040 ;;
     13) base=cdb76f5; after=918af2c ;;
-    14) base=1c7c159599f8 ;;
+    14) base=1c7c159599f8; after=7b2fb9b7e23c ;;
+    15) base=8d4fe5eeae7b ;;
     *) exit 2 ;;
 esac
 d=$(mktemp -d "$PWD/target/preview-w$pass.XXXXXX")
@@ -8809,12 +8892,14 @@ pub fn screenshot_path_on_disk(dir: &Path, template: &str, t: &DateTimeParts) ->
 }
 RS
         fi
-    elif [[ $pass == 14 ]]; then
-        cp "$core/filename.rs" "$out/filename.rs"
+    elif [[ $pass == 15 ]]; then
+        # Reconstruct the withdrawn candidate only in the temporary build.
+        git show "$base:crates/lumora-core/src/filename.rs" |
+            sed '/if fresh >= DENSE_BATCH && read < REGULAR_SCAN {/,/^            }$/d' > "$out/filename.rs"
     else
         git show "$after:crates/lumora-core/src/filename.rs" > "$out/filename.rs"
     fi
-    if [[ $pass == 14 ]]; then
+    if [[ $pass == 15 ]]; then
         cp "$ui/benches/preview.rs" "$out/preview.rs"
     elif [[ $pass == 6 && $mode == base ]]; then
         git show "$base:crates/lumora-ui/benches/preview.rs" > "$out/preview.rs"
@@ -8869,15 +8954,19 @@ for ((round=1; round<=rounds; round++)); do
             if ((pass >= 12)); then cases=(fixed-dilute fixed-past-window fixed-front-gap fixed-deep-gap fixed-full-window "${cases[@]}"); fi
             if ((pass == 13)); then cases=(fixed-thin fixed-dilute-gap fixed-quarter "${cases[@]}"); fi
         fi
-        if ((pass == 14)); then
+        if ((pass == 15)); then
+            cases=(default custom default-occupied custom-occupied fixed-sparse fixed-dense fixed-front-gap
+                   fixed-quarter fixed-full-window fixed-dense-tail fixed-past-limit fixed-split
+                   fixed-tail-192 fixed-tail-512 fixed-tail-704)
+        elif ((pass == 14)); then
             cases=(default custom default-occupied custom-occupied fixed-sparse fixed-dense fixed-front-gap
                    fixed-deep-gap fixed-dilute fixed-quarter fixed-full-window fixed-dense-tail
                    fixed-past-window fixed-past-gap fixed-past-limit)
-            if [[ ${order[0]} == after ]]; then
-                reversed=()
-                for scenario in "${cases[@]}"; do reversed=("$scenario" "${reversed[@]}"); done
-                cases=("${reversed[@]}")
-            fi
+        fi
+        if ((pass >= 14)) && [[ ${order[0]} == after ]]; then
+            reversed=()
+            for scenario in "${cases[@]}"; do reversed=("$scenario" "${reversed[@]}"); done
+            cases=("${reversed[@]}")
         fi
         for scenario in "${cases[@]}"; do
             if ((recheck && pass == 13)); then

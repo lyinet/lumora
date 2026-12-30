@@ -10,7 +10,9 @@
 //! --full-window fills 1024 names. --deep-gap and --front-gap omit #769
 //! and #33 respectively. --past-window fills 1152 names and --past-gap
 //! omits #1089. --past-limit fills 1344 names. --dense-tail appends 256
-//! unrelated files after 1024 conflicts. --dilute interleaves 128 conflicts
+//! unrelated files after 1024 conflicts. --tail-192, --tail-512 and --tail-704
+//! fill the next batch with unrelated files. --split interrupts 1024 conflicts
+//! just after entries 256, 512 and 768. --dilute interleaves 128 conflicts
 //! with 896 unrelated files.
 //! Add --lazy-flight to compare the previous once-per-process flight solve.
 //! Add --uncached to --first-frame for the original three independent solves.
@@ -277,6 +279,14 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("lumora-preview-{}", std::process::id()));
     std::fs::create_dir(&dir).expect("exclusive empty fixture");
     // Reserve a prefix, optionally leave a gap and add unrelated files.
+    let tail = std::env::args().find_map(|arg| match arg.as_str() {
+        "--tail-192" => Some((192, 320)),
+        "--tail-512" => Some((512, 256)),
+        "--tail-704" => Some((704, 320)),
+        "--dense-tail" => Some((1024, 256)),
+        _ => None,
+    });
+    let split = std::env::args().any(|s| s == "--split");
     let (conflicts, last, unrelated, extra_doc) = std::env::args()
         .find_map(|arg| match arg.as_str() {
             "--dense" => Some((128, 128, 0, None)),
@@ -289,13 +299,12 @@ fn main() {
             "--late-gap" => Some((384, 512, 0, None)),
             "--overflow" => Some((640, 640, 0, None)),
             "--mid-gap" => Some((31, 128, 0, None)),
-            "--full-window" => Some((1024, 1024, 0, None)),
+            "--full-window" | "--split" => Some((1024, 1024, 0, None)),
             "--deep-gap" => Some((768, 1024, 0, None)),
             "--front-gap" => Some((32, 1024, 0, None)),
             "--past-window" => Some((1152, 1152, 0, None)),
             "--past-gap" => Some((1088, 1152, 0, None)),
             "--past-limit" => Some((1344, 1344, 0, None)),
-            "--dense-tail" => Some((1024, 1024, 0, None)),
             "--dilute" => Some((128, 128, 896, None)),
             "--quarter" => Some((256, 256, 768, None)),
             "--dilute-gap" => Some((96, 128, 896, None)),
@@ -303,6 +312,7 @@ fn main() {
             "--occupied" => Some((2, 2, 0, None)),
             _ => None,
         })
+        .or_else(|| tail.map(|(n, _)| (n, n, 0, None)))
         .unwrap_or((0, 0, 0, None));
     let fixed = conflicts > 2;
     let (template, stem) = if fixed {
@@ -325,6 +335,10 @@ fn main() {
         if n != conflicts + 1 {
             occupied.push(name(n, if n % 2 == 1 { "png" } else { "lumora" }));
         }
+        // Account for previous interruptions when placing the next one.
+        if split && matches!(occupied.len(), 256 | 512 | 768) {
+            occupied.push(dir.join(format!("split-{n}.png")));
+        }
         // Interleave unrelated entries even on insertion-ordered filesystems.
         let others = (n - 1) * unrelated / last..n * unrelated / last;
         occupied.extend(others.map(|i| dir.join(format!("other-{i}.png"))));
@@ -332,8 +346,8 @@ fn main() {
     if let Some(n) = extra_doc {
         occupied.push(name(n, "lumora"));
     }
-    if std::env::args().any(|s| s == "--dense-tail") {
-        occupied.extend((0..256).map(|i| dir.join(format!("tail-{i}.png"))));
+    if let Some((_, count)) = tail {
+        occupied.extend((0..count).map(|i| dir.join(format!("tail-{i}.png"))));
     }
     for file in &occupied {
         std::fs::File::create_new(file).unwrap();
