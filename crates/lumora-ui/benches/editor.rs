@@ -21,6 +21,7 @@
 //! Pass `-- --layer-replay` for empty canvases and the redaction reuse limit.
 //! Pass `-- --layer-reconcile --short` for cache sync after two edits between frames.
 //! Pass `-- --layer-structural --short` for paired splices, moves and badge renumbering.
+//! Pass `-- --layer-badge-style --short` for a badge splice paired with a style change.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 // Native-only fields are passed to black_box with the whole update so the
@@ -208,6 +209,14 @@ fn reconcile_layers(count: usize, cases: &[&str]) {
                         "badge_move_remove" => doc.send_to_back(id) && doc.remove(other),
                         "badge_remove_move" => doc.remove(older) && doc.bring_to_front(other),
                         "badge_move_insert" => doc.bring_to_front(earlier) && insert_badge(&mut doc, mid, older + 1),
+                        "style_remove" => restyle(&mut doc, id) && doc.remove(other),
+                        "remove_style" => doc.remove(older) && restyle(&mut doc, id),
+                        "style_insert" => restyle(&mut doc, id) && insert_badge(&mut doc, left, other + 1),
+                        "insert_style" => insert_badge(&mut doc, mid, added) && restyle(&mut doc, earlier),
+                        "style_renumber" => restyle(&mut doc, other) && doc.remove(older),
+                        "renumber_style" => insert_badge(&mut doc, mid, older + 1) && restyle(&mut doc, other),
+                        "style_removed" => restyle(&mut doc, other) && doc.remove(other),
+                        "style_added" => insert_badge(&mut doc, left, added) && restyle(&mut doc, added),
                         _ => unreachable!(),
                     });
                 } else {
@@ -1186,6 +1195,22 @@ fn main() {
             "badge_move_remove",
             "badge_remove_move",
             "badge_move_insert",
+        ];
+        for count in [32, 1024] {
+            reconcile_layers(count, &cases);
+        }
+        return;
+    }
+    if std::env::args().any(|s| s == "--layer-badge-style") {
+        let cases = [
+            "style_remove",
+            "remove_style",
+            "style_insert",
+            "insert_style",
+            "style_renumber",
+            "renumber_style",
+            "style_removed",
+            "style_added",
         ];
         for count in [32, 1024] {
             reconcile_layers(count, &cases);

@@ -303,8 +303,7 @@ impl<L> Layers<L> {
         &mut self,
         doc: &Document,
         edits: &[LayerEdit; 2],
-        build: &mut impl FnMut(&Annotation, Option<u32>) -> L,
-        hide: &mut impl FnMut(&L, bool),
+        mut build: impl FnMut(&Annotation, Option<u32>) -> L,
     ) -> Option<bool> {
         use LayerEdit::{Insert, Remove, Reorder};
         let items = doc.items();
@@ -389,65 +388,75 @@ impl<L> Layers<L> {
             }
             _ => return None,
         };
-        let editing = self.editing;
-        let mut make_layer = |item: &Annotation, step| {
-            let layer = build(item, step);
-            if editing == Some(item.id) {
-                hide(&layer, true);
-            }
-            layer
-        };
         let added_badges = inserted.map(|index| {
             let item = &items[index?];
             matches!(item.shape, Shape::Step { .. }).then_some(item.id)
         });
         if removed_badges != [None; 2] || added_badges != [None; 2] {
-            self.sync_badge_splices(doc, inserted, removed_badges, added_badges, &mut make_layer);
+            self.sync_badge_splices(doc, inserted, removed_badges, added_badges, None, &mut build);
         } else {
             for i in inserted.into_iter().flatten() {
                 let item = &items[i];
-                let layer = make_layer(item, None);
+                let layer = build(item, None);
                 self.entries.insert(i, Cached { item: item.clone(), step: None, layer });
             }
         }
         Some(true)
     }
 
-    /// Each badge's rank changes only for older badges entering or leaving.
-    /// At most two new children need a fresh rank. No sort is needed even
-    /// when the creation and paint orders are completely different.
+    /// Visit the gaps between edited children in final paint order. A
+    /// surviving badge changes rank only for older badges entering or
+    /// leaving. A restyled badge can also change rank, so build it once.
     fn sync_badge_splices(
         &mut self,
         doc: &Document,
-        inserted: [Option<usize>; 2],
+        rebuild: [Option<usize>; 2],
         removed: [Option<AnnotationId>; 2],
         added: [Option<AnnotationId>; 2],
+        replaced: Option<usize>,
         build: &mut impl FnMut(&Annotation, Option<u32>) -> L,
     ) {
         let older =
             |ids: [Option<AnnotationId>; 2], id| ids.into_iter().flatten().filter(|&other| other < id).count() as u32;
         let mut count = added.into_iter().flatten().count() as u32;
         let mut newest = added.into_iter().flatten().max().unwrap_or(0);
-        // Walk the survivors up to each gap, then the trailing slice.
-        // The next range starts after the child just inserted.
+        let mut rank = |id, n: u32| {
+            count += 1;
+            newest = newest.max(id);
+            n - older(removed, id) + older(added, id)
+        };
         let items = doc.items();
         let mut start = 0;
-        for end in inserted.into_iter().flatten().chain([items.len()]) {
+        for end in rebuild.into_iter().flatten().chain([items.len()]) {
             for entry in &mut self.entries[start..end] {
                 let Some(n) = entry.step else { continue };
-                let id = entry.item.id;
-                count += 1;
-                newest = newest.max(id);
-                let rank = n - older(removed, id) + older(added, id);
-                if rank != n {
-                    entry.step = Some(rank);
+                let number = rank(entry.item.id, n);
+                if number != n {
+                    entry.step = Some(number);
                     entry.layer = build(&entry.item, entry.step);
                 }
             }
             let Some(item) = items.get(end) else { break };
-            let step = if matches!(item.shape, Shape::Step { .. }) { doc.step_number(item.id) } else { None };
-            let layer = build(item, step);
-            self.entries.insert(end, Cached { item: item.clone(), step, layer });
+            if replaced == Some(end) {
+                let entry = &mut self.entries[end];
+                let step = entry.step.map(|n| rank(item.id, n));
+                if entry.step != step || entry.item != *item {
+                    *entry = Cached { item: item.clone(), step, layer: build(item, step) };
+                }
+            } else {
+                let step = if !matches!(item.shape, Shape::Step { .. }) {
+                    None
+                } else if item.id >= self.badge_id_bound {
+                    // Every surviving badge is older. Account for the other
+                    // edit without searching the document for the new ID.
+                    let survivors = self.badge_count - removed.into_iter().flatten().count() as u32;
+                    Some(survivors + older(added, item.id) + 1)
+                } else {
+                    doc.step_number(item.id)
+                };
+                let layer = build(item, step);
+                self.entries.insert(end, Cached { item: item.clone(), step, layer });
+            }
             start = end + 1;
         }
         self.badge_count = count;
@@ -464,10 +473,18 @@ impl<L> Layers<L> {
     ) -> Option<LayerUpdate<L>> {
         use LayerEdit::{Reorder, Replace};
         let edits = doc.layer_edit_pair_since(self.revision?)?;
+        let editing = self.editing;
+        let make_layer = |item: &Annotation, step| {
+            let layer = build(item, step);
+            if editing == Some(item.id) {
+                hide(&layer, true);
+            }
+            layer
+        };
         let changed = match edits {
             [Reorder { from, to }, Reorder { from: start, to: end }] => self.move_pair(from, to, start, end),
-            [Replace(_), _] | [_, Replace(_)] => self.sync_replace_pair(doc, &edits, build, hide)?,
-            _ => self.sync_splice_pair(doc, &edits, build, hide)?,
+            [Replace(_), _] | [_, Replace(_)] => self.sync_replace_pair(doc, &edits, make_layer)?,
+            _ => self.sync_splice_pair(doc, &edits, make_layer)?,
         };
         self.revision = Some(doc.revision());
         Some(if changed { LayerUpdate::Reload } else { LayerUpdate::Unchanged })
@@ -477,8 +494,7 @@ impl<L> Layers<L> {
         &mut self,
         doc: &Document,
         edits: &[LayerEdit; 2],
-        build: &mut impl FnMut(&Annotation, Option<u32>) -> L,
-        hide: &mut impl FnMut(&L, bool),
+        mut build: impl FnMut(&Annotation, Option<u32>) -> L,
     ) -> Option<bool> {
         use LayerEdit::{Insert, Remove, Reorder, Replace};
         // Each pair maps the original cache index to the final paint index.
@@ -513,23 +529,29 @@ impl<L> Layers<L> {
             Reorder { from, to } => self.move_layer(from, to),
             Remove { index, id } => {
                 let old = &self.entries[index];
-                if old.item.id != id || old.step.is_some() {
+                if old.item.id != id {
                     return None;
                 }
-                self.entries.remove(index);
+                if self.entries.remove(index).step.is_some() {
+                    self.sync_badge_splices(doc, rebuild, [Some(id), None], [None; 2], rebuild[0], &mut build);
+                    return Some(true);
+                }
             }
             Insert(index) => {
-                if matches!(doc.items()[index].shape, Shape::Step { .. }) {
-                    return None;
-                }
+                let replaced = rebuild[0];
                 // Build the new child in paint order with the one possible
                 // replacement. Higher indices become valid after insertion.
-                inserted = Some(index);
-                if rebuild[0].is_some_and(|i| i < index) {
+                if replaced.is_some_and(|i| i < index) {
                     rebuild[1] = Some(index);
                 } else {
-                    rebuild = [Some(index), rebuild[0]];
+                    rebuild = [Some(index), replaced];
                 }
+                let item = &doc.items()[index];
+                if matches!(item.shape, Shape::Step { .. }) {
+                    self.sync_badge_splices(doc, rebuild, [None; 2], [Some(item.id), None], replaced, &mut build);
+                    return Some(true);
+                }
+                inserted = Some(index);
             }
         }
         for index in rebuild.into_iter().flatten() {
@@ -540,9 +562,6 @@ impl<L> Layers<L> {
             }
             let step = if new { None } else { self.entries[index].step };
             let layer = build(item, step);
-            if self.editing == Some(item.id) {
-                hide(&layer, true);
-            }
             let child = Cached { item: item.clone(), step, layer };
             if new {
                 self.entries.insert(index, child);
@@ -1386,13 +1405,16 @@ mod tests {
     }
 
     #[test]
-    fn structural_pairs_reuse_survivors_and_build_in_paint_order() {
+    fn structural_and_style_pairs_reuse_survivors_and_build_in_paint_order() {
         use lumora_core::annotate::Command;
 
         fn edits(items: &[Annotation], id: AnnotationId) -> Vec<Command> {
             let mut edits = Vec::new();
             for (from, item) in items.iter().enumerate() {
                 edits.push(Command::Delete { index: from, item: item.clone() });
+                let mut after = item.clone();
+                after.style.opacity = if item.style.opacity == 45 { 60 } else { 45 };
+                edits.push(Command::Replace { before: item.clone(), after });
                 for to in 0..items.len() {
                     if from != to {
                         edits.push(Command::Reorder { id: item.id, from, to });
@@ -1431,13 +1453,19 @@ mod tests {
             .into_iter()
             .map(|id| Annotation { id, shape: Shape::Step { center: Point::ZERO }, style: Style::default() })
             .collect();
-        for items in [simple, mixed, badges] {
+        // Both inserted badges can also be newer than every survivor,
+        // with the second insertion older than the first.
+        let early = [20, 0]
+            .into_iter()
+            .map(|id| Annotation { id, shape: Shape::Step { center: Point::ZERO }, style: Style::default() })
+            .collect();
+        for (items, second_id) in [(simple, 101), (mixed, 101), (badges, 101), (early, 99)] {
             let fresh = || Document::from_parts(size, items.clone(), None).unwrap();
             let original = fresh();
             for first in edits(original.items(), 100) {
                 let mut middle = fresh();
                 assert!(middle.execute(first.clone()));
-                for second in edits(middle.items(), 101) {
+                for second in edits(middle.items(), second_id) {
                     let mut doc = fresh();
                     let mut cache = Layers::new();
                     let mut serial = 0;
@@ -1455,7 +1483,7 @@ mod tests {
                     let mut built = original.items().len();
                     for (c, (item, step)) in cache.entries().iter().zip(doc.items_with_steps()) {
                         let expected = match original.index_of(item.id) {
-                            Some(i) if original.step_number(item.id) == step => i + 1,
+                            Some(i) if original.items()[i] == *item && original.step_number(item.id) == step => i + 1,
                             _ => {
                                 built += 1;
                                 built
@@ -1475,6 +1503,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn badge_and_style_edits_rebuild_hidden_text_and_renumbered_badges_once() {
+        let mut doc = Document::new(Size::new(160.0, 90.0));
+        let badge = Shape::Step { center: Point::ZERO };
+        let text =
+            Shape::Text { origin: Point::ZERO, text: "Lumora".into(), size: Size::new(90.0, 20.0), background: false };
+        let ids = doc.add_many(vec![badge.clone(), text, badge.clone(), badge], Style::default());
+        let mut check = check_reloads();
+        let hidden = Some(ids[1]);
+        check(&doc, 1.0, hidden, &[1, 2, 3, 4]);
+        assert!(doc.update(ids[1], |a| a.style.opacity = 45) && doc.remove(ids[0]));
+        check(&doc, 1.0, hidden, &[5, 6, 7]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, hidden, &[8, 9, 10, 11]);
+
+        // The same surviving badge needs new content and a new number.
+        assert!(doc.remove(ids[0]) && doc.update(ids[2], |a| a.style.opacity = 45));
+        check(&doc, 1.0, hidden, &[9, 12, 13]);
+        assert!(doc.undo() && doc.undo());
+        check(&doc, 1.0, hidden, &[14, 9, 15, 16]);
+        assert!(doc.redo() && doc.redo());
+        check(&doc, 1.0, hidden, &[9, 17, 18]);
     }
 
     #[test]
@@ -1508,7 +1560,7 @@ mod tests {
         assert!(doc.remove(ids[0]) && doc.remove(ids[1]));
         let mut edits = doc.layer_edit_pair_since(before).unwrap();
         edits[1] = LayerEdit::Remove { index: 0, id: ids[2] };
-        assert!(cache.sync_splice_pair(&doc, &edits, &mut |_, _| unreachable!(), &mut hide).is_none());
+        assert!(cache.sync_splice_pair(&doc, &edits, |_, _| unreachable!()).is_none());
         assert_eq!(cache.revision, Some(before));
         assert_eq!((cache.entries.len(), cache.badge_count, cache.badge_id_bound), (3, 2, ids[2]));
 

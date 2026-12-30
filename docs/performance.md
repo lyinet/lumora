@@ -10678,6 +10678,65 @@ For two structural edits between frames, the cache validates removals and puts s
 
 **繁體中文** · N 為初始圖層數。每份樣本計時 8 幀改動和 8 幀復原兩步後的恢復，涵蓋熱快取同步與父圖層清單準備。編輯、復原、`render_all` 校驗和 macOS 原生繪製均不計時。兩版在 Linux x86_64、EPYC 9D25 的 CPU 1 上隔離建置，使用 rustc 1.99.1、thin LTO、單個程式碼產生單元和同一新版基準，只有 `layers.rs` 不同。每組依 AB BA BA AB 依序執行，每行程每項預熱 1 次、取樣 9 次。TSV 單位為毫秒，P95 為最大值。表中為 A → B（耗時變化，B 勝數）。每項取 4 個行程 P50 的中位數，合計用未捨入值加總，勝數依每對內的合計比較。各分組有重疊。
 
+## Live editor layers, fourteenth pass · 编辑器图层合成第十四轮 · 編輯器圖層合成第十四輪
+
+**X14** · [Raw data · 原始数据 · 原始資料](performance-editor-reconcile-14.tsv) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs) · [Layers · 图层 · 圖層](../crates/lumora-ui/src/editor/layers.rs) · Lumora 0.7.0 · A = `135775f` · B = `work`
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-structural --short
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-reconcile --short
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-badge-style --short
+```
+
+**English** · In three short runs, the 16 new cases took 56.15%, 54.60% and 56.10% less time in total. Each case was faster in all 12 pairs. The original 46 cases took 3.83%, 1.94% and 0.98% less time. Within those controls, `style_32` took 3.33–3.83% longer in every run. Results for `insert_move_32` varied in both directions. The table includes both cases and `badge_insert_remove_1024`, which slowed down in an earlier implementation.
+
+When a style change and a badge insertion or removal land in the same frame, the cache checks the affected IDs and visits the edited children in paint order. A badge that also changes number is rebuilt once. For an inserted badge at or above the cached ID bound, all surviving badges are older. Its number follows from their count and any older insertion. Replacing a surviving shape with a different badge membership still triggers full reconciliation.
+
+**简体中文** · 三组短测中，新增 16 项合计耗时分别下降 56.15%、54.60% 和 56.10%，每项 12 对均更快。原 46 项合计耗时分别下降 3.83%、1.94% 和 0.98%。其中 `style_32` 三组均慢 3.33% 至 3.83%，`insert_move_32` 有快有慢。表中单列这两项及初版曾变慢的 `badge_insert_remove_1024`。
+
+同一帧内既改样式又增删徽标时，缓存核对受影响的 ID，再按绘制顺序处理改动。样式和编号都变化的徽标只重建一次。新徽标的 ID 达到或超过缓存上界时，所有保留徽标都比它早创建，可用保留数量和本帧更早创建的新增徽标数量计算编号。若替换使保留图形变成徽标或不再是徽标，仍完整核对。
+
+**繁體中文** · 三組短測中，新增 16 項合計耗時分別下降 56.15%、54.60% 和 56.10%，每項 12 對均更快。原 46 項合計耗時分別下降 3.83%、1.94% 和 0.98%。其中 `style_32` 三組均慢 3.33% 至 3.83%，`insert_move_32` 有快有慢。表中單列這兩項及初版曾變慢的 `badge_insert_remove_1024`。
+
+同一幀內既改樣式又增刪徽標時，快取核對受影響的 ID，再按繪製順序處理變更。樣式和編號都變化的徽標只重建一次。新徽標的 ID 達到或超過快取上界時，所有保留徽標都比它早建立，可用保留數量和本幀更早建立的新增徽標數量計算編號。若替換使保留圖形變成徽標或不再是徽標，仍完整核對。
+
+| Case · 场景 · 情境 | 1 · µs / 16 | 2 · µs / 16 | 3 · µs / 16 |
+| --- | ---: | ---: | ---: |
+| X11–X13 (46) | 6233.492 → 5994.968 (-3.83%, 3/4) | 6057.892 → 5940.545 (-1.94%, 3/4) | 6011.290 → 5952.314 (-0.98%, 4/4) |
+| X13 badges · 徽标 · 徽標 (18) | 5307.827 → 5081.275 (-4.27%, 3/4) | 5140.990 → 5035.196 (-2.06%, 3/4) | 5091.674 → 5041.759 (-0.98%, 4/4) |
+| Other controls · 其余对照 · 其餘對照 (28) | 925.665 → 913.693 (-1.29%, 2/4) | 916.902 → 905.348 (-1.26%, 2/4) | 919.616 → 910.555 (-0.99%, 3/4) |
+| X14 (16) | 8301.419 → 3640.434 (-56.15%, 4/4) | 8074.456 → 3666.102 (-54.60%, 4/4) | 8171.508 → 3587.639 (-56.10%, 4/4) |
+| X14 (N=32) | 225.242 → 114.246 (-49.28%, 4/4) | 225.072 → 113.682 (-49.49%, 4/4) | 225.008 → 119.944 (-46.69%, 4/4) |
+| X14 (N=1024) | 8076.177 → 3526.188 (-56.34%, 4/4) | 7849.384 → 3552.420 (-54.74%, 4/4) | 7946.500 → 3467.695 (-56.36%, 4/4) |
+| All · 全部 (62) | 14534.911 → 9635.402 (-33.71%, 4/4) | 14132.348 → 9606.648 (-32.02%, 4/4) | 14182.799 → 9539.953 (-32.74%, 4/4) |
+| Other controls · 其余对照 · 其餘對照 (N=32) | 68.722 → 70.044 (+1.92%, 2/4) | 70.626 → 69.274 (-1.92%, 3/4) | 69.036 → 70.472 (+2.08%, 0/4) |
+| Other controls · 其余对照 · 其餘對照 (N=1024) | 856.944 → 843.649 (-1.55%, 3/4) | 846.276 → 836.074 (-1.21%, 2/4) | 850.580 → 840.083 (-1.23%, 4/4) |
+| `style_remove_32` | 22.849 → 11.412 (-50.05%, 4/4) | 22.990 → 11.397 (-50.43%, 4/4) | 22.940 → 11.458 (-50.05%, 4/4) |
+| `remove_style_32` | 40.679 → 24.416 (-39.98%, 4/4) | 40.406 → 24.415 (-39.58%, 4/4) | 40.173 → 29.738 (-25.98%, 4/4) |
+| `style_insert_32` | 24.860 → 11.398 (-54.15%, 4/4) | 24.968 → 11.376 (-54.44%, 4/4) | 24.994 → 11.628 (-53.48%, 4/4) |
+| `insert_style_32` | 19.380 → 6.775 (-65.04%, 4/4) | 19.376 → 6.635 (-65.76%, 4/4) | 19.544 → 6.891 (-64.74%, 4/4) |
+| `style_renumber_32` | 38.273 → 22.599 (-40.95%, 4/4) | 38.112 → 22.555 (-40.82%, 4/4) | 38.233 → 22.610 (-40.86%, 4/4) |
+| `renumber_style_32` | 40.518 → 22.479 (-44.52%, 4/4) | 40.786 → 22.333 (-45.24%, 4/4) | 40.236 → 22.570 (-43.91%, 4/4) |
+| `style_removed_32` | 20.536 → 9.630 (-53.11%, 4/4) | 20.480 → 9.478 (-53.72%, 4/4) | 20.572 → 9.478 (-53.93%, 4/4) |
+| `style_added_32` | 18.148 → 5.538 (-69.48%, 4/4) | 17.954 → 5.494 (-69.40%, 4/4) | 18.317 → 5.573 (-69.57%, 4/4) |
+| `style_remove_1024` | 823.778 → 325.477 (-60.49%, 4/4) | 845.006 → 326.643 (-61.34%, 4/4) | 831.844 → 327.350 (-60.65%, 4/4) |
+| `remove_style_1024` | 1472.410 → 771.278 (-47.62%, 4/4) | 1435.676 → 771.904 (-46.23%, 4/4) | 1431.134 → 774.900 (-45.85%, 4/4) |
+| `style_insert_1024` | 850.588 → 329.788 (-61.23%, 4/4) | 843.281 → 338.633 (-59.84%, 4/4) | 839.522 → 329.048 (-60.81%, 4/4) |
+| `insert_style_1024` | 558.792 → 80.651 (-85.57%, 4/4) | 516.660 → 84.185 (-83.71%, 4/4) | 586.638 → 79.839 (-86.39%, 4/4) |
+| `style_renumber_1024` | 1436.548 → 796.388 (-44.56%, 4/4) | 1426.882 → 812.402 (-43.06%, 4/4) | 1443.314 → 767.852 (-46.80%, 4/4) |
+| `renumber_style_1024` | 1484.125 → 817.526 (-44.92%, 4/4) | 1440.188 → 808.755 (-43.84%, 4/4) | 1438.807 → 787.562 (-45.26%, 4/4) |
+| `style_removed_1024` | 839.638 → 322.298 (-61.61%, 4/4) | 816.382 → 323.856 (-60.33%, 4/4) | 842.286 → 318.322 (-62.21%, 4/4) |
+| `style_added_1024` | 610.296 → 82.782 (-86.44%, 4/4) | 525.307 → 86.042 (-83.62%, 4/4) | 532.954 → 82.822 (-84.46%, 4/4) |
+| `badge_insert_remove_1024` | 111.036 → 99.180 (-10.68%, 4/4) | 114.271 → 99.344 (-13.06%, 4/4) | 111.372 → 102.940 (-7.57%, 3/4) |
+| `style_32` | 7.316 → 7.596 (+3.83%, 1/4) | 7.274 → 7.516 (+3.33%, 0/4) | 7.316 → 7.566 (+3.43%, 1/4) |
+| `insert_move_32` | 3.855 → 3.956 (+2.62%, 1/4) | 4.387 → 3.885 (-11.44%, 3/4) | 3.880 → 4.612 (+18.87%, 0/4) |
+
+**English** · N is the initial layer count. Each sample times warm cache sync and parent list preparation on eight changed frames and eight frames after undoing both edits. Edits, undo, `render_all` checks and native macOS drawing are outside timing. Both isolated builds used Linux x86_64, EPYC 9D25 CPU 1, rustc 1.99.1, thin LTO, one codegen unit and the same updated benchmark. Only `layers.rs` differed. Each run used AB BA BA AB in sequence, one warm-up and nine samples per case per process. TSV times are in ms. P95 is the maximum. Cells show A → B (time change, B wins). For each case take the median of four process P50s. Sum unrounded medians for groups and compare within-pair sums for wins. Groups overlap.
+
+**简体中文** · N 为初始图层数。每份样本计时 8 帧改动和 8 帧撤销两步后的恢复，涵盖热缓存同步和父层列表准备。编辑、撤销、`render_all` 核对和 macOS 原生绘制均不计时。两版在 Linux x86_64、EPYC 9D25 的 CPU 1 上隔离构建，使用 rustc 1.99.1、thin LTO、单个代码生成单元和同一新版基准，仅 `layers.rs` 不同。每组按 AB BA BA AB 串行运行，每进程每项预热 1 次、采样 9 次。TSV 单位为毫秒，P95 为最大值。表中为 A → B（耗时变化，B 胜数）。每项取 4 个进程 P50 的中位数，分组合计使用未舍入值，胜数按每对内的合计比较。各分组有重叠。
+
+**繁體中文** · N 為初始圖層數。每份樣本計時 8 幀改動和 8 幀復原兩步後的恢復，涵蓋熱快取同步和父圖層清單準備。編輯、復原、`render_all` 核對和 macOS 原生繪製均不計時。兩版在 Linux x86_64、EPYC 9D25 的 CPU 1 上隔離建置，使用 rustc 1.99.1、thin LTO、單個程式碼產生單元和同一新版基準，僅 `layers.rs` 不同。每組按 AB BA BA AB 依序執行，每個行程每項預熱 1 次、取樣 9 次。TSV 單位為毫秒，P95 為最大值。表中為 A → B（耗時變化，B 勝數）。每項取 4 個行程 P50 的中位數，分組合計使用未捨入值，勝數按每對內的合計比較。各分組有重疊。
+
 ## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
 
 **AF** · [TSV](performance-history-cleanup.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d2be636 + AF · Linux x86_64 · CPU 1 · rustc 1.99.1
