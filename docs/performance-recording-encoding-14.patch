@@ -1,0 +1,59 @@
+diff --git a/crates/lumora-capture/src/recorder/video_retry.rs b/crates/lumora-capture/src/recorder/video_retry.rs
+index 53d2e2a..e815633 100644
+--- a/crates/lumora-capture/src/recorder/video_retry.rs
++++ b/crates/lumora-capture/src/recorder/video_retry.rs
+@@ -91,6 +91,8 @@ pub(crate) struct VideoRetry<T> {
+     // probe, even after dispatch compensation. Keep full nanosecond precision.
+     delay_ns: u32,
+     late_delay_ns: u32,
++    hint_window_ns: u32,
++    recovery_ttl_ns: u32,
+     cadence: Cadence,
+     burst: Burst,
+     trial_started: Option<Instant>,
+@@ -102,12 +104,16 @@ impl<T> VideoRetry<T> {
+         // Leave a quarter of the frame interval for dispatch jitter at 30/60 fps.
+         // Truncate to whole microseconds before deriving the windows.
+         let late_delay_ns = (750_000 / fps.clamp(30, 60)) * 1_000;
++        let hint_window_ns = late_delay_ns * 8 / 3;
++        let recovery_ttl_ns = late_delay_ns * 2;
+         Self {
+             latest: None,
+             direct_ready: false,
+             schedule: Schedule::Idle,
+             delay_ns: SHORT_NS,
+             late_delay_ns,
++            hint_window_ns,
++            recovery_ttl_ns,
+             cadence: Cadence::Alternating(0),
+             burst: Burst::Uncertain,
+             trial_started: None,
+@@ -115,16 +121,8 @@ impl<T> VideoRetry<T> {
+         }
+     }
+ 
+-    // Derive the window from the frame rate, never the compensated wait.
++    // These windows are derived from the frame rate, never the compensated wait.
+     // Even the intermediate product (25 ms * 8) fits in u32 nanoseconds.
+-    fn hint_window_ns(&self) -> u32 {
+-        self.late_delay_ns * 8 / 3
+-    }
+-
+-    fn recovery_ttl_ns(&self) -> u32 {
+-        self.late_delay_ns * 2
+-    }
+-
+     fn delay(&self) -> Duration {
+         Duration::new(0, self.delay_ns)
+     }
+@@ -194,8 +192,8 @@ impl<T> VideoRetry<T> {
+         // Only calculate deadlines for hints that survive direct writes and regular backoff.
+         // Both windows include their final nanosecond.
+         let window_ns = match hint {
+-            Hint::Overdue(_) | Hint::Recovery(_) => self.recovery_ttl_ns(),
+-            Hint::Pair(_) | Hint::ShortMiss(_) | Hint::Trial(_) => self.hint_window_ns(),
++            Hint::Overdue(_) | Hint::Recovery(_) => self.recovery_ttl_ns,
++            Hint::Pair(_) | Hint::ShortMiss(_) | Hint::Trial(_) => self.hint_window_ns,
+         };
+         let now = now();
+         if issued.checked_add(Duration::new(0, window_ns)).is_some_and(|until| now > until) {
