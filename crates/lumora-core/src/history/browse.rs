@@ -359,6 +359,19 @@ impl HistorySearch {
             } else if aligned(count - 1, count - 1) || (removed == 0 && aligned(0, 0)) {
                 // A matching first row alone can't rule out a deletion mid-page.
                 keys.truncate(count);
+                // A front insertion can cancel a mid-page removal, or vice
+                // versa. Shift only up to the first row back in alignment.
+                if self.len() == previous.len() && !aligned(0, 0) {
+                    let right = aligned(0, 1);
+                    if right || aligned(1, 0) {
+                        let end = (1..count).find(|&row| aligned(row, row)).unwrap_or(count);
+                        if right {
+                            keys[..end].rotate_right(1);
+                        } else {
+                            keys[..end].rotate_left(1);
+                        }
+                    }
+                }
             } else if removed > 0 {
                 // Deleting selected rows preserves the order of the survivors.
                 // Compact their slots in place, skipping at most the net loss.
@@ -1272,6 +1285,29 @@ mod tests {
                         assert_eq!(key.as_ref(), item.thumb_key());
                         let expected = (to + row).checked_sub(from).filter(|&i| i < cached && row < cached);
                         assert_eq!(old.iter().position(|k| Rc::ptr_eq(k, &key)), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn equal_length_refresh_reuses_a_shifted_prefix_and_the_stationary_tail() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let capture = |i| HistoryItem::new(format!("dir/{i}.png").into(), ItemKind::Screenshot, meta);
+        let without_first = Rc::new((1..=8).map(capture).collect::<Vec<_>>());
+        for gap in 1..=8 {
+            let without_gap = Rc::new((0..=8).filter(|&i| i != gap).map(capture).collect::<Vec<_>>());
+            for (before, after) in [(&without_first, &without_gap), (&without_gap, &without_first)] {
+                for (cached, limit) in [(8, 8), (8, 5), (5, 8)] {
+                    let mut search = HistorySearch::new(before.clone(), Filter::All, "");
+                    let old: Vec<_> = search.thumbnail_rows(cached).map(|(_, k)| k).collect();
+                    assert!(search.replace_items(after.clone(), limit));
+                    for (row, (item, key)) in search.thumbnail_rows(limit).enumerate() {
+                        assert_eq!(item, &after[row]);
+                        assert_eq!(key.as_ref(), item.thumb_key());
+                        let source = before[..cached].iter().position(|a| a == item).filter(|_| row < cached);
+                        assert_eq!(old.iter().position(|k| Rc::ptr_eq(k, &key)), source);
                     }
                 }
             }

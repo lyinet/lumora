@@ -186,6 +186,10 @@ fn refresh() {
         ("memory_shift_right_eight_120", &offset_eight, &tail, true),
         ("memory_shift_left_120", &tail, &offset_one, true),
         ("memory_shift_left_eight_120", &tail, &offset_eight, true),
+        // The same 121 captures minus either the first or the middle one.
+        // Only the first half of the page changes position.
+        ("memory_front_in_120", &offset_one, &middle, true),
+        ("memory_front_out_120", &middle, &offset_one, true),
     ];
     // One screenshot per five captures. Compare the same edit after
     // browsing all five pages and after opening the filtered grid directly.

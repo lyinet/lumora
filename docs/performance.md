@@ -9948,6 +9948,77 @@ Run the Bash block in U with these substitutions. · 按以下替换运行 U 组
 
 `084ee98` → `12ffb2c` · `target/scroll-u-repro` → `target/scroll-aj-repro` · SHA-256 · `scroll_capture.rs 20f11975f5f1` · `scroll_memory.rs eb33184d1cc2`
 
+## History thumbnails, fifteenth pass · 历史缩略图第十五轮 · 歷史縮圖第十五輪
+
+**R15** · [Paired timings · 配对计时 · 配對計時](performance-thumbnail-r15.tsv) · [Search · 搜索 · 搜尋](../crates/lumora-core/src/history/browse.rs) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · `0f0bcb80d9cf` → R15 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib -- history:: i18n:: --test-threads=1
+taskset -c 1 cargo bench --locked -j 1 -p lumora-capture --bench thumbnails -- --cache
+```
+
+| 120 images · 120 张 · 120 張 | P50 µs | P50 × | Faster pairs · 更快组数 · 較快組數 | P95 µs | Allocations · 分配次数 · 配置次數 |
+|---|---:|---:|---:|---:|---:|
+| Add at front, remove in middle · 首增中删 · 首增中刪 | 10.8410 → 6.2645 (-42.21%) | 1.73× | 16/16 | 11.0870 → 6.4995 (-41.38%) | 63 → 4 |
+| Remove at front, add in middle · 首删中增 · 首刪中增 | 10.7860 → 6.2895 (-41.69%) | 1.71× | 16/16 | 10.9120 → 6.5250 (-40.20%) | 63 → 4 |
+| Edit after filtering five pages · 五页筛选后修改一张 · 五頁篩選後修改一張 | 20.1950 → 20.0550 (-0.69%) | 1.01× | 9/16 | 21.7675 → 21.7625 (-0.02%) | 9 → 9 |
+| Edit in a directly filtered grid · 直接筛选后修改一张 · 直接篩選後修改一張 | 10.9915 → 11.1165 (+1.14%) | 0.99× | 3/16 | 11.4920 → 11.6530 (+1.40%) | 9 → 9 |
+| Five pages filtered, no redraw · 五页筛选后免重绘 · 五頁篩選後免重繪 | 7.6220 → 7.6815 (+0.78%) | 0.99× | 4/16 | 7.9520 → 7.8670 (-1.07%) | 7 → 7 |
+| Add one at front, drop one at end · 首增尾删一项 · 首增尾刪一項 | 6.9805 → 6.9905 (+0.14%) | 1.00× | 4/16 | 7.2610 → 7.4360 (+2.41%) | 4 → 4 |
+| Add eight at front, drop eight at end · 首增尾删八项 · 首增尾刪八項 | 7.5870 → 7.6215 (+0.45%) | 1.00× | 6/16 | 7.8020 → 7.9215 (+1.53%) | 11 → 11 |
+| Drop one at front, add one at end · 首删尾增一项 · 首刪尾增一項 | 7.0355 → 7.0355 (+0.00%) | 1.00× | 5/16 | 10.8615 → 7.2255 (-33.48%) | 4 → 4 |
+| Drop eight at front, add eight at end · 首删尾增八项 · 首刪尾增八項 | 7.6870 → 7.7120 (+0.33%) | 1.00× | 4/16 | 7.9320 → 7.8970 (-0.44%) | 11 → 11 |
+| Insert one in the middle · 中间插入一项 · 中間插入一項 | 6.6250 → 6.6045 (-0.31%) | 1.00× | 8/16 | 7.1755 → 8.6175 (+20.10%) | 4 → 4 |
+| Insert eight together · 连续插入八项 · 連續插入八項 | 7.2155 → 7.2360 (+0.28%) | 1.00× | 6/16 | 7.4815 → 7.4320 (-0.66%) | 11 → 11 |
+| Insert eight separately · 分散插入八项 · 分散插入八項 | 8.0775 → 8.0370 (-0.50%) | 1.01× | 8/16 | 8.4770 → 8.2730 (-2.41%) | 11 → 11 |
+| Insert one offscreen · 屏外插入一项 · 畫面外插入一項 | 5.7185 → 5.6980 (-0.36%) | 1.00× | 8/16 | 5.9640 → 6.0440 (+1.34%) | 3 → 3 |
+| Remove middle row · 删除中间一行 · 刪除中間一列 | 7.2160 → 7.2160 (+0.00%) | 1.00× | 10/16 | 7.4660 → 7.5665 (+1.35%) | 4 → 4 |
+| Remove eight adjacent rows · 连删八行 · 連刪八列 | 7.9970 → 7.9720 (-0.31%) | 1.00× | 8/16 | 9.7745 → 8.2830 (-15.26%) | 11 → 11 |
+| Remove eight scattered rows · 分散删除八行 · 分散刪除八列 | 8.7485 → 8.7935 (+0.51%) | 0.99× | 8/16 | 9.2090 → 9.0535 (-1.69%) | 11 → 11 |
+| Remove offscreen row · 删除屏外一行 · 刪除畫面外一列 | 5.7290 → 5.7485 (+0.34%) | 1.00× | 6/16 | 6.0790 → 6.0940 (+0.25%) | 3 → 3 |
+| Add at front · 首部新增 · 首部新增 | 6.0040 → 5.9790 (-0.42%) | 1.00× | 10/16 | 8.4975 → 8.4275 (-0.82%) | 4 → 4 |
+| Remove first · 删除首项 · 刪除首項 | 5.9840 → 5.9990 (+0.25%) | 1.00× | 6/16 | 6.1890 → 6.2090 (+0.32%) | 4 → 4 |
+| Edit one file · 修改单个文件 · 修改單一檔案 | 6.3445 → 6.3450 (+0.01%) | 1.00× | 9/16 | 6.7200 → 6.8400 (+1.79%) | 4 → 4 |
+| Replace all files · 整页换新 · 整頁換新 | 15.1630 → 15.1225 (-0.27%) | 1.00× | 10/16 | 15.7490 → 19.5495 (+24.13%) | 124 → 124 |
+| Unchanged, no redraw · 不变免重绘 · 不變免重繪 | 1.2320 → 1.2270 (-0.41%) | 1.00× | 7/16 | 1.3720 → 1.4220 (+3.64%) | 2 → 2 |
+| First display · 首次显示 · 首次顯示 | 17.0155 → 16.8010 (-1.26%) | 1.01× | 14/16 | 21.4720 → 17.4410 (-18.77%) | 122 → 122 |
+| Repeat display · 重复显示 · 重複顯示 | 4.5370 → 4.6470 (+2.42%) | 0.98× | 6/16 | 4.8775 → 4.8975 (+0.41%) | 1 → 1 |
+| Cold filter · 冷筛选 · 冷篩選 | 20.6610 → 20.4960 (-0.80%) | 1.01× | 11/16 | 33.4255 → 25.4985 (-23.72%) | 122 → 122 |
+| Filter after five pages · 五页后筛选 · 五頁後篩選 | 8.0120 → 7.9920 (-0.25%) | 1.00× | 9/16 | 10.3560 → 9.4540 (-8.71%) | 1 → 1 |
+| Clear after five pages · 五页后清空 · 五頁後清空 | 4.6820 → 4.6165 (-1.40%) | 1.01× | 9/16 | 5.0780 → 4.8970 (-3.56%) | 1 → 1 |
+| Filter after one page · 一页后筛选 · 一頁後篩選 | 16.5600 → 16.6550 (+0.57%) | 0.99× | 8/16 | 17.5160 → 17.6820 (+0.95%) | 97 → 97 |
+| Refine after one page · 一页后细筛 · 一頁後細篩 | 10.4455 → 10.4710 (+0.24%) | 1.00× | 8/16 | 11.6820 → 11.7830 (+0.86%) | 25 → 25 |
+| Refine after two pages · 两页后细筛 · 兩頁後細篩 | 7.7115 → 7.7170 (+0.07%) | 1.00× | 7/16 | 8.3175 → 8.1670 (-1.81%) | 1 → 1 |
+| Backspace · 退格扩大结果 · 退格擴大結果 | 11.4970 → 11.5770 (+0.70%) | 0.99× | 9/16 | 13.0150 → 13.3950 (+2.92%) | 25 → 25 |
+| Clear sparse results · 清空稀疏筛选 · 清空稀疏篩選 | 13.7460 → 13.7605 (+0.11%) | 1.00× | 7/16 | 14.5270 → 16.1245 (+11.00%) | 97 → 97 |
+| Fill · 填充 · 填入 | 2.0130 → 2.1585 (+7.23%) | 0.93× | 0/16 | 2.3385 → 2.3840 (+1.95%) | 2 → 2 |
+| Replace in order · 顺序替换 · 依序替換 | 0.7110 → 0.7110 (+0.00%) | 1.00× | 6/16 | 0.7410 → 0.7560 (+2.02%) | 0 → 0 |
+| Evict oldest · 满载淘汰 · 滿載淘汰 | 2.2140 → 2.2585 (+2.01%) | 0.98× | 5/16 | 3.0350 → 3.1000 (+2.14%) | 0 → 0 |
+
+**English** · Keep R15. From 121 sorted captures, omit either the 1st or the 61st to form two pages of 120. Swapping pages in either direction shifts 59 surviving rows by one position and leaves the last 60 in place. R15 rotates the affected prefix up to the first realigned row, then checks each key against the literal path, size and modification time. Reuse rose from 60 to 119 keys. Adding at the front cut P50 by 42.36% and 41.95% in the two runs. Removing at the front cut it by 41.76% and 41.56%. Both directions won 8/8 pairs per run.
+
+The predeclared rule required correct keys, 119 reused, fewer allocations, at least 10% lower P50 and at least 6/8 wins per direction in each run. Revert if both runs show a rise above 5% in the sum of 33 control P50s or if the same control rises over 10% with at least 6/8 losses in both runs. Control sums changed by +0.04% and −0.41%, with 279.9585 → 280.0515 µs (+0.03%) pooled. Of the 33 controls, 18 rose at P50 and 19 at P95. Filling the cache was slower in all 16 pairs (+7.23% P50). Full replacement rose 24.13% at P95. The cause is unresolved.
+
+Use the R15 driver for both builds. The two new cases time refresh and redraw with resident images and the previous grid alive. Setup, disk I/O, decoding and AppKit are excluded. With A as baseline and B as R15, the first build in each pair followed ABBA BAAB, then BAAB ABBA. Each process ran one warm-up and nine samples per case. The table takes medians of 16 process percentiles per build. P95 is the maximum of nine. Nine separate repeats counted allocations including reallocations.
+
+Offline Cargo lacked `toml`. Isolated builds used cached `itoa` 1.0.18 and `syn` 3.0.9 and skipped TOML checks. Debug passed 491/491 and 492/492, with 492/492 in release for R15. Each build verified 420,702 rows from 1,200 mixed snapshots and 230,400 rows across 1,920 additional cases.
+
+**简体中文** · 保留 R15。从 121 张已排序的截图中分别去掉第 1 张或第 61 张，得到两个各 120 张的页面。双向切换时有 59 个保留项移动一行，末尾 60 项不动。R15 只旋转首个重新对齐行之前的键，再逐项核对路径原文、大小和修改时间。复用从 60 个键增至 119 个。首增中删两轮 P50 分别下降 42.36% 和 41.95%，首删中增分别下降 41.76% 和 41.56%。每轮每个方向均胜 8/8 对。
+
+预设门槛要求键正确、复用 119 个、分配减少，每轮每个方向 P50 至少下降 10% 且胜至少 6/8 对。若两轮 33 项对照的 P50 合计均增加超过 5%，或同一对照两轮均增加超过 10% 且各慢至少 6/8 对，则撤回。对照合计两轮分别变化 +0.04% 和 −0.41%，合并为 279.9585 → 280.0515 µs（+0.03%）。33 项中 18 项 P50 上升，19 项 P95 上升。缓存填充 16 对全部变慢（P50 +7.23%）。整页换新 P95 上升 24.13%。原因尚未确定。
+
+两版均用 R15 驱动。新增两项只计图片已驻留、旧网格仍存活时的刷新与重绘，排除准备、磁盘读写、解码和 AppKit。A 为基线，B 为 R15，逐对先运行的版本依次为 ABBA BAAB、BAAB ABBA。每进程每项预热一次、采样九次。表中取每版 16 个进程各分位数的中位数，P95 是九次中的最大值。另计九次分配，含重新分配。
+
+离线 Cargo 缺少 `toml`。隔离构建用缓存的 `itoa` 1.0.18 和 `syn` 3.0.9，跳过 TOML 检查。调试版分别通过 491/491 和 492/492，R15 发布版通过 492/492。每版核对 1,200 个混合快照的 420,702 行，另核对 1,920 个用例的 230,400 行。
+
+**繁體中文** · 保留 R15。從 121 張已排序的截圖中分別去掉第 1 張或第 61 張，得到兩個各 120 張的頁面。雙向切換時有 59 個保留項目移動一列，末尾 60 項不動。R15 只旋轉首個重新對齊列之前的鍵，再逐項核對路徑原文、大小和修改時間。重用從 60 個鍵增至 119 個。首增中刪兩輪 P50 分別下降 42.36% 和 41.95%，首刪中增分別下降 41.76% 和 41.56%。每輪每個方向均勝 8/8 對。
+
+預設門檻要求鍵正確、重用 119 個、配置減少，每輪每個方向 P50 至少下降 10% 且勝至少 6/8 對。若兩輪 33 項對照的 P50 合計均增加超過 5%，或同一對照兩輪均增加超過 10% 且各慢至少 6/8 對，則撤回。對照合計兩輪分別變化 +0.04% 和 −0.41%，合併為 279.9585 → 280.0515 µs（+0.03%）。33 項中 18 項 P50 上升，19 項 P95 上升。快取填入 16 對全部變慢（P50 +7.23%）。整頁換新 P95 上升 24.13%。原因尚未確定。
+
+兩版均用 R15 驅動。新增兩項只計圖片已駐留、舊網格仍存活時的重新整理與重繪，排除準備、磁碟讀寫、解碼和 AppKit。A 為基準，B 為 R15，逐對先執行的版本依次為 ABBA BAAB、BAAB ABBA。每個行程每項預熱一次、取樣九次。表中取每版 16 個行程各分位數的中位數，P95 是九次中的最大值。另計九次配置，含重新配置。
+
+離線 Cargo 缺少 `toml`。隔離建置用快取的 `itoa` 1.0.18 和 `syn` 3.0.9，略過 TOML 檢查。偵錯版分別通過 491/491 和 492/492，R15 發布版通過 492/492。每版核對 1,200 個混合快照的 420,702 列，另核對 1,920 個案例的 230,400 列。
+
 ## History thumbnails, fourteenth pass · 历史缩略图第十四轮 · 歷史縮圖第十四輪
 
 **R14** · [Paired timings · 配对计时 · 配對計時](performance-thumbnail-r14.tsv) · [Search · 搜索 · 搜尋](../crates/lumora-core/src/history/browse.rs) · [Rust](../crates/lumora-capture/benches/thumbnails.rs) · `17b9cf0456bf` → R14 · 0.7.0 · Linux x86_64 · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU
