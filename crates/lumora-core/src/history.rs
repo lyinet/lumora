@@ -993,27 +993,27 @@ impl<'a> SuffixIndex<'a> {
 
     #[inline]
     fn slot(&self, path: &Path) -> Option<usize> {
-        self.slot_for(path, self.key(path)?)
+        self.slot_for(path, self.key(path)?, Path::eq)
     }
 
     // Keep the common filename scan independent of the other windows.
     #[inline]
     fn filename_slot(&self, path: &Path) -> Option<usize> {
-        self.slot_for(path, self.tail(path))
+        self.slot_for(path, self.tail(path), Path::eq)
     }
 
     #[inline]
     fn ending_slot(&self, path: &Path, skip: usize) -> Option<usize> {
-        self.slot_for(path, Self::before_ending(Self::trim(path), skip)?)
+        self.slot_for(path, Self::before_ending(Self::trim(path), skip)?, Path::eq)
     }
 
     #[inline]
-    fn slot_for(&self, path: &Path, key: u64) -> Option<usize> {
+    fn slot_for(&self, path: &Path, key: u64, alias_eq: impl Fn(&Path, &Path) -> bool) -> Option<usize> {
         let head = self.heads[self.bucket(key)];
         if head == u32::MAX {
             return None;
         }
-        self.find(path, key, head)
+        self.find(path, key, head, alias_eq)
     }
 
     // Jump over a known component length, checking the separator and
@@ -1104,19 +1104,20 @@ impl<'a> SuffixIndex<'a> {
     }
 
     fn export_hits<'r>(&self, items: &'r [HistoryItem]) -> Vec<(usize, &'r HistoryItem)> {
+        let lookup = |path: &Path, key| self.slot_for(path, key, export_alias_eq);
         if matches!(self.window, PathWindow::Filename) {
-            return primary_hits(items, self.paths.len(), |path| self.filename_slot(path));
+            return primary_hits(items, self.paths.len(), |path| lookup(path, self.tail(path)));
         }
-        primary_hits(items, self.paths.len(), |path| self.slot(path))
+        primary_hits(items, self.paths.len(), |path| lookup(path, self.key(path)?))
     }
 
     // Keep the full comparison out of the scan loop for empty buckets.
     #[inline(never)]
-    fn find(&self, path: &Path, key: u64, mut link: u32) -> Option<usize> {
+    fn find(&self, path: &Path, key: u64, mut link: u32, alias_eq: impl Fn(&Path, &Path) -> bool) -> Option<usize> {
         while let Some(entry) = self.entries.get(link as usize) {
             if entry.key == key {
                 let request = &self.paths[entry.slot as usize];
-                if request.as_os_str() == path.as_os_str() || request == path {
+                if request.as_os_str() == path.as_os_str() || alias_eq(request, path) {
                     return Some(entry.slot as usize);
                 }
             }
@@ -1124,6 +1125,28 @@ impl<'a> SuffixIndex<'a> {
         }
         None
     }
+}
+
+// Unix export hits often differ only in spelling. Compare borrowed byte
+// slices after the exact check in find. Keep the first component (root or
+// leading "." included) and every "..". Only subsequent empty and "."
+// components are redundant. An empty path has no root.
+#[cfg(unix)]
+#[inline(never)]
+fn export_alias_eq(request: &Path, row: &Path) -> bool {
+    if request.as_os_str().is_empty() || row.as_os_str().is_empty() {
+        return request.as_os_str() == row.as_os_str();
+    }
+    // A trailing slash or "/." alone needs no component walk.
+    let left = SuffixIndex::trim(request).as_os_str().as_encoded_bytes();
+    let right = SuffixIndex::trim(row).as_os_str().as_encoded_bytes();
+    if left == right {
+        return true;
+    }
+    let mut left = left.split(|&b| b == b'/');
+    let mut right = right.split(|&b| b == b'/');
+    let keep = |part: &&[u8]| !matches!(*part, b"" | b".");
+    left.next() == right.next() && left.filter(keep).eq(right.filter(keep))
 }
 
 // Minimum remaining selection for the literal folder and filename scans.
@@ -2705,6 +2728,53 @@ mod tests {
         let kept = [rows[1].clone(), rows[4].clone()];
         assert!(index.remove_many(&paths));
         assert_eq!(index.items, kept);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_alias_comparison_agrees_with_unix_paths() {
+        use std::os::unix::ffi::OsStrExt;
+        let paths: &[&[u8]] = &[
+            b"",
+            b"/",
+            b"//",
+            b"/.",
+            b".",
+            b"./.",
+            b"./",
+            b"..",
+            b"../.",
+            b"./..",
+            b"/..",
+            b"a",
+            b"/a",
+            b"//./a//.",
+            b"./a",
+            b"././a/",
+            b"a/.",
+            b"a/..",
+            b"a//./../",
+            b"a/../b",
+            b"a/b",
+            b"a//./b/.",
+            b"b",
+            b"a./b",
+            b"a/.b",
+            b"a/.../b",
+            b"a\\b",
+            b"a/\xff.png",
+            b"a//./\xff.png/.",
+            b"a/\xfe.png",
+            b"a/\0.png",
+            b"a//\0.png/",
+        ];
+        for &a in paths {
+            for &b in paths {
+                let a = Path::new(std::ffi::OsStr::from_bytes(a));
+                let b = Path::new(std::ffi::OsStr::from_bytes(b));
+                assert_eq!(export_alias_eq(a, b), a == b, "{a:?} vs {b:?}");
+            }
+        }
     }
 
     #[cfg(unix)]

@@ -427,6 +427,38 @@ fn dense_selection_keeps_the_first_row_across_raw_and_aliased_folders() {
 
 #[cfg(unix)]
 #[test]
+fn indexed_aliases_keep_distinct_prefixes_and_the_first_eligible_decision() {
+    use crate::history::drain_indexed_primary;
+    let request = |i| PathBuf::from(format!("shots/a/../{i:04}/same.PNG/."));
+    let mut selected: HashSet<_> = (0..72).map(request).collect();
+    let mut rows = Vec::new();
+    for i in (0..71).rev() {
+        let row = |p, kind, n| HistoryItem::new(p, kind, FileMeta { len: i, modified: n, created: 1 });
+        // All these rows share the same key. Neither "." at the start
+        // nor a missing ".." can be ignored. Request 71 is stale.
+        for prefix in ["./shots/a/..", "/shots/a/..", "shots/a", "shots"] {
+            rows.push(row(format!("{prefix}/{i:04}/same.PNG").into(), ItemKind::Screenshot, 0));
+        }
+        let kind = if i == 7 { ItemKind::Recording } else { ItemKind::Screenshot };
+        rows.push(row(format!("shots//a//../{i:04}/./same.PNG//").into(), kind, 1));
+        rows.push(row(request(i), ItemKind::Screenshot, 2));
+    }
+    let mut pending = selected.clone();
+    let expected: Vec<_> =
+        rows.iter().filter(|r| pending.remove(&r.path)).filter_map(ExportSource::from_item).collect();
+    assert_eq!(expected.len(), 70);
+    let actual = selected_sources(&rows, selected.clone());
+    assert_eq!(actual, expected);
+    for (a, b) in actual.iter().zip(&expected) {
+        assert_eq!(a.path().as_os_str(), b.path().as_os_str());
+    }
+    let hits = drain_indexed_primary(&rows, &mut selected).expect("unique four-byte folder keys");
+    let times: Vec<_> = hits.map(|(row, ..)| row.modified_at).collect();
+    assert_eq!(times, vec![1; 71]);
+}
+
+#[cfg(unix)]
+#[test]
 fn crowded_folders_require_a_literal_filename_before_sharing_classification() {
     let paths = |a: &str, b: &str| [PathBuf::from(a), PathBuf::from(b)].into_iter().collect();
     assert_eq!(common_file_class(&paths("a/shot.PNG", "b//shot.PNG")), Some(FileClass::Image));

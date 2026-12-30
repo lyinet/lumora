@@ -1,5 +1,5 @@
 //! Short, paired comparison within this build. No real captures are read.
-//! Use --queue-4 through --queue-10 on both revisions for selection only, optionally with --reverse.
+//! Use --queue-4 through --queue-11 on both revisions for selection only, optionally with --reverse.
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
@@ -112,6 +112,7 @@ fn selection_cases(rounds: usize, reverse: bool) {
             cases.push(("nested_sparse", &collisions, ROWS, 16));
         }
     }
+    let (mut trailing, mut dotted, mut parents);
     let (mut daily, mut aliases, mut template, mut deep, mut varied);
     let (mut archive, mut deep_alias, mut short_folder, mut deep_mixed, mut deep_collision);
     let (mut crowded, mut groups, mut masked, small, edge, medium);
@@ -241,6 +242,28 @@ fn selection_cases(rounds: usize, reverse: bool) {
                     }
                 }
             }
+            if rounds >= 11 {
+                trailing = unique.clone();
+                dotted = deep.clone();
+                parents = deep.clone();
+                for i in 0..ROWS {
+                    trailing[i].path.push(".");
+                    // An unselected row shares the directory key with the next
+                    // request. A leading dot or a parent must keep them distinct.
+                    let prefix = if i % 2 == 0 { "./" } else { "" };
+                    let middle = if i % 2 == 0 { "skip/../" } else { "" };
+                    dotted[i].path = format!("{prefix}Captures/{:05}/Shared/Images/Screenshot.png", i / 2).into();
+                    parents[i].path = format!("Captures/{middle}{:05}/Shared/Images/Screenshot.png", i / 2).into();
+                }
+                cases.extend([
+                    ("filename_alias", &trailing, ROWS, ROWS),
+                    ("date_alias", &aliases, ROWS, ROWS),
+                    ("request_alias", &deep, ROWS, ROWS),
+                    ("both_alias", &deep_alias, ROWS, ROWS),
+                    ("leading_dot_miss", &dotted, ROWS, ROWS / 2),
+                    ("parent_miss", &parents, ROWS, ROWS / 2),
+                ]);
+            }
         }
     }
     if reverse {
@@ -268,9 +291,9 @@ fn selection_cases(rounds: usize, reverse: bool) {
             let requests: Vec<PathBuf> = expected
                 .iter()
                 .map(|s| match metric {
-                    "daily_alias" | "deep_alias" | "alias_half" | "alias_dense" | "alias_all" => {
-                        s.path().components().collect()
-                    }
+                    "daily_alias" | "deep_alias" | "alias_half" | "alias_dense" | "alias_all" | "filename_alias"
+                    | "date_alias" => s.path().components().collect(),
+                    "request_alias" | "both_alias" => s.path().components().collect::<PathBuf>().join("."),
                     _ => s.path().to_owned(),
                 })
                 .collect();
@@ -341,7 +364,7 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    for rounds in (4..=10).rev() {
+    for rounds in (4..=11).rev() {
         let flag = format!("--queue-{rounds}");
         if args.contains(&flag) {
             return selection_cases(rounds, args.iter().any(|arg| arg == "--reverse"));
