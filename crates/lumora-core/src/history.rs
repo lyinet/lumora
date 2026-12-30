@@ -700,7 +700,7 @@ struct SuffixEntry {
 #[cfg(unix)]
 impl<'a> SuffixIndex<'a> {
     const MAX_DEPTH: usize = 8;
-    const MAX_ANCESTOR_RETRIES: usize = 4;
+    const MAX_ANCESTOR_RETRIES: usize = 5;
 
     fn new(paths: &'a [PathBuf]) -> Option<Self> {
         let (window, width) = Self::window(paths.iter())?;
@@ -1116,8 +1116,8 @@ impl<'a> SuffixIndex<'a> {
         }
         let mut levels = Vec::with_capacity(shared.len() + Self::MAX_ANCESTOR_RETRIES);
         levels.extend(shared.iter().copied().map(FolderStep::Fixed));
+        let mut step = FolderStep::varying(&dirs)?;
         for _ in 0..Self::MAX_ANCESTOR_RETRIES {
-            let mut step = FolderStep::varying(&dirs)?;
             let (shortest, common) = loop {
                 for dir in &mut dirs {
                     *dir = step.ascend(dir)?;
@@ -1128,10 +1128,14 @@ impl<'a> SuffixIndex<'a> {
                 if first.is_empty() {
                     return None;
                 }
-                if let Some(lengths) = Self::component_lengths(first, names) {
+                // Both outcomes of component_lengths visit every name. Remember
+                // the width for the next jump so a collision needs no rescan.
+                let mut fixed = true;
+                let lengths = Self::component_lengths(first, names.inspect(|name| fixed &= name.len() == first.len()));
+                step = if fixed { FolderStep::Fixed(first.len()) } else { FolderStep::Variable };
+                if let Some(lengths) = lengths {
                     break lengths;
                 }
-                step = FolderStep::Fixed(first.len());
             };
             if shortest < 2 || common == shortest {
                 return None;
@@ -3163,11 +3167,38 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn batch_fifth_collision_keeps_short_chains_but_never_tries_a_sixth_key() {
+    fn batch_fifth_collision_uses_the_sixth_folder_across_aliases_and_mixed_widths() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = |bytes: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+        // The zone width changes only in the final request, after both the
+        // first differing name and the collision that rejects that level.
+        let paths = [
+            raw(b"shots/\xff02-processed/Archive/East/Shared/May/z1/task-1/aa/Images/photo.png"),
+            raw(b"shots/001-processed//Archive/North/Shared/June/z2/task-22/bb/Images/photo.png/."),
+            raw(b"shots/\xff02-processed/Archive//East/Shared/May/z1/task-1/./aa/Images/photo.png/"),
+            raw(b"shots/003-processed/Archive/East/Shared/May/z1/task-1/aa/Images/photo.png"),
+            raw(b"shots/004-processed/Archive/North/Shared/June/zone-22/task-22/bb/Images/photo.png"),
+        ];
+        let candidates = [
+            raw(b"shots/001-processed/Archive/North/Shared/June/z2/task-22/bb/Images/photo.png"),
+            raw(b"shots/\xff02-processed/Archive/East/Shared/May/z2/task-1/aa/Images/photo.png"),
+            raw(b"shots/\xff02-processed//Archive/./East/Shared//May/./z1/task-1/aa/Images/photo.png/."),
+            raw(b"other/001-processed/Archive/North/Shared/June/z2/task-22/bb/Images/photo.png"),
+            paths[0].clone(),
+            raw(b"photo.png"),
+            paths[4].clone(),
+        ];
+        check_deep_folder_selection(&paths, candidates, 8);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_sixth_collision_keeps_short_chains_but_never_tries_a_seventh_key() {
         let paths: Vec<PathBuf> = (0..64)
             .map(|i| {
                 format!(
-                    "shots/{i:04}/zone-{:02}/part-{:02}/run-{:02}/set-{:02}/day-{:02}/photo.png",
+                    "shots/{i:04}/area-{:02}/zone-{:02}/part-{:02}/run-{:02}/set-{:02}/day-{:02}/photo.png",
+                    i % 4,
                     i % 2,
                     i % 4,
                     i % 2,

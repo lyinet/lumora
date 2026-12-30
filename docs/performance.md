@@ -11213,6 +11213,53 @@ AF6
 | `cleanup-6.` | `cleanup-12.` |
 | `--batch-6` | `--batch-12` |
 
+## History cleanup, thirteenth pass · 历史清理第十三轮 · 歷史清理第十三輪
+
+**AF13** · [Main · 主测 · 主測](performance-history-cleanup-13.tsv) · [Recheck · 复测 · 複測](performance-history-cleanup-13-recheck.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · [History · 历史 · 歷史](../crates/lumora-core/src/history.rs) · Lumora 0.7.0 · A = `a5ecfd4` → B = AF13 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+**English** · Across the original 43 cases, the sums of selection and removal P50s fell 17.19% and 15.00%. Both improved in all four pairs on each run. Most of the gain came from `layered_collision`. With 256 requests, selection was 4.36× faster and removal 3.59× faster in the main run. After five varying directories collide, Unix cleanup can now index the sixth. The scan of each ancestor records whether all directory names have the same byte length, saving a second pass on the next retry. Shared directories do not count toward the limit. Full paths still decide matches. Selection keeps the first row per distinct request in request order. Removal drops every match.
+
+**简体中文** · 原 43 项的选择和移除 P50 之和分别下降 17.19% 和 15.00%，两轮各四对数据均有改善。收益主要来自 `layered_collision`。该场景有 256 个请求，主测选择和移除分别提速 4.36 倍和 3.59 倍。Unix 清理在五层有差异的目录键都冲突后，可以用第六层建索引。扫描每层祖先目录时同时记录目录名的字节长度是否一致，下一次重试就能省去一次遍历。共享目录不计入上限。命中后仍核对完整路径。选择时按请求顺序返回每个不同路径的首行，移除时删除所有匹配行。
+
+**繁體中文** · 原有 43 項的選取和移除 P50 總和分別下降 17.19% 和 15.00%，兩輪各四對資料均有改善。效益主要來自 `layered_collision`。該情境有 256 個請求，主測選取和移除分別加快 4.36 倍和 3.59 倍。Unix 清理在五層有差異的資料夾鍵都衝突後，可以用第六層建立索引。逐層往上掃描時一併記錄資料夾名稱的位元組長度是否一致，下次重試就能省去一次走訪。共用資料夾不計入上限。命中後仍核對完整路徑，選取時依請求順序傳回每個不同路徑的第一筆，移除時刪除所有符合的資料。
+
+| Case × requests · 场景 × 请求数 · 情境 × 請求數 | Select · 选择 · 選取 P50 (µs) | Remove · 移除 P50 (µs) | Recheck · 复测 · 複測 (S / R) |
+|---|---:|---:|---:|
+| AF12 × 43 | 1021.588 → 846.015 (+17.19%) | 1322.553 → 1124.221 (+15.00%) | +14.93% / +10.64% |
+| Σ 42 | 842.241 → 804.887 (+4.44%) | 1124.757 → 1069.094 (+4.95%) | +1.30% / -0.23% |
+| AF13 +6 | 1077.739 → 417.920 (+61.22%) | 1224.000 → 489.414 (+60.02%) | +61.96% / +59.24% |
+| AF13 × 49 | 2099.327 → 1263.936 (+39.79%) | 2546.553 → 1613.635 (+36.63%) | +39.28% / +34.39% |
+| `layered_collision` × 256 | 179.347 → 41.128 (+77.07%) | 197.797 → 55.127 (+72.13%) | +76.95% / +71.58% |
+| `layered` × 5 | 14.137 → 14.588 (-3.19%) | 16.149 → 16.785 (-3.94%) | -13.16% / -5.65% |
+| `nested_alias` × 63 | 28.035 → 28.989 (-3.40%) | 39.269 → 37.236 (+5.18%) | -4.22% / +2.04% |
+| `daily_alias` × 66 | 6.921 → 6.935 (-0.20%) | 13.960 → 14.862 (-6.46%) | -0.90% / -5.50% |
+| `grouped_alias` × 63 | 28.877 → 29.126 (-0.86%) | 34.562 → 36.133 (-4.55%) | -2.68% / -6.87% |
+| `layered_deep` × 256 | 63.937 → 58.197 (+8.98%) | 93.916 → 88.537 (+5.73%) | +10.69% / -10.01% |
+| `tiered` × 5 | 54.154 → 16.857 (+68.87%) | 55.278 → 18.549 (+66.45%) | +68.46% / +67.32% |
+| `tiered` × 64 | 139.554 → 44.969 (+67.78%) | 167.587 → 36.710 (+78.09%) | +78.26% / +77.82% |
+| `tiered_deep` × 256 | 290.569 → 63.510 (+78.14%) | 337.896 → 102.774 (+69.58%) | +77.63% / +70.32% |
+| `tiered_mixed` × 256 | 210.889 → 48.786 (+76.87%) | 234.832 → 63.701 (+72.87%) | +77.20% / +72.60% |
+| `tiered_alias` × 63 | 175.542 → 40.970 (+76.66%) | 201.532 → 47.982 (+76.19%) | +76.22% / +76.51% |
+| `tiered_collision` × 256 | 207.031 → 202.829 (+2.03%) | 226.875 → 219.699 (+3.16%) | -1.82% / -3.91% |
+
+**English** · Positive percentages mean less time. Σ 42 excludes `layered_collision`. Its removal total rose 0.23% on recheck. Both runs showed slower selection and removal for five requests in `layered` and slower removal in `daily_alias`. Five new cases favor the sixth key, so compare revisions on the original 43. The sixth, `tiered_collision`, exhausts the retries and falls back to full paths. Its results changed direction between runs.
+
+**简体中文** · 正百分比表示耗时下降。Σ 42 排除 `layered_collision`，复测移除总耗时上升 0.23%。两轮中，5 个请求的 `layered` 选择和移除都变慢，`daily_alias` 的移除也变慢。新增 6 项有 5 项适合第六层索引，比较版本时优先看原 43 项。第六项 `tiered_collision` 耗尽重试次数后退回完整路径集合，两次测量的快慢方向相反。
+
+**繁體中文** · 正百分比代表耗時下降。Σ 42 排除 `layered_collision`，複測移除總耗時增加 0.23%。兩輪中，5 個請求的 `layered` 選取和移除都變慢，`daily_alias` 的移除也變慢。新增 6 項有 5 項適合第六層索引，比較版本時優先看原有 43 項。第六項 `tiered_collision` 用完重試次數後退回完整路徑集合，兩次測量的快慢方向相反。
+
+**English** · Use the AF6 script with the substitutions below. Repeat just the AB, BA, BA, AB loop with the same binaries and a fresh TSV. Each process uses 1,024 synthetic rows, one warm-up and five samples of four selections (128 for `first`) or one removal. Take the median of four process P50s for each case and version, then sum the unrounded values. Timings exclude cloning, result checks, disk access, Trash and UI.
+
+**简体中文** · 按下表替换 AF6 脚本参数。复测沿用同一对二进制，仅重复 AB、BA、BA、AB 计时循环，另存 TSV。每进程用 1,024 条合成记录，预热 1 次、采样 5 次，每个样本调用选择 4 次（`first` 为 128 次）或移除 1 次。每项每版取 4 个进程 P50 的中位数，再按未舍入值求和。计时排除克隆、结果核对、磁盘访问、系统回收站和界面。
+
+**繁體中文** · 依下表替換 AF6 指令碼參數。複測沿用同一對執行檔，僅重複 AB、BA、BA、AB 計時迴圈，另存 TSV。每個程序使用 1,024 筆合成資料，預熱 1 次、取樣 5 次，每個樣本呼叫選取 4 次（`first` 為 128 次）或移除 1 次。每項每版取 4 個程序 P50 的中位數，再以未捨入的數值加總。計時排除複製、結果核對、磁碟存取、系統垃圾桶和介面。
+
+| AF6 | AF13 |
+|---|---|
+| `c8ff64d` | `a5ecfd4` |
+| `cleanup-6.` | `cleanup-13.` |
+| `--batch-6` | `--batch-13` |
+
 ## First launch and permissions · 首次引导与权限 · 首次引導與權限
 
 **AE** · [TSV](performance-onboarding.tsv) · [Guide / 引导 / 引導](onboarding.md) · [Rust](../crates/lumora-core/benches/onboarding.rs) · Linux x86_64 · CPU 1 · rustc 1.99.1

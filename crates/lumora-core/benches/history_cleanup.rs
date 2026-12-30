@@ -9,6 +9,7 @@
 //! `--batch-10` adds two repeated levels, short chains and a third collision.
 //! `--batch-11` adds three repeated levels and a fourth collision control.
 //! `--batch-12` adds four repeated levels and a fifth collision control.
+//! `--batch-13` adds five repeated levels and a sixth collision control.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -455,11 +456,11 @@ fn repeated_folders(mut index: HistoryIndex, pass: u8) {
     }
     reverse_batch(&index, "repeated_collision", &index.items[768..]);
     if pass >= 12 {
-        layered_folders(index);
+        layered_folders(index, pass);
     }
 }
 
-fn layered_folders(mut index: HistoryIndex) {
+fn layered_folders(mut index: HistoryIndex, pass: u8) {
     // Stride across zones so all four levels vary even for small selections.
     for (count, stride) in [(5, 85), (64, 13)] {
         let paths: Vec<_> = index.items.iter().rev().step_by(stride).take(count).map(|row| row.path.clone()).collect();
@@ -491,7 +492,7 @@ fn layered_folders(mut index: HistoryIndex) {
         row.path = row.path.parent().unwrap().join("./Screen.png/");
     }
     batch(&index, "layered_alias", &paths);
-    // The distinct sixth directory is beyond the retry budget.
+    // The distinct sixth directory was beyond the AF12 retry budget.
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path = format!(
             "Captures/{i:04}/zone-{:02}/part-{:02}/run-{:02}/set-{:02}/day-{:02}/Screen.png",
@@ -504,6 +505,62 @@ fn layered_folders(mut index: HistoryIndex) {
         .into();
     }
     reverse_batch(&index, "layered_collision", &index.items[768..]);
+    if pass >= 13 {
+        tiered_folders(index);
+    }
+}
+
+fn tiered_folders(mut index: HistoryIndex) {
+    // Keep every repeated level in play even for the five-request batch.
+    for (count, stride) in [(5, 51), (64, 13)] {
+        let paths: Vec<_> = index.items.iter().rev().step_by(stride).take(count).map(|row| row.path.clone()).collect();
+        batch(&index, "tiered", &paths);
+    }
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!(
+            "Captures/{i:04}-processed/Archive/{:02}-processed/{:02}-processed/Shared/{:02}-processed/{:02}-processed/{:02}-processed/Images/Screen.png",
+            i / 128 % 2,
+            i / 64 % 2,
+            i / 16 % 4,
+            i / 4 % 4,
+            i % 4
+        )
+        .into();
+    }
+    reverse_batch(&index, "tiered_deep", &index.items[768..]);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        let region = ["East", "North"][i / 64 % 2];
+        let group = ["May", "June", "July", "March"][i % 4];
+        row.path = format!(
+            "Captures/{i:04}/zone-{:02}/{region}/Shared/run-{:02}/set-{:02}/{group}/Screen.png",
+            i / 128 % 2,
+            i / 16 % 4,
+            i / 4 % 4
+        )
+        .into();
+    }
+    reverse_batch(&index, "tiered_mixed", &index.items[768..]);
+    let mut paths: Vec<_> = index.items.iter().rev().step_by(17).map(|row| row.path.clone()).collect();
+    paths.push(paths[0].join("."));
+    paths.push("Captures/9999/zone-00/East/Shared/run-00/set-00/May/Screen.png".into());
+    for row in index.items.iter_mut().step_by(5) {
+        row.path = row.path.parent().unwrap().join("./Screen.png/");
+    }
+    batch(&index, "tiered_alias", &paths);
+    // A sixth collision must still leave a bounded chain or use full paths.
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!(
+            "Captures/{i:04}/area-{:02}/zone-{:02}/part-{:02}/run-{:02}/set-{:02}/day-{:02}/Screen.png",
+            i / 128 % 2,
+            i / 64 % 2,
+            i / 32 % 2,
+            i / 16 % 2,
+            i / 4 % 4,
+            i % 4
+        )
+        .into();
+    }
+    reverse_batch(&index, "tiered_collision", &index.items[768..]);
 }
 
 // Keep the old age predicate here too, independent of the current cutoff.
@@ -535,7 +592,7 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
-    for pass in [12, 11, 10, 9, 8, 7, 6] {
+    for pass in (6..=13).rev() {
         let flag = format!("--batch-{pass}");
         if std::env::args().any(|arg| arg == flag) {
             return shared_endings(pass);
