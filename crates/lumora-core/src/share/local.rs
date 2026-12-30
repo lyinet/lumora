@@ -41,14 +41,19 @@ struct ManifestLink<'a> {
 
 type ReadManifest<'a> = ShareManifest<'a, ManifestLink<'a>>;
 
+// Inspect the same handle we will read. A FIFO must not block the
+// regular-file check, and a terminal must not become controlling.
+#[cfg(unix)]
+fn open_nofollow(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
+    fs::OpenOptions::new().read(true).custom_flags(flags).open(path)
+}
+
 fn open_manifest(path: &Path) -> Result<(fs::File, fs::Metadata), ShareError> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-
-        // Open once and inspect the same handle. O_NOFOLLOW preserves the
-        // manifest symlink rejection without a separate path metadata lookup.
-        let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+        let file = open_nofollow(path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(ShareError::InvalidLink("expected a regular manifest".into()));
@@ -62,6 +67,45 @@ fn open_manifest(path: &Path) -> Result<(fs::File, fs::Metadata), ShareError> {
             return Err(ShareError::InvalidLink("expected a regular manifest".into()));
         }
         Ok((fs::File::open(path)?, metadata))
+    }
+}
+
+fn open_payload(path: &Path, privacy: SharePrivacy) -> Result<fs::File, ShareError> {
+    let check = |meta: fs::Metadata| {
+        if !meta.is_file() {
+            return Err(ShareError::InvalidLink("expected a regular payload".into()));
+        }
+        #[cfg(unix)]
+        if privacy == SharePrivacy::Private {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(ShareError::InvalidLink("private copy permissions changed".into()));
+            }
+        }
+        Ok(())
+    };
+    #[cfg(unix)]
+    {
+        let file = match open_nofollow(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Err(error.into()),
+            Err(error) => {
+                // Preserve the original metadata errors for a symlink,
+                // non-file or widened private file that cannot be opened.
+                if let Ok(meta) = fs::symlink_metadata(path) {
+                    check(meta)?;
+                }
+                return Err(error.into());
+            }
+        };
+        check(file.metadata()?)?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = privacy;
+        check(fs::symlink_metadata(path)?)?;
+        Ok(fs::File::open(path)?)
     }
 }
 
@@ -193,12 +237,10 @@ impl LocalFileShareAdapter {
 
     /// Recheck a persisted URL before copying it, without loading the file.
     pub fn validate_at(&self, link: &ShareLink, now: u64) -> Result<(), ShareError> {
-        // Check current read access too, without allocating a payload buffer.
-        fs::File::open(self.checked_payload(link, now)?)?;
-        Ok(())
+        self.checked_payload(link, now).map(drop)
     }
 
-    fn checked_payload(&self, link: &ShareLink, now: u64) -> Result<PathBuf, ShareError> {
+    fn checked_payload(&self, link: &ShareLink, now: u64) -> Result<fs::File, ShareError> {
         check_key(link.id.as_str(), &link.object_key)?;
         if link.is_expired(now) {
             return Err(ShareError::Expired);
@@ -206,23 +248,15 @@ impl LocalFileShareAdapter {
         let mut payload = self.checked_dir(&link.id)?;
         self.check_link(&mut payload, link)?;
         payload.push(PAYLOAD_FILE_NAME);
-        let meta = fs::symlink_metadata(&payload)?;
-        if !meta.is_file() {
-            return Err(ShareError::InvalidLink("expected a regular payload".into()));
-        }
-        #[cfg(unix)]
-        if link.privacy == SharePrivacy::Private {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o077 != 0 {
-                return Err(ShareError::InvalidLink("private copy permissions changed".into()));
-            }
-        }
-        Ok(payload)
+        open_payload(&payload, link.privacy)
     }
 
     /// Read a local share after checking its identity, manifest and expiry.
     pub fn open_at(&self, link: &ShareLink, now: u64) -> Result<Vec<u8>, ShareError> {
-        Ok(fs::read(self.checked_payload(link, now)?)?)
+        let mut file = self.checked_payload(link, now)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
 
     /// List managed copies, including expired copies still awaiting cleanup.

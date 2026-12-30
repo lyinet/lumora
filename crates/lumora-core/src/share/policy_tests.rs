@@ -488,9 +488,12 @@ fn symlinks_do_not_substitute_for_a_copy_or_metadata() {
     let manifest = dir.join(MANIFEST_FILE_NAME);
     assert_eq!(fs::metadata(&manifest).unwrap().permissions().mode() & 0o777, 0o600);
     let payload = dir.join(PAYLOAD_FILE_NAME);
-    fs::remove_file(&payload).unwrap();
-    symlink(source.path(), &payload).unwrap();
-    assert!(store.validate_at(&link, 3).is_err());
+    // The target itself would pass both the type and permission checks.
+    let original = f.0.join("original");
+    fs::rename(&payload, &original).unwrap();
+    symlink(&original, &payload).unwrap();
+    assert!(matches!(store.validate_at(&link, 3), Err(ShareError::InvalidLink(_))));
+    assert!(matches!(store.open_at(&link, 3), Err(ShareError::InvalidLink(_))));
     let saved = f.0.join("saved");
     fs::rename(&manifest, &saved).unwrap();
     symlink(saved, manifest).unwrap();
@@ -526,9 +529,32 @@ fn widened_private_file_cannot_be_recopied_but_can_be_revoked() {
     let store = f.adapter();
     let link = store.publish_at(&f.source(), PRIVATE, 10).unwrap();
     let payload = store.share_dir(&link.id).join(PAYLOAD_FILE_NAME);
-    fs::set_permissions(&payload, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(store.validate_at(&link, 11).is_err());
-    assert!(store.open_at(&link, 11).is_err());
+    for mode in [0o644, 0o004] {
+        fs::set_permissions(&payload, fs::Permissions::from_mode(mode)).unwrap();
+        assert!(matches!(store.validate_at(&link, 11), Err(ShareError::InvalidLink(_))));
+        assert!(matches!(store.open_at(&link, 11), Err(ShareError::InvalidLink(_))));
+    }
     store.revoke(&link).unwrap();
     assert!(!payload.exists());
+}
+
+#[test]
+fn payload_checks_follow_replacements_and_preserve_read_errors() {
+    let f = Fixture::new();
+    let store = f.adapter();
+    let link = store.publish_at(&f.source(), PRIVATE, 10).unwrap();
+    let payload = store.share_dir(&link.id).join(PAYLOAD_FILE_NAME);
+    for len in [0, 1, 8191, 8192, 8193, 65536] {
+        let bytes: Vec<_> = (0..len).map(|i| i as u8).collect();
+        fs::write(&payload, &bytes).unwrap();
+        store.validate_at(&link, 69).unwrap();
+        assert!(store.open_at(&link, 69).unwrap() == bytes);
+    }
+    fs::remove_file(&payload).unwrap();
+    assert!(matches!(store.validate_at(&link, 69), Err(ShareError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound));
+    assert!(matches!(store.open_at(&link, 69), Err(ShareError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound));
+    fs::create_dir(&payload).unwrap();
+    assert!(matches!(store.validate_at(&link, 69), Err(ShareError::InvalidLink(_))));
+    assert!(matches!(store.open_at(&link, 69), Err(ShareError::InvalidLink(_))));
+    assert!(matches!(store.open_at(&link, 70), Err(ShareError::Expired)));
 }
