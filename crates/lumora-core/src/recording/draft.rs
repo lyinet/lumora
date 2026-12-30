@@ -162,10 +162,12 @@ impl HeaderSpan {
         // Keep doubling while it fits so a plateau doesn't cost a refill.
         let double = refilled || (self.ramp && self.bytes <= WINDOW / 2);
         let floor = if double { 2 * self.bytes } else { self.bytes };
+        // A refill just beyond compact headers can start a ramp. Cover
+        // one more doubling, risking at most 2 * INITIAL extra bytes.
+        let compact_growth = refilled && self.bytes <= INITIAL && rounded > INITIAL && rounded <= 2 * INITIAL;
         self.bytes = rounded.max(floor).min(WINDOW);
-        // After two increases, double the next read only. A plateau or
-        // a drop then returns to the learned span.
-        if self.ramp {
+        // Widen only the next read. A plateau or drop uses the learned span.
+        if self.ramp || compact_growth {
             (2 * self.bytes).min(WINDOW)
         } else {
             self.bytes
@@ -927,8 +929,7 @@ mod tests {
                 (0, INITIAL),
                 (second, 192),
                 (second + 256, SHORT_REFILL),
-                (third, 320),
-                (third + 512, SHORT_REFILL),
+                (third, 640),
                 (fourth, 1280),
                 (fifth, 640),
                 (fifth + 1024, SHORT_REFILL),
@@ -946,7 +947,23 @@ mod tests {
         let fourth = append_fragment(&mut bytes, 1024);
         let fifth = append_fragment(&mut bytes, 1024);
         let sixth = append_fragment(&mut bytes, 1200);
-        assert_eq!(complete_reads(&bytes)[5..], [(fourth, 1280), (fifth, WINDOW), (sixth, 1280)]);
+        assert_eq!(complete_reads(&bytes)[4..], [(fourth, 1280), (fifth, WINDOW), (sixth, 1280)]);
+    }
+
+    #[test]
+    fn compact_growth_boost_needs_a_refill_and_expires_on_a_plateau() {
+        for (previous, needed, refill, next, learned) in [
+            (160, 192, true, 320, 320),
+            (160, 193, true, 640, 320),
+            (160, 384, true, 768, 384),
+            (160, 385, true, 416, 416),
+            (160, 264, false, 288, 288),
+            (224, 264, true, 448, 448),
+        ] {
+            let mut span = HeaderSpan { bytes: previous, ..HeaderSpan::default() };
+            assert_eq!(span.predict(needed, refill), next);
+            assert_eq!(span.predict(needed, false), learned);
+        }
     }
 
     #[test]
@@ -1048,14 +1065,20 @@ mod tests {
 
     #[test]
     fn growth_prediction_respects_the_last_byte_and_read_errors() {
+        check_growth_prediction(&[128, 256], 640, 1280, 1344);
+        check_growth_prediction(&[128, 256, 512], 1280, WINDOW, WINDOW);
+    }
+
+    fn check_growth_prediction(prefix: &[u32], ahead: usize, on_hit: usize, on_miss: usize) {
         // Both a normal mdat and its extended size can straddle the edge.
-        for (moof, extended) in [(1272, false), (1273, false), (1264, true), (1265, true)] {
+        for (offset, extended) in [(8, false), (7, false), (16, true), (15, true)] {
             let mut bytes = boxes(&[b"ftyp", b"moov"]);
-            for size in [128, 256, 512] {
+            for &size in prefix {
                 append_fragment(&mut bytes, size);
             }
-            let fourth = append_fragment(&mut bytes, moof);
-            let header = fourth + moof as usize;
+            let moof = ahead - offset;
+            let start = append_fragment(&mut bytes, moof as u32);
+            let header = start + moof;
             let last_word = if extended {
                 bytes[header..header + 4].copy_from_slice(&1u32.to_be_bytes());
                 bytes[header + 8..header + 16].copy_from_slice(&4096u64.to_be_bytes());
@@ -1063,16 +1086,17 @@ mod tests {
             } else {
                 header
             };
-            let fifth = append_fragment(&mut bytes, 1536);
+            let next = append_fragment(&mut bytes, 1024);
             let reads = complete_reads(&bytes);
-            let mut expected = vec![(fourth, 1280)];
-            if last_word + 8 > fourth + 1280 {
+            let mut expected = vec![(start, ahead)];
+            let missed = last_word + 8 > start + ahead;
+            if missed {
                 expected.push((last_word, SHORT_REFILL));
             }
-            expected.push((fifth, WINDOW));
-            assert_eq!(reads[5..], expected);
+            expected.push((next, if missed { on_miss } else { on_hit }));
+            assert_eq!(reads[prefix.len() + 1..], expected);
             for cut in header..=header + 16 {
-                assert_eq!(positional(&bytes[..cut]).unwrap(), fourth as u64);
+                assert_eq!(positional(&bytes[..cut]).unwrap(), start as u64);
             }
             for (fail, _) in expected {
                 let err = complete_prefix_at(bytes.len() as u64, |buf, at| {
@@ -1200,10 +1224,7 @@ mod tests {
         bytes.splice(padding..padding, boxes(&[b"free", b"skip", b"free"]));
         let header = padding + 36;
         let third = append_fragment(&mut bytes, 512);
-        assert_eq!(
-            complete_reads(&bytes),
-            [(0, INITIAL), (second, 192), (header, INITIAL), (third, 320), (third + 512, SHORT_REFILL)]
-        );
+        assert_eq!(complete_reads(&bytes), [(0, INITIAL), (second, 192), (header, INITIAL), (third, 640)]);
         for cut in padding..=header + 8 {
             assert_eq!(positional(&bytes[..cut]).unwrap(), second as u64);
         }

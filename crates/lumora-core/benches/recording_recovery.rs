@@ -12,6 +12,7 @@
 //! --recovery-11 checks compact tails after growth and early wide returns.
 //! --recovery-12 checks the interior of a first repeat and early wide returns.
 //! --recovery-13 repeats the same cases with coalesced packed reads.
+//! --recovery-14 widens one prediction after a compact group grows.
 //! No decoder or AVFoundation dependency.
 use lumora_core::recording::draft::complete_prefix;
 use std::fs::{self, File};
@@ -127,7 +128,7 @@ fn main() -> io::Result<()> {
     let path = std::env::temp_dir().join(format!("lumora-recovery-{}.mp4", std::process::id()));
     let args: Vec<_> = std::env::args().collect();
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
-    let pass = (2..=13).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
+    let pass = (2..=14).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
     let reverse = has("--reverse");
     let focused = pass >= 3;
     let positional_scan = pass >= 2;
@@ -152,6 +153,7 @@ fn main() -> io::Result<()> {
     let ax11 = ax10 && !expect_ax10;
     let ax12 = ax11 && !expect_ax11;
     let ax13 = ax12 && !has("--expect-ax12");
+    let ax14 = ax13 && !has("--expect-ax13");
     // After one run of k compact groups, probe only the middle k - 2.
     let probe_saving = if ax12 { 1568 - 192 } else { 0 };
     // AX9 reserves an extra 16 bytes for an extended mdat after padding.
@@ -293,16 +295,18 @@ fn main() -> io::Result<()> {
         ramp[1..5].copy_from_slice(&[256, 512, 1024, 1536]);
         // After two increases AX10 covers both remaining steps. The two
         // speculative reads at the cap give way to a learned 1,568 bytes.
-        let prefix = 192 + 192 + refill + 320 + refill;
+        // AX14 covers the third fragment in 640 bytes instead of 320 + a refill.
+        let ramp_reads = if ax14 { 34 } else { 35 };
+        let prefix = 192 + 192 + refill + if ax14 { 640 } else { 320 + refill };
         // After two compact groups, trim the next six reads until
         // the eighth group commits the ordinary shrink to 160 bytes.
         let full = prefix + 1280 + 2 * 2048 + 7 * 1568 + 20 * 160;
         let trim = if ax11 { 1568 - 192 } else { 0 };
         let grown = full - 6 * trim;
-        let ramp_counts = if ax10 { (35, grown) } else { (37, 30400 - 4 * saved_per_miss) };
+        let ramp_counts = if ax10 { (ramp_reads, grown) } else { (37, 30400 - 4 * saved_per_miss) };
         let long = if ax10 {
-            // Padding grows the third fragment's window by 32 and the next by 128.
-            (35, grown + 32 + 128)
+            // Padding adds 32 to the learned span, doubled on the third read in AX14.
+            (ramp_reads, grown + if ax14 { 64 } else { 32 } + 128)
         } else if ax8 && !ax9 {
             // AX8 fills its entire short refill with a 64-byte free box.
             (38, 30624 + refill)
@@ -324,7 +328,8 @@ fn main() -> io::Result<()> {
         if pass >= 9 {
             // The 8-byte mdat fits after 72 bytes of padding, but not 73.
             let over = if ax10 {
-                (36, long.1 + 2048 + saved_per_miss)
+                // The padding miss disables short refills. AX14 avoids the next miss.
+                (ramp_reads + 1, long.1 + 2048 + if ax14 { 0 } else { saved_per_miss })
             } else if ax9 {
                 (38, 30624 + refill)
             } else {
@@ -335,8 +340,11 @@ fn main() -> io::Result<()> {
             let mut split = ramp.clone();
             split[1] = 160;
             let saved_after_padding = if ax9 { 2048 - 192 } else { 0 };
-            let split_counts =
-                if ax10 { (35, grown + 192 - refill) } else { (37, 30400 - saved_after_padding - 3 * saved_per_miss) };
+            let split_counts = if ax10 {
+                (ramp_reads, grown + 192 - refill)
+            } else {
+                (37, 30400 - saved_after_padding - 3 * saved_per_miss)
+            };
             // A second 192-byte free box costs AX9 one extra read.
             // The next two media misses still get short refills.
             let limit_bytes = 25952 - 2 * saved_per_miss;
@@ -367,11 +375,11 @@ fn main() -> io::Result<()> {
                 stop[3..].fill(512);
                 let mut late = ramp.clone();
                 late[4..6].copy_from_slice(&[1024, 1200]);
-                let over_counts = if ax10 { (36, grown + refill) } else { (37, ramp_counts.1 + 32) };
+                let over_counts = if ax10 { (ramp_reads + 1, grown + refill) } else { (37, ramp_counts.1 + 32) };
                 // The final 512-byte moof has only 8 + 31 bytes after it.
-                let stop_counts = (35, prefix + 29 * 640 + (512 + 8 + 31) + if ax10 { 640 } else { 0 });
+                let stop_counts = (ramp_reads, prefix + 29 * 640 + (512 + 8 + 31) + if ax10 { 640 } else { 0 });
                 let late_counts = if ax10 {
-                    (35, prefix + 1280 + 2048 + 9 * 1280 + 19 * 160)
+                    (ramp_reads, prefix + 1280 + 2048 + 9 * 1280 + 19 * 160)
                 } else {
                     (36, prefix + 640 + refill + 10 * 1280 + 19 * 160)
                 };
@@ -393,10 +401,10 @@ fn main() -> io::Result<()> {
                     let miss = if ax11 { 1 } else { 0 };
                     let over_bytes = full + 20 * (224 - 160) - trim + miss * refill;
                     cases.extend([
-                        ("drop_fit", 65536, tail(7, 184), 12, (35, grown + 20 * (192 - 160))),
-                        ("drop_over", 65536, tail(7, 185), 12, (35 + miss, over_bytes)),
-                        ("drop_one", 65536, tail(6, 1536), 12, (35, resumed)),
-                        ("drop_rebound", 65536, tail(7, 1536), 12, (35 + miss, resumed - trim + miss * refill)),
+                        ("drop_fit", 65536, tail(7, 184), 12, (ramp_reads, grown + 20 * (192 - 160))),
+                        ("drop_over", 65536, tail(7, 185), 12, (ramp_reads + miss, over_bytes)),
+                        ("drop_one", 65536, tail(6, 1536), 12, (ramp_reads, resumed)),
+                        ("drop_rebound", 65536, tail(7, 1536), 12, (ramp_reads + miss, resumed - trim + miss * refill)),
                     ]);
                 }
             }
