@@ -12128,6 +12128,99 @@ AF6
 | `cleanup-6.` | `cleanup-13.` |
 | `--batch-6` | `--batch-13` |
 
+## History cleanup, fourteenth pass · 历史清理第十四轮 · 歷史清理第十四輪
+
+**AF14** · [Main · 主测 · 主測](performance-history-cleanup-14.tsv) · [Recheck · 复测 · 複測](performance-history-cleanup-14-recheck.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · [History · 历史 · 歷史](../crates/lumora-core/src/history.rs) · Lumora 0.7.0 · A = `cb6ef0705707` → B = AF14 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+**English** · On the original 49 cases, the sum of selection P50s fell 13.14% and 12.38% across the two runs. Removal fell 9.61% and 9.82%. Both totals fell in all 8 pairs. Most of the gain came from `tiered_collision` with 256 requests. When 6 varying directories produce colliding keys, Unix cleanup now tries a seventh. Shared directories do not count. Full paths decide matches. Selection returns the first matching row per distinct request in request order. Removal drops every match.
+
+**简体中文** · 原 49 项的选择 P50 之和两次分别下降 13.14% 和 12.38%，移除分别下降 9.61% 和 9.82%。8 对进程的两项总耗时均下降。收益主要来自 256 个请求的 `tiered_collision`。Unix 清理在 6 层有差异的目录键均冲突后，再尝试第七层。共享目录不计入上限。命中后仍核对完整路径。选择时按请求顺序返回每个不同路径的首个匹配行，移除时删除全部匹配行。
+
+**繁體中文** · 原有 49 項的選取 P50 總和兩次分別下降 13.14% 和 12.38%，移除分別下降 9.61% 和 9.82%。8 對程序的兩項總耗時均下降。效益主要來自 256 個請求的 `tiered_collision`。Unix 清理在 6 層有差異的資料夾鍵均衝突後，再嘗試第七層。共用資料夾不計入上限。命中後仍核對完整路徑。選取時依請求順序傳回每個不同路徑的首筆相符資料，移除時刪除所有相符資料。
+
+| Case × requests · 场景 × 请求数 · 情境 × 請求數 | Select · 选择 · 選取 P50 (µs) | Remove · 移除 P50 (µs) | Recheck · 复测 · 複測 (S / R) |
+|---|---:|---:|---:|
+| AF13 × 49 | 1246.393 → 1082.592 (+13.14%) | 1618.052 → 1462.511 (+9.61%) | +12.38% / +9.82% |
+| Σ 48 | 1043.783 → 1036.182 (+0.73%) | 1404.217 → 1403.177 (+0.07%) | -0.16% / +0.44% |
+| AF14 × 51 | 1510.394 → 1315.854 (+12.88%) | 1894.397 → 1707.403 (+9.87%) | +12.38% / +10.08% |
+| `tiered_collision` × 256 | 202.610 → 46.410 (+77.09%) | 213.836 → 59.334 (+72.25%) | +76.99% / +71.54% |
+| `tiered_collision` × 5 | 52.677 → 17.937 (+65.95%) | 53.836 → 19.514 (+63.75%) | +66.44% / +63.70% |
+| `tiered_limit` × 256 | 211.324 → 215.325 (-1.89%) | 222.509 → 225.378 (-1.29%) | -1.24% / -1.35% |
+
+**English** · Positive values mean less time. Σ 48 excludes the original `tiered_collision`. Its selection total rose 0.16% on recheck. Of those controls, 18 took longer to select in both runs and 18 took longer to remove. Removal in `layered_collision` slowed by 5.51% and 5.58% despite using the same directory key. All 8 pairs were slower. The cause is unresolved. The 2 extra cases show how the new limit affects a short chain and a failed retry. With 5 requests the seventh key replaced a short chain. In `tiered_limit` both builds fell back to full paths and the extra retry cost time in both runs.
+
+**简体中文** · 正值表示耗时下降。Σ 48 排除原有的 `tiered_collision`，复测选择总耗时增加 0.16%。这些对照中，18 项选择两次均变慢，18 项移除两次均变慢。`layered_collision` 仍使用同一层的目录键，移除却分别慢了 5.51% 和 5.58%，8 对进程均变慢，原因未确定。新增 2 项分别检查短链和重试失败。5 个请求时，第七层索引取代了短链。`tiered_limit` 中两版都退回完整路径查找，多一次重试的版本两次均更慢。
+
+**繁體中文** · 正值代表耗時下降。Σ 48 排除原有的 `tiered_collision`，複測選取總耗時增加 0.16%。這些對照中，18 項選取兩次均變慢，18 項移除兩次均變慢。`layered_collision` 仍使用同一層的資料夾鍵，移除卻分別慢了 5.51% 和 5.58%，8 對程序均變慢，原因尚未確定。新增 2 項分別檢查短鏈與重試失敗。5 個請求時，第七層索引取代了短鏈。`tiered_limit` 中兩版都退回完整路徑查詢，多重試一次的版本兩次均較慢。
+
+<details>
+<summary>Σ 48 · Main / recheck · 主测 / 复测 · 主測 / 複測</summary>
+
+| Case × requests · 场景 × 请求数 · 情境 × 請求數 | Select · 选择 · 選取 | Remove · 移除 |
+|---|---:|---:|
+| `first` × 4 | -0.02% / -0.47% | -3.59% / +7.32% |
+| `last` × 4 | +0.75% / +0.39% | +1.18% / +0.12% |
+| `last` × 64 | -2.62% / -1.13% | -0.68% / -2.26% |
+| `daily` × 4 | +0.22% / -0.36% | -1.32% / -1.99% |
+| `daily` × 64 | +0.16% / -0.22% | +1.03% / +1.93% |
+| `daily` × 256 | -1.25% / +0.13% | -0.29% / -0.75% |
+| `cross_month` × 64 | +0.14% / -0.86% | +5.99% / -8.38% |
+| `daily_alias` × 66 | -0.63% / -0.71% | +1.04% / +0.04% |
+| `template` × 64 | -1.40% / -0.02% | -2.43% / -2.01% |
+| `same_name` × 4 | -0.83% / +0.52% | +2.11% / -1.07% |
+| `fallback` × 64 | -0.21% / -0.43% | -0.60% / -2.12% |
+| `folder_alias` × 66 | -2.01% / -0.08% | -1.26% / +1.65% |
+| `deep` × 64 | -1.24% / -0.28% | -4.50% / -1.77% |
+| `processed` × 4 | -0.42% / -1.70% | -4.43% / -2.21% |
+| `processed` × 64 | -4.31% / -0.31% | -2.42% / -1.89% |
+| `deep_processed` × 64 | +0.92% / -3.64% | +0.15% / +0.08% |
+| `processed_alias` × 66 | -2.65% / +0.08% | -8.74% / -1.30% |
+| `folder_month` × 64 | -0.46% / +0.03% | -0.55% / -5.25% |
+| `folder_collision` × 64 | +0.91% / -0.72% | -4.33% / -0.61% |
+| `grouped` × 64 | -0.72% / -0.82% | +0.10% / -0.76% |
+| `grouped` × 256 | +0.23% / -1.65% | -0.13% / -0.40% |
+| `grouped_deep` × 64 | -5.22% / +1.05% | -0.59% / +0.26% |
+| `grouped_alias` × 63 | +6.04% / +1.93% | -2.88% / +0.73% |
+| `grouped_mixed` × 64 | -1.78% / -0.28% | +0.60% / -1.38% |
+| `grouped_collision` × 64 | +0.72% / +1.13% | -0.89% / +0.60% |
+| `nested` × 5 | -3.84% / -1.84% | +1.32% / +2.40% |
+| `nested` × 256 | +0.25% / +0.56% | +1.23% / +1.23% |
+| `nested_deep` × 64 | -1.39% / +7.59% | -0.76% / +4.66% |
+| `nested_mixed` × 64 | -2.68% / -1.59% | -3.61% / -1.66% |
+| `nested_alias` × 63 | +2.04% / -0.36% | +15.46% / +0.36% |
+| `nested_collision` × 64 | +1.70% / +2.44% | +1.74% / +0.11% |
+| `repeated` × 5 | -0.20% / -0.59% | +3.86% / +2.63% |
+| `repeated` × 256 | +2.62% / -0.68% | +0.03% / -0.91% |
+| `repeated_deep` × 64 | -2.45% / -2.86% | -1.46% / +0.19% |
+| `repeated_mixed` × 64 | -2.34% / -1.64% | -0.20% / -2.92% |
+| `repeated_alias` × 63 | +3.10% / -2.94% | -4.95% / +5.98% |
+| `repeated_collision` × 256 | +5.06% / -0.45% | -0.93% / -1.12% |
+| `layered` × 5 | +28.74% / -5.13% | -2.44% / -0.51% |
+| `layered` × 64 | +2.51% / +0.56% | +0.59% / -0.02% |
+| `layered_deep` × 256 | +1.02% / -0.88% | +3.77% / +10.30% |
+| `layered_mixed` × 256 | +0.07% / -1.88% | -0.87% / +0.28% |
+| `layered_alias` × 63 | +1.43% / +2.84% | -1.71% / +2.99% |
+| `layered_collision` × 256 | -0.53% / -0.51% | -5.51% / -5.58% |
+| `tiered` × 5 | +3.40% / +0.15% | -1.21% / -3.09% |
+| `tiered` × 64 | +1.10% / -1.69% | +2.34% / +1.38% |
+| `tiered_deep` × 256 | -2.39% / +0.85% | +0.49% / -2.85% |
+| `tiered_mixed` × 256 | +1.34% / +0.97% | +1.77% / +0.66% |
+| `tiered_alias` × 63 | -1.51% / -0.11% | +3.55% / +0.89% |
+
+</details>
+
+**English** · Use the AF6 script with the substitutions below. Repeat only its AB, BA, BA, AB loop with the same binaries and a new output file. Each process used 1,024 synthetic rows, 1 warm-up and 5 samples per operation. Each sample timed 4 selections (128 for `first`) or 1 removal. Take the median of 4 process P50s per case and build, then sum before rounding. Cloning, result checks, disk I/O, system Trash and UI are outside the timer.
+
+**简体中文** · 按下表替换 AF6 脚本参数。复测沿用同一对二进制，只重复 AB、BA、BA、AB 循环，另存结果。每进程使用 1,024 条合成记录，每项操作预热 1 次、采样 5 次，每个样本计时选择 4 次（`first` 为 128 次）或移除 1 次。每项每版取 4 个进程 P50 的中位数，先求和再舍入。计时排除克隆、结果检查、磁盘读写、系统回收站和界面。
+
+**繁體中文** · 依下表替換 AF6 指令碼參數。複測沿用同一對執行檔，只重複 AB、BA、BA、AB 迴圈，另存結果。每個程序使用 1,024 筆合成資料，每項操作預熱 1 次、取樣 5 次，每個樣本計時選取 4 次（`first` 為 128 次）或移除 1 次。每項每版取 4 個程序 P50 的中位數，先加總再四捨五入。計時排除複製、結果檢查、磁碟讀寫、系統垃圾桶和介面。
+
+| AF6 | AF14 |
+|---|---|
+| `c8ff64d` | `cb6ef0705707` |
+| `cleanup-6.` | `cleanup-14.` |
+| `--batch-6` | `--batch-14` |
+
 ## First launch and permissions · 首次引导与权限 · 首次引導與權限
 
 **AE** · [TSV](performance-onboarding.tsv) · [Guide / 引导 / 引導](onboarding.md) · [Rust](../crates/lumora-core/benches/onboarding.rs) · Linux x86_64 · CPU 1 · rustc 1.99.1

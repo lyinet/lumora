@@ -10,6 +10,7 @@
 //! `--batch-11` adds three repeated levels and a fourth collision control.
 //! `--batch-12` adds four repeated levels and a fifth collision control.
 //! `--batch-13` adds five repeated levels and a sixth collision control.
+//! `--batch-14` adds a short sixth collision and a seventh collision control.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -506,11 +507,11 @@ fn layered_folders(mut index: HistoryIndex, pass: u8) {
     }
     reverse_batch(&index, "layered_collision", &index.items[768..]);
     if pass >= 13 {
-        tiered_folders(index);
+        tiered_folders(index, pass);
     }
 }
 
-fn tiered_folders(mut index: HistoryIndex) {
+fn tiered_folders(mut index: HistoryIndex, pass: u8) {
     // Keep every repeated level in play even for the five-request batch.
     for (count, stride) in [(5, 51), (64, 13)] {
         let paths: Vec<_> = index.items.iter().rev().step_by(stride).take(count).map(|row| row.path.clone()).collect();
@@ -547,7 +548,7 @@ fn tiered_folders(mut index: HistoryIndex) {
         row.path = row.path.parent().unwrap().join("./Screen.png/");
     }
     batch(&index, "tiered_alias", &paths);
-    // A sixth collision must still leave a bounded chain or use full paths.
+    // The distinct seventh directory was beyond the AF13 retry budget.
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path = format!(
             "Captures/{i:04}/area-{:02}/zone-{:02}/part-{:02}/run-{:02}/set-{:02}/day-{:02}/Screen.png",
@@ -561,6 +562,16 @@ fn tiered_folders(mut index: HistoryIndex) {
         .into();
     }
     reverse_batch(&index, "tiered_collision", &index.items[768..]);
+    if pass >= 14 {
+        let paths: Vec<_> = index.items.iter().rev().step_by(51).take(5).map(|row| row.path.clone()).collect();
+        batch(&index, "tiered_collision", &paths);
+        // One more repeated level exhausts the retry budget on both builds.
+        for (i, row) in index.items.iter_mut().enumerate() {
+            let suffix = row.path.strip_prefix(format!("Captures/{i:04}")).unwrap();
+            row.path = PathBuf::from(format!("Captures/{i:04}/region-{:02}", i % 3)).join(suffix);
+        }
+        reverse_batch(&index, "tiered_limit", &index.items[768..]);
+    }
 }
 
 // Keep the old age predicate here too, independent of the current cutoff.
@@ -592,7 +603,7 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
-    for pass in (6..=13).rev() {
+    for pass in (6..=14).rev() {
         let flag = format!("--batch-{pass}");
         if std::env::args().any(|arg| arg == flag) {
             return shared_endings(pass);
