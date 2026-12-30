@@ -1,0 +1,15 @@
+--- a/crates/lumora-core/src/scroll_capture.rs
++++ b/crates/lumora-core/src/scroll_capture.rs
+@@ -1554,9 +1554,9 @@
+                     return len;
+                 }
+                 // Reuse the overlap when possible. For two tight buffers
+-                // the smaller side is at most half the output, so a twelfth
+-                // of it adds at most 1/24 of the output, rounded up to a row.
+-                const MAX_CHUNKS: usize = 12;
++                // the smaller side is at most half the output, so a fourteenth
++                // of it adds at most 1/28 of the output, rounded up to a row.
++                const MAX_CHUNKS: usize = 14;
+                 ((len / row_bytes).div_ceil(MAX_CHUNKS) * row_bytes).max(overlap).min(len)
+             };
+             if up.capacity() >= required || (down.capacity() < required && up.capacity() > down.capacity()) {

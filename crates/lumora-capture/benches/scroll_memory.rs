@@ -35,6 +35,8 @@
 //! final jumps that force the export to grow either bitmap in chunks.
 //! `-- --memory-13` compares short and sustained fine steps after large jumps.
 //! `-- --memory-14` adds more stops within a reservation and a step change.
+//! `-- --memory-15` repeats the eight export cases from pass 12 and
+//! compares the same long reversals at widths of 641 and 640 pixels.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -309,7 +311,8 @@ fn main() {
     let fine_steps = large_jumps || std::env::args().any(|arg| arg == "--memory-5");
     let memory =
         fine_steps || std::env::args().any(|arg| matches!(arg.as_str(), "--memory-2" | "--memory-3" | "--memory-4"));
-    let export = std::env::args().any(|arg| arg == "--memory-12");
+    let paired_widths = std::env::args().any(|arg| arg == "--memory-15");
+    let export = paired_widths || std::env::args().any(|arg| arg == "--memory-12");
     let timed = export || memory || sidebar || std::env::args().any(|arg| arg == "--stitch");
     let (width, height, header, footer, step) = if timed { (1280, 800, 32, 16, 240) } else { (256, 120, 0, 0, 37) };
     let down = Case { width, height, header, footer, sidebar: 0, step, positions: &[0, 1, 2, 3, 4, 5, 6, 7] };
@@ -326,6 +329,8 @@ fn main() {
         let far = Case { width: 641, ..jump };
         let far_down: &[usize] = &[8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
         let far_up: &[usize] = &[9, 10, 11, 12, 13, 14, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
+        let even =
+            [("even_down", Case { positions: far_down, ..jump }), ("even_up", Case { positions: far_up, ..jump })];
         report_cases::<5>(
             [
                 ("mixed", mixed),
@@ -337,7 +342,8 @@ fn main() {
                 ("far_down", Case { positions: far_down, ..far }),
                 ("far_up", Case { positions: far_up, ..far }),
             ]
-            .into_iter(),
+            .into_iter()
+            .chain(even.into_iter().filter(|_| paired_widths)),
         );
         return;
     }
