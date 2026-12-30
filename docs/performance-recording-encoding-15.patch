@@ -1,0 +1,10 @@
+--- a/crates/lumora-capture/src/recorder/video_retry.rs
++++ b/crates/lumora-capture/src/recorder/video_retry.rs
+@@ -325,4 +325,5 @@
+     fn replacement_wait(&mut self, now: Instant, due: Instant) -> Option<Duration> {
+-        if due > now {
+-            return Some(due - now);
++        let wait = due.saturating_duration_since(now);
++        if !wait.is_zero() {
++            return Some(wait);
+         }
