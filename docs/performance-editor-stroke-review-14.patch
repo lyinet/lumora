@@ -1,0 +1,25 @@
+diff --git a/crates/lumora-core/src/annotate/editor.rs b/crates/lumora-core/src/annotate/editor.rs
+index 95dafb6..0e4821b 100644
+--- a/crates/lumora-core/src/annotate/editor.rs
++++ b/crates/lumora-core/src/annotate/editor.rs
+@@ -218,11 +218,9 @@ struct StrokePreview {
+ impl StrokePreview {
+-    fn update(&mut self, doc: &Document, index: usize, before: u64) {
++    fn update(&mut self, doc: &Document, index: usize, appended_from: Option<u64>) {
+         let item = &doc.items()[index];
+         let (Shape::Pen { points } | Shape::Highlighter { points }) = &item.shape else { return };
+-        // A snapped line replaces the whole stroke. An intervening edit
+-        // (e.g. a style change) can also invalidate the previous frame.
++        // The drag already knows whether it appended one point. The previous
++        // frame must also be current in case a style edit intervened.
+         match self.ops.as_mut_slice() {
+-            [RenderOp::Shape(op)] if self.revision == before && doc.stroke_append_since(before) == Some(index) => {
+-                append_smoothed(&mut op.path, points)
+-            }
++            [RenderOp::Shape(op)] if appended_from == Some(self.revision) => append_smoothed(&mut op.path, points),
+             _ => self.ops = render(item, doc.canvas(), None),
+@@ -678,3 +676,3 @@ impl Editor {
+                     if self.doc.revision() != before {
+-                        preview.update(&self.doc, index, before);
++                        preview.update(&self.doc, index, (!straight).then_some(before));
+                     }
