@@ -659,6 +659,38 @@ fn file_url(path: &Path) -> String {
     url
 }
 
+// Append up to len bytes directly into reserved capacity. A short read
+// need not be EOF. Keep the original length on I/O errors.
+#[cfg(unix)]
+fn read_into_spare(file: &mut File, buffer: &mut Vec<u8>, len: usize) -> std::io::Result<usize> {
+    use std::os::fd::AsRawFd;
+
+    let mut rest = &mut buffer.spare_capacity_mut()[..len];
+    while !rest.is_empty() {
+        // Some platforms reject a single read larger than INT_MAX.
+        let count = rest.len().min(i32::MAX as usize);
+        // SAFETY: The file stays open and rest is exclusively writable for
+        // the requested count. read(2) accepts uninitialized output storage.
+        let n = unsafe { libc::read(file.as_raw_fd(), rest.as_mut_ptr().cast(), count) };
+        if n < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if n == 0 {
+            break;
+        }
+        rest = &mut rest[n as usize..];
+    }
+    let read = len - rest.len();
+    // SAFETY: Only the contiguous prefix initialized by successful reads
+    // becomes visible. The original spare slice bounds the new length.
+    unsafe { buffer.set_len(buffer.len() + read) };
+    Ok(read)
+}
+
 fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {

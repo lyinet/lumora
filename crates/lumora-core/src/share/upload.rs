@@ -95,38 +95,15 @@ pub(super) fn put(
     result
 }
 
-// Offer the whole first part to read(2) at once. A bounded read_to_end
-// can start with a smaller read even when the vector has enough capacity.
-#[cfg(unix)]
+// A part can only be sent in full, even when the file shrinks mid-read.
 fn read_first_part(file: &mut File, buffer: &mut Vec<u8>, len: usize) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-
-    let mut rest = &mut buffer.spare_capacity_mut()[..len];
-    while !rest.is_empty() {
-        // SAFETY: The file stays open and rest is exclusively writable for
-        // the requested count. read(2) accepts uninitialized output storage.
-        let n = unsafe { libc::read(file.as_raw_fd(), rest.as_mut_ptr().cast(), rest.len()) };
-        if n < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(error);
-        }
-        if n == 0 {
-            return Err(std::io::ErrorKind::UnexpectedEof.into());
-        }
-        rest = &mut rest[n as usize..];
-    }
-    // SAFETY: Each successful read initialized its prefix of rest. Together
-    // they filled exactly len spare bytes following the alignment padding.
-    unsafe { buffer.set_len(buffer.len() + len) };
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn read_first_part(file: &mut File, buffer: &mut Vec<u8>, len: usize) -> std::io::Result<()> {
-    if file.take(len as u64).read_to_end(buffer)? != len {
+    let start = buffer.len();
+    #[cfg(unix)]
+    let read = super::read_into_spare(file, buffer, len)?;
+    #[cfg(not(unix))]
+    let read = file.take(len as u64).read_to_end(buffer)?;
+    if read != len {
+        buffer.truncate(start);
         return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
     Ok(())
@@ -210,6 +187,20 @@ fn first_part_joins_short_reads_and_only_exposes_a_complete_part() {
     sender.send(&[6]).unwrap();
     assert_eq!(read_first_part(&mut file, &mut buffer, 2).unwrap_err().kind(), ErrorKind::WouldBlock);
     assert_eq!(buffer, [99, 1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn first_part_rejects_early_eof_without_publishing_a_prefix() {
+    let path = std::env::temp_dir().join(format!("lumora-part-{}", super::new_share_id().unwrap()));
+    fs::write(&path, [1, 2]).unwrap();
+    let mut file = File::open(&path).unwrap();
+    let mut buffer = Vec::with_capacity(8);
+    buffer.push(99);
+    let err = read_first_part(&mut file, &mut buffer, 3).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    assert_eq!(buffer, [99]);
+    drop(file);
+    fs::remove_file(path).unwrap();
 }
 
 #[test]

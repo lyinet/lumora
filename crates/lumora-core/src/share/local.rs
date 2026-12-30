@@ -70,8 +70,38 @@ fn open_manifest(path: &Path) -> Result<(fs::File, fs::Metadata), ShareError> {
     }
 }
 
-fn open_payload(path: &Path, privacy: SharePrivacy) -> Result<fs::File, ShareError> {
-    let check = |meta: fs::Metadata| {
+struct CheckedPayload {
+    file: fs::File,
+    #[cfg(unix)]
+    len: u64,
+}
+
+impl CheckedPayload {
+    fn read(self) -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        #[cfg(unix)]
+        {
+            // The checked handle starts at offset zero. Offer its known size
+            // in one read without querying the length and position again.
+            let mut file = self.file;
+            if let Ok(len) = usize::try_from(self.len) {
+                bytes.try_reserve_exact(len)?;
+                if super::read_into_spare(&mut file, &mut bytes, len)? < len {
+                    return Ok(bytes);
+                }
+            }
+            // The size is a hint. Probe for EOF even for an empty file and
+            // keep any growth. Take uses the generic loop without a new stat.
+            file.take(u64::MAX).read_to_end(&mut bytes)?;
+        }
+        #[cfg(not(unix))]
+        (&self.file).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+}
+
+fn open_payload(path: &Path, privacy: SharePrivacy) -> Result<CheckedPayload, ShareError> {
+    let check = |meta: &fs::Metadata| {
         if !meta.is_file() {
             return Err(ShareError::InvalidLink("expected a regular payload".into()));
         }
@@ -93,19 +123,20 @@ fn open_payload(path: &Path, privacy: SharePrivacy) -> Result<fs::File, ShareErr
                 // Preserve the original metadata errors for a symlink,
                 // non-file or widened private file that cannot be opened.
                 if let Ok(meta) = fs::symlink_metadata(path) {
-                    check(meta)?;
+                    check(&meta)?;
                 }
                 return Err(error.into());
             }
         };
-        check(file.metadata()?)?;
-        Ok(file)
+        let meta = file.metadata()?;
+        check(&meta)?;
+        Ok(CheckedPayload { file, len: meta.len() })
     }
     #[cfg(not(unix))]
     {
         let _ = privacy;
-        check(fs::symlink_metadata(path)?)?;
-        Ok(fs::File::open(path)?)
+        check(&fs::symlink_metadata(path)?)?;
+        Ok(CheckedPayload { file: fs::File::open(path)? })
     }
 }
 
@@ -240,7 +271,7 @@ impl LocalFileShareAdapter {
         self.checked_payload(link, now).map(drop)
     }
 
-    fn checked_payload(&self, link: &ShareLink, now: u64) -> Result<fs::File, ShareError> {
+    fn checked_payload(&self, link: &ShareLink, now: u64) -> Result<CheckedPayload, ShareError> {
         check_key(link.id.as_str(), &link.object_key)?;
         if link.is_expired(now) {
             return Err(ShareError::Expired);
@@ -253,10 +284,7 @@ impl LocalFileShareAdapter {
 
     /// Read a local share after checking its identity, manifest and expiry.
     pub fn open_at(&self, link: &ShareLink, now: u64) -> Result<Vec<u8>, ShareError> {
-        let mut file = self.checked_payload(link, now)?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        Ok(bytes)
+        Ok(self.checked_payload(link, now)?.read()?)
     }
 
     /// List managed copies, including expired copies still awaiting cleanup.
@@ -382,6 +410,20 @@ fn plain_link_fields_borrow_the_manifest_buffer() {
     assert!(matches!(parsed.id, Cow::Borrowed(_)));
     assert!(matches!(parsed.url, Cow::Borrowed(_)));
     assert!(matches!(parsed.object_key, Cow::Borrowed(_)));
+}
+
+#[cfg(unix)]
+#[test]
+fn checked_payload_reads_to_eof_even_when_the_length_changes() {
+    let path = std::env::temp_dir().join(format!("lumora-read-{}", super::new_share_id().unwrap()));
+    for (before, after) in [(0, 31), (1, 8193), (8192, 8193), (8193, 1), (65536, 0)] {
+        fs::write(&path, vec![0; before]).unwrap();
+        let payload = open_payload(&path, SharePrivacy::Public).unwrap();
+        let expected: Vec<_> = (0..after).map(|i| i as u8).collect();
+        fs::write(&path, &expected).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(payload.read().unwrap() == expected);
+    }
 }
 
 #[test]
