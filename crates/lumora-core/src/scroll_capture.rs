@@ -1231,50 +1231,37 @@ struct StripGrowth {
     pending: usize,
     /// End of the current reservation within that half.
     reservation_end: usize,
-    /// Next deferred boundary within this reservation.
-    deferred: usize,
-    /// Planned capacity to use if another strip fits.
-    next: usize,
+    /// Requests left in this reservation. One means take the rest.
+    remaining: usize,
 }
 
 impl StripGrowth {
-    fn capacity(&mut self, required: usize, extra: usize, limit: usize, both_ends: bool, first: bool) -> usize {
+    fn capacity(&mut self, required: usize, extra: usize, limit: usize, both_ends: bool) -> usize {
         debug_assert!(extra > 0 && required <= limit);
-        // Leave room for one more step only if at least two would fit.
-        // Use the rest on demand without splitting the same plan again.
-        if required <= self.next {
-            return self.next.min(limit);
+        const MAX_GROWTHS: usize = 8;
+        if required > self.reservation_end {
+            self.reservation_end = self.next_reservation(required, extra, limit, both_ends);
+            // A capture can stop after a single fine step. Wait for another
+            // request before reserving any unused strips.
+            self.remaining = MAX_GROWTHS - 1;
+            return required;
         }
-        self.next = self.next_boundary(required, extra, limit, both_ends, first);
-        if (self.next - required) / 2 >= extra {
-            required + extra
-        } else {
-            required
-        }
-    }
 
-    fn next_boundary(&mut self, required: usize, extra: usize, limit: usize, both_ends: bool, first: bool) -> usize {
-        // At most four boundaries per reservation, two growths per boundary.
-        // A reversal may have reduced the budget since the last growth.
-        if required <= self.deferred {
-            return self.deferred.min(limit);
-        }
-        let fresh = required > self.reservation_end;
-        if fresh {
-            self.reservation_end = self.next_reservation(required, extra, limit, both_ends, first);
-        }
+        // A reversal may have used some of the budget at the other end.
+        // A cloned Vec can also need growth inside a completed reservation.
         let end = self.reservation_end.min(limit);
-        let spare = (end - required) / extra;
-        if fresh {
-            self.deferred = required + spare / 2 * extra;
-            required + spare / 4 * extra
-        } else {
-            self.deferred = end;
-            required + spare / 2 * extra
+        if self.remaining <= 1 {
+            return end;
         }
+        // Share the remaining whole strips across the remaining requests.
+        // Count the current strip once and leave any rounding to later steps.
+        let strips = 1 + (end - required) / extra;
+        let now = strips / self.remaining;
+        self.remaining -= 1;
+        required + now.saturating_sub(1) * extra
     }
 
-    fn next_reservation(&mut self, required: usize, extra: usize, limit: usize, both_ends: bool, first: bool) -> usize {
+    fn next_reservation(&mut self, required: usize, extra: usize, limit: usize, both_ends: bool) -> usize {
         // The other end may have grown since either boundary was set.
         if required <= self.pending {
             return self.pending.min(limit);
@@ -1283,9 +1270,7 @@ impl StripGrowth {
         let steps = spare / extra;
         let boundary = if required > self.target {
             self.target = (required + steps * extra).min(limit);
-            // Keep the first append exact. Otherwise take half the allowance.
-            let now = if first { 0 } else { steps / 2 };
-            required + now * extra
+            required + steps / 2 * extra
         } else {
             self.target
         };
@@ -1645,13 +1630,7 @@ impl ScrollStitcher {
             return;
         }
 
-        let capacity = self.down_growth.capacity(
-            required,
-            take * rb,
-            limit - self.up.len(),
-            !self.up.is_empty(),
-            self.frames == 1,
-        );
+        let capacity = self.down_growth.capacity(required, take * rb, limit - self.up.len(), !self.up.is_empty());
         let packed = take + footer;
         let overlap = frame.height - packed;
         debug_assert!(overlap > 0); // A successful match keeps at least min_overlap rows.
@@ -1700,7 +1679,7 @@ impl ScrollStitcher {
                 return;
             }
             let both_ends = self.down.len() > frame.height * rb;
-            let capacity = self.up_growth.capacity(required, take * rb, limit - self.down.len(), both_ends, false);
+            let capacity = self.up_growth.capacity(required, take * rb, limit - self.down.len(), both_ends);
             frame.retain_strip(0, end, 0);
             while split && end - start > overlap {
                 // Release the nearest rows before reserving the rest. The
@@ -2213,7 +2192,7 @@ mod tests {
         let mut growth = StripGrowth::default();
         // With 64-row steps, no subdivision has room for a spare strip.
         for need in (864..=1376).step_by(64) {
-            assert_eq!(growth.capacity(need, 64, MAX_OUTPUT_BYTES, false, need == 864), need);
+            assert_eq!(growth.capacity(need, 64, MAX_OUTPUT_BYTES, false), need);
         }
         assert_eq!(growth.target, 1376);
     }
@@ -2221,91 +2200,111 @@ mod tests {
     #[test]
     fn fine_strips_keep_the_original_boundaries_across_step_changes() {
         let mut growth = StripGrowth::default();
-        assert_eq!(growth.capacity(816, 16, MAX_OUTPUT_BYTES, false, true), 816);
-        assert_eq!(growth.capacity(832, 16, MAX_OUTPUT_BYTES, false, false), 832);
-        assert_eq!(growth.next, 848);
-        assert_eq!((growth.deferred, growth.reservation_end, growth.pending, growth.target), (864, 912, 1008, 1008));
-        // Changing step size does not restart the subdivision.
-        assert_eq!(growth.capacity(856, 8, MAX_OUTPUT_BYTES, false, false), 856);
-        assert_eq!(growth.next, 864);
-        assert_eq!(growth.capacity(872, 8, MAX_OUTPUT_BYTES, false, false), 880);
-        assert_eq!(growth.next, 888);
-        assert_eq!(growth.capacity(896, 8, MAX_OUTPUT_BYTES, false, false), 904);
-        assert_eq!(growth.next, 912);
-        assert_eq!(growth.capacity(928, 16, MAX_OUTPUT_BYTES, false, false), 928);
-        assert_eq!(growth.next, 944);
+        assert_eq!(growth.capacity(816, 16, MAX_OUTPUT_BYTES, false), 816);
+        assert_eq!(growth.capacity(832, 16, MAX_OUTPUT_BYTES, false), 832);
+        assert_eq!((growth.reservation_end, growth.pending, growth.target), (864, 912, 1008));
+        // Changing step size does not restart the reservation or its budget.
+        for (need, end, left) in [(856, 864, 5), (872, 912, 7), (896, 912, 6)] {
+            assert_eq!(growth.capacity(need, 8, MAX_OUTPUT_BYTES, false), need);
+            assert_eq!((growth.reservation_end, growth.remaining), (end, left));
+        }
+        assert_eq!(growth.capacity(928, 16, MAX_OUTPUT_BYTES, false), 928);
+        assert_eq!((growth.reservation_end, growth.remaining), (960, 7));
     }
 
     #[test]
-    fn fine_scroll_reserves_one_spare_strip_before_using_the_planned_capacity() {
+    fn fine_scroll_spreads_spare_strips_across_the_remaining_requests() {
         let p = page(350, 32);
         let mut s = ScrollStitcher::new(MAX_HEIGHT);
         let mut first = view(&p, 0, 320, 5, 3);
         first.data = first.data.into_boxed_slice().into_vec();
         assert_eq!(s.push(first), Push::Started);
-        for pos in [2, 4] {
+        // The first five requests are exact. Six strips then remain for
+        // three requests, so the push at 334 needs no further growth.
+        for (pos, capacity, left) in
+            [(2, 322, 7), (4, 324, 6), (6, 326, 5), (8, 328, 4), (10, 330, 3), (12, 334, 2), (14, 334, 2)]
+        {
             assert_eq!(s.push(view(&p, pos, 320, 5, 3)), Push::Appended(2));
+            assert_eq!((s.down.capacity(), s.down_growth.remaining), (capacity * 32, left));
         }
-        // Four extra strips fit the plan. Reserve just one for now.
-        assert_eq!(s.down_growth.next, 332 * 32);
-        assert_eq!(s.down.capacity(), 326 * 32);
-        assert_eq!(s.push(view(&p, 6, 320, 5, 3)), Push::Appended(2));
-        assert_eq!(s.down.capacity(), 326 * 32);
-        assert_eq!(s.push(view(&p, 8, 320, 5, 3)), Push::Appended(2));
-        assert_eq!(s.down.capacity(), 332 * 32);
-        assert_eq!(s.into_image_checked().unwrap(), (32, 328, expected(&p, 0, 8, 320, 5, 3)));
+        assert_eq!(s.into_image_checked().unwrap(), (32, 334, expected(&p, 0, 14, 320, 5, 3)));
     }
 
     #[test]
     fn fine_strips_finish_a_reservation_in_at_most_eight_growths() {
         let mut growth = StripGrowth::default();
         for need in (960..=1016).step_by(8) {
-            assert_eq!(growth.capacity(need, 8, 2000, false, false), need);
+            assert_eq!(growth.capacity(need, 8, 2000, false), need);
             assert_eq!(growth.reservation_end, 1016);
         }
-        assert_eq!(growth.next, growth.reservation_end);
+        assert_eq!(growth.remaining, 1);
         // Even one-byte requests reach the next reservation in bounded steps.
         let mut capacity = 1016;
         for _ in 0..8 {
-            capacity = growth.capacity(capacity + 1, 1, 2000, false, false);
+            capacity = growth.capacity(capacity + 1, 1, 2000, false);
             if capacity == growth.reservation_end {
                 break;
             }
         }
         assert_eq!(capacity, 1080);
+        // Cloning a partially filled buffer need not preserve spare capacity.
+        assert_eq!(growth.clone().capacity(1078, 1, 1079, true), 1079);
+    }
+
+    #[test]
+    fn changing_strips_and_limits_cannot_extend_the_growth_budget() {
+        for step in 1..=32 {
+            let mut growth = StripGrowth::default();
+            let mut capacity = growth.capacity(4096, step, 8192, false);
+            let end = growth.reservation_end;
+            assert_eq!(capacity, 4096);
+            let mut limit = end;
+            for i in 1..8 {
+                let extra = (1 + (i * step) % 13).min(limit - capacity);
+                if extra == 0 {
+                    break;
+                }
+                let need = capacity + extra;
+                limit = need.max(limit - 1);
+                capacity = growth.capacity(need, extra, limit, true);
+                assert!((need..=limit).contains(&capacity));
+                assert_eq!(growth.reservation_end, end);
+            }
+            assert_eq!(capacity, limit);
+        }
     }
 
     #[test]
     fn a_single_spare_strip_waits_until_requested() {
         let mut growth = StripGrowth::default();
-        assert_eq!(growth.capacity(2000, 240, MAX_OUTPUT_BYTES, false, false), 2000);
+        assert_eq!(growth.capacity(2000, 240, MAX_OUTPUT_BYTES, false), 2000);
         assert_eq!(growth.reservation_end, 2240);
         // A smaller step can now defer the spare strip at 2160 as well.
         let mut smaller = growth.clone();
-        assert_eq!(smaller.capacity(2080, 80, MAX_OUTPUT_BYTES, false, false), 2080);
-        assert_eq!(smaller.capacity(2160, 80, MAX_OUTPUT_BYTES, false, false), 2160);
-        assert_eq!(smaller.capacity(2240, 80, MAX_OUTPUT_BYTES, false, false), 2240);
-        assert_eq!(growth.capacity(2240, 240, MAX_OUTPUT_BYTES, false, false), 2240);
+        assert_eq!(smaller.capacity(2080, 80, MAX_OUTPUT_BYTES, false), 2080);
+        assert_eq!(smaller.capacity(2160, 80, MAX_OUTPUT_BYTES, false), 2160);
+        assert_eq!(smaller.capacity(2240, 80, MAX_OUTPUT_BYTES, false), 2240);
+        assert_eq!(growth.capacity(2240, 240, MAX_OUTPUT_BYTES, false), 2240);
     }
 
     #[test]
     fn deferred_reservation_can_be_clipped_or_skipped() {
         let mut growth = StripGrowth::default();
-        assert_eq!(growth.capacity(960, 8, 2000, false, false), 960);
-        assert_eq!(growth.next, 968);
-        assert_eq!(growth.clone().capacity(962, 2, 966, true, false), 966);
-        assert_eq!((growth.deferred, growth.reservation_end), (984, 1016));
-        // The other end can consume part of either deferred allocation.
+        assert_eq!(growth.capacity(960, 8, 2000, false), 960);
+        assert_eq!((growth.remaining, growth.reservation_end), (7, 1016));
+        assert_eq!(growth.clone().capacity(962, 2, 966, true), 962);
+        // The other end can consume part of the reservation, including
+        // a partial strip. A growth must never round past the new limit.
         let mut clipped = growth.clone();
-        assert_eq!(clipped.capacity(976, 8, 980, true, false), 976);
-        assert_eq!(clipped.next, 980);
-        assert_eq!(clipped.capacity(978, 2, 980, true, false), 980);
+        assert_eq!(clipped.capacity(976, 8, 980, true), 976);
+        assert_eq!(clipped.capacity(978, 2, 980, true), 978);
+        assert_eq!(clipped.capacity(980, 2, 980, true), 980);
         let mut clipped = growth.clone();
-        assert_eq!(clipped.capacity(992, 8, 1000, true, false), 992);
-        assert_eq!(clipped.capacity(1000, 8, 1000, true, false), 1000);
-        // A larger strip can skip both boundaries. Defer the partial strip.
-        assert_eq!(growth.capacity(1040, 80, 2000, true, false), 1040);
-        assert_eq!(growth.capacity(1080, 40, 2000, true, false), 1080);
+        assert_eq!(clipped.capacity(992, 8, 1000, true), 992);
+        assert_eq!(clipped.capacity(1000, 8, 1000, true), 1000);
+        // A larger strip can skip the rest of a reservation. Defer the partial strip.
+        assert_eq!(growth.capacity(1040, 80, 2000, true), 1040);
+        assert_eq!(growth.capacity(1080, 40, 2000, true), 1080);
     }
 
     #[test]
@@ -2341,14 +2340,14 @@ mod tests {
     #[test]
     fn pending_strips_respect_a_tighter_budget_and_changed_step() {
         let mut growth = StripGrowth::default();
-        assert_eq!(growth.capacity(2560, 80, 3000, true, false), 2560);
+        assert_eq!(growth.capacity(2560, 80, 3000, true), 2560);
         assert_eq!((growth.pending, growth.target), (2720, 2880));
         // The opposite end consumed space before this half was needed.
         let mut clipped = growth.clone();
-        assert_eq!(clipped.capacity(2680, 40, 2700, true, false), 2680);
-        assert_eq!(clipped.capacity(2700, 20, 2700, true, false), 2700);
+        assert_eq!(clipped.capacity(2680, 40, 2700, true), 2680);
+        assert_eq!(clipped.capacity(2700, 20, 2700, true), 2700);
         // With the original budget a larger strip can skip the boundary.
-        assert_eq!(growth.capacity(2800, 160, 3000, true, false), 2800);
+        assert_eq!(growth.capacity(2800, 160, 3000, true), 2800);
     }
 
     #[test]
@@ -2362,11 +2361,12 @@ mod tests {
         for pos in [104, 108] {
             assert_eq!(s.push(view(&p, pos, 100, 8, 9)), Push::Appended(4));
         }
-        // Both four-row strips wait until the next growth.
+        // Neither four-row strip needs spare space. A reversal can still
+        // consume some of the budget before the next reservation.
         assert_eq!(s.down.capacity(), 108 * 32);
-        assert_eq!(s.down_growth.deferred, 112 * 32);
-        assert_eq!(s.down_growth.reservation_end, 116 * 32);
-        assert_eq!(s.down_growth.pending, 124 * 32);
+        assert_eq!(s.down_growth.reservation_end, 108 * 32);
+        assert_eq!(s.down_growth.pending, 116 * 32);
+        assert_eq!(s.down_growth.target, 124 * 32);
         assert_eq!(s.push(view(&p, 94, 100, 8, 9)), Push::Prepended(6));
         assert_eq!(s.push(view(&p, 118, 100, 8, 9)), Push::Appended(10));
         assert_eq!(s.down.capacity(), 118 * 32);

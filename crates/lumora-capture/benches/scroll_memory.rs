@@ -25,6 +25,8 @@
 //! and two captures with the same steps in opposite size order.
 //! `-- --memory-10` also covers short fine steps and slower finishes
 //! after large jumps, longer scrolls and a reversal.
+//! `-- --memory-11` adds neighbouring fine-step lengths, sustained
+//! scrolling and deceleration at both ends.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -218,7 +220,8 @@ fn main() {
     let extended = std::env::args().any(|arg| arg == "--stitch-11");
     let wide = extended || std::env::args().any(|arg| arg == "--stitch-10");
     let sidebar = wide || std::env::args().any(|arg| arg == "--stitch-6");
-    let finer_steps = std::env::args().any(|arg| arg == "--memory-10");
+    let fine_tails = std::env::args().any(|arg| arg == "--memory-11");
+    let finer_steps = fine_tails || std::env::args().any(|arg| arg == "--memory-10");
     let strip_boundaries = finer_steps || std::env::args().any(|arg| arg == "--memory-9");
     let slow_finish = strip_boundaries || std::env::args().any(|arg| arg == "--memory-8");
     let long_reversals = slow_finish || std::env::args().any(|arg| arg == "--memory-7");
@@ -301,6 +304,25 @@ fn main() {
                 ),
                 ("coast_reverse", Case { step: 8, positions: &[50, 0, 50, 100, 150, 200, 201, 202], ..down }),
             ];
+            const POSITIONS: &[usize] = &[
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+                28, 29, 30, 31,
+            ];
+            let fine = |frames| Case { step: 8, positions: &POSITIONS[..frames], ..down };
+            let tails = [
+                ("six_fine", fine(6)),
+                ("seven_fine", fine(7)),
+                ("nine_fine", fine(9)),
+                ("ten_fine", fine(10)),
+                ("steady_fine", fine(32)),
+                ("glide_down", Case { step: 4, positions: &[0, 100, 200, 300, 301, 302, 303, 304], ..down }),
+                ("glide_up", Case { step: 4, positions: &[304, 204, 104, 4, 3, 2, 1, 0], ..down }),
+                (
+                    "glide_reverse",
+                    Case { step: 4, positions: &[100, 0, 100, 200, 300, 400, 401, 402, 403, 404], ..down },
+                ),
+            ];
+            let tails = tails.into_iter().filter(|_| fine_tails);
             let finishes = finishes.into_iter().filter(|_| finer_steps);
             let boundaries = boundaries.into_iter().filter(|_| strip_boundaries);
             let jumps = jumps.into_iter().filter(|_| large_jumps);
@@ -314,7 +336,8 @@ fn main() {
                     .chain(reversals)
                     .chain(fine_finishes)
                     .chain(boundaries)
-                    .chain(finishes),
+                    .chain(finishes)
+                    .chain(tails),
             );
         } else {
             report_cases::<DEFAULT_SAMPLES>(cases.into_iter());
