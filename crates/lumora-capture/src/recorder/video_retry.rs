@@ -59,7 +59,8 @@ enum PairHistory {
 }
 
 enum Hint {
-    // Without a direct write, the next busy frame still learns a short miss.
+    // Store the pair deadline. Without a direct write the next busy
+    // frame only gets the shorter recovery window.
     Overdue(Option<PairHistory>),
     Pair(PairHistory),
     ShortMiss(MissPattern),
@@ -143,15 +144,14 @@ impl<T> VideoRetry<T> {
             }
             // A direct write can separate two busy pairs. A second direct
             // write clears the hint, even when callbacks arrive in a burst.
-            if std::mem::replace(&mut self.delay_ns, SHORT_NS) == SHORT_NS && self.hint.is_some() {
-                self.hint = match self.hint.take() {
-                    Some((until, Hint::Overdue(Some(next)))) => {
-                        // Allow two frame intervals from the miss, not from this write.
-                        let extra_ns = self.hint_window_ns - self.recovery_ttl_ns();
-                        Some((until + Duration::new(0, extra_ns), Hint::Pair(next)))
+            if std::mem::replace(&mut self.delay_ns, SHORT_NS) == SHORT_NS {
+                if let Some((_, hint)) = &mut self.hint {
+                    if let Hint::Overdue(Some(next)) = *hint {
+                        *hint = Hint::Pair(next);
+                    } else {
+                        self.hint = None;
                     }
-                    _ => None,
-                };
+                }
             }
             self.cadence = Cadence::Alternating(0);
             self.burst = Burst::Learning(MissPattern::Ordinary);
@@ -195,7 +195,14 @@ impl<T> VideoRetry<T> {
             return;
         }
         match hint {
-            Hint::Overdue(_) => self.burst = Burst::Learning(MissPattern::AfterOverdue),
+            Hint::Overdue(_) => {
+                // No direct write promoted this miss to a pair. Both
+                // windows start at the miss and include their last ns.
+                let extra_ns = self.hint_window_ns - self.recovery_ttl_ns();
+                if now <= until - Duration::new(0, extra_ns) {
+                    self.burst = Burst::Learning(MissPattern::AfterOverdue);
+                }
+            }
             Hint::Pair(pair) => self.burst = Burst::Learning(MissPattern::Pair(pair)),
             Hint::ShortMiss(pattern) => self.burst = Burst::Confirming(pattern),
             Hint::Extend(delay_ns) => self.borrow_wait(now, delay_ns),
@@ -383,7 +390,7 @@ impl<T> VideoRetry<T> {
             // subsequent busy frame in this burst as another isolated miss.
             if matches!(self.burst, Burst::Learning(_) | Burst::Confirming(_)) {
                 if let Some(latest) = overdue {
-                    self.hint = Some((now + Duration::new(0, self.recovery_ttl_ns()), self.overdue_hint(now, latest)));
+                    self.hint = Some((now + Duration::new(0, self.hint_window_ns), self.overdue_hint(now, latest)));
                 }
                 self.burst = Burst::Learning(MissPattern::Ordinary);
             }

@@ -20,8 +20,8 @@
 //! Use `-- --frames-6` for one short paired-stall pass or `-- --frames-6-mixed` for seeded clips.
 //! Use `-- --frames-7` for seven short paired-policy rounds.
 //! Use `-- --frames-8` for eight short paired-policy rounds.
-//! Use `-- --frames-9` or `-- --frames-10` for nine or ten short rounds.
-//! Add `--reverse` to start with the latest policy in either replay.
+//! Use `-- --frames-9`, `-- --frames-10` or `-- --frames-11` for short paired-policy rounds.
+//! Add `--reverse` to start with the latest policy in these replays.
 
 #[path = "../src/recorder/video_retry.rs"]
 mod video_retry;
@@ -50,6 +50,7 @@ fn main() {
             "--frames-8" => return frame_drop_rounds(8),
             "--frames-9" => return frame_drop_rounds(9),
             "--frames-10" => return frame_drop_rounds(10),
+            "--frames-11" => return frame_drop_rounds(11),
             "--encoding-2" => return encoding_pressure(),
             "--encoding-2-mixed" => return mixed([Policy::Intermittent, Policy::Shifted]),
             "--encoding-2-dense" => return clips([Policy::Intermittent, Policy::Shifted], true),

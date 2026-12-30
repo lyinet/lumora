@@ -385,7 +385,7 @@ fn an_early_callback_finishes_the_short_wait_even_after_repeated_pairs() {
 #[test]
 fn both_pair_hints_need_one_direct_write_and_expire_from_the_miss() {
     let ns = Duration::from_nanos(1);
-    for fps in [30, 60] {
+    for fps in 30..=60 {
         let period = Duration::from_secs(1) / fps;
         let long = Duration::from_micros(750_000 / u64::from(fps));
         for step in [0, 1] {
@@ -419,6 +419,32 @@ fn both_pair_hints_need_one_direct_write_and_expire_from_the_miss() {
                     Retry::Probe { sample: (), replacement_due: Some(at + period + VIDEO_RETRY_DELAY) }
                 };
                 assert_eq!(retry, expected, "{fps} {step} {reason}");
+            }
+        }
+    }
+}
+
+#[test]
+fn unpromoted_overdue_misses_use_the_shorter_window_even_when_pair_eligible() {
+    let ns = Duration::from_nanos(1);
+    for fps in 30..=60 {
+        let period = Duration::from_secs(1) / fps;
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        for lag in [Duration::ZERO, long / 6, long / 6 + ns] {
+            for extra in [Duration::ZERO, ns] {
+                let mut slot = VideoRetry::new(fps);
+                let start = Instant::now();
+                direct(&mut slot);
+                overdue_miss(&mut slot, start, period, lag);
+                let missed = start + period + VIDEO_RETRY_DELAY + lag;
+                // No intervening direct write. Only a short miss within the
+                // recovery window can confirm the next overdue replacement.
+                let at = missed + long * 2 + extra;
+                short_miss(&mut slot, at, Duration::ZERO);
+                direct(&mut slot);
+                overdue_miss(&mut slot, at + period * 2, period, Duration::ZERO);
+                let expected = if extra.is_zero() { long } else { VIDEO_RETRY_DELAY };
+                assert_eq!(busy(&mut slot, at + period * 4), expected, "{fps} {lag:?} {extra:?}");
             }
         }
     }
