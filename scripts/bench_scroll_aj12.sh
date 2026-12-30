@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AJ12 and AJ13 short stitch comparisons. Run from the project root on Linux.
+# AJ12 through AJ14 short stitch comparisons. Run from the project root on Linux.
 set -euo pipefail
 core=crates/lumora-core/src
 bench=crates/lumora-capture/benches/scroll_memory.rs
@@ -14,7 +14,13 @@ case ${1:-} in
       rounds=(2 1)
       pairs=(BA AB)
     fi ;;
-  *) echo "Usage · 用法 · 使用方式  $0 [--stitch-12|--stitch-13|--stitch-13-recheck]" >&2; exit 2 ;;
+  --stitch-14|--stitch-14-recheck)
+    pass=14; base=b3b0222; cases=10
+    if [[ $1 == --stitch-14-recheck ]]; then
+      rounds=(2 1)
+      pairs=(BA AB)
+    fi ;;
+  *) echo "Usage · 用法 · 使用方式  $0 [--stitch-12|--stitch-13|--stitch-13-recheck|--stitch-14|--stitch-14-recheck]" >&2; exit 2 ;;
 esac
 mkdir -p target
 d=$(mktemp -d "target/scroll-aj$pass.XXXXXX")
@@ -26,6 +32,9 @@ if [[ $pass == 12 ]]; then
 else
   cp "$core/scroll_capture.rs" "$d/after.rs"
   cp "$bench" "$d/scroll_memory.rs"
+  if [[ $pass == 14 ]]; then
+    patch -s -F 0 "$d/after.rs" < docs/performance-scroll-stitch-14.patch >&2
+  fi
 fi
 flags=(--edition 2021 -D warnings -C codegen-units=1 -O --remap-path-prefix "$d=target/scroll-aj$pass")
 for v in base after; do

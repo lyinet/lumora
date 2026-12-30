@@ -1,0 +1,64 @@
+diff --git a/crates/lumora-core/src/scroll_capture.rs b/crates/lumora-core/src/scroll_capture.rs
+index 95439d0..4d88ada 100644
+--- a/crates/lumora-core/src/scroll_capture.rs
++++ b/crates/lumora-core/src/scroll_capture.rs
+@@ -855,8 +855,10 @@ struct Cmp<'a> {
+     cols: &'a [usize],
+     /// One for each selected column, zero for fixed cells.
+     mask: &'a [u8; CELLS],
+-    plain_a: Vec<bool>,
+-    plain_b: Vec<bool>,
++    // Store the row flags as bytes. `Vec<bool>` packs bits, which adds a
++    // mask and shift to every hot-path lookup while scoring candidates.
++    plain_a: Vec<u8>,
++    plain_b: Vec<u8>,
+ }
+ 
+ impl Cmp<'_> {
+@@ -886,7 +888,7 @@ impl Cmp<'_> {
+         let mut s = Score::default();
+         for (ya, yb) in pairs {
+             let (ra, rb) = (self.a.row(ya), self.b.row(yb));
+-            if self.plain_a[ya] && self.plain_b[yb] && same(ra[first], rb[first]) {
++            if self.plain_a[ya] != 0 && self.plain_b[yb] != 0 && same(ra[first], rb[first]) {
+                 continue; // blank in both: no evidence either way
+             }
+             let bad = if end - first == count {
+@@ -896,7 +898,7 @@ impl Cmp<'_> {
+             };
+             s.bad += bad;
+             s.total += count;
+-            if bad * 8 <= count && !(self.plain_a[ya] && self.plain_b[yb]) {
++            if bad * 8 <= count && (self.plain_a[ya] == 0 || self.plain_b[yb] == 0) {
+                 s.info += 1;
+             }
+             if s.bad > allowed {
+@@ -1000,8 +1002,8 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
+     let cmp = Cmp {
+         a,
+         b,
+-        plain_a: (0..h).map(|y| plain(a.row(y), &cols)).collect(),
+-        plain_b: (0..h).map(|y| plain(b.row(y), &cols)).collect(),
++        plain_a: (0..h).map(|y| u8::from(plain(a.row(y), &cols))).collect(),
++        plain_b: (0..h).map(|y| u8::from(plain(b.row(y), &cols))).collect(),
+         cols: &cols,
+         mask: &mask,
+     };
+@@ -1100,7 +1102,7 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
+         let fresh = if dy > 0 { ext_bottom.saturating_sub(d)..ext_bottom } else { ext_top..(ext_top + d).min(h) };
+         let (mut content, mut stale) = (0usize, 0usize);
+         for y in fresh {
+-            if cmp.plain_a[y] && cmp.plain_b[y] {
++            if cmp.plain_a[y] != 0 && cmp.plain_b[y] != 0 {
+                 continue;
+             }
+             content += 1;
+@@ -2920,7 +2922,7 @@ mod tests {
+     }
+ 
+     fn score_selected<'a>(a: &'a Sig, b: &'a Sig, cols: &'a [usize], mask: &'a [u8; CELLS]) -> Cmp<'a> {
+-        Cmp { a, b, cols, mask, plain_a: vec![false; a.height], plain_b: vec![false; b.height] }
++        Cmp { a, b, cols, mask, plain_a: vec![0; a.height], plain_b: vec![0; b.height] }
+     }
+ 
+     #[test]

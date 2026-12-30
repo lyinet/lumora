@@ -284,7 +284,7 @@ fn short_stitch_cases(fine_steps: bool) {
 }
 
 fn main() {
-    let fine_stitch = std::env::args().any(|arg| arg == "--stitch-13");
+    let fine_stitch = std::env::args().any(|arg| arg == "--stitch-13" || arg == "--stitch-14");
     if fine_stitch || std::env::args().any(|arg| arg == "--stitch-12") {
         short_stitch_cases(fine_stitch);
         return;
