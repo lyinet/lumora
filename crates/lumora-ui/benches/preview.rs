@@ -292,6 +292,9 @@ fn main() {
             "--front-gap" => Some((32, 1024, 0, None)),
             "--past-window" => Some((1152, 1152, 0, None)),
             "--dilute" => Some((128, 128, 896, None)),
+            "--quarter" => Some((256, 256, 768, None)),
+            "--dilute-gap" => Some((96, 128, 896, None)),
+            "--thin" => Some((64, 64, 960, None)),
             "--occupied" => Some((2, 2, 0, None)),
             _ => None,
         })

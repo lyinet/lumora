@@ -211,6 +211,7 @@ pub fn screenshot_path_on_disk(dir: &Path, template: &str, t: &DateTimeParts) ->
 // directory entries after a long run of conflicts (e.g. a fixed template).
 const DIRECT_PROBES: u32 = 8;
 const SCAN_BATCH: usize = 256;
+const MIN_NEW_SLOTS: usize = SCAN_BATCH / 8;
 const NUMBER_SLOTS: usize = 4 * SCAN_BATCH;
 const _: () = assert!(DIRECT_PROBES + (NUMBER_SLOTS as u32) < LAST_NUMBER);
 
@@ -268,28 +269,48 @@ fn occupied_numbers(dir: &Path, stem: &str) -> Option<OccupiedNumbers> {
 
 fn scan_slots(slots: impl Iterator<Item = Option<usize>>, mut occupied: impl FnMut(u32) -> bool) -> OccupiedNumbers {
     let mut taken = OccupiedNumbers::default();
-    // Count every directory entry against the budget, including read errors.
-    // Keep the second batch affordable for mixed directories. Beyond that,
-    // require at least half of the last batch to be new numbers. The PNG
-    // and its document count once, even across a batch boundary.
-    let mut required = SCAN_BATCH / 8;
-    for (i, slot) in slots.take(NUMBER_SLOTS).enumerate() {
+    // In a mixed directory the first batch can include the eight names we
+    // already probed. They have no slots, so allow for them only once.
+    let mut minimum = MIN_NEW_SLOTS - DIRECT_PROBES as usize;
+    let mut previous = 0;
+    // Even unrelated entries and read errors spend the scan budget.
+    let mut slots = slots.peekable();
+    for read in 1..=NUMBER_SLOTS {
+        let Some(slot) = slots.next() else { break };
         if let Some(index) = slot {
             taken.insert(index);
         }
-        if (i + 1) % SCAN_BATCH == 0 && i + 1 < NUMBER_SLOTS {
-            let distinct = taken.count();
-            if distinct < required {
-                break;
+        if read % SCAN_BATCH != 0 || read == NUMBER_SLOTS {
+            continue;
+        }
+
+        // A PNG and its document count once, even across batches.
+        let distinct = taken.count();
+        let fresh = distinct - previous;
+        if fresh < minimum {
+            break;
+        }
+        previous = distinct;
+        minimum = MIN_NEW_SLOTS;
+
+        // Check holes in any order. For a contiguous run in a mixed
+        // directory, check whether the run continues before reading more.
+        let next = (0..distinct).find(|&index| !taken.contains(index)).unwrap_or(distinct);
+        if next == distinct {
+            if fresh >= SCAN_BATCH / 2 {
+                continue;
             }
-            // A hole before a known higher number may end the search early.
-            // Directory order is arbitrary, so confirm it before stopping.
-            // This probe never sets a bit or replaces the final pair check.
-            let gap = (0..distinct).find(|&index| !taken.contains(index));
-            if gap.is_some_and(|index| !occupied(DIRECT_PROBES + 1 + index as u32)) {
-                break;
+            // At EOF or with the next exact match already in hand, avoid
+            // another path lookup. The peek counts toward the next batch.
+            match slots.peek() {
+                None => break,
+                Some(&Some(index)) if index == next => continue,
+                _ => {}
             }
-            required = distinct + SCAN_BATCH / 2;
+        }
+        // This probe controls scanning only. Never mark a slot with it.
+        if !occupied(DIRECT_PROBES + 1 + next as u32) {
+            break;
         }
     }
     taken
@@ -566,7 +587,7 @@ mod tests {
     fn scan_budget_requires_fresh_numbers_in_each_batch() {
         for batch in 0..3 {
             let start = batch * SCAN_BATCH;
-            let threshold = if batch == 0 { SCAN_BATCH / 8 } else { SCAN_BATCH / 2 };
+            let threshold = if batch == 0 { MIN_NEW_SLOTS - DIRECT_PROBES as usize } else { MIN_NEW_SLOTS };
             for hits in [threshold - 1, threshold] {
                 let mut entries = vec![None; NUMBER_SLOTS + 1];
                 for (i, entry) in entries[..start + hits].iter_mut().enumerate() {
@@ -578,12 +599,92 @@ mod tests {
                 let next = start + SCAN_BATCH;
                 entries[next] = Some(next);
                 let mut iter = entries.into_iter();
-                let taken = scan_slots(&mut iter, |_| unreachable!());
+                let mut probes = Vec::new();
+                let taken = scan_slots(&mut iter, |n| {
+                    probes.push(n);
+                    true
+                });
                 let continued = hits == threshold;
+                assert_eq!(probes.len(), usize::from(continued));
+                if continued {
+                    assert_eq!(probes[0], DIRECT_PROBES + 1 + (start + hits) as u32);
+                }
                 assert_eq!(taken.contains(next), continued);
                 let consumed = if continued { next + SCAN_BATCH } else { next };
                 assert_eq!(iter.len(), NUMBER_SLOTS + 1 - consumed);
             }
+        }
+    }
+
+    #[test]
+    fn mixed_scan_checks_the_next_number_without_marking_it() {
+        // One matching name per eight entries. A document paired with a PNG
+        // adds no new number. Stop at the first unoccupied run boundary.
+        let slots = (1u32..=128).flat_map(|n| {
+            let slot = n.checked_sub(DIRECT_PROBES + 1).map(|i| i as usize);
+            [None, slot, slot, None, None, None, None, None]
+        });
+        for stop in [33, 65, 97, 129] {
+            let mut entries = slots.clone();
+            let mut probes = Vec::new();
+            let taken = scan_slots(&mut entries, |n| {
+                probes.push(n);
+                n != stop
+            });
+            assert_eq!(probes, (33..=stop.min(97)).step_by(32).collect::<Vec<_>>());
+            // At an early stop we already read one unrelated entry ahead.
+            let remaining = (129 - stop) as usize * 8;
+            assert_eq!(entries.count(), remaining.saturating_sub(1));
+            assert_eq!(taken.count(), (stop - 1 - DIRECT_PROBES) as usize);
+            assert!(!taken.contains(taken.count()));
+        }
+    }
+
+    #[test]
+    fn mixed_scan_uses_the_next_entry_and_stops_at_eof_without_probing() {
+        // The first item of each new batch is the next exact match.
+        for batches in 1..=4 {
+            let matches = batches * MIN_NEW_SLOTS;
+            let slots = (0..matches).flat_map(|i| [Some(i), None, None, None, None, None, None, None]);
+            let taken = scan_slots(slots, |_| unreachable!());
+            assert_eq!(taken.count(), matches);
+            assert!(taken.contains(matches - 1));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mixed_scan_rechecks_the_pair_when_the_directory_changes() {
+        use std::cell::Cell;
+
+        let dir = Path::new("shots");
+        let doc = dir.join("shot (33).lumora");
+        for initially_taken in [false, true] {
+            let scanned = Cell::new(false);
+            let path = screenshot_path_with(
+                dir,
+                "shot",
+                &T,
+                |p| {
+                    if !scanned.get() {
+                        return true;
+                    }
+                    // A document may have appeared or disappeared since
+                    // the scan. The missing bit must still trigger a check.
+                    p == doc && !initially_taken
+                },
+                |_| {
+                    let slots = (0..24).map(Some).chain(std::iter::repeat(None));
+                    Some(scan_slots(slots, |n| {
+                        assert_eq!(n, 33);
+                        scanned.set(true);
+                        initially_taken
+                    }))
+                },
+            );
+            assert!(scanned.get());
+            let name = if initially_taken { "shot (33).png" } else { "shot (34).png" };
+            assert_eq!(path, dir.join(name));
         }
     }
 
