@@ -1,0 +1,131 @@
+diff --git a/crates/lumora-core/src/scroll_capture.rs b/crates/lumora-core/src/scroll_capture.rs
+index 95439d0..e622dfb 100644
+--- a/crates/lumora-core/src/scroll_capture.rs
++++ b/crates/lumora-core/src/scroll_capture.rs
+@@ -1272,34 +1272,46 @@ struct StripGrowth {
+     pending: usize,
+     /// End of the current reservation within that half.
+     reservation_end: usize,
+-    /// Requests left in this reservation. One means take the rest.
++    /// End of a multi-strip share whose second half has not been needed yet.
++    deferred_end: usize,
++    /// Shares left in this reservation. One means take the rest.
+     remaining: usize,
+ }
+ 
+ impl StripGrowth {
+     fn capacity(&mut self, required: usize, extra: usize, limit: usize, both_ends: bool) -> usize {
+         debug_assert!(extra > 0 && required <= limit);
+-        const MAX_GROWTHS: usize = 8;
++        const MAX_SHARES: usize = 8;
+         if required > self.reservation_end {
+             self.reservation_end = self.next_reservation(required, extra, limit, both_ends);
+-            self.remaining = MAX_GROWTHS - 1;
++            self.remaining = MAX_SHARES - 1;
+             return required;
+         }
+ 
+         // A reversal may have used some of the budget at the other end.
+         // A cloned Vec can also need growth inside a completed reservation.
++        if required <= self.deferred_end {
++            return self.deferred_end.min(limit);
++        }
+         let end = self.reservation_end.min(limit);
+         if self.remaining <= 1 {
+             return end;
+         }
+         // Keep the first speculative growth small when a large jump gives
+-        // way to fine steps. Give it one share of the full growth budget,
+-        // then spread the rest evenly over the requests still available.
++        // way to fine steps. Give it one share of the full budget,
++        // then spread the rest evenly over the shares still available.
+         let strips = 1 + (end - required) / extra;
+-        let shares = if self.remaining == MAX_GROWTHS - 1 { MAX_GROWTHS } else { self.remaining };
++        let shares = if self.remaining == MAX_SHARES - 1 { MAX_SHARES } else { self.remaining };
+         let now = strips / shares;
+         self.remaining -= 1;
+-        required + now.saturating_sub(1) * extra
++        if now <= 1 {
++            return required;
++        }
++        // Reserve half of this share until another frame actually needs
++        // the rest. A larger step can skip the saved boundary entirely.
++        // Only the six middle shares can split, so growth is bounded by 14.
++        self.deferred_end = required + (now - 1) * extra;
++        required + (now / 2 - 1) * extra
+     }
+ 
+     fn next_reservation(&mut self, required: usize, extra: usize, limit: usize, both_ends: bool) -> usize {
+@@ -2308,13 +2320,28 @@ mod tests {
+         let mut growth = StripGrowth::default();
+         assert_eq!(growth.capacity(2004, 4, 4096, false), 2004);
+         assert_eq!((growth.reservation_end, growth.remaining), (2128, 7));
+-        // 31 strips left. Take three now, then four of the remaining 28.
+-        assert_eq!(growth.capacity(2008, 4, 4096, false), 2016);
++        // 31 strips left. Split the next three as 1 + 2, then four as 2 + 2.
++        assert_eq!(growth.capacity(2008, 4, 4096, false), 2008);
++        assert_eq!(growth.capacity(2012, 4, 4096, false), 2016);
+         assert_eq!(growth.clone().capacity(2020, 4, 2022, true), 2020);
+-        assert_eq!(growth.capacity(2020, 4, 4096, false), 2032);
++        assert_eq!(growth.capacity(2020, 4, 4096, false), 2024);
++        assert_eq!(growth.capacity(2028, 4, 4096, false), 2032);
+         assert_eq!(growth.remaining, 5);
+     }
+ 
++    #[test]
++    fn deferred_share_can_be_clipped_or_skipped_without_resetting_the_budget() {
++        let mut growth = StripGrowth::default();
++        assert_eq!(growth.capacity(2004, 4, 4096, false), 2004);
++        assert_eq!(growth.capacity(2008, 4, 4096, false), 2008);
++        assert_eq!(growth.deferred_end, 2016);
++        let mut clipped = growth.clone();
++        assert_eq!(clipped.capacity(2012, 4, 2014, true), 2014);
++        assert_eq!(clipped.remaining, 6);
++        assert_eq!(growth.capacity(2020, 12, 4096, false), 2020);
++        assert_eq!((growth.remaining, growth.reservation_end), (5, 2128));
++    }
++
+     #[test]
+     fn fine_scroll_spreads_spare_strips_across_the_remaining_requests() {
+         let p = page(350, 32);
+@@ -2322,10 +2349,10 @@ mod tests {
+         let mut first = view(&p, 0, 320, 5, 3);
+         first.data = first.data.into_boxed_slice().into_vec();
+         assert_eq!(s.push(first), Push::Started);
+-        // The first five requests are exact. Six strips then remain for
+-        // three requests, so the push at 334 needs no further growth.
++        // The sixth share holds two strips. Filling it on the push at
++        // 334 does not consume another share.
+         for (pos, capacity, left) in
+-            [(2, 322, 7), (4, 324, 6), (6, 326, 5), (8, 328, 4), (10, 330, 3), (12, 334, 2), (14, 334, 2)]
++            [(2, 322, 7), (4, 324, 6), (6, 326, 5), (8, 328, 4), (10, 330, 3), (12, 332, 2), (14, 334, 2)]
+         {
+             assert_eq!(s.push(view(&p, pos, 320, 5, 3)), Push::Appended(2));
+             assert_eq!((s.down.capacity(), s.down_growth.remaining), (capacity * 32, left));
+@@ -2334,7 +2361,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn fine_strips_finish_a_reservation_in_at_most_eight_growths() {
++    fn fine_strips_finish_a_reservation_in_at_most_fourteen_growths() {
+         let mut growth = StripGrowth::default();
+         for need in (960..=1016).step_by(8) {
+             assert_eq!(growth.capacity(need, 8, 2000, false), need);
+@@ -2343,7 +2370,7 @@ mod tests {
+         assert_eq!(growth.remaining, 1);
+         // Even one-byte requests reach the next reservation in bounded steps.
+         let mut capacity = 1016;
+-        for _ in 0..8 {
++        for _ in 0..14 {
+             capacity = growth.capacity(capacity + 1, 1, 2000, false);
+             if capacity == growth.reservation_end {
+                 break;
+@@ -2362,7 +2389,7 @@ mod tests {
+             let end = growth.reservation_end;
+             assert_eq!(capacity, 4096);
+             let mut limit = end;
+-            for i in 1..8 {
++            for i in 1..14 {
+                 let extra = (1 + (i * step) % 13).min(limit - capacity);
+                 if extra == 0 {
+                     break;
