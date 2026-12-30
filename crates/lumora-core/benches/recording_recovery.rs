@@ -9,6 +9,7 @@
 //! --recovery-8 adds successive misses, intervening metadata and packed wide headers.
 //! --recovery-9 checks padding at and across the predicted window and short refill.
 //! --recovery-10 adds consecutive growth, a plateau and a delayed increase.
+//! --recovery-11 checks compact tails after growth and early wide returns.
 //! No decoder or AVFoundation dependency.
 use lumora_core::recording::draft::complete_prefix;
 use std::fs::{self, File};
@@ -124,7 +125,7 @@ fn main() -> io::Result<()> {
     let path = std::env::temp_dir().join(format!("lumora-recovery-{}.mp4", std::process::id()));
     let args: Vec<_> = std::env::args().collect();
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
-    let pass = (2..=10).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
+    let pass = (2..=11).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
     let reverse = has("--reverse");
     let focused = pass >= 3;
     let positional_scan = pass >= 2;
@@ -138,12 +139,14 @@ fn main() -> io::Result<()> {
     let expect_ax7 = positional_scan && has("--expect-ax7");
     let expect_ax8 = positional_scan && has("--expect-ax8");
     let expect_ax9 = positional_scan && has("--expect-ax9");
+    let expect_ax10 = positional_scan && has("--expect-ax10");
     let legacy = expect_aw || expect_ax3 || expect_ax4;
     let ax6_or_later = !legacy && !expect_ax5;
     let ax7 = ax6_or_later && !expect_ax6;
     let ax8 = ax7 && !expect_ax7;
     let ax9 = ax8 && !expect_ax8;
     let ax10 = ax9 && !expect_ax9;
+    let ax11 = ax10 && !expect_ax10;
     // AX9 reserves an extra 16 bytes for an extended mdat after padding.
     let refill = if ax9 {
         80
@@ -262,7 +265,11 @@ fn main() -> io::Result<()> {
         // After two increases AX10 covers both remaining steps. The two
         // speculative reads at the cap give way to a learned 1,568 bytes.
         let prefix = 192 + 192 + refill + 320 + refill;
-        let grown = prefix + 1280 + 2 * 2048 + 7 * 1568 + 20 * 160;
+        // After two compact groups, trim the next six reads until
+        // the eighth group commits the ordinary shrink to 160 bytes.
+        let full = prefix + 1280 + 2 * 2048 + 7 * 1568 + 20 * 160;
+        let trim = if ax11 { 1568 - 192 } else { 0 };
+        let grown = full - 6 * trim;
         let ramp_counts = if ax10 { (35, grown) } else { (37, 30400 - 4 * saved_per_miss) };
         let long = if ax10 {
             // Padding grows the third fragment's window by 32 and the next by 128.
@@ -323,7 +330,8 @@ fn main() -> io::Result<()> {
                 over[3] = 1273;
                 let mut stop = ramp.clone();
                 stop[3..].fill(512);
-                ramp[4..6].copy_from_slice(&[1024, 1200]);
+                let mut late = ramp.clone();
+                late[4..6].copy_from_slice(&[1024, 1200]);
                 let over_counts = if ax10 { (36, grown + refill) } else { (37, ramp_counts.1 + 32) };
                 // The final 512-byte moof has only 8 + 31 bytes after it.
                 let stop_counts = (35, prefix + 29 * 640 + (512 + 8 + 31) + if ax10 { 640 } else { 0 });
@@ -336,8 +344,26 @@ fn main() -> io::Result<()> {
                     ("ramp_fit", 65536, fit, 12, ramp_counts),
                     ("ramp_over", 65536, over, 12, over_counts),
                     ("ramp_stop", 65536, stop, 12, stop_counts),
-                    ("ramp_late", 65536, ramp, 12, late_counts),
+                    ("ramp_late", 65536, late, 12, late_counts),
                 ]);
+                if pass >= 11 {
+                    // An exact fit or one-byte miss after two compact
+                    // groups, or a return to wide groups after one or two.
+                    let tail = |start, size| {
+                        let mut sizes = ramp.clone();
+                        sizes[start..].fill(size);
+                        sizes
+                    };
+                    let resumed = full + 20 * (1568 - 160);
+                    let miss = if ax11 { 1 } else { 0 };
+                    let over_bytes = full + 20 * (224 - 160) - trim + miss * refill;
+                    cases.extend([
+                        ("drop_fit", 65536, tail(7, 184), 12, (35, grown + 20 * (192 - 160))),
+                        ("drop_over", 65536, tail(7, 185), 12, (35 + miss, over_bytes)),
+                        ("drop_one", 65536, tail(6, 1536), 12, (35, resumed)),
+                        ("drop_rebound", 65536, tail(7, 1536), 12, (35 + miss, resumed - trim + miss * refill)),
+                    ]);
+                }
             }
         }
     }

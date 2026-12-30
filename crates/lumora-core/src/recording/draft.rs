@@ -86,6 +86,7 @@ struct HeaderSpan {
     peak: usize,
     compact: CompactRuns,
     grew: bool,
+    ramp: bool,
 }
 
 impl HeaderSpan {
@@ -118,11 +119,18 @@ impl HeaderSpan {
             self.peak = self.peak.max(needed as usize);
             self.small_groups += 1;
             if self.small_groups < SHRINK_AFTER {
+                // After successive increases, two compact groups suggest
+                // the burst is over. Trim only the read, keeping the peak
+                // and learned span in case a wider group returns.
+                if self.ramp && self.small_groups >= 2 && self.peak <= INITIAL {
+                    return self.bytes.min(INITIAL);
+                }
                 return self.bytes;
             }
             self.last_shrunk = self.bytes;
             self.bytes = self.peak.next_multiple_of(STEP);
         }
+        self.ramp = false;
         if self.small_groups != 0 {
             self.small_groups = 0;
             self.peak = 0;
@@ -133,18 +141,18 @@ impl HeaderSpan {
     // Keep the extra prediction work off the path for stable headers.
     #[inline(never)]
     fn grow(&mut self, rounded: usize, refilled: bool) -> usize {
-        let consecutive = self.grew;
+        self.ramp = self.grew;
         self.grew = true;
         self.small_groups = 0;
         self.peak = 0;
         // A hit in a wider read can still outgrow the learned span.
         // Keep doubling while it fits so a plateau doesn't cost a refill.
-        let double = refilled || (consecutive && self.bytes <= WINDOW / 2);
+        let double = refilled || (self.ramp && self.bytes <= WINDOW / 2);
         let floor = if double { 2 * self.bytes } else { self.bytes };
         self.bytes = rounded.max(floor).min(WINDOW);
         // After two increases, double the next read only. A plateau or
         // a drop then returns to the learned span.
-        if consecutive {
+        if self.ramp {
             (2 * self.bytes).min(WINDOW)
         } else {
             self.bytes
@@ -871,6 +879,97 @@ mod tests {
         let fifth = append_fragment(&mut bytes, 1024);
         let sixth = append_fragment(&mut bytes, 1200);
         assert_eq!(complete_reads(&bytes)[5..], [(fourth, 1280), (fifth, WINDOW), (sixth, 1280)]);
+    }
+
+    #[test]
+    fn compact_tail_after_growth_trims_six_reads_before_the_normal_shrink() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        for size in [128, 256, 512, 1024, 1536] {
+            append_fragment(&mut bytes, size);
+        }
+        let mut expected = vec![];
+        for count in [WINDOW, 1568, INITIAL, INITIAL, INITIAL, INITIAL, INITIAL, INITIAL, 160] {
+            expected.push((append_fragment(&mut bytes, 128), count));
+        }
+        assert!(complete_reads(&bytes).ends_with(&expected));
+    }
+
+    #[test]
+    fn compact_tail_requires_a_ramp_and_never_expands_a_smaller_window() {
+        let next_read = |sizes: &[u32]| {
+            let mut bytes = boxes(&[b"ftyp", b"moov"]);
+            for &size in sizes {
+                append_fragment(&mut bytes, size);
+            }
+            append_fragment(&mut bytes, 12);
+            complete_reads(&bytes).last().unwrap().1
+        };
+        // One increase, a plateau, and a noncompact group in the tail.
+        assert_eq!(next_read(&[128, 1536, 128, 128]), 1568);
+        assert_eq!(next_read(&[128, 256, 512, 1024, 1536, 1536, 128, 128]), 1568);
+        assert_eq!(next_read(&[128, 256, 512, 1024, 1536, 185, 128, 128]), 1568);
+        assert_eq!(next_read(&[12, 28, 60, 12, 12]), 128);
+    }
+
+    #[test]
+    fn a_wide_return_after_growth_restores_the_span_without_another_ramp() {
+        for compact in 1..=2 {
+            let mut bytes = boxes(&[b"ftyp", b"moov"]);
+            for size in [128, 256, 512, 1024, 1536] {
+                append_fragment(&mut bytes, size);
+            }
+            for _ in 0..compact {
+                append_fragment(&mut bytes, 128);
+            }
+            let wide = append_fragment(&mut bytes, 1536);
+            let mut expected = vec![(wide, 1568)];
+            if compact == 2 {
+                expected = vec![(wide, INITIAL), (wide + 1536, SHORT_REFILL)];
+            }
+            for size in [128, 128, 1536] {
+                expected.push((append_fragment(&mut bytes, size), 1568));
+            }
+            assert!(complete_reads(&bytes).ends_with(&expected));
+        }
+    }
+
+    #[test]
+    fn compact_tail_checks_the_entire_media_header_and_propagates_refill_errors() {
+        for (moof, extended) in [(184, false), (185, false), (176, true), (177, true)] {
+            let mut bytes = boxes(&[b"ftyp", b"moov"]);
+            for size in [128, 256, 512, 1024, 1536, 128, 128] {
+                append_fragment(&mut bytes, size);
+            }
+            let start = append_fragment(&mut bytes, moof);
+            let header = start + moof as usize;
+            let word = if extended {
+                bytes[header..header + 4].copy_from_slice(&1u32.to_be_bytes());
+                bytes[header + 8..header + 16].copy_from_slice(&4096u64.to_be_bytes());
+                header + 8
+            } else {
+                header
+            };
+            let next = append_fragment(&mut bytes, 128);
+            let mut expected = vec![(start, INITIAL)];
+            if word + 8 > start + INITIAL {
+                expected.extend([(word, SHORT_REFILL), (next, 1568)]);
+                let result = complete_prefix_at(bytes.len() as u64, |buf, at| {
+                    let at = at as usize;
+                    if at == word {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    buf.copy_from_slice(&bytes[at..at + buf.len()]);
+                    Ok(())
+                });
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+            } else {
+                expected.push((next, INITIAL));
+            }
+            assert!(complete_reads(&bytes).ends_with(&expected));
+            for cut in header..=word + 8 {
+                assert_eq!(positional(&bytes[..cut]).unwrap(), start as u64);
+            }
+        }
     }
 
     #[test]
