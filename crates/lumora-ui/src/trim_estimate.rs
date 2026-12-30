@@ -6,16 +6,18 @@ use lumora_core::clip::{GifEstimate, GifFrameCount, TrimRange};
 use lumora_core::format::{append_file_size, append_u64, dimensions, file_size};
 use lumora_core::i18n::{format_args_into, Language, Msg};
 
+// Field order affects derived equality on the drag path. Keep the presentation
+// fields together before the frame count and cap flag (see the BB12 benchmark).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EstimateLabel {
-    count: GifFrameCount,
     size: (u32, u32),
     language: Language,
+    count: GifFrameCount,
 }
 
 impl EstimateLabel {
     pub(crate) fn new(range: TrimRange, fps: u32, size: (u32, u32), language: Language) -> Self {
-        Self { count: GifFrameCount::new(range, fps), size, language }
+        Self { size, language, count: GifFrameCount::new(range, fps) }
     }
 
     // Keep the cache hit in the caller, even with three localized render paths.
@@ -146,6 +148,30 @@ mod tests {
         // Same pixel count, different dimensions.
         assert!(label(60.0, (360, 640), Language::En).changed_text(&last).unwrap().contains("360 × 640"));
         assert!(label(1.0, (360, 640), Language::En).changed_text(&last).unwrap().contains("20 frames"));
+    }
+
+    #[test]
+    fn changing_one_label_field_at_a_time_invalidates_the_cache() {
+        let last = Cell::new(None);
+        let limit = MAX_GIF_FRAMES as f64;
+        let size = (640, 360);
+        for language in Language::ALL {
+            let update =
+                |seconds, size| EstimateLabel::new(TrimRange::full(seconds), 1, size, language).changed_text(&last);
+            // Each iteration ends on this same size and count, so only the language changes.
+            let full = update(limit, size).unwrap();
+            assert_eq!(update(limit + 0.25, size), None);
+            assert!(update(limit, (360, 360)).is_some());
+            assert!(update(limit, (360, 640)).is_some());
+            assert!(update(limit, size).is_some());
+
+            // Crossing the cap keeps both bytes and displayed frame count unchanged.
+            assert!(update(limit + 0.5, size).is_some());
+            assert_eq!(update(limit + 1.0, size), None);
+            assert!(update(limit, size).is_some());
+            assert!(update(limit - 1.0, size).is_some());
+            assert_eq!(update(limit, size), Some(full));
+        }
     }
 
     #[test]
