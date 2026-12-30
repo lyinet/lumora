@@ -8,8 +8,10 @@
 //! --long and --late-gap cover 512 names, full or missing #385.
 //! --overflow extends to 640 names. --mid-gap omits #32 out of 128.
 //! --full-window fills 1024 names. --deep-gap and --front-gap omit #769
-//! and #33 respectively. --past-window fills 1152 names. --dilute mixes
-//! 128 conflicts with 896 unrelated files.
+//! and #33 respectively. --past-window fills 1152 names and --past-gap
+//! omits #1089. --past-limit fills 1344 names. --dense-tail appends 256
+//! unrelated files after 1024 conflicts. --dilute interleaves 128 conflicts
+//! with 896 unrelated files.
 //! Add --lazy-flight to compare the previous once-per-process flight solve.
 //! Add --uncached to --first-frame for the original three independent solves.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
@@ -291,6 +293,9 @@ fn main() {
             "--deep-gap" => Some((768, 1024, 0, None)),
             "--front-gap" => Some((32, 1024, 0, None)),
             "--past-window" => Some((1152, 1152, 0, None)),
+            "--past-gap" => Some((1088, 1152, 0, None)),
+            "--past-limit" => Some((1344, 1344, 0, None)),
+            "--dense-tail" => Some((1024, 1024, 0, None)),
             "--dilute" => Some((128, 128, 896, None)),
             "--quarter" => Some((256, 256, 768, None)),
             "--dilute-gap" => Some((96, 128, 896, None)),
@@ -326,6 +331,9 @@ fn main() {
     }
     if let Some(n) = extra_doc {
         occupied.push(name(n, "lumora"));
+    }
+    if std::env::args().any(|s| s == "--dense-tail") {
+        occupied.extend((0..256).map(|i| dir.join(format!("tail-{i}.png"))));
     }
     for file in &occupied {
         std::fs::File::create_new(file).unwrap();

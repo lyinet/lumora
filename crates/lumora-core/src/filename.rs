@@ -212,10 +212,12 @@ pub fn screenshot_path_on_disk(dir: &Path, template: &str, t: &DateTimeParts) ->
 const DIRECT_PROBES: u32 = 8;
 const SCAN_BATCH: usize = 256;
 const MIN_NEW_SLOTS: usize = SCAN_BATCH / 8;
-const NUMBER_SLOTS: usize = 4 * SCAN_BATCH;
+const DENSE_BATCH: usize = SCAN_BATCH / 2;
+const REGULAR_SCAN: usize = 4 * SCAN_BATCH;
+const NUMBER_SLOTS: usize = REGULAR_SCAN + SCAN_BATCH;
 const _: () = assert!(DIRECT_PROBES + (NUMBER_SLOTS as u32) < LAST_NUMBER);
 
-// Remember a full scan's worth of consecutive numbers in 128 bytes. A missing
+// Remember a full scan's worth of consecutive numbers in 160 bytes. A missing
 // bit (including beyond the window) always falls back to a real pair check.
 #[derive(Default)]
 struct OccupiedNumbers([u64; NUMBER_SLOTS.div_ceil(64)]);
@@ -269,9 +271,6 @@ fn occupied_numbers(dir: &Path, stem: &str) -> Option<OccupiedNumbers> {
 
 fn scan_slots(slots: impl Iterator<Item = Option<usize>>, mut occupied: impl FnMut(u32) -> bool) -> OccupiedNumbers {
     let mut taken = OccupiedNumbers::default();
-    // In a mixed directory the first batch can include the eight names we
-    // already probed. They have no slots, so allow for them only once.
-    let mut minimum = MIN_NEW_SLOTS - DIRECT_PROBES as usize;
     let mut previous = 0;
     // Even unrelated entries and read errors spend the scan budget.
     let mut slots = slots.peekable();
@@ -287,17 +286,23 @@ fn scan_slots(slots: impl Iterator<Item = Option<usize>>, mut occupied: impl FnM
         // A PNG and its document count once, even across batches.
         let distinct = taken.count();
         let fresh = distinct - previous;
+        // The first batch can include the directly probed names. Only a
+        // dense fourth batch can justify scanning a fifth.
+        let minimum = match read {
+            SCAN_BATCH => MIN_NEW_SLOTS - DIRECT_PROBES as usize,
+            REGULAR_SCAN => DENSE_BATCH,
+            _ => MIN_NEW_SLOTS,
+        };
         if fresh < minimum {
             break;
         }
         previous = distinct;
-        minimum = MIN_NEW_SLOTS;
 
-        // Check holes in any order. For a contiguous run in a mixed
-        // directory, check whether the run continues before reading more.
+        // Check holes in any order. Even for a dense run, confirm it
+        // continues before spending the extra batch on unrelated files.
         let next = (0..distinct).find(|&index| !taken.contains(index)).unwrap_or(distinct);
         if next == distinct {
-            if fresh >= SCAN_BATCH / 2 {
+            if fresh >= DENSE_BATCH && read < REGULAR_SCAN {
                 continue;
             }
             // At EOF or with the next exact match already in hand, avoid
@@ -585,9 +590,13 @@ mod tests {
 
     #[test]
     fn scan_budget_requires_fresh_numbers_in_each_batch() {
-        for batch in 0..3 {
+        for batch in 0..4 {
             let start = batch * SCAN_BATCH;
-            let threshold = if batch == 0 { MIN_NEW_SLOTS - DIRECT_PROBES as usize } else { MIN_NEW_SLOTS };
+            let threshold = match batch {
+                0 => MIN_NEW_SLOTS - DIRECT_PROBES as usize,
+                3 => SCAN_BATCH / 2,
+                _ => MIN_NEW_SLOTS,
+            };
             for hits in [threshold - 1, threshold] {
                 let mut entries = vec![None; NUMBER_SLOTS + 1];
                 for (i, entry) in entries[..start + hits].iter_mut().enumerate() {
@@ -690,7 +699,7 @@ mod tests {
 
     #[test]
     fn scan_confirms_a_gap_before_stopping_and_leaves_it_for_the_pair_check() {
-        for batch in 1..=3 {
+        for batch in 1..=4 {
             let end = batch * SCAN_BATCH;
             let gap = end - 1;
             // Skip the last number in the batch. Even if a probe reports
@@ -725,7 +734,27 @@ mod tests {
     }
 
     #[test]
-    fn scan_budget_stops_after_four_dense_batches() {
+    fn dense_scan_checks_for_more_conflicts_before_extending() {
+        let run = (0..REGULAR_SCAN).map(Some);
+        let taken = scan_slots(run.clone(), |_| unreachable!());
+        assert_eq!(taken.count(), REGULAR_SCAN);
+
+        let mut unrelated = run.clone().chain([None, Some(REGULAR_SCAN + 1)]);
+        let mut probes = Vec::new();
+        let taken = scan_slots(&mut unrelated, |n| {
+            probes.push(n);
+            false
+        });
+        assert_eq!(probes, [DIRECT_PROBES + 1 + REGULAR_SCAN as u32]);
+        assert_eq!(taken.count(), REGULAR_SCAN);
+        assert_eq!(unrelated.next(), Some(Some(REGULAR_SCAN + 1)));
+
+        let taken = scan_slots(run.chain([Some(REGULAR_SCAN)]), |_| unreachable!());
+        assert!(taken.contains(REGULAR_SCAN));
+    }
+
+    #[test]
+    fn scan_budget_stops_after_five_dense_batches() {
         let mut entries = (0..NUMBER_SLOTS).map(Some).chain([None]);
         let taken = scan_slots(&mut entries, |_| unreachable!());
         assert_eq!(taken.count(), NUMBER_SLOTS);
@@ -818,7 +847,8 @@ mod tests {
         let middle = file(" (32).png");
         File::create_new(&middle).unwrap();
         files.push(middle);
-        for number in [264, 265, 520, 521, 1032, 1033] {
+        let boundaries = [264, 265, 520, 521, 1032, 1033, 1288, 1289];
+        for number in boundaries {
             let path = file(&format!(" ({number}).lumora"));
             File::create_new(&path).unwrap();
             files.push(path);
@@ -835,8 +865,8 @@ mod tests {
         assert!(taken.contains(first));
         assert!(!taken.contains(first + 1));
         assert!(taken.contains(first + 2));
-        for number in [264, 265, 520, 521, 1032, 1033] {
-            assert_eq!(taken.contains((number - DIRECT_PROBES - 1) as usize), number <= 1032);
+        for number in boundaries {
+            assert_eq!(taken.contains((number - DIRECT_PROBES - 1) as usize), number <= 1288);
         }
         assert_eq!(screenshot_path_on_disk(&dir, stem, &T), gap);
         let doc = file(" (18).lumora");
