@@ -11,6 +11,7 @@
 //! `--batch-12` adds four repeated levels and a fifth collision control.
 //! `--batch-13` adds five repeated levels and a sixth collision control.
 //! `--batch-14` adds a short sixth collision and a seventh collision control.
+//! `--batch-15` adds an eighth collision to measure the cost of an unsuccessful retry.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -565,12 +566,20 @@ fn tiered_folders(mut index: HistoryIndex, pass: u8) {
     if pass >= 14 {
         let paths: Vec<_> = index.items.iter().rev().step_by(51).take(5).map(|row| row.path.clone()).collect();
         batch(&index, "tiered_collision", &paths);
-        // One more repeated level exhausts the retry budget on both builds.
+        // The seventh collision exhausts the AF14 retry budget.
         for (i, row) in index.items.iter_mut().enumerate() {
             let suffix = row.path.strip_prefix(format!("Captures/{i:04}")).unwrap();
             row.path = PathBuf::from(format!("Captures/{i:04}/region-{:02}", i % 3)).join(suffix);
         }
         reverse_batch(&index, "tiered_limit", &index.items[768..]);
+    }
+    if pass >= 15 {
+        // The distinct directory is now ninth. Both builds must fall back.
+        for (i, row) in index.items.iter_mut().enumerate() {
+            let suffix = row.path.strip_prefix(format!("Captures/{i:04}")).unwrap();
+            row.path = PathBuf::from(format!("Captures/{i:04}/band-{:02}", i / 3 % 2)).join(suffix);
+        }
+        reverse_batch(&index, "tiered_overflow", &index.items[768..]);
     }
 }
 
@@ -603,7 +612,7 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
-    for pass in (6..=14).rev() {
+    for pass in (6..=15).rev() {
         let flag = format!("--batch-{pass}");
         if std::env::args().any(|arg| arg == flag) {
             return shared_endings(pass);

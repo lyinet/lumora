@@ -704,8 +704,8 @@ struct SuffixEntry {
 #[cfg(unix)]
 impl<'a> SuffixIndex<'a> {
     const MAX_DEPTH: usize = 8;
-    // After the initial folder collides, try up to six varying ancestors.
-    const MAX_ANCESTOR_RETRIES: usize = 6;
+    // Try at most eight varying folders, including the initial collision.
+    const MAX_ANCESTOR_RETRIES: usize = 7;
 
     fn new(paths: &'a [PathBuf]) -> Option<Self> {
         let (window, width) = Self::window(paths.iter())?;
@@ -3257,11 +3257,36 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn batch_seventh_collision_keeps_short_chains_but_never_tries_an_eighth_key() {
+    fn batch_seventh_collision_uses_the_eighth_folder_across_aliases() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = |bytes: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+        let paths = [
+            raw(b"shots/\xff02-processed/Archive/East/May/z1/task-1/aa/day-1/set-1/photo.png"),
+            raw(b"shots/001-processed//Archive/North/June/z2/task-22/bb/day-2/set-2/photo.png/."),
+            raw(b"shots/\xff02-processed/Archive//East/May/z1/task-1/./aa/day-1/set-1/photo.png/"),
+            raw(b"shots/003-processed/Archive/East/May/z1/task-1/aa/day-1/set-1/photo.png"),
+            raw(b"shots/004-processed/Archive/North/June/zone-22/task-22/bb/day-2/set-2/photo.png"),
+        ];
+        let candidates = [
+            raw(b"shots/001-processed/Archive/North/June/z2/task-22/bb/day-2/set-2/photo.png"),
+            raw(b"shots/\xff02-processed/Archive/East/May/z2/task-1/aa/day-1/set-1/photo.png"),
+            raw(b"shots/\xff02-processed//Archive/./East/May/z1/task-1/aa/day-1/./set-1/photo.png/."),
+            raw(b"other/001-processed/Archive/North/June/z2/task-22/bb/day-2/set-2/photo.png"),
+            paths[0].clone(),
+            raw(b"photo.png"),
+            paths[4].clone(),
+        ];
+        check_deep_folder_selection(&paths, candidates, 8);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_eighth_collision_keeps_short_chains_but_never_tries_a_ninth_key() {
         let paths: Vec<PathBuf> = (0..64)
             .map(|i| {
                 format!(
-                    "shots/{i:04}/region-{:02}/area-{:02}/zone-{:02}/part-{:02}/run-{:02}/set-{:02}/day-{:02}/photo.png",
+                    "shots/{i:04}/band-{:02}/region-{:02}/area-{:02}/zone-{:02}/part-{:02}/run-{:02}/set-{:02}/day-{:02}/photo.png",
+                    i % 4,
                     i % 2,
                     i % 4,
                     i % 2,
