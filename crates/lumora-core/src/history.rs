@@ -112,6 +112,10 @@ pub struct HistoryItem {
 }
 
 impl HistoryItem {
+    fn cmp_newest_first(&self, other: &Self) -> std::cmp::Ordering {
+        other.created_at.cmp(&self.created_at).then_with(|| self.path.cmp(&other.path))
+    }
+
     /// A bare item for `path` of `kind` with `meta`.
     pub fn new(path: PathBuf, kind: ItemKind, meta: FileMeta) -> Self {
         HistoryItem {
@@ -1490,7 +1494,7 @@ impl HistoryIndex {
 
     /// Newest first; ties by path, so the order is stable.
     pub fn sort(&mut self) {
-        self.items.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| a.path.cmp(&b.path)));
+        self.items.sort_by(HistoryItem::cmp_newest_first);
     }
 
     pub fn get(&self, path: &Path) -> Option<&HistoryItem> {

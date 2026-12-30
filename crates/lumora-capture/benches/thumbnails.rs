@@ -165,6 +165,9 @@ fn refresh() {
     let block = Rc::new(block);
     let scattered = Rc::new(batch.iter().enumerate().filter(|(i, _)| i % 16 != 0).map(|(_, x)| x.clone()).collect());
     let disjoint = Rc::new((200..=200 + PAGE).map(capture).collect());
+    // An equal number of arrivals and removals leaves the hit count unchanged.
+    let offset_one = Rc::new(batch[1..PAGE + 1].to_vec());
+    let offset_eight = Rc::new(batch[8..].to_vec());
     for (metric, prior, after, redraw) in [
         ("memory_prepend_120", &before, &Rc::new(added), true),
         ("memory_remove_120", &before, &Rc::new(before[1..].to_vec()), true),
@@ -179,6 +182,10 @@ fn refresh() {
         ("memory_insert_block_120", &block, &batch, true),
         ("memory_insert_scattered_120", &scattered, &batch, true),
         ("memory_insert_tail_120", &tail, &before, true),
+        ("memory_shift_right_120", &offset_one, &tail, true),
+        ("memory_shift_right_eight_120", &offset_eight, &tail, true),
+        ("memory_shift_left_120", &tail, &offset_one, true),
+        ("memory_shift_left_eight_120", &tail, &offset_eight, true),
     ] {
         let mut times = Vec::new();
         for n in 0..=SAMPLES {

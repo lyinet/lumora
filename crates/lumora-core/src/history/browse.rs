@@ -281,6 +281,17 @@ impl HistorySearch {
         }
     }
 
+    // Filtering preserves HistoryIndex order. An unsorted snapshot can miss
+    // the overlap, but a position alone never authorizes reusing a key.
+    fn find_in_prefix(&self, item: &HistoryItem, limit: usize) -> Option<usize> {
+        let hits = &self.hits[..limit.min(self.len())];
+        // Skip the search entirely when the two windows are disjoint.
+        if self.items[*hits.last()?].cmp_newest_first(item).is_lt() {
+            return None;
+        }
+        hits.binary_search_by(|&i| self.items[i].cmp_newest_first(item)).ok()
+    }
+
     // Use the hit count only to guess the alignment, never to identify a key.
     fn reuse_thumbnail_keys(&mut self, previous: &mut Self, limit: usize, same_cells: bool) {
         let mut keys = std::mem::take(previous.thumbnail_keys.get_mut());
@@ -348,6 +359,20 @@ impl HistorySearch {
                     new += usize::from(keep);
                     keep
                 });
+            } else if added == 0 {
+                // Equal counts can hide arrivals at one end and removals at
+                // the other. Locate the later of the two heads just once.
+                let old = &previous.items[previous.hits[0]];
+                let new = &self.items[self.hits[0]];
+                if new.cmp_newest_first(old).is_lt() {
+                    let Some(shift) = self.find_in_prefix(old, count) else { return };
+                    keys.truncate(count);
+                    keys.rotate_right(shift);
+                } else {
+                    let Some(shift) = previous.find_in_prefix(new, keys.len()) else { return };
+                    keys.truncate(count + shift);
+                    keys.drain(..shift);
+                }
             } else {
                 // Neither end lines up. Let the cold path handle a new page.
                 return;
@@ -1208,6 +1233,54 @@ mod tests {
         assert!(search.replace_items(Rc::new(shorter), 2));
         for ((_, key), old) in search.thumbnail_rows(2).zip(keys) {
             assert!(Rc::ptr_eq(&key, &old));
+        }
+    }
+
+    #[test]
+    fn equal_length_refresh_reuses_the_cached_overlap_in_both_directions() {
+        // The timestamp takes priority over the directory, then paths break ties.
+        let items: Vec<_> = (0..16)
+            .map(|i| {
+                let meta = FileMeta { len: 32, created: 100 - i / 4, modified: 124 };
+                HistoryItem::new(format!("{}/截图-{i:02}.png", meta.created).into(), ItemKind::Screenshot, meta)
+            })
+            .collect();
+        for shift in 1..=8 {
+            for (from, to) in [(0, shift), (shift, 0)] {
+                let before = Rc::new(items[from..from + 8].to_vec());
+                let after = Rc::new(items[to..to + 8].to_vec());
+                for (cached, limit) in [(8, 8), (8, 3), (3, 8), (8, 1), (8, 0)] {
+                    let mut search = HistorySearch::new(before.clone(), Filter::All, "");
+                    let old: Vec<_> = search.thumbnail_rows(cached).map(|(_, k)| k).collect();
+                    assert_eq!(search.replace_items(after.clone(), limit), limit > 0);
+                    assert!(search.thumbnail_keys.borrow().len() <= cached.min(limit));
+                    for (row, (item, key)) in search.thumbnail_rows(limit).enumerate() {
+                        assert_eq!(item, &after[row]);
+                        assert_eq!(key.as_ref(), item.thumb_key());
+                        let expected = (to + row).checked_sub(from).filter(|&i| i < cached && row < cached);
+                        assert_eq!(old.iter().position(|k| Rc::ptr_eq(k, &key)), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn equal_length_refresh_rechecks_filtered_partial_slots_and_literal_paths() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let capture = |i| HistoryItem::new(format!("dir/show-{i}.png").into(), ItemKind::Screenshot, meta);
+        let mut before: Vec<_> = (1..=7).map(capture).collect();
+        before.insert(0, HistoryItem::new("dir/hidden.png".into(), ItemKind::Screenshot, meta));
+        let mut after: Vec<_> = (0..7).map(capture).collect();
+        after[2].path = "dir//show-2.png".into();
+        after[3].size_bytes += 1;
+        after[4].modified_at += 1;
+        let mut search = HistorySearch::new(Rc::new(before), Filter::All, "show");
+        let old: Vec<_> = search.thumbnail_rows(7).take(5).map(|(_, k)| k).collect();
+        assert!(search.replace_items(Rc::new(after), 7));
+        for (row, (item, key)) in search.thumbnail_rows(7).enumerate() {
+            assert_eq!(key.as_ref(), item.thumb_key());
+            assert_eq!(old.iter().any(|k| Rc::ptr_eq(k, &key)), matches!(row, 1 | 5));
         }
     }
 
