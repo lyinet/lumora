@@ -1204,15 +1204,26 @@ fn indexed_alias_eq(request: &Path, row: &Path) -> bool {
         return request.as_os_str() == row.as_os_str();
     }
     // A trailing slash or "/." alone needs no component walk.
-    let left = SuffixIndex::trim(request).as_os_str().as_encoded_bytes();
-    let right = SuffixIndex::trim(row).as_os_str().as_encoded_bytes();
+    let mut left = SuffixIndex::trim(request).as_os_str().as_encoded_bytes();
+    let mut right = SuffixIndex::trim(row).as_os_str().as_encoded_bytes();
     if left == right {
         return true;
     }
-    let mut left = left.split(|&b| b == b'/');
-    let mut right = right.split(|&b| b == b'/');
-    let keep = |part: &&[u8]| !matches!(*part, b"" | b".");
-    left.next() == right.next() && left.filter(keep).eq(right.filter(keep))
+    // Compare bytes once. Only a matched separator permits skipping aliases,
+    // so a leading dot, a root and dots inside names remain significant.
+    fn after_separator(mut bytes: &[u8]) -> &[u8] {
+        while let [b'/', rest @ ..] | [b'.', b'/', rest @ ..] = bytes {
+            bytes = rest;
+        }
+        bytes
+    }
+    while let ([a, l @ ..], [b, r @ ..]) = (left, right) {
+        if a != b {
+            return false;
+        }
+        (left, right) = if *a == b'/' { (after_separator(l), after_separator(r)) } else { (l, r) };
+    }
+    left.is_empty() && right.is_empty()
 }
 
 // Minimum remaining selection for the literal folder and filename scans.
@@ -2879,6 +2890,15 @@ mod tests {
             b"a/../b",
             b"a/b",
             b"a//./b/.",
+            b"a/.//.///./b//./c/.",
+            b"a/b//./c",
+            b"a/b/cd",
+            b"a//./.b",
+            b"a//./.././b",
+            b"/./a//./b",
+            b"/a/b",
+            b"./a//./b",
+            b"./a/b",
             b"b",
             b"a./b",
             b"a/.b",

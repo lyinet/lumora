@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# BF12 selection microbenchmark, or --bf13 for the short mixed-width pass.
+# BF12 selection microbenchmark. BF13 and BF14 use the same short workload.
 # Run from the checkout root on one CPU.
 # The two libraries differ only in export.rs, export/copy.rs and history.rs.
 set -euo pipefail
 case "${1:-}" in
   "") pass=12; base=fb17dbb; modes=(report focus) ;;
   --bf13) pass=13; base=3c67f8ce6245; modes=(report) ;;
-  *) echo "Usage: $0 [--bf13]" >&2; exit 2 ;;
+  --bf14) pass=14; base=e4d4e13ce620; modes=(report) ;;
+  *) echo "Usage: $0 [--bf13|--bf14]" >&2; exit 2 ;;
 esac
+workload=$pass
+if [[ $pass == 14 ]]; then workload=13; fi
 mkdir -p target
 d=$(mktemp -d "target/export-bf$pass.XXXXXXXX")
 printf '%s\n' "$d"
@@ -69,16 +72,11 @@ driver=crates/lumora-core/benches/export_queue.rs
 if [[ $pass == 12 ]]; then
   sed '/^    if reverse {/i\    cases.retain(|c| matches!(c.0, "groups_half" | "crowded_half" | "groups_all" | "crowded_all" | "groups_alias" | "groups_width" | "groups_collision" | "groups_quarter" | "except_first" | "middle_gap" | "late_gap" | "mixed_all" | "mixed_except_first" | "unique_all" | "daily_all" | "alias_all"));' "$driver" > "$d/focus.rs"
 fi
-for mode in "${modes[@]}"; do
-  if [[ $mode == focus ]]; then driver="$d/focus.rs"; fi
-  for v in base work; do
-    rustc "${flags[@]}" --extern lumora_core="$d/$v/liblumora_core.rlib" "$driver" -o "$d/$v/$mode"
-  done
-  out="$d/$mode.tsv"
+run_pairs() {
+  local mode=$1 out=$2 pair=0 dir order v args variants
   printf 'pair\torder\tdirection\tvariant\tround\tmetric\tselected\tsamples\tp50_us\tp95_us\n' > "$out"
-  pair=0
   for dir in forward reverse; do
-    args=("--queue-$pass")
+    args=("--queue-$workload")
     if [[ $dir == reverse ]]; then args+=(--reverse); fi
     for order in AB BA; do
       ((++pair))
@@ -91,4 +89,12 @@ for mode in "${modes[@]}"; do
     done
   done
   wc -l "$out"
+}
+for mode in "${modes[@]}"; do
+  if [[ $mode == focus ]]; then driver="$d/focus.rs"; fi
+  for v in base work; do
+    rustc "${flags[@]}" --extern lumora_core="$d/$v/liblumora_core.rlib" "$driver" -o "$d/$v/$mode"
+  done
+  run_pairs "$mode" "$d/$mode.tsv"
+  if [[ $pass == 14 ]]; then run_pairs "$mode" "$d/recheck.tsv"; fi
 done
