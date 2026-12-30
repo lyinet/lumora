@@ -251,8 +251,14 @@ fn batch_reuses_storage_across_short_tails_failures_and_different_payloads() {
         result
     };
 
-    send(Store::new(P + 1, Fault::None), &[Begin, Part(1, P), Part(2, 1), Complete, Url]).unwrap();
-    let err = send(Store::new(P + 13, Fault::TruncateOnBegin), &[Begin, Abort]).unwrap_err();
+    // A failed first read must leave both cold and initialized buffers reusable.
+    for tail in [1, 13] {
+        let err = send(Store::new(P + tail, Fault::TruncateOnBegin), &[Begin, Abort]).unwrap_err();
+        assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
+        send(Store::new(P + tail, Fault::None), &[Begin, Part(1, P), Part(2, tail), Complete, Url]).unwrap();
+    }
+    let short_tail = Store::new(P + 13, Fault::Resize(1, P as u64 + 12));
+    let err = send(short_tail, &[Begin, Part(1, P), Abort]).unwrap_err();
     assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
     send(Store::new(17, Fault::None), &[Single, Url]).unwrap();
     let mut next = Store::new(P + 13, Fault::Transient(Some(2), 1));
@@ -260,6 +266,24 @@ fn batch_reuses_storage_across_short_tails_failures_and_different_payloads() {
     next.expected[P..].fill(92);
     fs::write(next.source.path(), &next.expected).unwrap();
     send(next, &[Begin, Part(1, P), Part(2, 13), Wait(50), Part(2, 13), Complete, Url]).unwrap();
+}
+
+#[test]
+fn warmed_buffer_retries_the_same_first_part_then_aborts_on_short_read() {
+    let mut buffer = MultipartBuffer::default();
+    let options = ShareOptions { privacy: SharePrivacy::Private, expires_in_secs: Some(30) };
+    let first = S3CompatibleShareAdapter::new(Store::new(P + 1, Fault::None), "/exports/");
+    first.publish_at_with_buffer(&first.store().source, options, 500, &mut buffer).unwrap();
+
+    let mut changed = Store::new(2 * P, Fault::TruncateAndRetry(1));
+    changed.expected[..P].fill(77);
+    fs::write(changed.source.path(), &changed.expected).unwrap();
+    let second = S3CompatibleShareAdapter::new(changed, "/exports/");
+    let store = second.store();
+    let err = second.publish_at_with_buffer(&store.source, options, 500, &mut buffer).unwrap_err();
+    assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
+    assert_eq!(*store.calls.lock().unwrap(), [Begin, Part(1, P), Wait(50), Part(1, P), Abort]);
+    assert_eq!(*store.buffer.lock().unwrap(), *first.store().buffer.lock().unwrap());
 }
 
 #[test]

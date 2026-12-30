@@ -132,6 +132,34 @@ fn read_first_part(file: &mut File, buffer: &mut Vec<u8>, len: usize) -> std::io
     Ok(())
 }
 
+impl MultipartBuffer {
+    fn read_part(&mut self, file: &mut File, len: usize) -> std::io::Result<&[u8]> {
+        let buffer = &mut self.bytes;
+        if !buffer.is_empty() {
+            // Keep a full part initialized across tails and uploads. Only the
+            // requested prefix may be sent, and only after a complete read.
+            let padding = buffer.len() - PART_BYTES;
+            let part = &mut buffer[padding..][..len];
+            file.read_exact(part)?;
+            return Ok(part);
+        }
+
+        // Multipart uploads always start with a full part. Initialize it
+        // directly from the file, once per allocation.
+        debug_assert_eq!(len, PART_BYTES);
+        const ALIGN: usize = 64;
+        buffer.reserve_exact(PART_BYTES + ALIGN);
+        let padding = (buffer.as_ptr() as usize).wrapping_neg() % ALIGN;
+        buffer.resize(padding, 0);
+        if let Err(error) = read_first_part(file, buffer, PART_BYTES) {
+            // Discard both the padding and any partial read_to_end output.
+            buffer.clear();
+            return Err(error);
+        }
+        Ok(&buffer[padding..])
+    }
+}
+
 fn send_parts(
     store: &dyn S3CompatibleStore,
     upload: &mut dyn MultipartUpload,
@@ -141,28 +169,13 @@ fn send_parts(
 ) -> Result<(), ShareError> {
     // Keep the single-use allocation local so it drops before complete or abort.
     let mut local = MultipartBuffer::default();
-    let buffer = &mut scratch.unwrap_or(&mut local).bytes;
-    // Align the payload for large sequential copies without zeroing a whole part.
-    const ALIGN: usize = 64;
-    // A previous upload may have ended on a short tail or failed mid-read.
-    // Reuse only the allocation. The first read must initialize a full part.
-    buffer.clear();
-    buffer.reserve_exact(PART_BYTES + ALIGN);
-    let padding = (buffer.as_ptr() as usize).wrapping_neg() % ALIGN;
-    buffer.resize(padding, 0);
+    let buffer = scratch.unwrap_or(&mut local);
     let mut remaining = total_bytes;
     let mut number = 1;
     while remaining > 0 {
         let len = remaining.min(PART_BYTES as u64);
-        if number == 1 {
-            read_first_part(file, buffer, len as usize)?;
-        } else {
-            // Later parts fit in the initialized slice. Trim the tail before
-            // reading so neither a short read nor file growth can leak bytes.
-            buffer.truncate(padding + len as usize);
-            file.read_exact(&mut buffer[padding..])?;
-        }
-        put_with_retry(store, || upload.put_part(number, &buffer[padding..]))?;
+        let part = buffer.read_part(file, len as usize)?;
+        put_with_retry(store, || upload.put_part(number, part))?;
         remaining -= len;
         number += 1;
     }

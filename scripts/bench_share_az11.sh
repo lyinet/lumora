@@ -3,14 +3,29 @@
 set -euo pipefail
 base=6afdb0b
 pairs=4
-case "$*" in
-  --smoke) pairs=1 ;;
-  "") ;;
-  *) echo "Usage · 使用方法 · 使用方式  bash scripts/bench_share_az11.sh [--smoke]" >&2; exit 2 ;;
-esac
+round=az11
+portable=0
+reads=0
+if [[ ${1:-} == --az12 ]]; then
+  base=f2fcd5e
+  pairs=6
+  round=az12
+  shift
+  if [[ ${1:-} == --portable ]]; then
+    portable=1
+    round=az12-portable
+    shift
+  fi
+  if [[ ${1:-} == --reads ]]; then reads=1; shift; fi
+fi
+if (( !reads )) && [[ ${1:-} == --smoke ]]; then pairs=1; shift; fi
+if (( $# )); then
+  echo "Usage · 使用方法 · 使用方式  bash scripts/bench_share_az11.sh { [--smoke] | --az12 [--portable] [--smoke | --reads] }" >&2
+  exit 2
+fi
 
 mkdir -p target
-d=$(mktemp -d target/share-az11.XXXXXX)
+d=$(mktemp -d "target/share-$round.XXXXXX")
 echo "$d"
 mkdir "$d/tmp"
 export TMPDIR="$PWD/$d/tmp" CARGO_TARGET_DIR="$PWD/$d/build"
@@ -100,6 +115,12 @@ compare() {
       run_series "$dir" "$candidate" reuse_first 0 reuse fresh
     fi
     run_series "$dir" "$candidate" reuse_reverse 1 reuse fresh
+    if [[ $candidate == work ]]; then
+      # Repeat both blocks with the order of the builds reversed.
+      series_count=4
+      run_series "$dir" "$candidate" reverse 1 fresh reuse
+      run_series "$dir" "$candidate" reuse_first 0 reuse fresh
+    fi
   fi
   test "$(wc -l < "$dir/results.tsv")" -eq $((1 + 28 * pairs * series_count))
   echo "$dir/results.tsv"
@@ -108,6 +129,37 @@ compare() {
 # Only the isolated copy changes. Keep the same base binary for both comparisons.
 upload="$d/src/share/upload.rs"
 cp "$upload" "$d/base.rs"
+if [[ $round != az11 ]]; then
+  # Compare just upload.rs. Optionally exercise the bounded read_to_end
+  # fallback on Linux in both builds, leaving other platform choices intact.
+  cp "$pkg/src/share/upload.rs" "$d/work.rs"
+  if ((reads)); then
+    # Keep probe code out of the frozen timing driver.
+    cp "$pkg/benches/share_upload.rs" "$d/benches/"
+    printf 'version\tmode\tmetric\tsample\tsyscr\n' > "$d/reads.tsv"
+  fi
+  for v in base work; do
+    if ((portable)); then
+      sed -e 's/^#\[cfg(unix)\]$/#[cfg(any())]/' -e '/^#\[cfg(not(unix))\]$/d' "$d/$v.rs" > "$upload"
+    else
+      cp "$d/$v.rs" "$upload"
+    fi
+    build_variant "$v"
+    if ((reads)); then
+      "$d/$v" --parts-reads | awk -v v="$v" '
+        BEGIN { FS=OFS="\t" }
+        NR==1 { if ($0!="mode\tmetric\tsample\tsyscr") exit 1; next }
+        {
+          if (NF!=4 || $1!~/^(fresh|reuse)$/ || $3!=(NR-2)%10 || $4!~/^[1-9][0-9]*$/) exit 1
+          print v,$0
+        }
+        END { if (NR!=141) exit 1 }' >> "$d/reads.tsv"
+    fi
+  done
+  if ((reads)); then echo "$d/reads.tsv"; else compare "$d" work; fi
+  exit 0
+fi
+
 build_variant base
 sed 's/const ALIGN: usize = 64;/const ALIGN: usize = 4096;/' "$d/base.rs" > "$upload"
 build_variant aligned

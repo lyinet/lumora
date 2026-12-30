@@ -3,6 +3,7 @@
 //! Pass `-- --parts` for a single build's multipart timings and a small-file control.
 //! Use `-- --parts-short` for the same cases with one warmup and nine samples.
 //! Use `-- --parts-reuse-short` to retain a multipart buffer across each case's ten calls.
+//! On Linux, `-- --parts-reads` counts reads separately from the timing runs.
 
 use std::fs::{self, File};
 use std::hint::black_box;
@@ -154,6 +155,33 @@ impl Case {
         nanos
     }
 
+    fn run_reads(self, source: &ShareSource) {
+        // One read per snapshot, including the read counted by the next snapshot.
+        fn syscr() -> u64 {
+            let mut buf = [0; 1024];
+            let n = File::open("/proc/self/io").unwrap().read(&mut buf).unwrap();
+            std::str::from_utf8(&buf[..n])
+                .unwrap()
+                .lines()
+                .find_map(|line| line.strip_prefix("syscr: "))
+                .unwrap()
+                .parse()
+                .unwrap()
+        }
+
+        let before = syscr();
+        assert_eq!(syscr() - before, 1);
+        for mode in ["fresh", "reuse"] {
+            let mut buffer = (mode == "reuse").then(MultipartBuffer::default);
+            for sample in 0..=RUNS {
+                let start = syscr();
+                self.measure(source, true, buffer.as_mut());
+                let reads = syscr() - start - 1;
+                println!("{mode}\tupload_{}\t{sample}\t{reads}", self.name);
+            }
+        }
+    }
+
     fn run_parts<const SAMPLES: usize>(self, source: &ShareSource, warmups: usize, reuse: bool) {
         let mut buffer = reuse.then(MultipartBuffer::default);
         for _ in 0..warmups {
@@ -203,6 +231,8 @@ impl Case {
 }
 
 fn main() {
+    let reads = std::env::args().any(|arg| arg == "--parts-reads");
+    assert!(!reads || cfg!(target_os = "linux"), "Linux only · 仅限 Linux · 僅限 Linux");
     let path = std::env::temp_dir().join(format!("lumora-upload-bench-{}.mp4", std::process::id()));
     let mut file = File::create_new(&path).unwrap();
     let block = vec![0x5a; PART_BYTES];
@@ -215,8 +245,10 @@ fn main() {
     let source = ShareSource::from_path(&path).unwrap();
     let reuse = std::env::args().any(|arg| arg == "--parts-reuse-short");
     let short = reuse || std::env::args().any(|arg| arg == "--parts-short");
-    let parts_only = short || std::env::args().any(|arg| arg == "--parts");
-    if parts_only {
+    let parts_only = reads || short || std::env::args().any(|arg| arg == "--parts");
+    if reads {
+        println!("mode\tmetric\tsample\tsyscr");
+    } else if parts_only {
         println!("metric\tsamples\tp50_ms\tp95_ms");
     } else {
         println!(
@@ -224,7 +256,9 @@ fn main() {
         );
     }
     let run = |case: Case| {
-        if short {
+        if reads {
+            case.run_reads(&source);
+        } else if short {
             case.run_parts::<RUNS>(&source, 1, reuse);
         } else if parts_only {
             case.run_parts::<41>(&source, 3, false);
