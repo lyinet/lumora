@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AS11 / AS12 / AS13 · Short recording replay · 录屏丢帧短回放 · 錄影掉格短重播"""
+"""AS11 / AS12 / AS13 / AS14 · Short recording replay · 录屏丢帧短回放 · 錄影掉格短重播"""
 
 import argparse
 import csv
@@ -14,7 +14,7 @@ import tempfile
 CAPTURE = Path("crates/lumora-capture")
 RETRY = Path("src/recorder/video_retry.rs")
 BENCH = Path("benches/recording_backpressure.rs")
-BASES = {11: "2dc0a66", 12: "c40a6bc", 13: "f12bfa3"}
+BASES = {11: "2dc0a66", 12: "c40a6bc", 13: "f12bfa3", 14: "HEAD"}
 MODELS = ("recording_backpressure", "handle")
 POLICIES = ("fixed", "latest")
 CASES = ("ready", "pair", "fast", "blocked_pair")
@@ -110,6 +110,8 @@ if __name__ == "__main__":
                         help="12 rounds vs c40a6bc · 对照 c40a6bc 跑十二轮 · 對照 c40a6bc 跑十二輪")
     passes.add_argument("--as13", dest="rounds", action="store_const", const=13,
                         help="13 rounds vs f12bfa3 · 对照 f12bfa3 跑十三轮 · 對照 f12bfa3 跑十三輪")
+    passes.add_argument("--as14", dest="rounds", action="store_const", const=14,
+                        help="14 rounds vs HEAD · 对照 HEAD 跑十四轮 · 對照 HEAD 跑十四輪")
     parser.add_argument("--absolute-paths", action="store_true",
                         help="Path control · 绝对路径对照 · 絕對路徑對照")
     args = parser.parse_args()

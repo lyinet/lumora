@@ -1,0 +1,16 @@
+diff --git a/crates/lumora-capture/src/recorder/video_retry.rs b/crates/lumora-capture/src/recorder/video_retry.rs
+index 53d2e2a..07ebf91 100644
+--- a/crates/lumora-capture/src/recorder/video_retry.rs
++++ b/crates/lumora-capture/src/recorder/video_retry.rs
+@@ -166,9 +166,8 @@ impl<T> VideoRetry<T> {
+         }
+         self.direct_ready = false;
+         // Release before retain() so two surfaces never overlap.
+-        if self.latest.is_some() {
+-            self.latest = None;
+-        }
++        // Assignment drops the superseded surface before retain() runs.
++        self.latest = None;
+         self.latest = Some(retain());
+         match self.schedule {
+             Schedule::Idle => {}
