@@ -1,0 +1,57 @@
+--- clip.rs
++++ clip.rs
+@@ -232,6 +232,3 @@
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-pub struct GifFrameCount {
+-    frames: usize,
+-    capped: bool,
+-}
++pub struct GifFrameCount(u32);
+
+@@ -240,4 +237,11 @@
+     pub fn new(range: TrimRange, fps: u32) -> Self {
+-        let (frames, capped) = gif_frame_count(range, fps.clamp(1, 50));
+-        Self { frames, capped }
++        gif_frame_count(range, fps.clamp(1, 50))
++    }
++
++    // One value above the limit represents every capped range. This keeps
++    // cache comparisons to a single integer even at the cap boundary.
++    #[inline]
++    fn parts(self) -> (usize, bool) {
++        let wanted = self.0 as usize;
++        (wanted.min(MAX_GIF_FRAMES), wanted > MAX_GIF_FRAMES)
+     }
+@@ -246,3 +250,4 @@
+     pub fn estimate(self, size: (u32, u32)) -> GifEstimate {
+-        GifEstimate { frames: self.frames, capped: self.capped, bytes: gif_bytes(self.frames, size) }
++        let (frames, capped) = self.parts();
++        GifEstimate { frames, capped, bytes: gif_bytes(frames, size) }
+     }
+@@ -251,3 +256,4 @@
+ #[inline]
+-fn gif_frame_count(range: TrimRange, fps: u32) -> (usize, bool) {
++fn gif_frame_count(range: TrimRange, fps: u32) -> GifFrameCount {
++    const _: () = assert!(MAX_GIF_FRAMES < u32::MAX as usize);
+     // The one-frame minimum below also handles reversed ranges and NaN,
+@@ -257,3 +263,3 @@
+     if frames >= MAX_GIF_FRAMES as f64 + 0.5 {
+-        return (MAX_GIF_FRAMES, true);
++        return GifFrameCount(MAX_GIF_FRAMES as u32 + 1);
+     }
+@@ -261,4 +267,3 @@
+     // already covered by the one-frame minimum.
+-    let rounded = (frames + 0.5).max(1.0) as u32;
+-    (rounded as usize, false)
++    GifFrameCount((frames + 0.5).max(1.0) as u32)
+ }
+@@ -289,3 +294,3 @@
+         let fps = fps.clamp(1, 50);
+-        let (n, capped) = gif_frame_count(range, fps);
++        let (n, capped) = gif_frame_count(range, fps).parts();
+         let times = (0..n).map(|i| round3(range.start + i as f64 / fps as f64)).collect();
+@@ -474,3 +479,3 @@
+                     assert_eq!(
+-                        gif_frame_count(range, fps),
++                        gif_frame_count(range, fps).parts(),
+                         (wanted.min(MAX_GIF_FRAMES), wanted > MAX_GIF_FRAMES),
