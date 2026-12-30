@@ -770,10 +770,10 @@ impl<'a> SuffixIndex<'a> {
 
     // A small set of repeated subfolders can hide a useful key one level
     // higher. The sample suggests the depth only. Verify the literal suffix
-    // and the length of the varying component on *every* request before
-    // reusing Folder's alias-aware jumps and shared filename classification.
+    // and group boundary on every request. Mixed widths need a component
+    // walk at the group, but still allow jumps over the shared suffix.
     #[inline(never)]
-    fn export_ancestor(paths: &HashSet<PathBuf>, depth: usize) -> Option<(PathWindow, usize)> {
+    fn export_ancestor(paths: &HashSet<PathBuf>, depth: usize, variable: bool) -> Option<(PathWindow, usize)> {
         let first = paths.iter().next()?.as_os_str().as_encoded_bytes();
         let mut parts = first.rsplit(|&b| b == b'/');
         let file = parts.next()?;
@@ -798,9 +798,13 @@ impl<'a> SuffixIndex<'a> {
         let mut width = 8;
         for path in paths {
             let dir = path.as_os_str().as_encoded_bytes().strip_suffix(suffix)?;
-            let end = dir.len().checked_sub(folder.len() + 1)?;
+            let end = if variable {
+                dir.iter().rposition(|&b| b == b'/')?
+            } else {
+                dir.len().checked_sub(folder.len() + 1)?
+            };
             let part = &dir[end + 1..];
-            if dir[end] != b'/' || part.contains(&b'/') || matches!(part, b"." | b"..") {
+            if dir[end] != b'/' || part.contains(&b'/') || matches!(part, b"" | b"." | b"..") {
                 return None;
             }
             let key = &dir[end.saturating_sub(width)..end];
@@ -808,6 +812,15 @@ impl<'a> SuffixIndex<'a> {
             if width < 2 {
                 return None;
             }
+        }
+        if variable {
+            let mut levels = Vec::with_capacity(depth);
+            levels.extend(shared.into_iter().map(FolderStep::Fixed));
+            levels.push(FolderStep::Variable);
+            return Some((
+                PathWindow::Ancestor { name_len: file.len(), levels: levels.into_boxed_slice(), skip: 0 },
+                width,
+            ));
         }
         shared.push(folder.len());
         Some((PathWindow::Folder { name_len: file.len(), shared: shared.into_boxed_slice(), skip: 0 }, width))
@@ -1211,6 +1224,7 @@ pub(crate) enum ExportProbe {
     Index,
     Scan,
     Ancestor(usize),
+    VariableAncestor(usize),
 }
 
 // At medium density, rebuilding a drained set after a collision can cost
@@ -1249,17 +1263,17 @@ pub(crate) fn export_probe(selected: &HashSet<PathBuf>) -> ExportProbe {
         if distinct(&keys) {
             return ExportProbe::Index;
         }
-        // Only retry a repeated directory, not different names with
-        // colliding tails. Skip the retry for tiny or mixed-width groups.
-        if depth > 0
-            && selected.len() >= EXPORT_FOLDER_MIN
-            && names.iter().all(|n| n.len() == shortest)
-            && (shortest <= 8 || !distinct(&names))
-        {
+        // A short fixed-width key covers the entire directory name.
+        // Otherwise confirm a repeated name before trying its parent.
+        if depth > 0 && selected.len() >= EXPORT_FOLDER_MIN {
+            let variable = names.iter().any(|n| n.len() != shortest);
+            if (variable || shortest > 8) && distinct(&names) {
+                return ExportProbe::Scan;
+            }
             let parents = sample.each_mut().map(|path| path.next_back().unwrap_or_default().as_encoded_bytes());
             let width = parents.iter().map(|part| part.len()).min().unwrap().min(8);
             if width >= 2 && distinct(&parents.map(|part| &part[part.len() - width..])) {
-                return ExportProbe::Ancestor(depth);
+                return if variable { ExportProbe::VariableAncestor(depth) } else { ExportProbe::Ancestor(depth) };
             }
         }
         return ExportProbe::Scan;
@@ -1277,7 +1291,8 @@ pub(crate) fn drain_indexed_primary<'a>(
 ) -> Option<impl Iterator<Item = (&'a HistoryItem, PathBuf, Option<FileClass>)>> {
     let literal = match probe {
         ExportProbe::Index => SuffixIndex::export_folder(selected),
-        ExportProbe::Ancestor(depth) => Some(SuffixIndex::export_ancestor(selected, depth)?),
+        ExportProbe::Ancestor(depth) => Some(SuffixIndex::export_ancestor(selected, depth, false)?),
+        ExportProbe::VariableAncestor(depth) => Some(SuffixIndex::export_ancestor(selected, depth, true)?),
         ExportProbe::Scan => return None,
     };
     // The literal folder checks already verified every separator and
@@ -1307,7 +1322,8 @@ pub(crate) fn drain_indexed_primary<'a>(
     // Both folder builders verified one filename across all requests. Full
     // path equality preserves that component even for differently spelled
     // rows. Cache negative classifications too, but check each row's kind.
-    let shared_class = matches!(index.window, PathWindow::Folder { .. }).then(|| classify(&paths[0]));
+    let shared_class =
+        matches!(index.window, PathWindow::Folder { .. } | PathWindow::Ancestor { .. }).then(|| classify(&paths[0]));
     // The index borrows the paths. Move them only after the last lookup.
     Some(hits.into_iter().map(move |(slot, row)| {
         let class = shared_class.unwrap_or_else(|| classify(&row.path));

@@ -113,6 +113,7 @@ fn selection_cases(rounds: usize, reverse: bool) {
         }
     }
     let (mut grouped_alias, mut grouped_width, mut grouped_collision);
+    let (mut width_alias, mut width_collision);
     let (mut trailing, mut dotted, mut parents);
     let (mut daily, mut aliases, mut template, mut deep, mut varied);
     let (mut archive, mut deep_alias, mut short_folder, mut deep_mixed, mut deep_collision);
@@ -282,6 +283,39 @@ fn selection_cases(rounds: usize, reverse: bool) {
                         ("groups_collision", &grouped_collision, ROWS, ROWS),
                         ("groups_quarter", &groups, ROWS, ROWS / 4),
                     ]);
+                    if rounds == 13 {
+                        width_alias = repeated.clone();
+                        width_collision = repeated.clone();
+                        for i in 0..ROWS {
+                            let group = format!("{:0width$}", i % 4, width = 2 + i % 3);
+                            width_alias[i].path = format!("Captures/{i:05}//{group}/./Shared//Screenshot.png/.").into();
+                            width_collision[i].path = format!("Captures/{i:05}/Fixed/{group}/Screenshot.png").into();
+                        }
+                        // Keep the short pass focused on varying group widths and controls.
+                        cases.retain(|c| {
+                            matches!(
+                                c.0,
+                                "sparse"
+                                    | "all"
+                                    | "mixed_all"
+                                    | "unique_all"
+                                    | "daily_all"
+                                    | "deep_all"
+                                    | "masked_half"
+                                    | "crowded_half"
+                                    | "groups_half"
+                                    | "groups_all"
+                                    | "groups_alias"
+                                    | "groups_width"
+                                    | "groups_collision"
+                            )
+                        });
+                        cases.extend([
+                            ("groups_width_half", &grouped_width, ROWS, ROWS / 2),
+                            ("groups_width_alias", &width_alias, ROWS, ROWS),
+                            ("groups_width_collision", &width_collision, ROWS, ROWS),
+                        ]);
+                    }
                 }
             }
         }
@@ -312,7 +346,7 @@ fn selection_cases(rounds: usize, reverse: bool) {
                 .iter()
                 .map(|s| match metric {
                     "daily_alias" | "deep_alias" | "alias_half" | "alias_dense" | "alias_all" | "filename_alias"
-                    | "date_alias" | "groups_alias" => s.path().components().collect(),
+                    | "date_alias" | "groups_alias" | "groups_width_alias" => s.path().components().collect(),
                     "request_alias" | "both_alias" => s.path().components().collect::<PathBuf>().join("."),
                     _ => s.path().to_owned(),
                 })
@@ -384,7 +418,7 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    for rounds in (4..=12).rev() {
+    for rounds in (4..=13).rev() {
         let flag = format!("--queue-{rounds}");
         if args.contains(&flag) {
             return selection_cases(rounds, args.iter().any(|arg| arg == "--reverse"));

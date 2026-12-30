@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# BF12 selection microbenchmark. Run from the checkout root on one CPU.
+# BF12 selection microbenchmark, or --bf13 for the short mixed-width pass.
+# Run from the checkout root on one CPU.
 # The two libraries differ only in export.rs, export/copy.rs and history.rs.
 set -euo pipefail
+case "${1:-}" in
+  "") pass=12; base=fb17dbb; modes=(report focus) ;;
+  --bf13) pass=13; base=3c67f8ce6245; modes=(report) ;;
+  *) echo "Usage: $0 [--bf13]" >&2; exit 2 ;;
+esac
 mkdir -p target
-d=$(mktemp -d target/export-bf12.XXXXXXXX)
+d=$(mktemp -d "target/export-bf$pass.XXXXXXXX")
 printf '%s\n' "$d"
 export TMPDIR="$PWD/$d" CARGO_PKG_VERSION=0.7.0
 src=$PWD/crates/lumora-core/src
@@ -41,7 +47,7 @@ for v in base work; do
   done
   for mod in export.rs export/copy.rs history.rs; do
     if [[ $v == base ]]; then
-      git show "fb17dbb:crates/lumora-core/src/$mod" > "$out/$mod"
+      git show "$base:crates/lumora-core/src/$mod" > "$out/$mod"
     else
       cp "$src/$mod" "$out/$mod"
     fi
@@ -60,8 +66,10 @@ done
 
 # Also run a smaller set with the same libraries to check gains and regressions.
 driver=crates/lumora-core/benches/export_queue.rs
-sed '/^    if reverse {/i\    cases.retain(|c| matches!(c.0, "groups_half" | "crowded_half" | "groups_all" | "crowded_all" | "groups_alias" | "groups_width" | "groups_collision" | "groups_quarter" | "except_first" | "middle_gap" | "late_gap" | "mixed_all" | "mixed_except_first" | "unique_all" | "daily_all" | "alias_all"));' "$driver" > "$d/focus.rs"
-for mode in report focus; do
+if [[ $pass == 12 ]]; then
+  sed '/^    if reverse {/i\    cases.retain(|c| matches!(c.0, "groups_half" | "crowded_half" | "groups_all" | "crowded_all" | "groups_alias" | "groups_width" | "groups_collision" | "groups_quarter" | "except_first" | "middle_gap" | "late_gap" | "mixed_all" | "mixed_except_first" | "unique_all" | "daily_all" | "alias_all"));' "$driver" > "$d/focus.rs"
+fi
+for mode in "${modes[@]}"; do
   if [[ $mode == focus ]]; then driver="$d/focus.rs"; fi
   for v in base work; do
     rustc "${flags[@]}" --extern lumora_core="$d/$v/liblumora_core.rlib" "$driver" -o "$d/$v/$mode"
@@ -70,7 +78,7 @@ for mode in report focus; do
   printf 'pair\torder\tdirection\tvariant\tround\tmetric\tselected\tsamples\tp50_us\tp95_us\n' > "$out"
   pair=0
   for dir in forward reverse; do
-    args=(--queue-12)
+    args=("--queue-$pass")
     if [[ $dir == reverse ]]; then args+=(--reverse); fi
     for order in AB BA; do
       ((++pair))

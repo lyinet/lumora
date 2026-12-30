@@ -425,6 +425,73 @@ fn repeated_directories_match_aliases_and_keep_first_rows_and_owned_paths() {
 
 #[cfg(unix)]
 #[test]
+fn variable_groups_use_the_parent_and_preserve_first_matches() {
+    use crate::history::drain_indexed_primary;
+    // Any 16 requests contain a repeated group and at least two widths.
+    let path = |i: usize| format!("root/{i:04}/{:0width$}/shared/shot.PNG", 1, width = 1 + i % 8);
+    let selected: HashSet<PathBuf> = (0..64).map(|i| path(i).into()).collect();
+    let probe = export_probe(&selected);
+    assert_eq!(probe, ExportProbe::VariableAncestor(2));
+    let row =
+        |path: &str, kind, len| HistoryItem::new(path.into(), kind, FileMeta { len, modified: len + 1, created: 1 });
+    let mut rows = vec![
+        row("root/0001/1/shared/shot.PNG", ItemKind::Screenshot, 700),
+        row("root/0001//01/./shared/shot.PNG", ItemKind::Recording, 701),
+        row("root/0000/1//shared/shot.PNG/.", ItemKind::Screenshot, 702),
+    ];
+    rows.extend((0..63).rev().map(|i| row(&path(i), ItemKind::Screenshot, i as u64)));
+    let mut indexed = selected.clone();
+    let hits = drain_indexed_primary(&rows, &mut indexed, probe).expect("distinct parent keys");
+    let sizes: Vec<_> = hits
+        .map(|(item, _, class)| {
+            assert_eq!(class, Some(FileClass::Image));
+            item.size_bytes
+        })
+        .collect();
+    assert_eq!(sizes.len(), 63);
+    assert_eq!(&sizes[..3], &[701, 702, 62]);
+    assert!(indexed.is_empty());
+
+    let actual = selected_sources(&rows, selected);
+    assert_eq!(actual.len(), 62);
+    assert_eq!(actual[0].path.as_os_str(), rows[2].path.as_os_str());
+    assert_eq!((actual[0].size, actual[0].modified), (702, 703));
+    assert!(actual.iter().skip(1).map(|s| s.size).eq((2..63).rev()));
+}
+
+#[cfg(unix)]
+#[test]
+fn variable_groups_reject_invalid_suffixes_and_restore_collisions() {
+    use crate::history::drain_indexed_primary;
+    let probe = ExportProbe::VariableAncestor(2);
+    let paths = |parent: &str| -> HashSet<PathBuf> {
+        (0..96)
+            .map(|i| format!("root/{i:04}{parent}/{:0width$}/shared/file.png", 1, width = 1 + i % 3).into())
+            .collect()
+    };
+    for extra in [
+        "root/1234//shared/file.png",
+        "root/1234/./shared/file.png",
+        "root/1234/../shared/file.png",
+        "root/1/00/shared/file.png",
+        "root/1234//00/shared/file.png",
+        "root/1234/00/other/file.png",
+        "00/shared/file.png",
+    ] {
+        let mut selected = paths("");
+        selected.insert(extra.into());
+        let before = selected.clone();
+        assert!(drain_indexed_primary(&[], &mut selected, probe).is_none(), "{extra}");
+        assert_eq!(selected, before);
+    }
+    let mut selected = paths("/fixed");
+    let before = selected.clone();
+    assert!(drain_indexed_primary(&[], &mut selected, probe).is_none());
+    assert_eq!(selected, before);
+}
+
+#[cfg(unix)]
+#[test]
 fn ancestor_probe_validates_unsampled_paths_and_restores_collisions() {
     use crate::history::drain_indexed_primary;
     let original: HashSet<PathBuf> =

@@ -7,6 +7,86 @@ mkdir -p target/perf-tmp
 TMPDIR="$PWD/target/perf-tmp" cargo bench --locked -j 1 -p lumora-capture --bench performance
 ```
 
+## Export queue, thirteenth pass · 导出队列第十三轮 · 匯出佇列第十三輪
+
+**BF13** · [Main TSV · 主测数据 · 主測資料](performance-export-queue-13.tsv) · [Recheck TSV · 复测数据 · 複測資料](performance-export-queue-13-recheck.tsv) · [Run · 复现 · 重現](../scripts/bench_export_bf12.sh) · [Rust](../crates/lumora-core/benches/export_queue.rs) · [Index · 索引](../crates/lumora-core/src/history.rs) · [Tests · 测试 · 測試](../crates/lumora-core/src/export/tests.rs) · A = `3c67f8ce6245` → B = BF13 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+**English** · For repeated subfolders of varying byte lengths, the sum of P50s for full selection, half selection and aliased rows fell 47.46% and 46.57%. Aliased rows accounted for most of the time saved. The 13 controls took 0.97% and 1.28% longer, losing all 8 pairs in aggregate. The largest repeatable P50 regression was `unique_all` at 8.00% and 8.61%. The 16 cases measure only `selected_sources`. They exclude request construction, checks, file copying and the UI.
+
+**简体中文** · 对于字节长度不同的重复子目录，全选、半选和历史行含路径别名这三项的 P50 之和分别下降 47.46% 和 46.57%。节省的时间大多来自别名场景。13 项对照合计慢 0.97% 和 1.28%，8 对均慢。两次 P50 回退最大的都是 `unique_all`，分别慢 8.00% 和 8.61%。16 项仅计时 `selected_sources`，不含请求构造、校验、文件复制和界面操作。
+
+**繁體中文** · 對於位元組長度不同的重複子目錄，全選、半選和歷史列含路徑別名這三項的 P50 總和分別下降 47.46% 和 46.57%。節省的時間大多來自別名情境。13 項對照合計慢 0.97% 和 1.28%，8 對均慢。兩次 P50 退步最多的都是 `unique_all`，分別慢 8.00% 和 8.61%。16 項僅計時 `selected_sources`，不含請求建構、驗證、檔案複製和介面操作。
+
+**English** · On Unix, when a dense selection sample contains repeated group names of different widths and distinct parent keys, the index can use the parent. Each request must pass literal suffix and component checks. Lookups locate the variable group boundary and compare the full path. The first matching row still determines eligibility, spelling and metadata. A failed index leaves requests available for a direct scan.
+
+**简体中文** · Unix 密集选择的样本中，若组目录名有重复、宽度不一且上级目录键互异，就尝试按上级目录建索引。逐条核对请求的字面后缀和路径分量。查找时定位变宽目录边界并比较完整路径。首条匹配的历史行仍决定导出资格、路径拼写和元数据。索引失败时保留请求供直接扫描。
+
+**繁體中文** · Unix 密集選取的樣本中，若群組目錄名稱有重複、寬度不一且上層目錄鍵互異，就嘗試依上層目錄建立索引。逐筆核對請求的字面後綴和路徑組成部分。查找時定位變寬目錄邊界並比對完整路徑。首筆相符的歷史紀錄仍決定匯出資格、路徑拼法和中繼資料。索引失敗時保留請求供直接掃描。
+
+**English** · Each run uses the same binaries. Each direction runs AB and BA. Each process runs 13 rounds of 3 warmups and 21 timed calls per case. Cells show the median of 52 round percentiles in µs. Group rows sum one value per case. Positive percentages mean less time. Wins compare medians within each pair. The fixed-parent collision case is a control.
+
+**简体中文** · 两次使用同一对二进制。正逆序各跑 AB 和 BA，每进程 13 轮，每项每轮预热 3 次、计时 21 次。表中取 52 个分位值的中位数，单位 µs。分组按每项一次求和，正百分比表示耗时下降。胜次按每对内的中位数比较。上级目录固定导致碰撞的场景计入对照。
+
+**繁體中文** · 兩次使用同一對執行檔。正逆序各跑 AB 和 BA，每個程序 13 輪，每項每輪暖機 3 次、計時 21 次。表中取 52 個百分位數的中位數，單位 µs。分組按每項一次加總，正百分比表示耗時下降。勝次依每對內的中位數比較。上層目錄固定導致碰撞的情境計入對照。
+
+```sh
+taskset -c 1 bash scripts/bench_export_bf12.sh --bf13
+```
+
+<details>
+<summary>Main · 主测 · 主測</summary>
+
+| Case · 场景 · 情境 | Selected · 选中 · 選取 | P50 A → B (µs) | Δ P50 | P95 A → B (µs) | Δ P95 | Wins P50 / P95 · 胜次 · 勝次 |
+|---|---:|---:|---:|---:|---:|---:|
+| Variable · 变宽 · 變寬 × 3 | — | 736.4080 → 386.8945 | +47.46% | 817.7850 → 437.8655 | +46.46% | 4/4 · 4/4 |
+| Controls · 对照 · 對照 × 13 | — | 1115.1410 → 1125.9905 | -0.97% | 1280.8375 → 1276.0665 | +0.37% | 0/4 · 2/4 |
+| BF13 × 16 | — | 1851.5490 → 1512.8850 | +18.29% | 2098.6225 → 1713.9320 | +18.33% | 4/4 · 4/4 |
+| `groups_width` | 1024 | 117.4860 → 106.8405 | +9.06% | 132.3680 → 119.4890 | +9.73% | 4/4 · 3/4 |
+| `groups_width_half` | 512 | 96.2290 → 65.1470 | +32.30% | 110.8460 → 76.3040 | +31.16% | 4/4 · 4/4 |
+| `groups_width_alias` | 1024 | 522.6930 → 214.9070 | +58.88% | 574.5710 → 242.0725 | +57.87% | 4/4 · 4/4 |
+| `sparse` | 16 | 9.0330 → 9.4990 | -5.16% | 9.4640 → 9.7395 | -2.91% | 1/4 · 1/4 |
+| `all` | 1024 | 63.0800 → 63.0595 | +0.03% | 73.7605 → 74.8675 | -1.50% | 3/4 · 1/4 |
+| `unique_all` | 1024 | 77.2300 → 83.4100 | -8.00% | 90.5405 → 94.8220 | -4.73% | 0/4 · 1/4 |
+| `masked_half` | 512 | 92.5240 → 95.6880 | -3.42% | 104.8070 → 107.7260 | -2.79% | 0/4 · 1/4 |
+| `groups_half` | 512 | 45.7790 → 46.4695 | -1.51% | 56.4100 → 56.6700 | -0.46% | 0/4 · 2/4 |
+| `crowded_half` | 512 | 50.2005 → 50.5805 | -0.76% | 60.7505 → 60.5655 | +0.30% | 0/4 · 1/4 |
+| `mixed_all` | 1024 | 65.1130 → 65.0830 | +0.05% | 75.8785 → 75.9890 | -0.15% | 2/4 · 2/4 |
+| `daily_all` | 1024 | 131.8175 → 130.5405 | +0.97% | 149.0485 → 145.0575 | +2.68% | 4/4 · 2/4 |
+| `deep_all` | 1024 | 69.2040 → 68.9930 | +0.30% | 80.7400 → 79.8845 | +1.06% | 3/4 · 4/4 |
+| `groups_all` | 1024 | 68.3020 → 69.4640 | -1.70% | 80.2100 → 80.8710 | -0.82% | 0/4 · 1/4 |
+| `groups_alias` | 1024 | 185.6480 → 186.3240 | -0.36% | 211.7725 → 205.3075 | +3.05% | 1/4 · 3/4 |
+| `groups_collision` | 1024 | 128.3270 → 127.6810 | +0.50% | 144.1455 → 141.3665 | +1.93% | 3/4 · 3/4 |
+| `groups_width_collision` | 1024 | 128.8830 → 129.1985 | -0.24% | 143.3100 → 143.2000 | +0.08% | 1/4 · 1/4 |
+
+</details>
+
+<details>
+<summary>Recheck · 复测 · 複測</summary>
+
+| Case · 场景 · 情境 | Selected · 选中 · 選取 | P50 A → B (µs) | Δ P50 | P95 A → B (µs) | Δ P95 | Wins P50 / P95 · 胜次 · 勝次 |
+|---|---:|---:|---:|---:|---:|---:|
+| Variable · 变宽 · 變寬 × 3 | — | 722.1670 → 385.8885 | +46.57% | 804.8050 → 450.2140 | +44.06% | 4/4 · 4/4 |
+| Controls · 对照 · 對照 × 13 | — | 1098.4270 → 1112.5155 | -1.28% | 1276.3560 → 1303.7830 | -2.15% | 0/4 · 1/4 |
+| BF13 × 16 | — | 1820.5940 → 1498.4040 | +17.70% | 2081.1610 → 1753.9970 | +15.72% | 4/4 · 4/4 |
+| `groups_width` | 1024 | 115.0880 → 105.5980 | +8.25% | 131.4815 → 121.9575 | +7.24% | 4/4 · 3/4 |
+| `groups_width_half` | 512 | 95.2625 → 64.3720 | +32.43% | 111.6670 → 76.6900 | +31.32% | 4/4 · 4/4 |
+| `groups_width_alias` | 1024 | 511.8165 → 215.9185 | +57.81% | 561.6565 → 251.5665 | +55.21% | 4/4 · 4/4 |
+| `sparse` | 16 | 8.8785 → 8.8580 | +0.23% | 9.1840 → 9.3190 | -1.47% | 2/4 · 1/4 |
+| `all` | 1024 | 62.2840 → 62.1680 | +0.19% | 72.5485 → 74.5765 | -2.80% | 2/4 · 1/4 |
+| `unique_all` | 1024 | 75.8340 → 82.3630 | -8.61% | 88.8930 → 95.0825 | -6.96% | 0/4 · 0/4 |
+| `masked_half` | 512 | 90.8415 → 94.0410 | -3.52% | 102.1580 → 111.3415 | -8.99% | 0/4 · 0/4 |
+| `groups_half` | 512 | 45.1320 → 45.7085 | -1.28% | 55.5130 → 57.1100 | -2.88% | 0/4 · 1/4 |
+| `crowded_half` | 512 | 49.5450 → 50.0150 | -0.95% | 60.0045 → 62.8345 | -4.72% | 0/4 · 0/4 |
+| `mixed_all` | 1024 | 64.3110 → 64.1460 | +0.26% | 76.9050 → 75.8790 | +1.33% | 3/4 · 2/4 |
+| `daily_all` | 1024 | 129.8550 → 128.9030 | +0.73% | 150.8160 → 154.0305 | -2.13% | 2/4 · 3/4 |
+| `deep_all` | 1024 | 67.8615 → 68.1120 | -0.37% | 80.1450 → 82.1875 | -2.55% | 0/4 · 1/4 |
+| `groups_all` | 1024 | 67.3810 → 68.4825 | -1.63% | 81.7470 → 81.5625 | +0.23% | 0/4 · 2/4 |
+| `groups_alias` | 1024 | 184.4710 → 186.6295 | -1.17% | 206.5750 → 209.1135 | -1.23% | 1/4 · 1/4 |
+| `groups_collision` | 1024 | 124.7915 → 126.1940 | -1.12% | 143.5850 → 143.6050 | -0.01% | 1/4 · 1/4 |
+| `groups_width_collision` | 1024 | 127.2410 → 126.8950 | +0.27% | 148.2820 → 147.1410 | +0.77% | 2/4 · 4/4 |
+
+</details>
+
 ## Export queue, twelfth pass · 导出队列第十二轮 · 匯出佇列第十二輪
 
 **BF12** · [Main TSV · 主测数据 · 主測資料](performance-export-queue-12.tsv) · [Follow-up TSV · 复测数据 · 複測資料](performance-export-queue-12-focus.tsv) · [Run · 复现 · 重現](../scripts/bench_export_bf12.sh) · [Rust](../crates/lumora-core/benches/export_queue.rs) · [Index · 索引](../crates/lumora-core/src/history.rs) · [Tests · 测试 · 測試](../crates/lumora-core/src/export/tests.rs) · A = `fb17dbb` → B = BF12 · 0.7.0 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
