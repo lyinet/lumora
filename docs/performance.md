@@ -15051,6 +15051,50 @@ The standalone Rust replay repeats each four-frame pattern over 4,096 frames at 
 
 M · Git blobs · `recording_backpressure.rs` de71cdde2b3f · `video_retry.rs` ed3ebc52a0c6 · `recorder.rs` bd3f54ee9b6f
 
+## GIF estimates, fifteenth pass · GIF 估算第十五轮 · GIF 估算第十五輪
+
+**BB15 · Reverted · 已撤回** · [Main · 主测 · 主測](performance-gif-estimate-15.tsv) · [Recheck · 复测 · 複測](performance-gif-estimate-15-recheck.tsv) · [Candidate · 候选 · 候選](performance-gif-estimate-15.patch) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/gif_estimate.rs) · [Reproduce · 复现 · 重現](#gif-estimate-repro) · 0.7.0 · 2026-12-30 UTC · Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1
+
+**English** · We reverted B. With runtime dimensions and a new label on every update (`gif_changed_window_runtime`), batch P50 rose 0.98% in the main run and 0.66% in the recheck. B was faster in 3/8 and 2/4 pairs. Each run required at least a 3% drop, a strict majority of faster pairs and no other runtime P50 increase over 5%. With fixed dimensions, the same workload reduced P50 by 11.60% and 11.48%, but recheck P95 rose 26.40%.
+
+**简体中文** · 已撤回 B。运行时传入尺寸且每次都更新标签时（`gif_changed_window_runtime`），每批 P50 主测上升 0.98%，复测上升 0.66%，仅 3/8 和 2/4 对更快。预设门槛要求两组各下降至少 3%，过半配对更快，其他运行时项目的 P50 涨幅均不超过 5%。固定尺寸下，相同负载的 P50 分别下降 11.60% 和 11.48%，但复测 P95 上升 26.40%。
+
+**繁體中文** · 已撤回 B。執行時傳入尺寸且每次都更新標籤時（`gif_changed_window_runtime`），每批 P50 主測上升 0.98%，複測上升 0.66%，僅 3/8 和 2/4 對較快。預設門檻要求兩組各下降至少 3%，過半配對較快，其他執行時項目的 P50 漲幅均不超過 5%。固定尺寸下，相同負載的 P50 分別下降 11.60% 和 11.48%，但複測 P95 上升 26.40%。
+
+| Main · 主测 · 主測 | P50 µs A → B | Δ P50 | P95 µs A → B | Δ P95 | Faster P50 pairs · P50 更快组数 · P50 較快組數 |
+|---|---:|---:|---:|---:|---:|
+| `gif_estimate` | 0.5210 → 0.5155 | -1.06% | 0.7465 → 0.6160 | -17.48% | 7/8 |
+| `gif_drag_window` | 1.0970 → 1.0010 | -8.75% | 1.1170 → 1.0320 | -7.61% | 8/8 |
+| `gif_capped_window` | 0.7915 → 0.7410 | -6.38% | 0.8120 → 0.7615 | -6.22% | 8/8 |
+| `gif_changed_window` | 3.8355 → 3.3905 | -11.60% | 3.8360 → 3.4005 | -11.35% | 8/8 |
+| `gif_estimate_runtime` | 1.0765 → 1.0720 | -0.42% | 1.0870 → 1.0870 | +0.00% | 3/8 |
+| `gif_drag_window_runtime` | 1.1420 → 1.1615 | +1.71% | 1.1570 → 1.1720 | +1.30% | 2/8 |
+| `gif_capped_window_runtime` | 0.8310 → 0.8310 | +0.00% | 0.8465 → 0.8515 | +0.59% | 3/8 |
+| `gif_changed_window_runtime` | 4.5320 → 4.5765 | +0.98% | 4.5920 → 4.6120 | +0.44% | 3/8 |
+
+| Recheck · 复测 · 複測 | P50 µs A → B | Δ P50 | P95 µs A → B | Δ P95 | Faster P50 pairs · P50 更快组数 · P50 較快組數 |
+|---|---:|---:|---:|---:|---:|
+| `gif_estimate` | 0.5200 → 0.5860 | +12.69% | 0.5210 → 0.6610 | +26.87% | 1/4 |
+| `gif_drag_window` | 1.0920 → 0.9920 | -9.16% | 1.1120 → 1.0120 | -8.99% | 3/4 |
+| `gif_capped_window` | 0.7910 → 0.7910 | +0.00% | 0.7965 → 0.8215 | +3.14% | 2/4 |
+| `gif_changed_window` | 3.8360 → 3.3955 | -11.48% | 3.8705 → 4.8925 | +26.40% | 3/4 |
+| `gif_estimate_runtime` | 1.0720 → 1.0765 | +0.42% | 1.0915 → 1.0820 | -0.87% | 0/4 |
+| `gif_drag_window_runtime` | 1.1665 → 1.1720 | +0.47% | 1.1820 → 1.4875 | +25.85% | 2/4 |
+| `gif_capped_window_runtime` | 0.8410 → 0.8810 | +4.76% | 0.8570 → 1.0410 | +21.47% | 1/4 |
+| `gif_changed_window_runtime` | 4.5520 → 4.5820 | +0.66% | 4.5720 → 4.6765 | +2.29% | 2/4 |
+
+**English** · A = `899cce5552b0`. B changed only `append_file_size` to append the decimal point, tenths digit and space in one `push_str` using ten fixed strings. Both versions passed 125 isolated tests each in debug and release, including checks against the standard formatter in all three languages.
+
+The same four binaries ran 4 rounds of AB then BA and 2 rounds of BA then AB. Each fresh process used English and 640 × 360, fixed or passed through `black_box` before timing (`_runtime`). After 3 warmup batches, each process timed 41 batches of 128 operations. The tables show medians of process percentiles per batch. We retained every sample, including B’s 8.512 µs batch P50 in the last AB pair for the primary metric. Positive changes mean more time. Timing excludes checks, AppKit, codecs and file I/O.
+
+**简体中文** · A 为 `899cce5552b0`。B 只改了 `append_file_size`，从十个固定字符串中选取一个，用一次 `push_str` 写入小数点、十分位和空格。两版调试和发布构建各通过 125 项隔离测试，包含三语标签与标准格式化结果的比对。
+
+两组共用四个程序。主测 4 轮，每轮先 AB 后 BA，复测 2 轮，每轮先 BA 后 AB。每个新进程使用英文和 640 × 360，尺寸为常量或在计时前通过 `black_box` 传入（`_runtime`）。预热 3 批后计时 41 批，每批 128 次。表中为各进程每批耗时对应分位数的中位数。保留全部样本，包括复测最后一对 AB 中 B 的主指标 P50 8.512 µs。正值表示变慢。计时不含校验、AppKit、编解码和文件读写。
+
+**繁體中文** · A 為 `899cce5552b0`。B 只改了 `append_file_size`，從十個固定字串中選取一個，用一次 `push_str` 寫入小數點、十分位和空格。兩版除錯和發行建置各通過 125 項隔離測試，包含三語標籤與標準格式化結果的比對。
+
+兩組共用四個程式。主測 4 輪，每輪先 AB 後 BA，複測 2 輪，每輪先 BA 後 AB。每個新行程使用英文和 640 × 360，尺寸為常數或在計時前透過 `black_box` 傳入（`_runtime`）。暖機 3 批後計時 41 批，每批 128 次。表中為各行程每批耗時對應百分位數的中位數。保留全部樣本，包括複測最後一對 AB 中 B 的主指標 P50 8.512 µs。正值表示變慢。計時不含驗證、AppKit、編解碼和檔案讀寫。
+
 ## GIF estimates, fourteenth pass · GIF 估算第十四轮 · GIF 估算第十四輪
 
 **BB14 · Reverted · 已撤回** · [Main · 主测 · 主測](performance-gif-estimate-14.tsv) · [Recheck · 复测 · 複測](performance-gif-estimate-14-recheck.tsv) · [Candidate · 候选 · 候選](performance-gif-estimate-14.patch) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/gif_estimate.rs) · [Reproduce · 复现 · 重現](#gif-estimate-repro) · 0.7.0 · 2026-12-30 UTC · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
@@ -15357,25 +15401,26 @@ Each of four rounds ran AB and BA in fresh processes. A used the previous cached
 
 <a id="gif-estimate-repro"></a>
 <details>
-<summary>BB14 / BB13 / BB12 / BB11 / BB10 / BB9 / BB8 / BB7 / BB6 / BB5 / BB4 · Reproduce on Linux · Linux 复现 · Linux 重現</summary>
+<summary>BB15 / BB14 / BB13 / BB12 / BB11 / BB10 / BB9 / BB8 / BB7 / BB6 / BB5 / BB4 · Reproduce on Linux · Linux 复现 · Linux 重現</summary>
 
-BB13 remains the default. Set `GIF_PASS=14` to apply the reverted candidate with `patch` only in the isolated copy. Use `GIF_PASS=4` through `12` for earlier passes. Set `GIF_RECHECK=1` for the BB12–BB14 recheck.
+BB13 remains the default. Set `GIF_PASS=15` or `GIF_PASS=14` to apply the corresponding reverted candidate with `patch` only in the isolated copy. Use `GIF_PASS=4` through `12` for earlier passes. Set `GIF_RECHECK=1` for the BB12–BB15 recheck.
 
-默认仍为 BB13。设 `GIF_PASS=14`，用 `patch` 仅在隔离副本中应用已撤回的候选。设 `GIF_PASS` 为 `4` 至 `12` 可复现早期轮次。设 `GIF_RECHECK=1` 可复测 BB12 至 BB14。
+默认仍为 BB13。设 `GIF_PASS=15` 或 `GIF_PASS=14`，用 `patch` 仅在隔离副本中应用对应的已撤回候选。设 `GIF_PASS` 为 `4` 至 `12` 可复现早期轮次。设 `GIF_RECHECK=1` 可复测 BB12 至 BB15。
 
-預設仍為 BB13。設 `GIF_PASS=14`，用 `patch` 僅在隔離副本中套用已撤回的候選。設 `GIF_PASS` 為 `4` 至 `12` 可重現早期輪次。設 `GIF_RECHECK=1` 可複測 BB12 至 BB14。
+預設仍為 BB13。設 `GIF_PASS=15` 或 `GIF_PASS=14`，用 `patch` 僅在隔離副本中套用對應的已撤回候選。設 `GIF_PASS` 為 `4` 至 `12` 可重現早期輪次。設 `GIF_RECHECK=1` 可複測 BB12 至 BB15。
 
-Run in Bash from the repository root with the listed dependencies cached. The isolated build copies the relevant modules and chapter types to `target/`. The workspace lacked cached `toml`, so BB11 through BB14 omit only the TOML portion of one preference test in the copy. Earlier passes skip that test. For A, BB13 aliases the old cache type and BB11 adapts one label constructor call. Standard output is TSV in milliseconds.
+Run in Bash from the repository root with the listed dependencies cached. The isolated build copies the relevant modules and chapter types to `target/`. The workspace lacked cached `toml`, so BB11 through BB15 omit only the TOML portion of one preference test in the copy. Earlier passes skip that test. For A, BB13 aliases the old cache type and BB11 adapts one label constructor call. Standard output is TSV in milliseconds.
 
-在仓库根目录用 Bash 运行，需已缓存下列依赖。隔离构建将相关模块和章节类型复制到 `target/`。因工作区缺少 `toml` 缓存，BB11 至 BB14 仅在副本中跳过一项偏好测试的 TOML 部分，早期轮次跳过该项测试。针对 A，BB13 为旧缓存类型添加别名，BB11 适配一处标签构造调用。标准输出为毫秒单位的 TSV。
+在仓库根目录用 Bash 运行，需已缓存下列依赖。隔离构建将相关模块和章节类型复制到 `target/`。因工作区缺少 `toml` 缓存，BB11 至 BB15 仅在副本中跳过一项偏好测试的 TOML 部分，早期轮次跳过该项测试。针对 A，BB13 为旧缓存类型添加别名，BB11 适配一处标签构造调用。标准输出为毫秒单位的 TSV。
 
-在儲存庫根目錄用 Bash 執行，須已快取下列相依套件。隔離建置將相關模組和章節型別複製到 `target/`。因工作區缺少 `toml` 快取，BB11 至 BB14 僅在副本中略過一項偏好測試的 TOML 部分，早期輪次略過該項測試。針對 A，BB13 為舊快取型別加入別名，BB11 調整一處標籤建構呼叫。標準輸出為以毫秒計的 TSV。
+在儲存庫根目錄用 Bash 執行，須已快取下列相依套件。隔離建置將相關模組和章節型別複製到 `target/`。因工作區缺少 `toml` 快取，BB11 至 BB15 僅在副本中略過一項偏好測試的 TOML 部分，早期輪次略過該項測試。針對 A，BB13 為舊快取型別加入別名，BB11 調整一處標籤建構呼叫。標準輸出為以毫秒計的 TSV。
 
 ```bash
 set -euo pipefail
 mkdir -p target
 pass=${GIF_PASS:-13}
 case "$pass" in
+  15) base=899cce5552b0; current=$base ;;
   14) base=7b2fb9b; current=$base ;;
   13) base=918af2c; current= ;;
   12) base=abed040; current=055bb1e ;;
@@ -15469,6 +15514,9 @@ for mode in before current; do
       patch -s -F 0 "$d/src/clip.rs" < docs/performance-gif-estimate-14.patch >&2
     fi
     source_file "$core/format.rs" > "$d/src/format.rs"
+    if [[ $pass == 15 ]]; then
+      patch -s -F 0 "$d/src/format.rs" < docs/performance-gif-estimate-15.patch >&2
+    fi
     source_file "$ui/src/trim_estimate.rs" > "$d/src/trim_estimate.rs"
   fi
   for input in "${inputs[@]}"; do

@@ -1,0 +1,13 @@
+--- format.rs
++++ format.rs
+@@ -88,7 +88,7 @@
+     if let Some(tenths) = tenths {
+         append_u64(out, u64::from(tenths / 10));
+-        out.push('.');
+-        out.push(char::from(b'0' + (tenths % 10) as u8));
+-        out.push(' ');
++        // Append the decimal point, digit and unit separator in one write.
++        const FRACTIONS: [&str; 10] = [".0 ", ".1 ", ".2 ", ".3 ", ".4 ", ".5 ", ".6 ", ".7 ", ".8 ", ".9 "];
++        out.push_str(FRACTIONS[(tenths % 10) as usize]);
+         out.push_str(unit);
+     } else {
