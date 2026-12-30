@@ -185,12 +185,13 @@ pub struct ShareId(String);
 impl ShareId {
     #[cfg(unix)]
     fn from_bytes(bytes: [u8; 16]) -> Self {
-        use std::fmt::Write;
-
-        // Reserve the full width even when the formatter emits leading zeros separately.
-        let mut id = String::with_capacity(32);
-        write!(id, "{:032x}", u128::from_be_bytes(bytes)).expect("writing to a String cannot fail");
-        Self(id)
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut id = [0; 32];
+        for (pair, byte) in id.chunks_exact_mut(2).zip(bytes) {
+            pair[0] = HEX[(byte >> 4) as usize];
+            pair[1] = HEX[(byte & 15) as usize];
+        }
+        Self(std::str::from_utf8(&id).expect("hex digits are ASCII").to_owned())
     }
 
     /// Parse an identifier received from persisted share metadata.
@@ -746,6 +747,19 @@ mod tests {
         let options = ShareOptions::default();
         assert_eq!(options.privacy, SharePrivacy::Public);
         assert_eq!(options.expires_in_secs, Some(DEFAULT_EXPIRATION_SECS));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn share_id_encoding_preserves_byte_order_and_leading_zeros() {
+        for position in 0..16 {
+            for byte in 0..=u8::MAX {
+                let mut bytes = [0; 16];
+                bytes[position] = byte;
+                let expected = format!("{:032x}", u128::from_be_bytes(bytes));
+                assert!(ShareId::from_bytes(bytes).as_str() == expected, "position {position}, byte {byte}");
+            }
+        }
     }
 
     #[test]

@@ -13812,6 +13812,48 @@ BF5
 
 </details>
 
+## Share links, fifteenth pass · 分享链接第十五轮 · 分享連結第十五輪
+
+**AY15** · [Timings · 计时 · 計時](performance-share-links-15.tsv) · [Rust](../crates/lumora-core/src/share.rs) · [ID probe · 编码短测 · 編碼短測](../scripts/bench_share_id.sh) · [Publish · 发布 · 發布](../crates/lumora-core/benches/share_links.rs) · `8b088897437f` → worktree · Linux x86_64 · Btrfs · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU
+
+**English** · Kept the Unix `ShareId::from_bytes` change. Writing two lowercase hex digits per byte preserves byte order and leading zeros. Encoding took 43.15% less time on mixed bytes and 46.08% less with the first byte set to zero. Each won 16/16 pairs. **Local publishing showed no consistent speedup.** The sum of four medians fell 1.83% in the first run and rose 11.36% in the reverse run, up 6.20% overall. The largest regression was private publishing under an existing root (+113.22%, slower in 9/16 pairs). Baseline process medians alone spanned 8.785–28.903 ms for that case. These runs cannot isolate the cause.
+
+**简体中文** · 保留 Unix 的 `ShareId::from_bytes` 改动。每字节写入两位小写十六进制字符，保留字节顺序和前导零。混合字节和首字节置零的编码耗时分别下降 43.15% 和 46.08%，各胜 16/16 对。**本地发布未见稳定提速。** 四项中位数之和首轮下降 1.83%，反序复测增加 11.36%，合并增加 6.20%。已有根目录下的私有发布回退最大（+113.22%，9/16 对变慢），该项仅基线各进程的中位数就分布在 8.785–28.903 ms，短测无法确定原因。
+
+**繁體中文** · 保留 Unix 的 `ShareId::from_bytes` 改動。每個位元組寫入兩位小寫十六進位字元，保留位元組順序和前導零。混合位元組和首位元組設為零的編碼耗時分別降低 43.15% 和 46.08%，各勝 16/16 對。**本機發布未見穩定加速。** 四項中位數總和首輪降低 1.83%，反序複測增加 11.36%，合併增加 6.20%。既有根目錄下的私人發布退步最多（+113.22%，9/16 對變慢），該項僅基準版各行程的中位數就分布在 8.785–28.903 ms，短測無法確定原因。
+
+| Method · 项目 · 項目 | Unit · 单位 · 單位 | A P50 | B P50 | Δ P50 | ① Δ P50 (B < A) | ② Δ P50 (B < A) | Δ P95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `mixed_bytes` | ns | 86.4102 | 49.1204 | -43.15% | -41.19% (8/8) | -43.88% (8/8) | -37.16% |
+| `leading_zero` | ns | 89.8114 | 48.4235 | -46.08% | -43.77% (8/8) | -46.25% (8/8) | -42.52% |
+| `existing_private` | ms | 11.7691 | 25.0936 | +113.22% | +2.99% (4/8) | +178.17% (3/8) | +28.13% |
+| `first_private` | ms | 19.5215 | 23.9162 | +22.51% | -2.11% (5/8) | +38.76% (3/8) | +40.90% |
+| `existing_public` | ms | 18.2713 | 18.8571 | +3.21% | +7.02% (3/8) | -0.89% (4/8) | -21.82% |
+| `first_public` | ms | 24.9721 | 11.2896 | -54.79% | -14.10% (6/8) | -61.31% (5/8) | -28.45% |
+| `publish_all` | ms | 74.5340 | 79.1566 | +6.20% | -1.83% (3/8) | +11.36% (4/8) | +1.51% |
+
+**English** · The preset rule required identical output and lower P50 with ≥6/8 wins per encoding case in each run. A `publish_all` increase >5% with ≥6/8 slower pairs in both runs would also trigger a rollback. A is the baseline. Run ① used AB BA BA AB BA AB AB BA, run ② reversed every pair. Each process warmed up once and timed nine samples per case. The pooled columns take the median of 16 process percentiles per version. P95 is each process’s slowest sample. `publish_all` sums the four publication rows, with wins counted on within-pair sums.
+
+**简体中文** · 预设要求输出一致，每个编码场景在两轮中均须 P50 下降且各胜 ≥6/8 对。若两轮 `publish_all` 都增加 >5% 且各有 ≥6/8 对变慢，也撤回。A 为基线，① 按 AB BA BA AB BA AB AB BA 执行，② 逐对反转。每进程每项预热一次、采样九次。合并列取每版 16 个进程各分位数的中位数。每进程的 P95 是最慢样本。`publish_all` 为四个发布项之和，按对内合计计胜。
+
+**繁體中文** · 預設要求輸出一致，每個編碼情境在兩輪中均須 P50 降低且各勝 ≥6/8 對。若兩輪 `publish_all` 都增加 >5% 且各有 ≥6/8 對變慢，也撤回。A 為基準，① 按 AB BA BA AB BA AB AB BA 執行，② 逐對反轉。每行程每項暖機一次、取樣九次。合併欄取每版 16 個行程各百分位數的中位數。每行程的 P95 是最慢樣本。`publish_all` 為四個發布項的總和，按每對合計計勝。
+
+**English** · The probe compiles each private function verbatim. Each sample encodes and drops 4,096 IDs from identical synthetic bytes, excluding input generation and checks. Divide TSV nanoseconds by `ops` for time per call. Publishing times one 64 KiB local copy per sample, excluding setup and readback. Both versions used the same isolated offline build for publication because the workspace lacked cached `toml`.
+
+**简体中文** · 短测原样编译各版私有函数。每个样本用相同的合成字节编码并释放 4,096 个 ID，不计输入生成和核对。TSV 纳秒数除以 `ops` 得到单次耗时。本地发布每个样本计时一次，文件大小为 64 KiB，不计准备和回读。工作区缺少 `toml` 缓存，两版发布使用相同的隔离离线构建配置。
+
+**繁體中文** · 短測原樣編譯各版私有函式。每個樣本用相同的合成位元組編碼並釋放 4,096 個 ID，不計輸入產生和核對。TSV 奈秒數除以 `ops` 得到單次耗時。本機發布每個樣本計時一次，檔案大小為 64 KiB，不計準備和回讀。工作區缺少 `toml` 快取，兩版發布使用相同的隔離離線建置設定。
+
+```sh
+mkdir -p target/share-links-15
+git show 8b088897437f:crates/lumora-core/src/share.rs > target/share-links-15/a.rs
+bash scripts/bench_share_id.sh target/share-links-15/a.rs target/share-links-15/a
+bash scripts/bench_share_id.sh crates/lumora-core/src/share.rs target/share-links-15/b
+taskset -c 1 target/share-links-15/a
+taskset -c 1 target/share-links-15/b
+taskset -c 1 cargo bench --locked -j 1 -p lumora-core --bench share_links -- --short --publish
+```
+
 ## Share links, fourteenth pass · 分享链接第十四轮 · 分享連結第十四輪
 
 **AY14** · [Timings · 计时 · 計時](performance-share-links-14.tsv) · [Rust](../crates/lumora-core/src/share.rs) · [Bench](../crates/lumora-core/benches/share_links.rs) · `c73380513dfe` → worktree · Linux x86_64 · Btrfs · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU
