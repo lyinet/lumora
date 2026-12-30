@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AJ12 through AJ14 short stitch comparisons. Run from the project root on Linux.
+# AJ12 through AJ15 short stitch comparisons. Run from the project root on Linux.
 set -euo pipefail
 core=crates/lumora-core/src
 bench=crates/lumora-capture/benches/scroll_memory.rs
@@ -20,7 +20,13 @@ case ${1:-} in
       rounds=(2 1)
       pairs=(BA AB)
     fi ;;
-  *) echo "Usage · 用法 · 使用方式  $0 [--stitch-12|--stitch-13|--stitch-13-recheck|--stitch-14|--stitch-14-recheck]" >&2; exit 2 ;;
+  --stitch-15|--stitch-15-recheck)
+    pass=15; base=04299019bc49; cases=11
+    if [[ $1 == --stitch-15-recheck ]]; then
+      rounds=(2 1)
+      pairs=(BA AB)
+    fi ;;
+  *) echo "Usage · 用法 · 使用方式  $0 [--stitch-12|--stitch-13|--stitch-13-recheck|--stitch-14|--stitch-14-recheck|--stitch-15|--stitch-15-recheck]" >&2; exit 2 ;;
 esac
 mkdir -p target
 d=$(mktemp -d "target/scroll-aj$pass.XXXXXX")
@@ -29,9 +35,13 @@ git show "$base:$core/scroll_capture.rs" > "$d/base.rs"
 if [[ $pass == 12 ]]; then
   git show "1475473:$core/scroll_capture.rs" > "$d/after.rs"
   git show "1475473:$bench" > "$d/scroll_memory.rs"
-else
+elif [[ $pass == 15 ]]; then
   cp "$core/scroll_capture.rs" "$d/after.rs"
   cp "$bench" "$d/scroll_memory.rs"
+else
+  # Keep the AJ13 and AJ14 comparisons on their pre-AJ15 inputs.
+  git show "04299019bc49:$core/scroll_capture.rs" > "$d/after.rs"
+  git show "04299019bc49:$bench" > "$d/scroll_memory.rs"
   if [[ $pass == 14 ]]; then
     patch -s -F 0 "$d/after.rs" < docs/performance-scroll-stitch-14.patch >&2
   fi

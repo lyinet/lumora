@@ -12,6 +12,7 @@
 //! `-- --stitch-12` runs a short set with and without a fixed divider.
 //! It prints one row per case with peak bytes and five raw times in ns.
 //! `-- --stitch-13` adds short steps in both directions with a changing overlap.
+//! `-- --stitch-15` adds an eight-cell change to exercise the tolerant retry.
 //! `-- --memory-2` also covers short captures, small steps and reversals.
 //! `-- --memory-3` repeats the short peak-memory set after the first-growth
 //! reservation change.
@@ -148,10 +149,10 @@ impl Case {
 
     fn sample(&self, page: &[u8], hinted: bool) -> (usize, u128) {
         let fixed = (self.sidebar != 0).then_some(self.sidebar * CELLS / self.width);
-        self.sample_checked(page, hinted, fixed, false)
+        self.sample_checked(page, hinted, fixed, 0)
     }
 
-    fn sample_checked(&self, page: &[u8], hinted: bool, fixed: Option<usize>, mark_overlap: bool) -> (usize, u128) {
+    fn sample_checked(&self, page: &[u8], hinted: bool, fixed: Option<usize>, mark_cells: usize) -> (usize, u128) {
         let base = begin_peak();
         let mut ns = 0;
         let mut stitcher = ScrollStitcher::new(MAX_HEIGHT);
@@ -178,12 +179,12 @@ impl Case {
             // The live peak includes one input frame. Only charge the
             // stitcher for pushing it and assembling the final image.
             let mut frame = self.frame(page, pos * self.step);
-            if mark_overlap && i > 0 {
-                // One white cell at mid-height changes the overlap but never
+            if mark_cells != 0 && i > 0 {
+                // White cells at mid-height change the overlap but never
                 // the appended rows. The synthetic page has no white cells.
                 let mid = self.height / 2 * self.width;
                 let cell = |x| (mid + self.width * x / CELLS) * 4;
-                frame.data[cell(10)..cell(11)].fill(255);
+                frame.data[cell(10)..cell(10 + mark_cells)].fill(255);
             }
             let start = Instant::now();
             let push = stitcher.push_hinted(frame, hint);
@@ -192,7 +193,7 @@ impl Case {
             if let Some(count) = fixed.filter(|_| i > 0) {
                 let info = stitcher.last_match().unwrap();
                 assert_eq!(info.fixed_cells, count);
-                if mark_overlap {
+                if mark_cells != 0 {
                     assert!(info.mismatch.unwrap() > 0.0);
                 }
             }
@@ -239,20 +240,23 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
     }
 }
 
-fn short_stitch_cases(fine_steps: bool) {
-    // Width, signed step, fixed centre divider, transient mark, scroll hints.
+fn short_stitch_cases(fine_steps: bool, retry: bool) {
+    // Width, signed step, fixed centre divider, marked cells, scroll hints.
     let mut cases = vec![
-        ("split", 1280, 240isize, true, true, false),
-        ("split_1366", 1366, 240, true, true, false),
-        ("split_2560", 2560, 240, true, true, false),
-        ("split_clean", 1280, 240, true, false, true),
-        ("dense_marked", 1280, 240, false, true, false),
-        ("down", 1280, 240, false, false, true),
-        ("uneven", 1366, 240, false, false, true),
-        ("w2560", 2560, 240, false, false, true),
+        ("split", 1280, 240isize, true, 1, false),
+        ("split_1366", 1366, 240, true, 1, false),
+        ("split_2560", 2560, 240, true, 1, false),
+        ("split_clean", 1280, 240, true, 0, true),
+        ("dense_marked", 1280, 240, false, 1, false),
+        ("down", 1280, 240, false, 0, true),
+        ("uneven", 1366, 240, false, 0, true),
+        ("w2560", 2560, 240, false, 0, true),
     ];
     if fine_steps {
-        cases.extend([("split_fine", 1280, 32, true, true, false), ("split_fine_up", 1280, -32, true, true, false)]);
+        cases.extend([("split_fine", 1280, 32, true, 1, false), ("split_fine_up", 1280, -32, true, 1, false)]);
+    }
+    if retry {
+        cases.push(("split_retry", 1280, 240, true, 8, false));
     }
     if std::env::args().any(|arg| arg == "--reverse") {
         cases.reverse();
@@ -285,9 +289,10 @@ fn short_stitch_cases(fine_steps: bool) {
 }
 
 fn main() {
-    let fine_stitch = std::env::args().any(|arg| arg == "--stitch-13" || arg == "--stitch-14");
+    let retry = std::env::args().any(|arg| arg == "--stitch-15");
+    let fine_stitch = retry || std::env::args().any(|arg| arg == "--stitch-13" || arg == "--stitch-14");
     if fine_stitch || std::env::args().any(|arg| arg == "--stitch-12") {
-        short_stitch_cases(fine_stitch);
+        short_stitch_cases(fine_stitch, retry);
         return;
     }
     let extended = std::env::args().any(|arg| arg == "--stitch-11");

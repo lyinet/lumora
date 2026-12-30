@@ -9330,6 +9330,47 @@ Each run used one warm-up pair and five alternating pairs per case. Rust include
 
 每輪每個情境暖機一對，再交替測五對。Rust 包含 BGRA 複製和 GIF 組裝，合計另含 Pillow 裁切與編碼，排除管線傳輸、準備與驗證。50 對中 Rust 有 46 對較快，合計有 32 對較快。移動游標複測中兩版都呼叫編碼器 9 次，編碼耗時中位數從 21.596 升到 41.249 毫秒，總耗時有波動。每對輸出逐位元組一致。Pillow 核對 RGB、延遲和無限循環，FFmpeg 另驗上述情境和四角位移共 54 張影格，像素全部一致。AVFoundation、ImageIO、照片色彩與磁碟寫入仍需在 Mac 上用同一錄影驗證。
 
+## Scroll stitching, fifteenth pass · 滚动拼接第十五轮 · 捲動拼接第十五輪
+
+**AJ15 · Kept · 已保留 · 已保留** · [Main TSV · 主测 · 主測](performance-scroll-stitch-15.tsv) · [Recheck TSV · 复测 · 複測](performance-scroll-stitch-15-recheck.tsv) · [Bash](../scripts/bench_scroll_aj12.sh) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · [Core · 核心 · 核心](../crates/lumora-core/src/scroll_capture.rs) · `04299019bc49` → AJ15 · 0.7.0 · 2026-12-30 UTC · Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1
+
+**English** · With a fixed divider, one changing cell and no hints, `split` P50 fell **6.17%** in the main run and **10.82%** in reverse order. B won 26/40 and 27/40 pairs across the original ten cases. Three hinted cases slowed in both runs. The largest repeated slowdown was `split_clean` at +4.43% and +2.38%. Its median of five-sample maxima rose 4.75% and 10.80%. `down` slowed only in the main run. The new eight-cell `split_retry` control won only 2/4 pairs in each run, so its lower P50 gives weak evidence of a gain. Peak live Rust bytes matched throughout.
+
+**简体中文** · 有固定分隔栏、重叠区一格变化且无滚动提示时，`split` 主测与反序复测 P50 分别下降 **6.17%** 和 **10.82%**。原有十项中 B 分别赢得 26/40 和 27/40 对。三个有提示场景两次都变慢，持续回退最大的是 `split_clean`，分别增加 4.43% 和 2.38%，每进程五次计时最大值的中位数增加 4.75% 和 10.80%。`down` 仅主测变慢。新增的八格变化对照 `split_retry` 两次各只赢 2/4 对，虽 P50 下降，提速证据仍弱。各项 Rust 活跃堆分配峰值均相同。
+
+**繁體中文** · 有固定分隔欄、重疊區一格變化且無捲動提示時，`split` 主測與反序複測 P50 分別下降 **6.17%** 和 **10.82%**。原有十項中 B 分別贏得 26/40 和 27/40 對。三個有提示的情境兩次都變慢，持續退步最多的是 `split_clean`，分別增加 4.43% 和 2.38%，每個行程五次計時最大值的中位數增加 4.75% 和 10.80%。`down` 僅主測變慢。新增的八格變化對照 `split_retry` 兩次各只贏 2/4 對，雖然 P50 下降，提速證據仍弱。各項 Rust 使用中堆積配置量峰值均相同。
+
+| Case · 场景 · 情境 | Main P50 ms · 主测 · 主測 | Δ | Wins · 胜数 · 勝數 | Recheck P50 ms · 复测 · 複測 | Δ | Wins · 胜数 · 勝數 | Peak B · 峰值字节 · 峰值位元組 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `split` | 9.455 → 8.872 | -6.17% | 4/4 | 9.027 → 8.051 | -10.82% | 3/4 | 15,669,312 |
+| `split_1366` | 10.886 → 9.809 | -9.90% | 4/4 | 11.045 → 10.137 | -8.22% | 3/4 | 16,715,072 |
+| `split_2560` | 26.533 → 25.169 | -5.14% | 4/4 | 27.558 → 26.085 | -5.34% | 2/4 | 31,234,112 |
+| `split_clean` | 3.115 → 3.253 | +4.43% | 1/4 | 3.120 → 3.195 | +2.38% | 2/4 | 15,669,312 |
+| `dense_marked` | 4.777 → 3.693 | -22.69% | 4/4 | 4.789 → 3.606 | -24.70% | 4/4 | 15,669,312 |
+| `down` | 3.089 → 3.174 | +2.76% | 1/4 | 3.180 → 3.140 | -1.27% | 2/4 | 15,669,312 |
+| `uneven` | 3.593 → 3.737 | +4.02% | 2/4 | 3.614 → 3.656 | +1.18% | 2/4 | 16,715,072 |
+| `w2560` | 24.030 → 25.080 | +4.37% | 1/4 | 24.432 → 24.707 | +1.12% | 2/4 | 31,234,112 |
+| `split_fine` | 2.672 → 2.565 | -4.01% | 3/4 | 2.766 → 2.555 | -7.61% | 3/4 | 9,279,552 |
+| `split_fine_up` | 3.043 → 2.845 | -6.49% | 2/4 | 2.904 → 2.731 | -5.97% | 4/4 | 9,279,552 |
+| `split_retry` | 10.068 → 9.359 | -7.04% | 2/4 | 9.527 → 9.207 | -3.35% | 2/4 | 15,669,312 |
+
+**English** · After an exact search misses, `match_sigs` tries a four-cell mismatch cap. A shift excluded by the cap has at least five mismatches, even if the sparse check rejected it. B accepts the winner only if its error rate times the maximum overlap cell count is at most four. Otherwise it retries with the original tolerance. Tall bands where distinct ratios could tie skip this shortcut. In a separate instrumented run, all 42 matches per one-cell case used the capped result, all 42 in `split_retry` retried and the four hinted controls bypassed the cap. A and B agreed on offsets and all match fields for 8,768 synthetic comparisons.
+
+**简体中文** · 精确搜索未命中后，`match_sigs` 先把差异上限设为四格。因该上限被排除的位移至少有五格差异，稀疏检查时也成立。仅当胜者误差率乘以最大重叠格数不超过四时才采用结果，否则按原容差重搜。匹配区过高、不同误差率可能被判平时跳过试搜。独立插桩中，单格变化场景每项 42 次匹配均采用试搜结果，`split_retry` 的 42 次全部重搜，四个有提示的对照场景均未试搜。8,768 组模拟输入的位移和全部匹配字段均与 A 一致。
+
+**繁體中文** · 精確搜尋未命中後，`match_sigs` 先把差異上限設為四格。因這個上限被排除的位移至少有五格差異，稀疏檢查時也成立。僅當勝者誤差率乘以最大重疊格數不超過四時才採用結果，否則按原容差重新搜尋。比對區過高、不同誤差率可能被判為平手時略過試搜。獨立插樁中，單格變化情境每項 42 次比對均採用試搜結果，`split_retry` 的 42 次全部重新搜尋，四個有提示的對照情境均未試搜。8,768 組模擬輸入的位移和全部比對欄位均與 A 一致。
+
+**English** · Both runs had to cut `split` P50 by at least 5% with ≥3/4 wins, improve both wider variants and win >20/40 original pairs. A slowdown above 5% in the same case twice, any peak change or a correctness failure would reject B. Each run used four fresh process pairs, AB and BA with both case orders. The recheck reversed both sequences. P50 is the median of four process medians, each from five samples after one warmup. Each sample times eight pushes and checked export. Input setup, assertions and pixel comparison are untimed. All 880 timings are retained, including an 88.808 ms sample. The short comparison excludes native capture, macOS and encoding.
+
+**简体中文** · 两组均要求 `split` P50 至少下降 5% 且赢 ≥3/4 对，两个更宽场景也提速，原有十项赢 >20/40 对。任一场景两次均变慢超过 5%、峰值改变或正确性失败即撤回。每组四对新进程，场景正序与倒序各跑 AB、BA，复测交换两种顺序。P50 取四个进程中位数的中位数，每进程每项预热一次、计时五次。每次计时含推入八帧和带检查的导出。输入准备、断言和像素比对在计时外。保留全部 880 次计时，含 88.808 ms 样本。短测未覆盖原生采集、macOS 或编码。
+
+**繁體中文** · 兩組均要求 `split` P50 至少下降 5% 且贏 ≥3/4 對，兩個更寬的情境也提速，原有十項贏 >20/40 對。任一情境兩次均變慢超過 5%、峰值改變或正確性檢查失敗即撤回。每組四對新行程，情境正序與倒序各跑 AB、BA，複測交換兩種順序。P50 取四個行程中位數的中位數，每個行程每項暖機一次、計時五次。每次計時含推入八個影格與帶檢查的匯出。輸入準備、斷言與像素比對在計時外。保留全部 880 次計時，含 88.808 ms 樣本。短測未涵蓋原生擷取、macOS 或編碼。
+
+```bash
+bash scripts/bench_scroll_aj12.sh --stitch-15
+bash scripts/bench_scroll_aj12.sh --stitch-15-recheck
+```
+
 ## Scroll stitching, fourteenth pass · 滚动拼接第十四轮 · 捲動拼接第十四輪
 
 **AJ14 · Reverted · 已撤回 · 已撤回** · [Main TSV · 主测 · 主測](performance-scroll-stitch-14.tsv) · [Recheck TSV · 复测 · 複測](performance-scroll-stitch-14-recheck.tsv) · [Candidate patch · 候选补丁 · 候選修補程式](performance-scroll-stitch-14.patch) · [Bash](../scripts/bench_scroll_aj12.sh) · [Rust](../crates/lumora-capture/benches/scroll_memory.rs) · [Core · 核心 · 核心](../crates/lumora-core/src/scroll_capture.rs) · `b3b0222` → AJ14 candidate · 0.7.0 · 2026-12-30 UTC · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1

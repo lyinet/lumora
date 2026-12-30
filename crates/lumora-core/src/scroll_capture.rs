@@ -1012,7 +1012,7 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     // The best shift among `shifts`: (ratio, info rows, |dy|, dy).
     // The smallest positive mismatch ratio is at least 1 / (rows * columns).
     let only_zero_can_tie = |rows: usize| (rows * cols.len()) as f64 * TIE_EPSILON < 1.0;
-    let search = |shifts: &mut dyn ShiftCandidates, exact_only: bool| {
+    let search = |shifts: &mut dyn ShiftCandidates, limit: usize| {
         let mut best: Option<(f64, usize, usize, isize)> = None;
         while let Some(dy) = shifts.next_shift() {
             let d = dy.unsigned_abs();
@@ -1026,7 +1026,7 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
                 }
                 only_zero_can_tie(n)
             } else {
-                exact_only
+                limit == 0
             };
             // Scrolled down by d: b[top+i] shows what a[top+i+d] showed.
             let pair = move |i: usize| if dy > 0 { (top + i + d, top + i) } else { (top + i, top + i + d) };
@@ -1039,7 +1039,7 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
                 }
                 0
             } else {
-                let allowed = mismatch_budget(n * cols.len(), best.map(|b| b.0));
+                let allowed = mismatch_budget(n * cols.len(), best.map(|b| b.0)).min(limit);
                 if n > 64 {
                     // Every sampled mismatch also counts in the full overlap.
                     // Keep the sparse pass's own rejection threshold as well.
@@ -1123,7 +1123,7 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     if let Some(w) = window {
         let expected = hint.as_ref().map_or(0.0, |h| h.cal.expect(&h.raw));
         let mut shifts = w.shifts_near(expected);
-        if let Some((ratio, _, _, dy)) = search(&mut shifts, false) {
+        if let Some((ratio, _, _, dy)) = search(&mut shifts, usize::MAX) {
             if holds(ratio, dy) {
                 info.candidate = Some(dy);
                 info.mismatch = Some(ratio);
@@ -1141,9 +1141,24 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     // lose to it. Such an overlap also passes every sparse subset. Keep
     // the same candidate order and tie breaks, and retry with the usual
     // tolerance if there is no perfect match.
-    let full_search = |exact_only| search(&mut AllShifts::new(max_shift), exact_only);
-    let perfect = if only_zero_can_tie(band) { full_search(true) } else { None };
-    let Some((ratio, _, _, dy)) = perfect.or_else(|| full_search(false)) else { return fallback(info) };
+    let full_search = |limit| search(&mut AllShifts::new(max_shift), limit);
+    let perfect = if only_zero_can_tie(band) { full_search(0) } else { None };
+    let near = || {
+        // Distinct bad / (rows * columns) ratios differ by at least
+        // 1 / (band² * columns). Avoid approximate tie chains on tall frames.
+        const LIMIT: usize = 4;
+        let cells = (band * cols.len()) as f64;
+        if cells * band as f64 * TIE_EPSILON >= 0.5 {
+            return None;
+        }
+        // A shift rejected by this extra cap has at least LIMIT + 1 bad
+        // cells, even when rejected in the sparse pass. Its denominator
+        // cannot exceed cells. Retry normally unless the winner is safe.
+        full_search(LIMIT).filter(|&(r, ..)| r * cells <= LIMIT as f64)
+    };
+    let Some((ratio, _, _, dy)) = perfect.or_else(near).or_else(|| full_search(usize::MAX)) else {
+        return fallback(info);
+    };
     info.candidate = Some(dy);
     info.mismatch = Some(ratio);
     if !holds(ratio, dy) {
@@ -3371,6 +3386,24 @@ mod tests {
             *byte ^= 128;
         }
         for (a, b, dy) in [(&first, &later, 80), (&later, &first, -80)] {
+            let (off, info) = match_sigs(&Sig::of(a), &Sig::of(b), None, None);
+            assert_eq!(off.unwrap().dy, dy);
+            assert!(info.mismatch.unwrap() > 0.0);
+        }
+    }
+
+    #[test]
+    fn fewer_bad_cells_on_a_short_overlap_can_still_lose() {
+        let p = periodic_page(220, 32, 120);
+        let first = view(&p, 0, 180, 0, 0);
+        let mut later = view(&p, 16, 180, 0, 0);
+        // +16 has five bad cells. -104 has four, but less than half
+        // as much overlap. A capped search must retry to find +16.
+        later.data[20 * 32] ^= 128;
+        for byte in &mut later.data[110 * 32..110 * 32 + 4] {
+            *byte ^= 128;
+        }
+        for (a, b, dy) in [(&first, &later, 16), (&later, &first, -16)] {
             let (off, info) = match_sigs(&Sig::of(a), &Sig::of(b), None, None);
             assert_eq!(off.unwrap().dy, dy);
             assert!(info.mismatch.unwrap() > 0.0);
