@@ -98,13 +98,26 @@ fn added_group_contains(ids: &[AnnotationId], id: AnnotationId) -> bool {
 }
 
 /// Keep at most one extra point buffer, independent of the history limit.
-/// `detached: None` means the live stroke still matches the command at
-/// this revision. The command always retains its own immutable snapshot.
+/// At the cached slot, `detached: None` means the live stroke matches
+/// the command. Away from it, intervening swaps may own the buffer.
+/// The command always retains its own immutable snapshot.
 #[derive(Debug, Clone)]
 struct StrokeReplay {
     slot: usize,
     revision: u64,
     detached: Option<Shape>,
+}
+
+impl StrokeReplay {
+    /// Carry the stamp only across steps whose inverse restores the
+    /// exact geometry. A revision gap means an untracked edit intervened.
+    fn follow(&mut self, before: u64, after: u64) -> bool {
+        if self.revision != before {
+            return false;
+        }
+        self.revision = after;
+        true
+    }
 }
 
 /// Contiguous steps on either side of the cursor whose effects on the
@@ -175,9 +188,20 @@ pub struct History {
 pub const HISTORY_LIMIT: usize = 200;
 
 impl History {
-    fn push(&mut self, step: Step) {
-        // Branching or evicting the oldest step can reuse a cached slot.
-        self.stroke = None;
+    fn push(&mut self, step: Step, reversible: Option<(u64, u64)>) {
+        if let Some(stroke) = &mut self.stroke {
+            // Truncation discards the redo suffix. Only a full applied
+            // prefix evicts the front and shifts the surviving slots.
+            let evict = self.cursor == HISTORY_LIMIT;
+            if stroke.slot >= self.cursor
+                || (evict && stroke.slot == 0)
+                || !reversible.is_some_and(|(before, after)| stroke.follow(before, after))
+            {
+                self.stroke = None;
+            } else if evict {
+                stroke.slot -= 1;
+            }
+        }
         // Truncate first so a branch never evicts an extra step.
         self.steps.truncate(self.cursor);
         if self.steps.len() == HISTORY_LIMIT {
@@ -198,7 +222,9 @@ impl History {
             Command::Batch(_) => {}
         }
         let stroke = matches!(&cmd, Command::Insert { item, .. } if item.is_stroke());
-        self.push(Step::Command(cmd));
+        // A caller-supplied Replace may have a different "before" for the same ID.
+        let reversible = matches!(cmd, Command::Crop { .. } | Command::Reorder { .. });
+        self.push(Step::Command(cmd), reversible.then_some((revision - 1, revision)));
         if stroke {
             self.stroke = Some(StrokeReplay { slot: self.cursor - 1, revision, detached: None });
         }
@@ -206,7 +232,7 @@ impl History {
 
     fn push_replace(&mut self, index: usize, other: Annotation, revision: u64) {
         self.verified.pushed_edit(revision);
-        self.push(Step::Replace { index, other });
+        self.push(Step::Replace { index, other }, Some((revision - 1, revision)));
     }
 
     pub fn can_undo(&self) -> bool {
@@ -551,7 +577,7 @@ impl Document {
     /// of a live gesture). No-ops are dropped.
     pub fn record(&mut self, cmd: Command) {
         if !cmd.is_noop() {
-            self.history.push(Step::Command(cmd));
+            self.history.push(Step::Command(cmd), None);
             self.state.revision += 1;
         }
     }
@@ -649,6 +675,11 @@ impl DocumentState {
                 if !self.apply(cmd, undo) {
                     return false;
                 }
+                if let Some(cached) = stroke {
+                    if matches!(cmd, Command::Crop { .. } | Command::Reorder { .. }) {
+                        cached.follow(self.revision - 1, self.revision);
+                    }
+                }
                 verified.replayed_edit(self.revision, undo);
                 return true;
             }
@@ -697,6 +728,10 @@ impl DocumentState {
                 }
                 std::mem::swap(&mut self.items[*index], other);
                 self.mark_edit(LayerEdit::Replace(*index));
+                // The swap puts the original buffer back on the return trip.
+                if let Some(stroke) = &mut history.stroke {
+                    stroke.follow(self.revision - 1, self.revision);
+                }
                 history.verified.replayed_edit(self.revision, undo);
                 true
             }
@@ -728,6 +763,9 @@ impl DocumentState {
                     self.items.append(detached);
                 }
                 self.mark_tail(old_len);
+                if let Some(stroke) = &mut history.stroke {
+                    stroke.follow(before, self.revision);
+                }
                 history.verified.replayed(before, self.revision, undo);
                 true
             }
@@ -861,7 +899,7 @@ impl Document {
         let before = self.state.revision;
         self.state.mark_tail(old_len);
         self.history.verified.pushed(before, self.state.revision);
-        self.history.push(Step::Tail { start, ids, detached });
+        self.history.push(Step::Tail { start, ids, detached }, Some((before, self.state.revision)));
     }
 
     pub fn remove(&mut self, id: AnnotationId) -> bool {
@@ -902,6 +940,8 @@ impl Document {
             // The live gesture already advanced layer_revision. Preserve the
             // replacement hint for consumers tracking individual revisions.
             self.state.revision += 1;
+            // The gesture supplied its own snapshot, unlike update's live swap.
+            self.history.stroke = None;
             self.history.push_replace(index, before, self.state.revision);
             self.state.layer_hint =
                 LayerHint::Single { at: self.state.revision, edit: LayerEdit::Replace(index), previous: None };
@@ -1511,6 +1551,117 @@ mod tests {
                 assert_eq!(d.items()[0].id, above);
             }
         }
+    }
+
+    #[test]
+    fn stroke_buffer_returns_through_swaps_reorder_crop_and_clear() {
+        let mut d = doc();
+        d.add(rect_shape(1.0), Style::default());
+        let id = d.add(Shape::Pen { points: vec![Point::ZERO, Point::new(3.0, 4.0)] }, Style::default());
+        let original = d.get(id).unwrap().clone();
+        let buffer = |shape: &Shape| match shape {
+            Shape::Pen { points } => points.as_ptr(),
+            _ => panic!("expected the original pen"),
+        };
+        let live = buffer(&d.get(id).unwrap().shape);
+        assert!(d.update(id, |a| a.shape = rect_shape(2.0)));
+        assert!(d.send_to_back(id));
+        assert!(d.set_crop(Some(Rect::new(1.0, 2.0, 50.0, 40.0))));
+        d.add_many(vec![rect_shape(3.0), rect_shape(4.0)], Style::default());
+        assert!(d.clear());
+        for _ in 0..3 {
+            assert!((0..5).all(|_| d.undo()));
+            assert_eq!(d.get(id), Some(&original));
+            assert_eq!(buffer(&d.get(id).unwrap().shape), live);
+            assert!(d.undo());
+            let cached = d.history().stroke.as_ref().unwrap();
+            assert_eq!(buffer(cached.detached.as_ref().unwrap()), live);
+            assert!(d.redo());
+            assert_eq!(buffer(&d.get(id).unwrap().shape), live);
+            assert!((0..5).all(|_| d.redo()));
+            assert!(d.items().is_empty());
+        }
+    }
+
+    #[test]
+    fn deleted_stroke_survives_replay_on_both_sides_of_its_slot() {
+        let mut d = doc();
+        let id = d.add(Shape::Highlighter { points: vec![Point::ZERO] }, Style::default());
+        assert!(d.update(id, |a| a.shape = a.shape.translated(2.0, 3.0)));
+        let saved = d.get(id).unwrap().clone();
+        let buffer = |d: &Document| match &d.items()[0].shape {
+            Shape::Highlighter { points } => points.as_ptr(),
+            _ => panic!("expected a highlighter"),
+        };
+        let live = buffer(&d);
+        assert!(d.remove(id));
+        assert!(d.set_crop(Some(Rect::new(0.0, 0.0, 20.0, 20.0))));
+        for _ in 0..3 {
+            assert!(d.undo() && d.undo());
+            assert_eq!(buffer(&d), live);
+            assert_eq!(d.items(), std::slice::from_ref(&saved));
+            assert!(d.undo() && d.redo());
+            assert_eq!(buffer(&d), live);
+            assert!(d.redo() && d.redo());
+            assert!(d.items().is_empty());
+        }
+    }
+
+    #[test]
+    fn stroke_reuse_stops_at_external_snapshots_and_revision_gaps() {
+        let mut d = doc();
+        let id = d.add(Shape::Pen { points: vec![Point::ZERO] }, Style::default());
+        let original = d.get(id).unwrap().clone();
+        let other = Annotation { shape: Shape::Pen { points: vec![Point::new(9.0, 9.0)] }, ..original.clone() };
+        let replacement = Command::Replace { before: other.clone(), after: original.clone() };
+        for cmd in [replacement.clone(), Command::Batch(vec![replacement])] {
+            let mut changed = d.clone();
+            assert!(changed.execute(cmd));
+            for _ in 0..2 {
+                assert!(changed.undo());
+                assert_eq!(changed.get(id), Some(&other));
+                assert!(changed.undo() && changed.redo());
+                assert_eq!(changed.get(id), Some(&original));
+                assert!(changed.redo());
+            }
+        }
+        // A gesture can bring its own snapshot, even without a revision gap.
+        let mut gesture = d.clone();
+        gesture.record_change(other.clone());
+        assert!(gesture.undo());
+        assert_eq!(gesture.get(id), Some(&other));
+        assert!(gesture.undo() && gesture.redo());
+        assert_eq!(gesture.get(id), Some(&original));
+
+        assert!(d.set_crop(Some(Rect::new(0.0, 0.0, 20.0, 20.0))));
+        d.set_untracked(other);
+        assert!(d.undo() && d.undo() && d.redo());
+        assert_eq!(d.get(id), Some(&original));
+    }
+
+    #[test]
+    fn stroke_slot_follows_eviction_and_is_discarded_on_branch() {
+        let mut d = doc();
+        let crop = Some(Rect::new(0.0, 0.0, 20.0, 20.0));
+        for i in 0..HISTORY_LIMIT {
+            d.add(rect_shape(i as f64), Style::default());
+        }
+        d.add(Shape::Pen { points: vec![Point::ZERO] }, Style::default());
+        for slot in (0..HISTORY_LIMIT - 1).rev() {
+            assert!(d.set_crop(if d.crop().is_some() { None } else { crop }));
+            assert_eq!(d.history().stroke.as_ref().unwrap().slot, slot);
+        }
+        let mut evicted = d.clone();
+        assert!(evicted.clear());
+        assert!(evicted.history().stroke.is_none());
+
+        assert!(d.undo() && d.clear());
+        assert_eq!(d.history().stroke.as_ref().unwrap().slot, 0);
+        assert!((0..HISTORY_LIMIT).all(|_| d.undo()));
+        assert!(d.history().stroke.as_ref().unwrap().detached.is_some());
+        assert!(d.set_crop(crop));
+        assert!(!d.history().can_redo());
+        assert!(d.history().stroke.is_none());
     }
 
     #[test]

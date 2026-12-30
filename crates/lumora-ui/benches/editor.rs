@@ -1,6 +1,7 @@
 //! cargo bench --locked -j 1 -p lumora-ui --bench editor
 //! Append `-- --undo-redo` to time history traversal alone.
 //! Pass `-- --undo-splice` for single-stroke insertion and deletion replay.
+//! Pass `-- --undo-stroke-edits --short` for strokes replayed with adjacent edits.
 //! Pass `-- --undo-series` for runs of 64 individual insertions or deletions.
 //! Pass `-- --undo-interleaved --short` for splices alternating with other edits.
 //! Pass `-- --undo-batches` for consecutive groups, mixed additions and clears.
@@ -845,6 +846,48 @@ fn undo_splice() {
     }
 }
 
+fn undo_stroke_edits() {
+    // As in undo_splice, each sample traverses eight independent editors.
+    for (layers, points) in [(32, 32), (1024, 2048)] {
+        let original = fixture(layers);
+        let before = original.items();
+        let path = || (0..points).map(|i| Point::new(f64::from(i) / 4.0, f64::from(i % 31))).collect();
+        let replay = |name: &str, doc: Document, start: &[Annotation], steps, delta| {
+            assert_eq!(doc.crop(), original.crop());
+            let mut editors = vec![Editor::with_document(doc); 8];
+            replay_history(&format!("{name}_{layers}"), &mut editors, start, steps, delta);
+        };
+        let style = Style::default();
+        let mut doc = original.clone();
+        let id = doc.add(Shape::Pen { points: path() }, style);
+        assert!(doc.update(id, |a| a.shape = a.shape.translated(1.0, 0.0)));
+        replay("pen_nudge", doc, before, 2, 2);
+
+        // Load the stroke without history. Restore the crop before the
+        // timed traversal so both endpoints have the same visible rect.
+        let mut doc = original.clone();
+        let id = doc.add(Shape::Highlighter { points: path() }, style);
+        let loaded = doc.items().to_vec();
+        let mut doc = Document::from_parts(doc.size(), loaded.clone(), doc.crop()).unwrap();
+        assert!(doc.remove(id));
+        assert!(doc.set_crop(None) && doc.set_crop(original.crop()));
+        assert_eq!(doc.items(), before);
+        replay("delete_marker_crop", doc, &loaded, 3, 3);
+
+        let mut doc = original.clone();
+        let id = doc.add(Shape::Highlighter { points: path() }, style);
+        assert_eq!(doc.add_many(redaction_row(20.0, 8), style).len(), 8);
+        assert!(doc.bring_to_front(id));
+        replay("marker_batch8_order", doc, before, 3, 11);
+
+        let mut doc = original.clone();
+        doc.add(Shape::Pen { points: path() }, style);
+        assert!(doc.clear());
+        assert!(doc.items().is_empty());
+        replay("pen_clear", doc, before, 2, layers as u64 + 3);
+    }
+}
+
 fn undo_series() {
     const STEPS: usize = 64;
     // Individual changes advance the revision once each, with no enclosing batch.
@@ -1231,6 +1274,9 @@ fn main() {
     }
     if std::env::args().any(|s| s == "--undo-splice") {
         return undo_splice();
+    }
+    if std::env::args().any(|s| s == "--undo-stroke-edits") {
+        return undo_stroke_edits();
     }
     if std::env::args().any(|s| s == "--undo-series") {
         return undo_series();
