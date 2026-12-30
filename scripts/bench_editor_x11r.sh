@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# Reproduce the X11R short runs from the repository root on Linux.
+# Reproduce the X11R and X12R short runs from the repository root on Linux.
 set -euo pipefail
+round=x11r
+base=7ecb1db
 pairs=11
-case "${1:-}" in
+if [[ ${1:-} == --x12 ]]; then
+  round=x12r
+  base=1475473
+  pairs=12
+  shift
+fi
+case "$*" in
   --smoke) pairs=1 ;;
   "") ;;
-  *) echo "Usage · 使用方法 · 使用方式  bash scripts/bench_editor_x11r.sh [--smoke]" >&2; exit 2 ;;
+  *) echo "Usage · 使用方法 · 使用方式  bash scripts/bench_editor_x11r.sh [--x12] [--smoke]" >&2; exit 2 ;;
 esac
 
-base=7ecb1db
 core=crates/lumora-core/src
 mkdir -p target
-d=$(mktemp -d target/editor-x11r.XXXXXX)
+d=$(mktemp -d "target/editor-$round.XXXXXX")
 echo "$d"
 mkdir -p "$d"/{tmp,benches,src/editor}
 export TMPDIR="$PWD/$d/tmp" CARGO_TARGET_DIR="$PWD/$d/build"
@@ -53,7 +60,11 @@ git show "$base:crates/lumora-ui/benches/editor.rs" > "$d/benches/editor.rs"
 cargo generate-lockfile --offline --manifest-path "$d/Cargo.toml"
 for version in base work; do
   if [[ $version == work ]]; then
-    cp "$core"/annotate/{document,editor}.rs "$d/annotate/"
+    if [[ $round == x12r ]]; then
+      cp crates/lumora-ui/src/editor/layers.rs "$d/src/editor/"
+    else
+      cp "$core"/annotate/{document,editor}.rs "$d/annotate/"
+    fi
   fi
   cargo bench --manifest-path "$d/Cargo.toml" --frozen -j 1 --bench editor --no-run
   cp "$(find "$d/build/release/deps" -type f -name 'editor-*' -executable -print -quit)" "$d/$version"

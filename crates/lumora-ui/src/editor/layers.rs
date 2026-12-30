@@ -562,6 +562,57 @@ impl<L> Layers<L> {
         text_scale: f64,
         editing: Option<AnnotationId>,
         mut build: impl FnMut(&Annotation, Option<u32>) -> L,
+        hide: impl FnMut(&L, bool),
+    ) -> LayerUpdate<L> {
+        // Most pointer events either leave the stroke alone or append one
+        // sample. Neither needs the general edit and reconciliation machinery.
+        if self.text_scale == text_scale && self.editing == editing {
+            if self.revision == Some(doc.revision()) {
+                return LayerUpdate::Unchanged;
+            }
+            if let Some(update) = self.append_sample(doc, &mut build) {
+                return update;
+            }
+        }
+        self.sync_edits(doc, text_scale, editing, build, hide)
+    }
+
+    // Only stroke_append_since guarantees an unchanged prefix and style.
+    // Snaps, skipped frames and other replacements use sync_edits.
+    fn append_sample(
+        &mut self,
+        doc: &Document,
+        build: &mut impl FnMut(&Annotation, Option<u32>) -> L,
+    ) -> Option<LayerUpdate<L>> {
+        let index = doc.stroke_append_since(self.revision?)?;
+        if self.detached_from.is_some() || self.entries.len() != doc.items().len() {
+            return None;
+        }
+        let item = &doc.items()[index];
+        let cached = &mut self.entries[index];
+        if cached.item.id != item.id || cached.step.is_some() || self.editing == Some(item.id) {
+            return None;
+        }
+        match (&mut cached.item.shape, &item.shape) {
+            (Shape::Pen { points: old }, Shape::Pen { points })
+            | (Shape::Highlighter { points: old }, Shape::Highlighter { points })
+                if old.len() + 1 == points.len() =>
+            {
+                let layer = build(item, None);
+                old.push(points[old.len()]);
+                self.revision = Some(doc.revision());
+                Some(LayerUpdate::Replace { index, old: std::mem::replace(&mut cached.layer, layer) })
+            }
+            _ => None,
+        }
+    }
+
+    fn sync_edits(
+        &mut self,
+        doc: &Document,
+        text_scale: f64,
+        editing: Option<AnnotationId>,
+        mut build: impl FnMut(&Annotation, Option<u32>) -> L,
         mut hide: impl FnMut(&L, bool),
     ) -> LayerUpdate<L> {
         let changes = match self.revision {
@@ -668,7 +719,7 @@ impl<L> Layers<L> {
         }
         let previous = self.editing;
         self.editing = editing;
-        let old_revision = self.revision.replace(doc.revision());
+        self.revision = Some(doc.revision());
         // Finishing a live drag may only record its undo step.
         if cached.item == *item {
             if previous != editing {
@@ -680,18 +731,7 @@ impl<L> Layers<L> {
         if editing == Some(item.id) {
             hide(&layer, true);
         }
-        // Only an immediately preceding append can reuse the cached
-        // points. A snapped line or a missed revision can change the prefix.
-        match (&mut cached.item.shape, &item.shape) {
-            (Shape::Pen { points: old }, Shape::Pen { points })
-            | (Shape::Highlighter { points: old }, Shape::Highlighter { points })
-                if old.len() + 1 == points.len()
-                    && old_revision.and_then(|r| doc.stroke_append_since(r)) == Some(index) =>
-            {
-                old.push(points[old.len()]);
-            }
-            _ => cached.item = item.clone(),
-        }
+        cached.item = item.clone();
         LayerUpdate::Replace { index, old: std::mem::replace(&mut cached.layer, layer) }
     }
 
@@ -1721,6 +1761,74 @@ mod tests {
         assert!(matches!(update, LayerUpdate::Replace { index: 1, .. }));
         assert_eq!(cache.entries()[1].item, doc.items()[1]);
         assert!(!cache.entries()[1].layer.get());
+    }
+
+    #[test]
+    fn live_stroke_replaces_only_its_child_and_respects_scale_and_text_visibility() {
+        use lumora_core::annotate::{Editor, Input, Tool};
+
+        fn samples(shape: &mut Shape) -> &mut Vec<Point> {
+            match shape {
+                Shape::Pen { points } | Shape::Highlighter { points } => points,
+                _ => unreachable!(),
+            }
+        }
+
+        for tool in [Tool::Pen, Tool::Highlighter] {
+            let mut doc = Document::new(Size::new(640.0, 480.0));
+            let text = doc.add(
+                Shape::Text { origin: Point::ZERO, text: "A".into(), size: Size::new(30.0, 20.0), background: false },
+                Style::default(),
+            );
+            let mut editor = Editor::with_document(doc);
+            editor.set_tool(tool);
+            editor.handle(Input::Down { at: Point::new(50.0, 50.0), clicks: 1, shift: false });
+            let mut cache = Layers::new();
+            let builds = Cell::new(0);
+            let build = |_: &Annotation, step: Option<u32>| {
+                assert_eq!(step, None);
+                builds.set(builds.get() + 1);
+                (builds.get(), Cell::new(false))
+            };
+            let hide = |layer: &(usize, Cell<bool>), hidden| layer.1.set(hidden);
+            cache.sync(editor.document(), 1.0, None, build, hide);
+            let drag = |editor: &mut Editor, x| {
+                editor.handle(Input::Drag { at: Point::new(x, 50.0), shift: false });
+            };
+            drag(&mut editor, 60.0);
+            let update = cache.sync(editor.document(), 1.0, None, build, hide);
+            assert!(matches!(update, LayerUpdate::Replace { index: 1, old: (2, _) }));
+            assert_eq!(cache.entries()[0].layer.0, 1);
+            assert_eq!(cache.entries()[1].layer.0, 3);
+            assert_eq!(cache.entries()[1].item, editor.document().items()[1]);
+
+            drag(&mut editor, 60.25);
+            assert!(matches!(cache.sync(editor.document(), 1.0, None, build, hide), LayerUpdate::Unchanged));
+            assert_eq!(builds.get(), 3);
+            cache.sync(editor.document(), 1.0, Some(text), build, hide);
+            assert!(cache.entries()[0].layer.1.get());
+            // Keep space for one sample so a full clone would change the buffer.
+            let points = samples(&mut cache.entries[1].item.shape);
+            points.reserve(1);
+            let buffer = points.as_ptr();
+            drag(&mut editor, 65.0);
+            let update = cache.sync(editor.document(), 1.0, Some(text), build, hide);
+            assert!(matches!(update, LayerUpdate::Replace { index: 1, old: (3, _) }));
+            assert!(cache.entries()[0].layer.1.get());
+            assert_eq!(cache.entries()[1].item, editor.document().items()[1]);
+            assert_eq!(samples(&mut cache.entries[1].item.shape).as_ptr(), buffer);
+
+            drag(&mut editor, 70.0);
+            cache.sync(editor.document(), 1.0, None, build, hide);
+            assert!(!cache.entries()[0].layer.1.get());
+            assert_eq!(cache.entries()[1].item, editor.document().items()[1]);
+
+            let old_text = cache.entries()[0].layer.0;
+            drag(&mut editor, 80.0);
+            assert!(matches!(cache.sync(editor.document(), 2.0, None, build, hide), LayerUpdate::Reload));
+            assert_ne!(cache.entries()[0].layer.0, old_text);
+            assert_eq!(cache.entries()[1].item, editor.document().items()[1]);
+        }
     }
 
     #[test]
