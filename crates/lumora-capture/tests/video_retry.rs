@@ -638,6 +638,41 @@ fn recover(slot: &mut VideoRetry<()>, at: Instant, lag: Duration) -> Duration {
 }
 
 #[test]
+fn empty_polls_preserve_recovery_until_the_next_timer_is_armed() {
+    let mut slot = VideoRetry::new(60);
+    let start = Instant::now();
+    direct(&mut slot);
+    let delay = recover(&mut slot, start, Duration::from_millis(2));
+    let recovered = start + Duration::from_millis(16) + delay;
+    assert_eq!(slot.poll_retry(recovered), Retry::Empty);
+    direct(&mut slot);
+    assert_eq!(slot.take(), None);
+    let next = recovered + Duration::from_millis(20);
+    assert_eq!(slot.on_frame(true, || next, || ()), Some(delay));
+    // Once armed, a replacement gets a full compensated wait of its own.
+    let step = Duration::from_millis(1);
+    assert_eq!(slot.on_frame(true, || next + step, || ()), None);
+    assert_eq!(slot.poll_retry(next + delay), Retry::Defer(step));
+    assert_eq!(slot.poll_retry(next + delay + step), Retry::Probe { sample: (), replacement_due: None });
+    assert_eq!(slot.poll_retry(next + delay + step), Retry::Empty);
+}
+
+#[test]
+fn clearing_a_hint_does_not_leave_an_empty_callback_armed() {
+    let mut slot = VideoRetry::new(60);
+    let start = Instant::now();
+    direct(&mut slot);
+    short_miss(&mut slot, start, Duration::ZERO);
+    direct(&mut slot);
+    short_miss(&mut slot, start + Duration::from_millis(32), Duration::ZERO);
+    direct(&mut slot);
+    direct(&mut slot);
+    // The hint would still be valid here. No expiry check or timer reuse is needed.
+    assert_eq!(slot.on_frame(true, || unreachable!(), || ()), Some(VIDEO_RETRY_DELAY));
+    assert_eq!(slot.take(), Some(()));
+}
+
+#[test]
 fn one_direct_write_can_bridge_recurring_pressure_with_compensated_delay() {
     let start = Instant::now();
     for (fps, micros) in [(30, 23_000), (60, 10_500)] {

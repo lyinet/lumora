@@ -1,6 +1,6 @@
 # Performance · 性能基准 · 效能基準
 
-Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [AF8 · TSV](performance-history-cleanup-8.tsv) · [AF9 · TSV](performance-history-cleanup-9.tsv) · [AF10 · TSV](performance-history-cleanup-10.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [AU7-scroll · TSV](performance-scroll-memory-7.tsv) · [AU8-scroll · TSV](performance-scroll-memory-8.tsv) · [AU9-scroll · TSV](performance-scroll-memory-9.tsv) · [AU10-scroll · TSV](performance-scroll-memory-10.tsv) · [AU11-scroll · TSV](performance-scroll-memory-11.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AW7 · TSV](performance-recording-encoding-7.tsv) · [AW8 · TSV](performance-recording-encoding-8.tsv) · [AW9 · TSV](performance-recording-encoding-9.tsv) · [AW10 · TSV](performance-recording-encoding-10.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [AX7 · TSV](performance-recording-recovery-7.tsv) · [AX8 · TSV](performance-recording-recovery-8.tsv) · [AX9 · TSV](performance-recording-recovery-9.tsv) · [AX10 · TSV](performance-recording-recovery-10.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [AT7 · TSV](performance-ocr-batch-7.tsv) · [AT8 · TSV](performance-ocr-batch-8.tsv) · [AT9 · TSV](performance-ocr-batch-9.tsv) · [AT10 · TSV](performance-ocr-batch-10.tsv) · [AT11 · TSV](performance-ocr-batch-11.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU12 · TSV](performance-editor-undo-12.tsv) · [AU11 · TSV](performance-editor-undo-11.tsv) · [AU9 · TSV](performance-editor-undo-9.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [R8 · TSV](performance-thumbnail-r8.tsv) · [R10 · TSV](performance-thumbnail-r10.tsv) · [R11 · TSV](performance-thumbnail-r11.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [AS11 · TSV](performance-recording-frames-11.tsv) · [AS11 · A/B](performance-recording-frames-11-ab.tsv) · [AS11 · Paths / 路径 / 路徑](performance-recording-frames-11-paths.tsv) · [AS10 · TSV](performance-recording-frames-10.tsv) · [AS10 · A/B](performance-recording-frames-10-ab.tsv) · [AS9 · TSV](performance-recording-frames-9.tsv) · [AS9 · A/B](performance-recording-frames-9-ab.tsv) · [AS8 · TSV](performance-recording-frames-8.tsv) · [AS7 · TSV](performance-recording-frames-7.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ11 · TSV](performance-share-upload-11.tsv) · [AZ11-B · TSV](performance-share-upload-11-batch.tsv) · [AZ10 · TSV](performance-share-upload-10.tsv) · [AZ10-A · TSV](performance-share-upload-10-alloc.tsv) · [AZ10-F · TSV](performance-share-upload-10-faults.tsv) · [AZ9 · TSV](performance-share-upload-9.tsv) · [AZ8 · TSV](performance-share-upload-8.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY11 · TSV](performance-share-links-11.tsv) · [AY11-A · TSV](performance-share-links-11-alloc.tsv) · [AY10 · TSV](performance-share-links-10.tsv) · [AY10-A · TSV](performance-share-links-10-alloc.tsv) · [AY9 · TSV](performance-share-links-9.tsv) · [AY9-P · TSV](performance-share-links-9-paired.tsv) · [AY8 · TSV](performance-share-links-8.tsv) · [AY7-FU · TSV](performance-share-links-7-followup.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [AJ7 · TSV](performance-scroll-stitch-7.tsv) · [AJ8 · TSV](performance-scroll-stitch-8.tsv) · [AJ11 · TSV](performance-scroll-stitch-11.tsv) · [AJ10 · TSV](performance-scroll-stitch-10.tsv) · [V · TSV](performance-gif.tsv) · [BB11 · TSV](performance-gif-estimate-11.tsv) · [BB10 · TSV](performance-gif-estimate-10.tsv) · [BB9 · TSV](performance-gif-estimate-9.tsv) · [BB8 · TSV](performance-gif-estimate-8.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [W8 · TSV](performance-first-frame-r8.tsv) · [W9 · TSV](performance-first-frame-r9.tsv) · [W10 · TSV](performance-first-frame-r10.tsv) · [W11 · TSV](performance-first-frame-r11.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7R · TSV](performance-editor-stroke-review-7.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [X8R · TSV](performance-editor-stroke-review-8.tsv) · [X9R · TSV](performance-editor-stroke-review-9.tsv) · [X10R · TSV](performance-editor-stroke-review-10.tsv) · [X11R · TSV](performance-editor-stroke-review-11.tsv) · [X11R · BA](performance-editor-stroke-review-11-repeat.tsv) · [X10 · TSV](performance-editor-reconcile-10.tsv) · [X11 · TSV](performance-editor-reconcile-11.tsv) · [X12 · TSV](performance-editor-reconcile-12.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [BF8 · TSV](performance-export-queue-8.tsv) · [BF9 · TSV](performance-export-queue-9.tsv) · [BF9 · 8](performance-export-queue-9-focus.tsv) · [BF10 · TSV](performance-export-queue-10.tsv) · [BF10 · 8](performance-export-queue-10-focus.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
+Lumora 0.7.0 · 2026-12-27 · [A · TSV](performance.tsv) · [B · TSV](performance-review.tsv) · [C · TSV](performance-history.tsv) · [D · TSV](performance-history-control.tsv) · [E · TSV](performance-history-review.tsv) · [AF6 · TSV](performance-history-cleanup-6.tsv) · [AF7 · TSV](performance-history-cleanup-7.tsv) · [AF8 · TSV](performance-history-cleanup-8.tsv) · [AF9 · TSV](performance-history-cleanup-9.tsv) · [AF10 · TSV](performance-history-cleanup-10.tsv) · [F · TSV](performance-scroll-review.tsv) · [G · TSV](performance-ocr-redact.tsv) · [H · TSV](performance-recording.tsv) · [H2 · TSV](performance-recording-review.tsv) · [I · TSV](performance-editor.tsv) · [I2 · TSV](performance-editor-review.tsv) · [J · TSV](performance-preview.tsv) · [K · TSV](performance-history-browse.tsv) · [L · TSV](performance-scroll-memory.tsv) · [AU3 · TSV](performance-scroll-memory-3.tsv) · [AU4 · TSV](performance-scroll-memory-4.tsv) · [AU5 · TSV](performance-scroll-memory-5.tsv) · [AU6-scroll · TSV](performance-scroll-memory-6.tsv) · [AU7-scroll · TSV](performance-scroll-memory-7.tsv) · [AU8-scroll · TSV](performance-scroll-memory-8.tsv) · [AU9-scroll · TSV](performance-scroll-memory-9.tsv) · [AU10-scroll · TSV](performance-scroll-memory-10.tsv) · [AU11-scroll · TSV](performance-scroll-memory-11.tsv) · [M · TSV](performance-recording-backpressure.tsv) · [AW3 · TSV](performance-recording-encoding-3.tsv) · [AW4 · TSV](performance-recording-encoding-4.tsv) · [AW5 · TSV](performance-recording-encoding-5.tsv) · [AW5 · R1/R2](performance-recording-encoding-5-rebuild.tsv) · [AW5 · AB/BA/AA](performance-recording-encoding-5-paired.tsv) · [AW6 · TSV](performance-recording-encoding-6.tsv) · [AW7 · TSV](performance-recording-encoding-7.tsv) · [AW8 · TSV](performance-recording-encoding-8.tsv) · [AW9 · TSV](performance-recording-encoding-9.tsv) · [AW10 · TSV](performance-recording-encoding-10.tsv) · [AW11 · TSV](performance-recording-encoding-11.tsv) · [AX3 · TSV](performance-recording-recovery-3.tsv) · [AX4 · TSV](performance-recording-recovery-4.tsv) · [AX5 · TSV](performance-recording-recovery-5.tsv) · [AX5 · R1/R2](performance-recording-recovery-5-rebuild.tsv) · [AX6 · TSV](performance-recording-recovery-6.tsv) · [AX7 · TSV](performance-recording-recovery-7.tsv) · [AX8 · TSV](performance-recording-recovery-8.tsv) · [AX9 · TSV](performance-recording-recovery-9.tsv) · [AX10 · TSV](performance-recording-recovery-10.tsv) · [N · TSV](performance-ocr-batch.tsv) · [AT4 · TSV](performance-ocr-batch-4.tsv) · [AT5 · TSV](performance-ocr-batch-5.tsv) · [AT6 · TSV](performance-ocr-batch-6.tsv) · [AT7 · TSV](performance-ocr-batch-7.tsv) · [AT8 · TSV](performance-ocr-batch-8.tsv) · [AT9 · TSV](performance-ocr-batch-9.tsv) · [AT10 · TSV](performance-ocr-batch-10.tsv) · [AT11 · TSV](performance-ocr-batch-11.tsv) · [O · TSV](performance-redact-batch.tsv) · [AP4 · TSV](performance-redact-batch-4.tsv) · [AP5 · TSV](performance-redact-batch-5.tsv) · [P · TSV](performance-editor-undo.tsv) · [AU12 · TSV](performance-editor-undo-12.tsv) · [AU11 · TSV](performance-editor-undo-11.tsv) · [AU9 · TSV](performance-editor-undo-9.tsv) · [AU8 · TSV](performance-editor-undo-8.tsv) · [AU7 · TSV](performance-editor-undo-7.tsv) · [AU6 · TSV](performance-editor-undo-6.tsv) · [Q · TSV](performance-encode.tsv) · [R · TSV](performance-thumbnails.tsv) · [R4 · TSV](performance-thumbnail-r4.tsv) · [R6 · TSV](performance-thumbnail-r6.tsv) · [R7 · TSV](performance-thumbnail-r7.tsv) · [R8 · TSV](performance-thumbnail-r8.tsv) · [R10 · TSV](performance-thumbnail-r10.tsv) · [R11 · TSV](performance-thumbnail-r11.tsv) · [S · TSV](performance-recording-frames.tsv) · [AS4 · TSV](performance-recording-frames-4.tsv) · [AS5 · TSV](performance-recording-frames-5.tsv) · [AS5 · Mixed · 混合](performance-recording-frames-5-mixed.tsv) · [AS6 · TSV](performance-recording-frames-6.tsv) · [AS6 · Mixed · 混合](performance-recording-frames-6-mixed.tsv) · [AS11 · TSV](performance-recording-frames-11.tsv) · [AS11 · A/B](performance-recording-frames-11-ab.tsv) · [AS11 · Paths / 路径 / 路徑](performance-recording-frames-11-paths.tsv) · [AS10 · TSV](performance-recording-frames-10.tsv) · [AS10 · A/B](performance-recording-frames-10-ab.tsv) · [AS9 · TSV](performance-recording-frames-9.tsv) · [AS9 · A/B](performance-recording-frames-9-ab.tsv) · [AS8 · TSV](performance-recording-frames-8.tsv) · [AS7 · TSV](performance-recording-frames-7.tsv) · [T · TSV](performance-share-upload.tsv) · [AZ11 · TSV](performance-share-upload-11.tsv) · [AZ11-B · TSV](performance-share-upload-11-batch.tsv) · [AZ10 · TSV](performance-share-upload-10.tsv) · [AZ10-A · TSV](performance-share-upload-10-alloc.tsv) · [AZ10-F · TSV](performance-share-upload-10-faults.tsv) · [AZ9 · TSV](performance-share-upload-9.tsv) · [AZ8 · TSV](performance-share-upload-8.tsv) · [AZ6 · TSV](performance-share-upload-6.tsv) · [AZ5 · TSV](performance-share-upload-5.tsv) · [AZ4 · TSV](performance-share-upload-4.tsv) · [AY6 · TSV](performance-share-links-6.tsv) · [AY11 · TSV](performance-share-links-11.tsv) · [AY11-A · TSV](performance-share-links-11-alloc.tsv) · [AY10 · TSV](performance-share-links-10.tsv) · [AY10-A · TSV](performance-share-links-10-alloc.tsv) · [AY9 · TSV](performance-share-links-9.tsv) · [AY9-P · TSV](performance-share-links-9-paired.tsv) · [AY8 · TSV](performance-share-links-8.tsv) · [AY7-FU · TSV](performance-share-links-7-followup.tsv) · [AY7 · TSV](performance-share-links-7.tsv) · [U · TSV](performance-scroll-stitch.tsv) · [AJ4 · TSV](performance-scroll-stitch-4.tsv) · [AJ5 · TSV](performance-scroll-stitch-5.tsv) · [AJ6 · TSV](performance-scroll-stitch-6.tsv) · [AJ7 · TSV](performance-scroll-stitch-7.tsv) · [AJ8 · TSV](performance-scroll-stitch-8.tsv) · [AJ11 · TSV](performance-scroll-stitch-11.tsv) · [AJ10 · TSV](performance-scroll-stitch-10.tsv) · [V · TSV](performance-gif.tsv) · [BB11 · TSV](performance-gif-estimate-11.tsv) · [BB10 · TSV](performance-gif-estimate-10.tsv) · [BB9 · TSV](performance-gif-estimate-9.tsv) · [BB8 · TSV](performance-gif-estimate-8.tsv) · [BB7 · TSV](performance-gif-estimate-7.tsv) · [BB6 · TSV](performance-gif-estimate-6.tsv) · [BB5 · TSV](performance-gif-estimate-5.tsv) · [BB4 · TSV](performance-gif-estimate-4.tsv) · [BC5 · TSV](performance-history-a11y-5.tsv) · [BC4 · TSV](performance-history-a11y-4.tsv) · [BD4 · TSV](performance-onboarding-4.tsv) · [BD5 · TSV](performance-onboarding-5.tsv) · [W · TSV](performance-first-frame.tsv) · [W4 · TSV](performance-first-frame-r4.tsv) · [W5 · TSV](performance-first-frame-r5.tsv) · [W6 · TSV](performance-first-frame-r6.tsv) · [W7 · TSV](performance-first-frame-r7.tsv) · [W8 · TSV](performance-first-frame-r8.tsv) · [W9 · TSV](performance-first-frame-r9.tsv) · [W10 · TSV](performance-first-frame-r10.tsv) · [W11 · TSV](performance-first-frame-r11.tsv) · [X · TSV](performance-editor-layers.tsv) · [X6 · TSV](performance-editor-stroke.tsv) · [X6R · TSV](performance-editor-stroke-review.tsv) · [X7R · TSV](performance-editor-stroke-review-7.tsv) · [X7 · TSV](performance-editor-tail.tsv) · [X8 · TSV](performance-editor-replay.tsv) · [X8R · TSV](performance-editor-stroke-review-8.tsv) · [X9R · TSV](performance-editor-stroke-review-9.tsv) · [X10R · TSV](performance-editor-stroke-review-10.tsv) · [X11R · TSV](performance-editor-stroke-review-11.tsv) · [X11R · BA](performance-editor-stroke-review-11-repeat.tsv) · [X10 · TSV](performance-editor-reconcile-10.tsv) · [X11 · TSV](performance-editor-reconcile-11.tsv) · [X12 · TSV](performance-editor-reconcile-12.tsv) · [Y · TSV](performance-history-search.tsv) · [AN5 · TSV](performance-history-search-5.tsv) · [AN6 · TSV](performance-history-search-6.tsv) · [Z · TSV](performance-ocr-redact-2.tsv) · [AC · TSV](performance-export-queue.tsv) · [AW · TSV](performance-export-queue-2.tsv) · [BE · TSV](performance-export-queue-3.tsv) · [BF4 · TSV](performance-export-queue-4.tsv) · [BF5 · TSV](performance-export-queue-5.tsv) · [BF8 · TSV](performance-export-queue-8.tsv) · [BF9 · TSV](performance-export-queue-9.tsv) · [BF9 · 8](performance-export-queue-9-focus.tsv) · [BF10 · TSV](performance-export-queue-10.tsv) · [BF10 · 8](performance-export-queue-10-focus.tsv) · [Rust](../crates/lumora-capture/benches/performance.rs)
 
 ```sh
 mkdir -p target/perf-tmp
@@ -1497,6 +1497,164 @@ Linux x86_64 · CPU 1 · rustc 1.99.1 · 3 process runs · 3 rounds per run · 1
 **简体中文** · 两个版本使用同一个可执行程序依次运行三个场景，每次含三轮，外层连续运行三次。原始文件记录 108 行计时结果。`steady` 使用两个 12 毫秒阻塞，`alternating` 使用 12/40 毫秒交替阻塞，`jitter` 使用 12/10 毫秒阻塞并让每隔一帧迟到 5 毫秒。每次回放都检查帧编号递增，持有帧最多一张。工作区锁定构建仍缺少 `toml`，因此本短测使用基准和独立 `video_retry` 测试的直接 `rustc -O` 构建。
 
 **繁體中文** · 兩個版本使用同一個可執行程式依序執行三種情境，每次含三輪，外層連續執行三次。原始檔案記錄 108 行計時結果。`steady` 使用兩個 12 毫秒阻塞，`alternating` 使用 12/40 毫秒交替阻塞，`jitter` 使用 12/10 毫秒阻塞並讓每隔一格延遲 5 毫秒。每次重播都檢查畫格編號遞增，保留畫格最多一張。工作區鎖定建置仍缺少 `toml`，因此本短測使用基準和獨立 `video_retry` 測試的直接 `rustc -O` 建置。
+
+## Recording encoder backpressure, eleventh pass · 录屏编码背压第十一轮 · 錄影編碼背壓第十一輪
+
+**AW11** · [Raw data · 原始数据 · 原始資料](performance-recording-encoding-11.tsv) · [Replay · 回放 · 重播](../crates/lumora-capture/benches/recording_backpressure.rs) · [VideoRetry](../crates/lumora-capture/src/recorder/video_retry.rs) · [Tests · 测试 · 測試](../crates/lumora-capture/tests/video_retry.rs) · A = `4d9d1fd` → B = AW11 · 0.7.0 · Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1
+
+**English** · Each retry queue saved 24 bytes. Rust’s `size_of` fell from 128 to 104 bytes with the original frame (`bench`, −18.75%) and from 104 to 80 bytes with a pointer-sized handle (`handle`, −23.08%). The callback consumes its timer before recording a hint. The next busy frame consumes the hint before arming a timer. The two deadlines share storage, and the queue derives two timing limits from the frame rate as needed. These sizes exclude capture surfaces and process memory.
+
+**简体中文** · 每个重试队列节省 24 字节。Rust 的 `size_of` 在原帧模型（`bench`）从 128 降至 104 字节（−18.75%），在指针大小的句柄模型（`handle`）从 104 降至 80 字节（−23.08%）。回调先取走定时器再记录提示，下一个忙帧先消费提示再启动定时器。两个截止时间因此共用存储，两个时间阈值按需从帧率推导。只计队列本体，不含采集画面或进程内存。
+
+**繁體中文** · 每個重試佇列節省 24 位元組。Rust 的 `size_of` 在原影格模型（`bench`）從 128 降至 104 位元組（−18.75%），在指標大小的控制代碼模型（`handle`）從 104 降至 80 位元組（−23.08%）。回呼先取走計時器再記錄提示，下一個忙碌影格先使用提示再啟動計時器。兩個截止時間因此共用儲存空間，兩個時間門檻按需從影格率推導。只計佇列本身，不含擷取畫面或行程記憶體。
+
+**English** · Replay time generally increased. Of 32 `latest` comparisons, 6 had lower P50 in both runs and 16 had higher P50 in both. The other 10 changed direction or tied. The median of the 16 case ratios B/A was 1.0076 and 1.0410 for `bench`, 1.0164 and 1.0153 for `handle`. Across both layouts and runs, `direct` took 1.45%–8.98% less time, while `reset` and `reuse` took 2.25%–6.53% more. The same `bench` binaries gave opposite results for `jitter` (24.34% faster, then 5.98% slower). This short simulation excludes native encoding and end-to-end recording.
+
+**简体中文** · 回放总体更耗时。32 组 `latest` 对照中，6 组的 P50 两次都降低，16 组两次都升高，其余 10 组方向不同或有持平。16 个场景各自耗时比 B/A 的中位数，`bench` 两次为 1.0076、1.0410，`handle` 为 1.0164、1.0153。两种布局、两次测量中，`direct` 耗时减少 1.45%–8.98%，`reset` 和 `reuse` 增加 2.25%–6.53%。同一组 `bench` 二进制的 `jitter` 先快 24.34%，复测慢 5.98%。短回放未测原生编码和端到端录屏。
+
+**繁體中文** · 重播整體更耗時。32 組 `latest` 對照中，6 組的 P50 兩次都降低，16 組兩次都升高，其餘 10 組方向不同或有持平。16 個情境各自耗時比 B/A 的中位數，`bench` 兩次為 1.0076、1.0410，`handle` 為 1.0164、1.0153。兩種配置、兩次量測中，`direct` 耗時減少 1.45%–8.98%，`reset` 和 `reuse` 增加 2.25%–6.53%。同一組 `bench` 執行檔的 `jitter` 先快 24.34%，複測慢 5.98%。短重播未測原生編碼和端對端錄影。
+
+**English** · `--encoding-11` retains 14 AW10 cases. In `reset`, consecutive direct writes clear the hint after two isolated misses. In `reuse`, a direct write releases the old frame, then a new frame reuses the callback and defers once. The driver checks frame IDs, probes, deferrals and peak retention before timing. Both versions matched on writes, probes and simulated hold time for all 16 cases under both policies. The TSV includes `shifted` and `latest`.
+
+**简体中文** · `--encoding-11` 保留 AW10 的 14 项。`reset` 在两次孤立探测失败后连续直写，清除提示。`reuse` 先直写释放旧帧，新帧复用回调并延后一次。计时前校验帧号、探测、延后次数和峰值持有帧数。两种策略的 16 项写入数、探测数和模拟持有时间在两版间全部一致。TSV 同时收录 `shifted` 和 `latest`。
+
+**繁體中文** · `--encoding-11` 保留 AW10 的 14 項。`reset` 在兩次孤立探測失敗後連續直接寫入，清除提示。`reuse` 先直接寫入釋放舊影格，新影格重用回呼並延後一次。計時前核對影格編號、探測、延後次數和持有影格數峰值。兩種策略的 16 項寫入數、探測數和模擬持有時間在兩版間全部一致。TSV 同時收錄 `shifted` 和 `latest`。
+
+**English** · Each round uses 128 clips of 128 frames at 60 fps. Each run uses AB/BA/AB/BA in forward and reverse order, reversing cases and policies together. The table shows `latest` counts per round and P50 in µs for A → B (1 − B/A, pairs with lower B median out of 8). Each median uses 88 samples per version per run (11 rounds × 4 pairs × 2 directions). Negative percentages mean slower.
+
+**简体中文** · 每轮 128 段，每段 128 帧、60 fps。每次正反序各按 AB/BA/AB/BA 配对，反序同时倒转场景和策略。表列 `latest` 每轮合计和 A → B 的 P50 微秒数（1 − B/A，8 对中 B 的中位数更低的对数）。每次每版取 88 个样本（11 轮 × 4 对 × 2 个方向）。负值表示变慢。
+
+**繁體中文** · 每輪 128 段，每段 128 格、60 fps。每次正反序各按 AB/BA/AB/BA 配對，反序同時倒轉情境和策略。表列 `latest` 每輪合計和 A → B 的 P50 微秒數（1 − B/A，8 對中 B 的中位數較低的對數）。每次每版取 88 個樣本（11 輪 × 4 對 × 2 個方向）。負值表示變慢。
+
+| Layout · 布局 · 配置 | Case · 场景 · 情境 | Written · 写入 · 寫入 | Probes · 探测 · 探測 | Held · 持有 µs | Run 1 · 第一次 µs | Run 2 · 第二次 µs |
+|---|---|---:|---:|---:|---:|---:|
+| bench | `steady` | 16256 | 16384 | 204224000 | 560 → 547 (+2.32%, 3/8) | 513.5 → 533 (-3.80%, 0/8) |
+| bench | `alternating` | 7552 | 16384 | 201920000 | 602.5 → 571 (+5.23%, 5/8) | 520 → 549.5 (-5.67%, 1/8) |
+| bench | `jitter` | 8192 | 8320 | 238463872 | 762 → 576.5 (+24.34%, 4/8) | 518.5 → 549.5 (-5.98%, 1/8) |
+| bench | `blocked` | 0 | 16384 | 174848000 | 726 → 640.5 (+11.78%, 5/8) | 588 → 610.5 (-3.83%, 1/8) |
+| bench | `blocked_lag` | 0 | 16384 | 189696000 | 632.5 → 640 (-1.19%, 3/8) | 585 → 611.5 (-4.53%, 1/8) |
+| bench | `overdue` | 11648 | 8192 | 166634624 | 476 → 465 (+2.31%, 4/8) | 460.5 → 460 (+0.11%, 4/8) |
+| bench | `direct` | 16384 | 0 | 0 | 161.5 → 147 (+8.98%, 7/8) | 165 → 151.5 (+8.18%, 8/8) |
+| bench | `resume` | 12288 | 4096 | 32768000 | 332 → 346.5 (-4.37%, 1/8) | 335.5 → 343.5 (-2.38%, 3/8) |
+| bench | `drain` | 12288 | 0 | 68266624 | 228 → 232.5 (-1.97%, 3/8) | 228.5 → 224.5 (+1.75%, 3/8) |
+| bench | `cutoff` | 0 | 16384 | 207232000 | 621.5 → 638.5 (-2.74%, 3/8) | 622 → 634 (-1.93%, 1/8) |
+| bench | `burst` | 0 | 4096 | 248511872 | 436 → 441.5 (-1.26%, 2/8) | 412 → 432.5 (-4.98%, 1/8) |
+| bench | `recovery` | 16128 | 8192 | 101504000 | 457 → 455.5 (+0.33%, 3/8) | 434 → 444.5 (-2.42%, 2/8) |
+| bench | `pair` | 10496 | 5504 | 158933248 | 441.5 → 443 (-0.34%, 5/8) | 412 → 438.5 (-6.43%, 1/8) |
+| bench | `blocked_pair` | 5376 | 5504 | 138133248 | 632 → 652.5 (-3.24%, 2/8) | 571.5 → 596.5 (-4.37%, 1/8) |
+| bench | `reset` | 10880 | 5504 | 44032000 | 421.5 → 431 (-2.25%, 2/8) | 388 → 410 (-5.67%, 1/8) |
+| bench | `reuse` | 8192 | 5504 | 88831872 | 472 → 492.5 (-4.34%, 4/8) | 428.5 → 456.5 (-6.53%, 0/8) |
+| handle | `steady` | 16256 | 16384 | 204224000 | 476.5 → 465.5 (+2.31%, 5/8) | 451.5 → 466 (-3.21%, 2/8) |
+| handle | `alternating` | 7552 | 16384 | 201920000 | 516 → 489 (+5.23%, 6/8) | 493.5 → 490.5 (+0.61%, 5/8) |
+| handle | `jitter` | 8192 | 8320 | 238463872 | 489.5 → 505 (-3.17%, 2/8) | 483 → 516 (-6.83%, 3/8) |
+| handle | `blocked` | 0 | 16384 | 174848000 | 563 → 559.5 (+0.62%, 5/8) | 568.5 → 568.5 (+0.00%, 5/8) |
+| handle | `blocked_lag` | 0 | 16384 | 189696000 | 554 → 565 (-1.99%, 2/8) | 561 → 568 (-1.25%, 2/8) |
+| handle | `overdue` | 11648 | 8192 | 166634624 | 427.5 → 433 (-1.29%, 2/8) | 419 → 417.5 (+0.36%, 3/8) |
+| handle | `direct` | 16384 | 0 | 0 | 138 → 136 (+1.45%, 5/8) | 140 → 136 (+2.86%, 6/8) |
+| handle | `resume` | 12288 | 4096 | 32768000 | 314.5 → 322 (-2.38%, 3/8) | 312 → 325 (-4.17%, 0/8) |
+| handle | `drain` | 12288 | 0 | 68266624 | 209 → 196 (+6.22%, 7/8) | 200 → 196 (+2.00%, 6/8) |
+| handle | `cutoff` | 0 | 16384 | 207232000 | 576 → 589.5 (-2.34%, 2/8) | 577.5 → 588 (-1.82%, 2/8) |
+| handle | `burst` | 0 | 4096 | 248511872 | 410.5 → 409 (+0.37%, 5/8) | 404 → 403 (+0.25%, 5/8) |
+| handle | `recovery` | 16128 | 8192 | 101504000 | 404.5 → 407.5 (-0.74%, 4/8) | 400 → 408.5 (-2.12%, 1/8) |
+| handle | `pair` | 10496 | 5504 | 158933248 | 396 → 411.5 (-3.91%, 0/8) | 391 → 400 (-2.30%, 0/8) |
+| handle | `blocked_pair` | 5376 | 5504 | 138133248 | 550 → 563 (-2.36%, 2/8) | 555.5 → 548.5 (+1.26%, 5/8) |
+| handle | `reset` | 10880 | 5504 | 44032000 | 383 → 399.5 (-4.31%, 1/8) | 374 → 392.5 (-4.95%, 0/8) |
+| handle | `reuse` | 8192 | 5504 | 88831872 | 423.5 → 439 (-3.66%, 2/8) | 425.5 → 439.5 (-3.29%, 2/8) |
+
+<details>
+<summary>Reproduce both runs · 复测两次 · 複測兩次 · Linux / Bash / Python 3</summary>
+
+```bash
+taskset -c 1 bash <<'AW11'
+set -euo pipefail
+mkdir -p target
+D=$(mktemp -d target/encoding-aw11.XXXXXX)
+echo "$D"
+export TMPDIR="$PWD/$D"
+c=crates/lumora-capture
+f=$c/src/recorder/video_retry.rs
+b=$c/benches/recording_backpressure.rs
+t=$c/tests/video_retry.rs
+flags=(--edition=2021 -O -Ccodegen-units=1 -Dwarnings)
+for v in base after; do
+  dir="$D/$v"
+  mkdir -p "$dir"
+  if [[ $v == base ]]; then git show "4d9d1fd:$f" > "$dir/video_retry.rs"; else cp "$f" "$dir/"; fi
+  sed 's@../src/recorder/video_retry.rs@video_retry.rs@' "$t" > "$dir/suite.rs"
+  rustc "${flags[@]}" --test "$dir/suite.rs" -o "$dir/tests"
+  "$dir/tests" --test-threads=1 --quiet > "$dir/test.log" || { tail -18 "$dir/test.log"; exit 1; }
+  grep 'test result:' "$dir/test.log"
+  sed 's@../src/recorder/video_retry.rs@video_retry.rs@' "$b" > "$dir/bench.rs"
+  sed -e '/^struct Frame {/,/^}/c type Frame = Rc<std::cell::Cell<(u32, Duration)>>;' \
+      -e 's/let marker = Rc::new(());/let marker = Frame::default();/' \
+      -e 's/let frame = Frame { id, ready: now + stall, _handle: marker.clone() };/marker.set((id, now + stall)); let frame = marker.clone();/' \
+      -e 's/frame\.id/frame.get().0/g; s/frame\.ready/frame.get().1/g' \
+      "$dir/bench.rs" > "$dir/handle.rs"
+  for layout in bench handle; do
+    rustc "${flags[@]}" "$dir/$layout.rs" -o "$dir/$layout"
+    "$dir/$layout" --encoding-11 > "$dir/$layout.warm"
+    test "$(wc -l < "$dir/$layout.warm")" -eq 353
+    sed '/^fn main() {/a\    if std::env::args().any(|a| a == "--size") { println!("{}", std::mem::size_of::<VideoRetry<Frame>>()); return; }' "$dir/$layout.rs" > "$dir/size.rs"
+    rustc --edition=2021 -Ccodegen-units=1 --crate-name size "$dir/size.rs" -o "$dir/size"
+    echo -n "$v $layout "; "$dir/size" --size
+  done
+done
+for run in 1 2; do
+  out="$D/run$run"
+  mkdir -p "$out"
+  for layout in bench handle; do
+    for direction in forward reverse; do
+      args=(--encoding-11)
+      if [[ $direction == reverse ]]; then args+=(--reverse); fi
+      for pair in 1 2 3 4; do
+        versions=(base after)
+        if (( pair % 2 == 0 )); then versions=(after base); fi
+        for v in "${versions[@]}"; do
+          "$D/$v/$layout" "${args[@]}" > "$out/$layout-$direction-$pair-$v.tsv"
+        done
+      done
+    done
+  done
+  python3 - "$out" <<'PYTHON'
+import csv, pathlib, statistics, sys
+med = statistics.median
+root = pathlib.Path(sys.argv[1])
+counts, times, order = {}, {}, {}
+for path in sorted(root.glob('*-*-*-*.tsv')):
+    layout, direction, pair, version = path.stem.split('-')
+    seen = []
+    with path.open() as f:
+        for row in csv.DictReader(f, delimiter='\t'):
+            key = row['case'], row['policy']
+            totals = tuple(row[k] for k in ('fps', 'clips', 'frames', 'written', 'probes', 'held_us'))
+            assert counts.setdefault(key, totals) == totals
+            pairs = times.setdefault((layout, *key), {})
+            runs = pairs.setdefault((direction, pair), {'base': [], 'after': []})
+            assert int(row['round']) == len(runs[version]) + 1
+            runs[version].append(int(row['elapsed_us']))
+            if row['round'] == '1':
+                seen.append(key)
+    assert len(seen) == 32 and order.setdefault(direction, seen) == seen
+assert order['forward'] == order['reverse'][::-1] and len(times) == 64
+with (root / 'aw11.tsv').open('w') as out:
+    w = csv.writer(out, delimiter='\t', lineterminator='\n')
+    w.writerow('layout direction pair case policy fps clips frames written probes held_us'.split() +
+               [f'{v}_{i}_us' for v in ('base', 'after') for i in range(1, 12)])
+    for (layout, case, policy), pairs in times.items():
+        assert len(pairs) == 8 and all(len(ts) == 11 for runs in pairs.values() for ts in runs.values())
+        for (direction, pair), r in pairs.items():
+            w.writerow([layout, direction, pair, case, policy, *counts[case, policy], *r['base'], *r['after']])
+        a, b = (med(t for r in pairs.values() for t in r[v]) for v in ('base', 'after'))
+        wins = sum(med(r['after']) < med(r['base']) for r in pairs.values())
+        print(layout, case, policy, f'{a:.1f} {b:.1f} {1 - b/a:.2%} {wins}/8')
+PYTHON
+done
+awk 'BEGIN {OFS="\t"} NR==1 {print "run",$0} FNR>1 {print (NR==FNR ? 1 : 2),$0}' \
+  "$D/run1/aw11.tsv" "$D/run2/aw11.tsv" > "$D/aw11.tsv"
+AW11
+```
+
+</details>
 
 ## Recording encoder backpressure, tenth pass · 录屏编码背压第十轮 · 錄影編碼背壓第十輪
 

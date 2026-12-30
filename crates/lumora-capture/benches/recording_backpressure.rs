@@ -14,6 +14,7 @@
 //! Use `-- --encoding-8` for eight short rounds of the same cases, optionally with `--reverse`.
 //! Use `-- --encoding-9` for nine short rounds including direct writes, optionally with `--reverse`.
 //! Use `-- --encoding-10` for ten short rounds including delay cutoffs, replacements and recovery.
+//! Use `-- --encoding-11` for eleven short rounds including hint resets and callback reuse.
 //! Use `-- --frames-4` for a short four-round frame-drop replay.
 //! Use `-- --frames-5` for five rounds with overdue replacements, or
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
@@ -62,6 +63,7 @@ fn main() {
             "--encoding-8" => return encoding_rounds(8),
             "--encoding-9" => return encoding_rounds(9),
             "--encoding-10" => return encoding_rounds(10),
+            "--encoding-11" => return encoding_rounds(11),
             _ => {}
         }
     }
@@ -575,6 +577,13 @@ fn encoding_rounds(rounds: u8) {
         _ => &mut extra[..2],
     };
     let mut pairs = [("pair", [12, 12, 0], [17, 0, 0]), ("blocked_pair", [12, 40, 0], [17, 0, 0])];
+    let mut transitions = [
+        // Two isolated misses earn a longer wait, then direct writes cancel it.
+        ("reset", [0, 12, 0, 12, 0, 0], [0; 6]),
+        // The direct write at index 4 releases frame 3. Frame 5 reuses its
+        // delayed callback and defers once to complete the short wait.
+        ("reuse", [0, 40, 0, 40, 0, 40], [0, 0, 0, 26, 0, 0]),
+    ];
     let mut policies = if rounds >= 5 {
         [(Policy::Shifted, "shifted"), (Policy::Latest, "latest")]
     } else {
@@ -585,9 +594,13 @@ fn encoding_rounds(rounds: u8) {
         cases.reverse();
         extra.reverse();
         pairs.reverse();
+        transitions.reverse();
         policies.reverse();
     }
     println!("round\tcase\tpolicy\tfps\tclips\tframes\telapsed_us\twritten\tprobes\theld_us");
+    if rounds >= 11 && reverse {
+        encoding_cases(rounds, &transitions, policies);
+    }
     if rounds >= 6 && reverse {
         encoding_cases(rounds, &pairs, policies);
     }
@@ -600,6 +613,9 @@ fn encoding_rounds(rounds: u8) {
     }
     if rounds >= 6 && !reverse {
         encoding_cases(rounds, &pairs, policies);
+    }
+    if rounds >= 11 && !reverse {
+        encoding_cases(rounds, &transitions, policies);
     }
 }
 
@@ -622,6 +638,8 @@ fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N]
                 "direct" => true,
                 "resume" | "drain" => id % 4 != 0,
                 "recovery" => id % 2 == 0 || id >= 5,
+                "reset" => !matches!(id % 6, 1 | 3),
+                "reuse" => id % 2 == 0,
                 "steady" => id > 0,
                 "alternating" => mode != Policy::Intermittent && id >= 10 && id % 2 == 0,
                 "jitter" => (id > 0 && id % 2 == 0) || id == FRAMES as u32 - 1,
@@ -637,6 +655,8 @@ fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N]
                 "resume" => (32, 0),
                 "burst" => (32, 32),
                 "recovery" => (64, 0),
+                "reset" => (43, 0),
+                "reuse" => (43, 21),
                 "jitter" => (65, 63),
                 "overdue" => (64, 0),
                 // The final two frames share a timer that fires after capture stops.

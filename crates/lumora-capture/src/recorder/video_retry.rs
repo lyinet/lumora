@@ -17,8 +17,12 @@ pub(crate) fn capture_queue_depth(width: u32, height: u32) -> u8 {
     (PIXELS / area.max(1)).clamp(3, 6) as u8
 }
 
-enum Timer {
+// Probe feedback arrives after the callback consumes its timer. The next
+// busy frame consumes any hint before arming a timer, so only one of the
+// two deadlines can be live on the serial recording queue.
+enum Schedule {
     Idle,
+    Hinted(Instant, Hint),
     Armed,
     /// A replacement timer was already deferred once. Do not defer it again.
     Deferred,
@@ -58,6 +62,7 @@ enum PairHistory {
     Repeated,
 }
 
+#[derive(Clone, Copy)]
 enum Hint {
     // Store the pair deadline. Without a direct write the next busy
     // frame only gets the shorter recovery window.
@@ -80,16 +85,13 @@ pub(crate) struct VideoRetry<T> {
     // After a direct write, an empty callback may still be armed. Until
     // another busy frame, only a pending hint can need a second reset.
     direct_ready: bool,
-    timer: Timer,
+    schedule: Schedule,
     // The actual wait is in [8, 25] ms. Exactly 8 ms is always a short
     // probe, even after dispatch compensation. Keep full nanosecond precision.
     delay_ns: u32,
     late_delay_ns: u32,
-    pair_lag_limit_ns: u32,
-    hint_window_ns: u32,
     cadence: Cadence,
     burst: Burst,
-    hint: Option<(Instant, Hint)>,
     trial_after: Option<Instant>,
     last_overdue_pattern: Option<Instant>,
 }
@@ -98,22 +100,24 @@ impl<T> VideoRetry<T> {
     pub(crate) fn new(fps: u32) -> Self {
         // Leave a quarter of the frame interval for dispatch jitter at 30/60 fps.
         // Truncate to whole microseconds before deriving the windows.
-        // Even the intermediate product (25 ms * 8) fits in u32 nanoseconds.
         let late_delay_ns = (750_000 / fps.clamp(30, 60)) * 1_000;
         Self {
             latest: None,
             direct_ready: false,
-            timer: Timer::Idle,
+            schedule: Schedule::Idle,
             delay_ns: SHORT_NS,
             late_delay_ns,
-            pair_lag_limit_ns: late_delay_ns / 6,
-            hint_window_ns: late_delay_ns * 8 / 3,
             cadence: Cadence::Alternating(0),
             burst: Burst::Uncertain,
-            hint: None,
             trial_after: None,
             last_overdue_pattern: None,
         }
+    }
+
+    // Derive the window from the frame rate, never the compensated wait.
+    // Even the intermediate product (25 ms * 8) fits in u32 nanoseconds.
+    fn hint_window_ns(&self) -> u32 {
+        self.late_delay_ns * 8 / 3
     }
 
     fn recovery_ttl_ns(&self) -> u32 {
@@ -136,26 +140,27 @@ impl<T> VideoRetry<T> {
             if self.direct_ready {
                 return None;
             }
-            // An idle timer already has an empty slot. A queued callback
-            // can still be reused after releasing its superseded sample.
-            if !matches!(self.timer, Timer::Idle) {
-                self.latest = None;
-                self.timer = Timer::Armed;
-            }
-            // A direct write can separate two busy pairs. A second direct
-            // write clears the hint, even when callbacks arrive in a burst.
-            if std::mem::replace(&mut self.delay_ns, SHORT_NS) == SHORT_NS {
-                if let Some((_, hint)) = &mut self.hint {
+            let was_short = std::mem::replace(&mut self.delay_ns, SHORT_NS) == SHORT_NS;
+            match &mut self.schedule {
+                // One direct write can separate busy pairs. A second
+                // direct write clears even a promoted hint.
+                Schedule::Hinted(_, hint) if was_short => {
                     if let Hint::Overdue(Some(next)) = *hint {
                         *hint = Hint::Pair(next);
                     } else {
-                        self.hint = None;
+                        self.schedule = Schedule::Idle;
                     }
+                }
+                Schedule::Idle | Schedule::Hinted(..) => {}
+                Schedule::Armed | Schedule::Replaced(_) | Schedule::Deferred => {
+                    // Reuse the callback after releasing the superseded sample.
+                    self.latest = None;
+                    self.schedule = Schedule::Armed;
                 }
             }
             self.cadence = Cadence::Alternating(0);
             self.burst = Burst::Learning(MissPattern::Ordinary);
-            self.direct_ready = self.hint.is_none();
+            self.direct_ready = !matches!(self.schedule, Schedule::Hinted(..));
             return None;
         }
         self.direct_ready = false;
@@ -164,28 +169,23 @@ impl<T> VideoRetry<T> {
             self.latest = None;
         }
         self.latest = Some(retain());
-        match self.timer {
-            Timer::Idle => {
-                // Sustained stalls usually have no hint to take or expire.
-                if self.hint.is_some() {
-                    self.apply_hint(now);
-                }
-                self.timer = Timer::Armed;
-                Some(self.delay())
-            }
-            Timer::Armed | Timer::Replaced(_) => {
+        match self.schedule {
+            Schedule::Idle => {}
+            Schedule::Hinted(until, hint) => self.apply_hint(until, hint, now),
+            Schedule::Armed | Schedule::Replaced(_) => {
                 // A delayed callback may still be queued when a newer busy
                 // frame arrives. Let that frame get its full wait
                 // instead of probing it at the older frame's deadline.
-                self.timer = Timer::Replaced(now() + self.delay());
-                None
+                self.schedule = Schedule::Replaced(now() + self.delay());
+                return None;
             }
-            Timer::Deferred => None,
+            Schedule::Deferred => return None,
         }
+        self.schedule = Schedule::Armed;
+        Some(self.delay())
     }
 
-    fn apply_hint(&mut self, now: impl FnOnce() -> Instant) {
-        let Some((until, hint)) = self.hint.take() else { return };
+    fn apply_hint(&mut self, until: Instant, hint: Hint, now: impl FnOnce() -> Instant) {
         // Without an intervening direct write, normal backoff takes priority.
         if self.delay_ns != SHORT_NS {
             return;
@@ -198,7 +198,7 @@ impl<T> VideoRetry<T> {
             Hint::Overdue(_) => {
                 // No direct write promoted this miss to a pair. Both
                 // windows start at the miss and include their last ns.
-                let extra_ns = self.hint_window_ns - self.recovery_ttl_ns();
+                let extra_ns = self.hint_window_ns() - self.recovery_ttl_ns();
                 if now <= until - Duration::new(0, extra_ns) {
                     self.burst = Burst::Learning(MissPattern::AfterOverdue);
                 }
@@ -234,7 +234,8 @@ impl<T> VideoRetry<T> {
         };
         if !matches!(self.burst, Burst::Uncertain) {
             self.trial_after = None;
-            self.hint = Some((now + Duration::new(0, self.recovery_ttl_ns()), Hint::Extend(self.delay_ns)));
+            self.schedule =
+                Schedule::Hinted(now + Duration::new(0, self.recovery_ttl_ns()), Hint::Extend(self.delay_ns));
         }
     }
 
@@ -243,15 +244,16 @@ impl<T> VideoRetry<T> {
     /// delay. A larger dispatch spike still probes immediately.
     #[inline]
     pub(crate) fn poll_retry(&mut self, now: Instant) -> Retry<T> {
-        let replacement_due = match self.timer {
-            Timer::Replaced(due) => {
+        let replacement_due = match self.schedule {
+            Schedule::Replaced(due) => {
                 if let Some(wait) = self.replacement_wait(now, due) {
-                    self.timer = Timer::Deferred;
+                    self.schedule = Schedule::Deferred;
                     return Retry::Defer(wait);
                 }
                 Some(due)
             }
-            _ => None,
+            Schedule::Armed | Schedule::Deferred => None,
+            Schedule::Idle | Schedule::Hinted(..) => return Retry::Empty,
         };
         match self.take() {
             Some(sample) => Retry::Probe { sample, replacement_due },
@@ -317,7 +319,7 @@ impl<T> VideoRetry<T> {
     fn pair_lag_fits(&self, now: Instant, due: Instant) -> bool {
         // At the limit the replacement still qualifies. If the deadline
         // would overflow, every representable callback is within the limit.
-        let Some(limit) = due.checked_add(Duration::new(0, self.pair_lag_limit_ns)) else { return true };
+        let Some(limit) = due.checked_add(Duration::new(0, self.late_delay_ns / 6)) else { return true };
         now <= limit
     }
 
@@ -390,7 +392,8 @@ impl<T> VideoRetry<T> {
             // subsequent busy frame in this burst as another isolated miss.
             if matches!(self.burst, Burst::Learning(_) | Burst::Confirming(_)) {
                 if let Some(latest) = overdue {
-                    self.hint = Some((now + Duration::new(0, self.hint_window_ns), self.overdue_hint(now, latest)));
+                    self.schedule =
+                        Schedule::Hinted(now + Duration::new(0, self.hint_window_ns()), self.overdue_hint(now, latest));
                 }
                 self.burst = Burst::Learning(MissPattern::Ordinary);
             }
@@ -410,7 +413,7 @@ impl<T> VideoRetry<T> {
         };
         // An 8 ms probe can fire much earlier than an extended one. Allow
         // two frame intervals from this miss for the next busy callback.
-        self.hint = Some((now + Duration::new(0, self.hint_window_ns), hint));
+        self.schedule = Schedule::Hinted(now + Duration::new(0, self.hint_window_ns()), hint);
     }
 
     /// Return true when the next wait is short. After a borrowed probe,
@@ -437,7 +440,10 @@ impl<T> VideoRetry<T> {
     /// Consume the timer even if the input is still busy. Only a new
     /// complete frame may arm another attempt.
     pub(crate) fn take(&mut self) -> Option<T> {
-        self.timer = Timer::Idle;
+        // Taking an empty slot must not consume previous probe feedback.
+        if !matches!(self.schedule, Schedule::Hinted(..)) {
+            self.schedule = Schedule::Idle;
+        }
         self.latest.take()
     }
 }
