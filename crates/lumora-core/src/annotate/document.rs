@@ -104,11 +104,23 @@ fn added_group_contains(ids: &[AnnotationId], id: AnnotationId) -> bool {
 #[derive(Debug, Clone)]
 struct StrokeReplay {
     slot: usize,
+    id: AnnotationId,
     revision: u64,
     detached: Option<Shape>,
 }
 
 impl StrokeReplay {
+    // A public snapshot can differ from the live shape even on deletion.
+    // Check identity, not just whether the other command describes a stroke.
+    fn preserved_by(&self, cmd: &Command) -> bool {
+        match cmd {
+            Command::Insert { item, .. } | Command::Delete { item, .. } => item.id != self.id,
+            Command::Replace { before, .. } => before.id != self.id,
+            Command::Crop { .. } | Command::Reorder { .. } => true,
+            Command::Batch(_) => false,
+        }
+    }
+
     /// Carry the stamp only across steps whose inverse restores the
     /// exact geometry. A revision gap means an untracked edit intervened.
     fn follow(&mut self, before: u64, after: u64) -> bool {
@@ -221,12 +233,14 @@ impl History {
             }
             Command::Batch(_) => {}
         }
-        let stroke = matches!(&cmd, Command::Insert { item, .. } if item.is_stroke());
-        // A caller-supplied Replace may have a different "before" for the same ID.
-        let reversible = matches!(cmd, Command::Crop { .. } | Command::Reorder { .. });
+        let inserted = match &cmd {
+            Command::Insert { item, .. } if item.is_stroke() => Some(item.id),
+            _ => None,
+        };
+        let reversible = self.stroke.as_ref().is_some_and(|s| s.preserved_by(&cmd));
         self.push(Step::Command(cmd), reversible.then_some((revision - 1, revision)));
-        if stroke {
-            self.stroke = Some(StrokeReplay { slot: self.cursor - 1, revision, detached: None });
+        if let Some(id) = inserted {
+            self.stroke = Some(StrokeReplay { slot: self.cursor - 1, id, revision, detached: None });
         }
     }
 
@@ -675,10 +689,8 @@ impl DocumentState {
                 if !self.apply(cmd, undo) {
                     return false;
                 }
-                if let Some(cached) = stroke {
-                    if matches!(cmd, Command::Crop { .. } | Command::Reorder { .. }) {
-                        cached.follow(self.revision - 1, self.revision);
-                    }
+                if let Some(cached) = stroke.as_mut().filter(|s| s.preserved_by(cmd)) {
+                    cached.follow(self.revision - 1, self.revision);
                 }
                 verified.replayed_edit(self.revision, undo);
                 return true;
@@ -686,32 +698,37 @@ impl DocumentState {
         };
         // Adjacent steps may target the same ID with different geometry.
         // Verified slots describe ID order, never the contents of a stroke.
-        let cached = stroke.as_mut().filter(|s| s.slot == slot && s.revision == self.revision);
         let before = self.revision;
-        if insert {
-            if !self.can_insert(index, item.id, verified.covers(before, undo)) {
-                return false;
-            }
-            if item.is_stroke() {
-                let shape = cached.and_then(|s| s.detached.take()).unwrap_or_else(|| item.shape.clone());
-                self.insert_at(index, Annotation { shape, ..*item });
-                *stroke = Some(StrokeReplay { slot, revision: self.revision, detached: None });
-            } else {
-                self.insert_at(index, item.clone());
-            }
-        } else if item.is_stroke() {
-            let Some(removed) = self.remove_at(index, item.id) else { return false };
-            *stroke = cached.map(|_| StrokeReplay { slot, revision: self.revision, detached: Some(removed.shape) });
-        } else if index.checked_add(1) == Some(self.items.len()) {
-            // The command owns its snapshot. Drop a discarded top layer in
-            // place, without moving its geometry through an Option<Annotation>.
-            if self.items[index].id != item.id {
-                return false;
-            }
-            self.items.truncate(index);
-            self.mark_edit(LayerEdit::Remove { index, id: item.id });
-        } else if self.remove_at(index, item.id).is_none() {
+        if insert && !self.can_insert(index, item.id, verified.covers(before, undo)) {
             return false;
+        }
+        match stroke.as_mut().filter(|s| s.revision == before) {
+            Some(cached) if cached.slot == slot => {
+                // The slot still owns the same command. Move only its geometry.
+                if insert {
+                    let shape = cached.detached.take().unwrap_or_else(|| item.shape.clone());
+                    self.insert_at(index, Annotation { shape, ..*item });
+                } else {
+                    if self.items.get(index).map(|a| a.id) != Some(item.id) {
+                        return false;
+                    }
+                    cached.detached = Some(self.items.remove(index).shape);
+                    self.mark_edit(LayerEdit::Remove { index, id: item.id });
+                }
+                cached.revision = self.revision;
+            }
+            other => {
+                if insert {
+                    self.insert_at(index, item.clone());
+                } else if !self.discard_at(index, item.id) {
+                    return false;
+                }
+                if insert && item.is_stroke() {
+                    *stroke = Some(StrokeReplay { slot, id: item.id, revision: self.revision, detached: None });
+                } else if let Some(cached) = other.filter(|s| s.preserved_by(cmd)) {
+                    cached.revision = self.revision;
+                }
+            }
         }
         verified.replayed(before, self.revision, undo);
         true
@@ -794,6 +811,20 @@ impl DocumentState {
         self.mark_edit(LayerEdit::Insert(index));
     }
 
+    // History already owns its snapshot. Drop a discarded top layer in
+    // place, without moving its geometry through an Option<Annotation>.
+    fn discard_at(&mut self, index: usize, id: AnnotationId) -> bool {
+        if index.checked_add(1) != Some(self.items.len()) {
+            return self.remove_at(index, id).is_some();
+        }
+        if self.items[index].id != id {
+            return false;
+        }
+        self.items.truncate(index);
+        self.mark_edit(LayerEdit::Remove { index, id });
+        true
+    }
+
     fn remove_at(&mut self, index: usize, id: AnnotationId) -> Option<Annotation> {
         if self.items.get(index)?.id != id {
             return None;
@@ -815,7 +846,7 @@ impl DocumentState {
                 return true;
             }
             (Command::Delete { index, item }, false) | (Command::Insert { index, item }, true) => {
-                return self.remove_at(*index, item.id).is_some();
+                return self.discard_at(*index, item.id);
             }
             (Command::Replace { before, after }, _) => match self.index_of(before.id) {
                 Some(i) if before.id == after.id => {
@@ -909,6 +940,7 @@ impl Document {
             self.history.push_applied(Command::Delete { index, item: item.clone() }, self.state.revision);
             self.history.stroke = Some(StrokeReplay {
                 slot: self.history.cursor - 1,
+                id,
                 revision: self.state.revision,
                 detached: Some(item.shape),
             });
@@ -1580,6 +1612,76 @@ mod tests {
             assert_eq!(buffer(&d.get(id).unwrap().shape), live);
             assert!((0..5).all(|_| d.redo()));
             assert!(d.items().is_empty());
+        }
+    }
+
+    #[test]
+    fn stroke_buffer_crosses_other_layers_on_both_sides_of_its_slot() {
+        let mut d = doc();
+        let other = d.add(rect_shape(1.0), Style::default());
+        let id = d.add(Shape::Pen { points: vec![Point::new(1.0, 2.0)] }, Style::default());
+        let buffer = |shape: &Shape| match shape {
+            Shape::Pen { points } => points.as_ptr(),
+            _ => panic!("expected a pen"),
+        };
+        let live = buffer(&d.get(id).unwrap().shape);
+        let before = d.get(other).unwrap().clone();
+        let after = Annotation { shape: rect_shape(2.0), ..before.clone() };
+        assert!(d.execute(Command::Replace { before, after }));
+        assert!(d.remove(other));
+        d.add(rect_shape(3.0), Style::default());
+        let final_items = d.items().to_vec();
+        for _ in 0..3 {
+            assert!((0..5).all(|_| d.undo()));
+            assert!(d.is_empty());
+            let cached = d.history().stroke.as_ref().unwrap();
+            assert_eq!(cached.revision, d.revision());
+            assert_eq!(buffer(cached.detached.as_ref().unwrap()), live);
+            assert!((0..5).all(|_| d.redo()));
+            assert_eq!(d.items(), final_items);
+            assert_eq!(buffer(&d.get(id).unwrap().shape), live);
+        }
+    }
+
+    #[test]
+    fn deleted_marker_crosses_another_deletion_but_not_an_untracked_edit() {
+        let mut d = doc();
+        let other = d.add(rect_shape(1.0), Style::default());
+        let id = d.add(Shape::Highlighter { points: vec![Point::new(4.0, 5.0)] }, Style::default());
+        let original = d.get(id).unwrap().clone();
+        let buffer = |item: &Annotation| match &item.shape {
+            Shape::Highlighter { points } => points.as_ptr(),
+            _ => panic!("expected a highlighter"),
+        };
+        let live = buffer(d.get(id).unwrap());
+        assert!(d.remove(id) && d.remove(other));
+        for _ in 0..2 {
+            assert!(d.undo() && d.undo());
+            assert_eq!(buffer(d.get(id).unwrap()), live);
+            assert!(d.redo() && d.redo());
+        }
+        assert!(d.undo() && d.undo());
+        d.set_untracked(Annotation { shape: rect_shape(2.0), ..original.clone() });
+        assert!(d.redo() && d.redo() && d.undo() && d.undo());
+        assert_eq!(d.get(id), Some(&original));
+    }
+
+    #[test]
+    fn a_non_stroke_snapshot_can_delete_the_cached_stroke_itself() {
+        let mut d = doc();
+        let id = d.add(Shape::Highlighter { points: vec![Point::new(2.0, 3.0)] }, Style::default());
+        let original = d.get(id).unwrap().clone();
+        // Delete checks the index and ID. Its snapshot need not match the live geometry.
+        let saved = Annotation { shape: rect_shape(4.0), ..original.clone() };
+        assert!(d.execute(Command::Delete { index: 0, item: saved.clone() }));
+        assert!(d.history().stroke.is_none());
+        for _ in 0..3 {
+            assert!(d.undo());
+            assert_eq!(d.items(), std::slice::from_ref(&saved));
+            assert!(d.undo() && d.redo());
+            assert_eq!(d.items(), std::slice::from_ref(&original));
+            assert!(d.redo());
+            assert!(d.is_empty());
         }
     }
 

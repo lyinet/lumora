@@ -2,6 +2,7 @@
 //! Append `-- --undo-redo` to time history traversal alone.
 //! Pass `-- --undo-splice` for single-stroke insertion and deletion replay.
 //! Pass `-- --undo-stroke-edits --short` for strokes replayed with adjacent edits.
+//! Pass `-- --undo-stroke-splices --short` for strokes mixed with edits to other layers.
 //! Pass `-- --undo-series` for runs of 64 individual insertions or deletions.
 //! Pass `-- --undo-interleaved --short` for splices alternating with other edits.
 //! Pass `-- --undo-batches` for consecutive groups, mixed additions and clears.
@@ -36,7 +37,7 @@ use std::time::Instant;
 
 use layers::{LayerUpdate, Layers};
 use lumora_core::annotate::{
-    Annotation, Document, Editor, Effect, Fill, Input, Key, RedactMode, RenderOp, Shape, Style, Tool,
+    Annotation, Command, Document, Editor, Effect, Fill, Input, Key, RedactMode, RenderOp, Shape, Style, Tool,
 };
 use lumora_core::{Point, Rect, Size};
 
@@ -897,6 +898,48 @@ fn undo_stroke_edits() {
     }
 }
 
+fn undo_stroke_splices() {
+    for (layers, points) in [(32, 32), (1024, 2048)] {
+        let original = fixture(layers);
+        let before = original.items();
+        let style = Style::default();
+        let path = || (0..points).map(|i| Point::new(f64::from(i) / 4.0, f64::from(i % 31))).collect();
+        let badge = || Shape::Step { center: Point::new(120.0, 80.0) };
+        let replay = |name: &str, doc: Document, start: &[Annotation]| {
+            let mut editors = vec![Editor::with_document(doc); 8];
+            replay_history(&format!("{name}_{layers}"), &mut editors, start, 2, 2);
+        };
+
+        // Cross the badge with the pen still live, then with the pen detached.
+        let mut doc = original.clone();
+        doc.add(Shape::Pen { points: path() }, style);
+        doc.add(badge(), style);
+        replay("pen_badge", doc, before);
+
+        let mut doc = original.clone();
+        doc.add(badge(), style);
+        doc.add(Shape::Pen { points: path() }, style);
+        replay("badge_pen", doc, before);
+
+        // Load both items with no insertion history. Delete them from the top.
+        let mut doc = original.clone();
+        let step = doc.add(badge(), style);
+        let marker = doc.add(Shape::Highlighter { points: path() }, style);
+        let loaded = doc.items().to_vec();
+        let mut doc = Document::from_parts(doc.size(), loaded.clone(), doc.crop()).unwrap();
+        assert!(doc.remove(marker) && doc.remove(step));
+        assert_eq!(doc.items(), before);
+        replay("delete_marker_badge", doc, &loaded);
+
+        let mut doc = original.clone();
+        doc.add(Shape::Highlighter { points: path() }, style);
+        let first = before[0].clone();
+        let after = Annotation { shape: first.shape.translated(1.0, 0.0), ..first.clone() };
+        assert!(doc.execute(Command::Replace { before: first, after }));
+        replay("marker_replace", doc, before);
+    }
+}
+
 fn undo_series() {
     const STEPS: usize = 64;
     // Individual changes advance the revision once each, with no enclosing batch.
@@ -1302,6 +1345,9 @@ fn main() {
     }
     if std::env::args().any(|s| s == "--undo-stroke-edits") {
         return undo_stroke_edits();
+    }
+    if std::env::args().any(|s| s == "--undo-stroke-splices") {
+        return undo_stroke_splices();
     }
     if std::env::args().any(|s| s == "--undo-series") {
         return undo_series();

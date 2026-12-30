@@ -6461,6 +6461,71 @@ The driver alternated the second-pass source and the current source in one relea
 
 指令程式在同一個 release 二進位檔中交替執行第二輪原始碼和目前原始碼。每個情境有三組配對，每個版本每組暖身 3 次並計時 41 次。計時外核對位元組數、請求數、完成、中止和重試行為。隔離建置省略設定模組和 TOML 測試，使用快取相依套件。
 
+## Editor undo and redo, fourteenth pass · 编辑器撤销与重做第十四轮 · 編輯器復原與重做第十四輪
+
+**AU14** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-14.tsv) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs) · [Document](../crates/lumora-core/src/annotate/document.rs) · Lumora 0.7.0 · A = `8afd6be` · B = `work`
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate:: -- --test-threads=1
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-stroke-splices --short
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-stroke-edits --short
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-splice --short
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --undo-interleaved --short
+```
+
+| Group or case · 分组或用例 · 分組或案例 | Σ P50 µs · A → B | A/B | Δ time · 耗时 · 耗時 | B < A |
+|---|---:|---:|---:|---:|
+| AU14 total · 新增合计 · 新增合計 (16) | 49.4295 → 9.2150 | 5.36× | -81.36% | 237/256 |
+| Restore stroke · 恢复笔迹 · 復原筆跡 (8) | 44.0415 → 4.7520 | 9.27× | -89.21% | 128/128 |
+| Remove stroke · 移除笔迹 · 移除筆跡 (8) | 5.3880 → 4.4630 | 1.21× | -17.17% | 109/128 |
+| AU13 (16) | 11.4390 → 10.9220 | 1.05× | -4.52% | 187/256 |
+| AU7 (8) | 3.1345 → 2.7950 | 1.12× | -10.83% | 112/128 |
+| AU12 (24) | 42.1405 → 42.4370 | 0.99× | +0.70% | 138/384 |
+| Controls · 旧项合计 · 舊項合計 (48) | 56.7140 → 56.1540 | 1.01× | -0.99% | 437/768 |
+| All · 全部 (64) | 106.1435 → 65.3690 | 1.62× | -38.41% | 674/1024 |
+| `undo_pen_badge_32` | 0.5710 → 0.4510 | 1.27× | -21.02% | 16/16 |
+| `redo_pen_badge_32` | 0.7010 → 0.5410 | 1.30× | -22.82% | 16/16 |
+| `undo_badge_pen_32` | 0.4900 → 0.4510 | 1.09× | -7.96% | 14/16 |
+| `redo_badge_pen_32` | 0.7610 → 0.5410 | 1.41× | -28.91% | 16/16 |
+| `undo_delete_marker_badge_32` | 0.7915 → 0.5600 | 1.41× | -29.25% | 16/16 |
+| `redo_delete_marker_badge_32` | 0.4810 → 0.4560 | 1.05× | -5.20% | 15/16 |
+| `undo_marker_replace_32` | 0.6910 → 0.5310 | 1.30× | -23.15% | 16/16 |
+| `redo_marker_replace_32` | 0.7860 → 0.5360 | 1.47× | -31.81% | 16/16 |
+| `undo_pen_badge_1024` | 0.9470 → 0.6210 | 1.52× | -34.42% | 16/16 |
+| `redo_pen_badge_1024` | 11.1165 → 0.6410 | 17.34× | -94.23% | 16/16 |
+| `undo_badge_pen_1024` | 0.6110 → 0.6210 | 0.98× | +1.64% | 10/16 |
+| `redo_badge_pen_1024` | 9.9800 → 0.6110 | 16.33× | -93.88% | 16/16 |
+| `undo_delete_marker_badge_1024` | 10.5310 → 0.6910 | 15.24× | -93.44% | 16/16 |
+| `redo_delete_marker_badge_1024` | 0.6110 → 0.6310 | 0.97× | +3.27% | 6/16 |
+| `undo_marker_replace_1024` | 0.9860 → 0.7010 | 1.41× | -28.90% | 16/16 |
+| `redo_marker_replace_1024` | 9.3745 → 0.6310 | 14.86× | -93.27% | 16/16 |
+| `undo_add_nudge_4096` | 1.4170 → 1.4770 | 0.96× | +4.23% | 2/16 |
+| `redo_delete_crop_1024` | 1.1615 → 1.2065 | 0.96× | +3.87% | 0/16 |
+
+**English** · Total time for the 16 new cases fell 81.36% (5.36×). Restoring a stroke was faster in 128 of 128 pairs. At 1,024 layers, redoing a pen stroke followed by a badge fell from 11.1165 to 0.6410 µs across eight editors. Redoing the two deletions took 3.27% longer at that size. The 48 controls fell 0.99% overall. AU12 rose 0.70%, with the largest increase in `undo_add_nudge_4096` (+4.23%).
+
+History tracks the stroke ID alongside its slot and revision. Individual inserts, deletes and replacements on other layers can preserve the point buffer. The original snapshot still governs replay after a conflicting external edit, a general batch or a revision gap. History keeps at most one extra stroke buffer.
+
+Each new sample times two undo or two redo calls per editor across eight editors, including redraw checks. The histories insert a pen and a badge in either order, delete a loaded highlighter then a badge, or insert a highlighter then replace a different badge. Suffixes give background layer counts of 32 or 1,024, with 32 or 2,048 points per stroke respectively. Setup, state checks and drawing are outside the timer.
+
+Both isolated builds used the same updated driver. Only `document.rs` differed. Linux x86_64, AMD EPYC 9D25, CPU 1, rustc 1.99.1, thin LTO, one codegen unit. Each of four runs used AB BA BA AB in sequence with one warm-up and nine samples per case per process. The TSV stores milliseconds. Take the median of 16 process P50s per build and case, then sum unrounded values. Wins compare paired P50s. Group rows overlap. The offline build omitted the TOML preference assertions. Native macOS rendering was outside this test.
+
+**简体中文** · 新增 16 项合计耗时下降 81.36%（5.36 倍），恢复笔迹的 128 对样本全部更快。1,024 层时，8 个编辑器重做画笔插入再加徽标的总耗时从 11.1165 降至 0.6410 微秒。同规模下重做两次删除慢了 3.27%。原 48 项合计下降 0.99%。其中 AU12 上升 0.70%，增幅最大的是 `undo_add_nudge_4096`（+4.23%）。
+
+历史记录同时跟踪笔迹 ID、历史位置和修订号。单独插入、删除或替换其他图层时可保留笔迹缓冲区。遇到冲突的外部编辑、通用批处理或修订号不连续时，仍按命令原始快照恢复。历史记录最多额外保留一份笔迹缓冲区。
+
+新增用例每个样本计时 8 个编辑器各撤销或重做两步，包含重绘信号检查。四种历史分别是先插入画笔再加徽标、先加徽标再插入画笔、先删除载入的荧光笔再删除徽标、插入荧光笔后替换另一枚徽标。后缀表示 32 或 1,024 个背景层，每条笔迹分别含 32 或 2,048 个点。准备、状态校验和绘制不计时。
+
+两版隔离构建使用同一新版驱动，仅 `document.rs` 不同。环境为 Linux x86_64、AMD EPYC 9D25、CPU 1、rustc 1.99.1、thin LTO、单个代码生成单元。四组各按 AB BA BA AB 串行执行，每个进程每项预热 1 次、采样 9 次。TSV 单位为毫秒。各版每项取 16 个进程 P50 的中位数，按未舍入值求和。胜数逐对比较 P50。分组有重叠。离线构建省略了语言偏好的 TOML 断言，未测 macOS 原生绘制。
+
+**繁體中文** · 新增 16 項合計耗時下降 81.36%（5.36 倍），復原筆跡的 128 對樣本全部更快。1,024 層時，8 個編輯器重做畫筆插入再加徽標的總耗時從 11.1165 降至 0.6410 微秒。同規模下重做兩次刪除慢了 3.27%。原 48 項合計下降 0.99%。其中 AU12 上升 0.70%，增幅最大的是 `undo_add_nudge_4096`（+4.23%）。
+
+歷程記錄同時追蹤筆跡 ID、歷程位置和修訂號。單獨插入、刪除或替換其他圖層時可保留筆跡緩衝區。遇到衝突的外部編輯、一般批次命令或修訂號不連續時，仍按命令原始快照復原。歷程記錄最多額外保留一份筆跡緩衝區。
+
+新增案例每個樣本計時 8 個編輯器各復原或重做兩步，包含重繪訊號檢查。四種歷程分別是先插入畫筆再加徽標、先加徽標再插入畫筆、先刪除載入的螢光筆再刪除徽標、插入螢光筆後替換另一枚徽標。後綴代表 32 或 1,024 個背景圖層，每條筆跡分別含 32 或 2,048 個點。準備、狀態檢查和繪製不計時。
+
+兩版隔離建置使用同一新版驅動，僅 `document.rs` 不同。環境為 Linux x86_64、AMD EPYC 9D25、CPU 1、rustc 1.99.1、thin LTO、單個程式碼產生單元。四組各按 AB BA BA AB 依序執行，每個行程每項預熱 1 次、取樣 9 次。TSV 單位為毫秒。各版每項取 16 個行程 P50 的中位數，以未捨入值求和。勝數逐對比較 P50。分組有重疊。離線建置省略了語言偏好的 TOML 斷言，未測 macOS 原生繪製。
+
 ## Editor undo and redo, thirteenth pass · 编辑器撤销与重做第十三轮 · 編輯器復原與重做第十三輪
 
 **AU13** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-13.tsv) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs) · [Document](../crates/lumora-core/src/annotate/document.rs) · Lumora 0.7.0 · A = `0d6d170` · B = `work`
