@@ -652,8 +652,8 @@ enum PathWindow {
     Parent,
     // Skip a common filename ending, measured in bytes.
     BeforeEnding(usize),
-    // Skip the filename, shared directories and a common ending of the
-    // first varying directory, working from the leaf up.
+    // Skip the filename, directories of verified lengths and a common
+    // ending of the target directory, working from the leaf up.
     Folder { name_len: usize, shared: Box<[usize]>, skip: usize },
     // Record how to cross varying and shared directories, including aliases.
     Ancestor { name_len: usize, levels: Box<[FolderStep]>, skip: usize },
@@ -762,6 +762,51 @@ impl<'a> SuffixIndex<'a> {
             ));
         }
         None
+    }
+
+    // A small set of repeated subfolders can hide a useful key one level
+    // higher. The sample suggests the depth only. Verify the literal suffix
+    // and the length of the varying component on *every* request before
+    // reusing Folder's alias-aware jumps and shared filename classification.
+    #[inline(never)]
+    fn export_ancestor(paths: &HashSet<PathBuf>, depth: usize) -> Option<(PathWindow, usize)> {
+        let first = paths.iter().next()?.as_os_str().as_encoded_bytes();
+        let mut parts = first.rsplit(|&b| b == b'/');
+        let file = parts.next()?;
+        if matches!(file, b"" | b"." | b"..") {
+            return None;
+        }
+        let mut shared = Vec::with_capacity(depth);
+        let mut tail = file.len() + 1;
+        for _ in 1..depth {
+            let part = parts.next()?;
+            if matches!(part, b"" | b"." | b"..") {
+                return None;
+            }
+            shared.push(part.len());
+            tail += part.len() + 1;
+        }
+        let folder = parts.next()?;
+        if matches!(folder, b"" | b"." | b"..") {
+            return None;
+        }
+        let suffix = &first[first.len() - tail..];
+        let mut width = 8;
+        for path in paths {
+            let dir = path.as_os_str().as_encoded_bytes().strip_suffix(suffix)?;
+            let end = dir.len().checked_sub(folder.len() + 1)?;
+            let part = &dir[end + 1..];
+            if dir[end] != b'/' || part.contains(&b'/') || matches!(part, b"." | b"..") {
+                return None;
+            }
+            let key = &dir[end.saturating_sub(width)..end];
+            width = key.rsplit(|&b| b == b'/').next()?.len();
+            if width < 2 {
+                return None;
+            }
+        }
+        shared.push(folder.len());
+        Some((PathWindow::Folder { name_len: file.len(), shared: shared.into_boxed_slice(), skip: 0 }, width))
     }
 
     // Choose a window while the export selection can still be borrowed.
@@ -1152,25 +1197,39 @@ fn indexed_alias_eq(request: &Path, row: &Path) -> bool {
 #[cfg(unix)]
 pub(crate) const EXPORT_FOLDER_MIN: usize = 64;
 
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExportProbe {
+    Index,
+    Scan,
+    Ancestor(usize),
+}
+
 // At medium density, rebuilding a drained set after a collision can cost
 // more than a direct scan. Estimate key diversity on a few borrowed paths
 // before trying the full index. Sampling only chooses a scan strategy.
 #[cfg(unix)]
-pub(crate) fn export_sample_is_distinct(selected: &HashSet<PathBuf>) -> bool {
+#[inline(never)]
+pub(crate) fn export_probe(selected: &HashSet<PathBuf>) -> ExportProbe {
     const SAMPLE: usize = 2 * SuffixIndex::MAX_DEPTH;
     // On tiny selections the probe itself can outweigh the saved lookups.
     if selected.len() < 2 * SAMPLE {
-        return false;
+        return ExportProbe::Scan;
+    }
+    fn distinct(keys: &[&[u8]]) -> bool {
+        keys.iter().enumerate().all(|(i, key)| !keys[..i].contains(key))
     }
     let mut paths = selected.iter();
     let mut sample: [_; SAMPLE] = std::array::from_fn(|_| paths.next().unwrap().iter());
+    let mut depth = 0;
     loop {
         // Find the first varying component, starting at the filename.
         let names = sample.each_mut().map(|path| path.next_back().unwrap_or_default().as_encoded_bytes());
         if names.iter().any(|name| name.is_empty()) {
-            return false;
+            return ExportProbe::Scan;
         }
         let Some((shortest, common)) = SuffixIndex::component_lengths(names[0], names[1..].iter().copied()) else {
+            depth += 1;
             continue;
         };
         let skip = SuffixIndex::ending_skip(shortest, common);
@@ -1179,7 +1238,23 @@ pub(crate) fn export_sample_is_distinct(selected: &HashSet<PathBuf>) -> bool {
             let end = name.len() - skip;
             &name[end - width..end]
         });
-        return keys.iter().enumerate().all(|(i, key)| !keys[..i].contains(key));
+        if distinct(&keys) {
+            return ExportProbe::Index;
+        }
+        // Only retry a repeated directory, not different names with
+        // colliding tails. Skip the retry for tiny or mixed-width groups.
+        if depth > 0
+            && selected.len() >= EXPORT_FOLDER_MIN
+            && names.iter().all(|n| n.len() == shortest)
+            && (shortest <= 8 || !distinct(&names))
+        {
+            let parents = sample.each_mut().map(|path| path.next_back().unwrap_or_default().as_encoded_bytes());
+            let width = parents.iter().map(|part| part.len()).min().unwrap().min(8);
+            if width >= 2 && distinct(&parents.map(|part| &part[part.len() - width..])) {
+                return ExportProbe::Ancestor(depth);
+            }
+        }
+        return ExportProbe::Scan;
     }
 }
 
@@ -1190,10 +1265,33 @@ pub(crate) fn export_sample_is_distinct(selected: &HashSet<PathBuf>) -> bool {
 pub(crate) fn drain_indexed_primary<'a>(
     items: &'a [HistoryItem],
     selected: &mut HashSet<PathBuf>,
+    probe: ExportProbe,
 ) -> Option<impl Iterator<Item = (&'a HistoryItem, PathBuf, Option<FileClass>)>> {
-    let (window, width) = SuffixIndex::export_folder(selected).or_else(|| SuffixIndex::window(selected.iter()))?;
+    let literal = match probe {
+        ExportProbe::Index => SuffixIndex::export_folder(selected),
+        ExportProbe::Ancestor(depth) => Some(SuffixIndex::export_ancestor(selected, depth)?),
+        ExportProbe::Scan => return None,
+    };
+    // The literal folder checks already verified every separator and
+    // component width below the key. Read it directly when building the
+    // index. History rows can have aliases and still take the normal walk.
+    let skip = match &literal {
+        Some((PathWindow::Folder { name_len, shared, .. }, _)) => {
+            Some(name_len + 1 + shared.iter().map(|len| len + 1).sum::<usize>())
+        }
+        _ => None,
+    };
+    let (window, width) = literal.or_else(|| SuffixIndex::window(selected.iter()))?;
     let mut paths: Vec<_> = selected.drain().collect();
-    let Some(index) = SuffixIndex::from_window(&paths, window, width) else {
+    let built = if let Some(skip) = skip {
+        SuffixIndex::build_with(&paths, window, width, FolderCollision::Normal, |index, slot| {
+            let path = &paths[slot];
+            SuffixIndex::before_ending(path, skip).map(|key| key & index.mask).or_else(|| index.key(path))
+        })
+    } else {
+        SuffixIndex::from_window(&paths, window, width)
+    };
+    let Some(index) = built else {
         selected.extend(paths);
         return None;
     };

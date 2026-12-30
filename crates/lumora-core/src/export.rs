@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-#[cfg(unix)]
-use crate::history::EXPORT_FOLDER_MIN;
 use crate::history::{classify, find_primary, FileClass, HistoryItem, ItemKind};
+#[cfg(unix)]
+use crate::history::{export_probe, ExportProbe, EXPORT_FOLDER_MIN};
 
 mod copy;
 #[cfg(test)]
@@ -101,15 +101,13 @@ pub fn selected_sources(items: &[HistoryItem], mut selected: HashSet<PathBuf>) -
             if selected.len() == 1 {
                 continue;
             }
-            if selected.len() > rows.len() / 4 && !crate::history::export_sample_is_distinct(&selected) {
-                if selected.len() >= EXPORT_FOLDER_MIN {
-                    common = common_file_class(&selected);
-                }
-                continue;
-            }
-            if let Some(hits) = crate::history::drain_indexed_primary(rows.as_slice(), &mut selected) {
+            let probe = if selected.len() > rows.len() / 4 { export_probe(&selected) } else { ExportProbe::Index };
+            if let Some(hits) = crate::history::drain_indexed_primary(rows.as_slice(), &mut selected, probe) {
                 sources.extend(hits.filter_map(|(row, path, class)| ExportSource::snapshot(row, Some(path), class)));
                 break;
+            }
+            if probe != ExportProbe::Index && selected.len() >= EXPORT_FOLDER_MIN {
+                common = common_file_class(&selected);
             }
         }
     }

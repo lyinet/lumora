@@ -204,7 +204,7 @@ fn shared_endings_index_first_rows_in_history_order() {
         }
         let selected: HashSet<_> = (0..13).map(path).collect();
         let mut indexed = selected.clone();
-        let hits = drain_indexed_primary(&rows, &mut indexed).expect("distinguishable paths");
+        let hits = drain_indexed_primary(&rows, &mut indexed, ExportProbe::Index).expect("distinguishable paths");
         assert_eq!(hits.map(|(row, ..)| row.size_bytes).collect::<Vec<_>>(), (100..112).rev().collect::<Vec<_>>());
         assert!(indexed.is_empty());
         let sources = selected_sources(&rows, selected);
@@ -268,7 +268,8 @@ fn deep_selection_matches_short_and_non_utf8_folders_across_aliases() {
         path(b"a/d\xff/X/Y/Z/same.png"),
         path(b"a/long02/X/Y/Z/same.png"),
     ]);
-    let hits = drain_indexed_primary(&rows, &mut selected).expect("distinct two-byte directory keys");
+    let hits =
+        drain_indexed_primary(&rows, &mut selected, ExportProbe::Index).expect("distinct two-byte directory keys");
     assert_eq!(hits.map(|(item, ..)| item.size_bytes).collect::<Vec<_>>(), [6, 7]);
     assert!(selected.is_empty());
 }
@@ -284,7 +285,7 @@ fn deep_collision_limit_restores_every_request() {
             (0..count).map(|i| PathBuf::from(format!("{i}/0012{suffix}/x/y/same.png"))).collect();
         selected.insert(format!("0/0034{suffix}/x/y/same.png").into());
         let original = selected.clone();
-        assert!(drain_indexed_primary(&[], &mut selected).is_none());
+        assert!(drain_indexed_primary(&[], &mut selected, ExportProbe::Index).is_none());
         assert_eq!(selected, original);
     }
 }
@@ -299,7 +300,8 @@ fn common_directory_ending_keeps_export_in_history_order() {
             let path = format!("shots/{i}-identical//./{tail}/.").into();
             HistoryItem::new(path, ItemKind::Screenshot, FileMeta { len: i, modified: 1, created: 1 })
         });
-        let hits = drain_indexed_primary(&rows, &mut selected).expect("distinct directory prefixes");
+        let hits =
+            drain_indexed_primary(&rows, &mut selected, ExportProbe::Index).expect("distinct directory prefixes");
         let sizes: Vec<_> = hits
             .map(|(row, path, class)| {
                 assert_eq!(class, classify(&row.path));
@@ -325,7 +327,7 @@ fn unusable_folder_window_leaves_selection_intact() {
                 selected.insert(format!("shots/{suffix}/{tail}").into());
             }
             let original = selected.clone();
-            assert!(drain_indexed_primary(&[], &mut selected).is_none());
+            assert!(drain_indexed_primary(&[], &mut selected, ExportProbe::Index).is_none());
             assert_eq!(selected, original);
         }
     }
@@ -333,17 +335,18 @@ fn unusable_folder_window_leaves_selection_intact() {
 
 #[cfg(unix)]
 #[test]
-fn export_probe_checks_shifted_keys_and_skips_small_or_crowded_sets() {
-    use crate::history::export_sample_is_distinct;
+fn export_probe_distinguishes_repeated_folders_from_colliding_tails() {
     let unique =
         |count| (0..count).map(|i| PathBuf::from(format!("shots/{i:04}-processed//Shared/./same.png/."))).collect();
-    assert!(!export_sample_is_distinct(&unique(31)));
-    assert!(export_sample_is_distinct(&unique(32)));
+    assert_eq!(export_probe(&unique(31)), ExportProbe::Scan);
+    assert_eq!(export_probe(&unique(32)), ExportProbe::Index);
     // Different whole directory names with only three distinct eight-byte tails.
     let masked = (0..32).map(|i| PathBuf::from(format!("{i:04}-station-{:02}/same.png", i % 3))).collect();
-    assert!(!export_sample_is_distinct(&masked));
-    let groups = (0..64).map(|i| PathBuf::from(format!("{i}/{:02}/Shared/same.png", i % 8))).collect();
-    assert!(!export_sample_is_distinct(&groups));
+    assert_eq!(export_probe(&masked), ExportProbe::Scan);
+    let groups = (0..64).map(|i| PathBuf::from(format!("{i:04}/{:02}/Shared/same.png", i % 8))).collect();
+    assert_eq!(export_probe(&groups), ExportProbe::Ancestor(2));
+    let fixed = (0..64).map(|i| PathBuf::from(format!("{i:04}/Fixed/{:02}/same.png", i % 8))).collect();
+    assert_eq!(export_probe(&fixed), ExportProbe::Scan);
 }
 
 #[cfg(unix)]
@@ -374,6 +377,78 @@ fn half_selection_preserves_prefix_eligibility_spelling_and_ownership() {
     }
     let exact = actual.iter().find(|source| source.path() == path(7)).unwrap();
     assert_eq!(exact.path().as_os_str().as_bytes().as_ptr(), storage);
+}
+
+#[cfg(unix)]
+#[test]
+fn repeated_directories_match_aliases_and_keep_first_rows_and_owned_paths() {
+    use crate::history::drain_indexed_primary;
+    use std::os::unix::ffi::OsStringExt;
+    let path = |i: u64, alias| {
+        let mut bytes = b"shots/".to_vec();
+        bytes.push(0xff);
+        let group = i % 12;
+        if alias {
+            bytes.extend(format!("{i:04}//{group:02}/./Shared//shot.PNG/.").bytes());
+        } else {
+            bytes.extend(format!("{i:04}/{group:02}/Shared/shot.PNG").bytes());
+        }
+        PathBuf::from(std::ffi::OsString::from_vec(bytes))
+    };
+    let row = |i, alias, kind, size| {
+        HistoryItem::new(path(i, alias), kind, FileMeta { len: size, modified: size + 1, created: 1 })
+    };
+    let mut rows = vec![row(1, true, ItemKind::Recording, 701), row(2, true, ItemKind::Screenshot, 702)];
+    rows.extend((0..128).rev().map(|i| row(i, false, ItemKind::Screenshot, i)));
+    let selected: HashSet<_> = (0..129).map(|i| path(i, false)).collect();
+    let probe = export_probe(&selected);
+    assert_eq!(probe, ExportProbe::Ancestor(2));
+    let mut indexed = selected.clone();
+    let hits = drain_indexed_primary(&rows, &mut indexed, probe).expect("distinct ancestor keys");
+    let sizes: Vec<_> = hits.map(|(item, ..)| item.size_bytes).collect();
+    assert_eq!(sizes.len(), 128);
+    assert_eq!(&sizes[..3], &[701, 702, 127]);
+    assert!(!sizes.contains(&1) && !sizes.contains(&2));
+    assert!(indexed.is_empty());
+
+    // Keep the stale request, but put an unrelated row first so the
+    // ineligible match is handled by the index, not the prefix scan.
+    rows.insert(0, row(500, false, ItemKind::Screenshot, 500));
+    let owned = selected.get(&path(127, false)).unwrap().as_os_str().as_encoded_bytes().as_ptr();
+    let actual = selected_sources(&rows, selected);
+    assert_eq!(actual.len(), 127);
+    assert_eq!(actual[0].path.as_os_str(), rows[2].path.as_os_str());
+    assert_eq!((actual[0].size, actual[0].modified), (702, 703));
+    assert_eq!(actual[1].path.as_os_str().as_encoded_bytes().as_ptr(), owned);
+    assert!(actual.iter().all(|s| s.size != 1 && s.size != 701 && s.size != 2));
+}
+
+#[cfg(unix)]
+#[test]
+fn ancestor_probe_validates_unsampled_paths_and_restores_collisions() {
+    use crate::history::drain_indexed_primary;
+    let original: HashSet<PathBuf> =
+        (0..96).map(|i| format!("root/{i:04}/{:03}/shared/file.png", i % 3).into()).collect();
+    for extra in [
+        "root/1234/00/shared/file.png",
+        "root/1234/a/b/shared/file.png",
+        "root/1234/003/other/file.png",
+        "root/1234/003/shared/else.png",
+        "root/1234/003/shared/file.png/.",
+        "root/1/003/shared/file.png",
+        "root/1234//003/shared/file.png",
+    ] {
+        let mut selected = original.clone();
+        selected.insert(extra.into());
+        let before = selected.clone();
+        assert!(drain_indexed_primary(&[], &mut selected, ExportProbe::Ancestor(2)).is_none(), "{extra}");
+        assert_eq!(selected, before);
+    }
+    // More than eight distinct paths have the same ancestor key.
+    let mut crowded: HashSet<PathBuf> = (0..96).map(|i| format!("{i}/0012/{:03}/file.png", i % 3).into()).collect();
+    let before = crowded.clone();
+    assert!(drain_indexed_primary(&[], &mut crowded, ExportProbe::Ancestor(1)).is_none());
+    assert_eq!(crowded, before);
 }
 
 #[cfg(unix)]
@@ -452,7 +527,7 @@ fn indexed_aliases_keep_distinct_prefixes_and_the_first_eligible_decision() {
     for (a, b) in actual.iter().zip(&expected) {
         assert_eq!(a.path().as_os_str(), b.path().as_os_str());
     }
-    let hits = drain_indexed_primary(&rows, &mut selected).expect("unique four-byte folder keys");
+    let hits = drain_indexed_primary(&rows, &mut selected, ExportProbe::Index).expect("unique four-byte folder keys");
     let times: Vec<_> = hits.map(|(row, ..)| row.modified_at).collect();
     assert_eq!(times, vec![1; 71]);
 }

@@ -1,5 +1,5 @@
 //! Short, paired comparison within this build. No real captures are read.
-//! Use --queue-4 through --queue-11 on both revisions for selection only, optionally with --reverse.
+//! Use --queue-4 through --queue-12 on both revisions for selection only, optionally with --reverse.
 use std::collections::HashSet;
 use std::fs;
 use std::hint::black_box;
@@ -112,6 +112,7 @@ fn selection_cases(rounds: usize, reverse: bool) {
             cases.push(("nested_sparse", &collisions, ROWS, 16));
         }
     }
+    let (mut grouped_alias, mut grouped_width, mut grouped_collision);
     let (mut trailing, mut dotted, mut parents);
     let (mut daily, mut aliases, mut template, mut deep, mut varied);
     let (mut archive, mut deep_alias, mut short_folder, mut deep_mixed, mut deep_collision);
@@ -241,28 +242,47 @@ fn selection_cases(rounds: usize, reverse: bool) {
                         ]);
                     }
                 }
-            }
-            if rounds >= 11 {
-                trailing = unique.clone();
-                dotted = deep.clone();
-                parents = deep.clone();
-                for i in 0..ROWS {
-                    trailing[i].path.push(".");
-                    // An unselected row shares the directory key with the next
-                    // request. A leading dot or a parent must keep them distinct.
-                    let prefix = if i % 2 == 0 { "./" } else { "" };
-                    let middle = if i % 2 == 0 { "skip/../" } else { "" };
-                    dotted[i].path = format!("{prefix}Captures/{:05}/Shared/Images/Screenshot.png", i / 2).into();
-                    parents[i].path = format!("Captures/{middle}{:05}/Shared/Images/Screenshot.png", i / 2).into();
+                if rounds >= 11 {
+                    trailing = unique.clone();
+                    dotted = deep.clone();
+                    parents = deep.clone();
+                    for i in 0..ROWS {
+                        trailing[i].path.push(".");
+                        // An unselected row shares the directory key with the next
+                        // request. A leading dot or a parent must keep them distinct.
+                        let prefix = if i % 2 == 0 { "./" } else { "" };
+                        let middle = if i % 2 == 0 { "skip/../" } else { "" };
+                        dotted[i].path = format!("{prefix}Captures/{:05}/Shared/Images/Screenshot.png", i / 2).into();
+                        parents[i].path = format!("Captures/{middle}{:05}/Shared/Images/Screenshot.png", i / 2).into();
+                    }
+                    cases.extend([
+                        ("filename_alias", &trailing, ROWS, ROWS),
+                        ("date_alias", &aliases, ROWS, ROWS),
+                        ("request_alias", &deep, ROWS, ROWS),
+                        ("both_alias", &deep_alias, ROWS, ROWS),
+                        ("leading_dot_miss", &dotted, ROWS, ROWS / 2),
+                        ("parent_miss", &parents, ROWS, ROWS / 2),
+                    ]);
                 }
-                cases.extend([
-                    ("filename_alias", &trailing, ROWS, ROWS),
-                    ("date_alias", &aliases, ROWS, ROWS),
-                    ("request_alias", &deep, ROWS, ROWS),
-                    ("both_alias", &deep_alias, ROWS, ROWS),
-                    ("leading_dot_miss", &dotted, ROWS, ROWS / 2),
-                    ("parent_miss", &parents, ROWS, ROWS / 2),
-                ]);
+                if rounds >= 12 {
+                    grouped_alias = repeated.clone();
+                    grouped_width = repeated.clone();
+                    grouped_collision = repeated.clone();
+                    for i in 0..ROWS {
+                        let group = i % 4;
+                        grouped_alias[i].path =
+                            format!("Captures/{i:05}//{group:02}/./Shared//Screenshot.png/.").into();
+                        let width = 2 + i % 3;
+                        grouped_width[i].path = format!("Captures/{i:05}/{group:0width$}/Screenshot.png").into();
+                        grouped_collision[i].path = format!("Captures/{i:05}/Fixed/{group:02}/Screenshot.png").into();
+                    }
+                    cases.extend([
+                        ("groups_alias", &grouped_alias, ROWS, ROWS),
+                        ("groups_width", &grouped_width, ROWS, ROWS),
+                        ("groups_collision", &grouped_collision, ROWS, ROWS),
+                        ("groups_quarter", &groups, ROWS, ROWS / 4),
+                    ]);
+                }
             }
         }
     }
@@ -292,7 +312,7 @@ fn selection_cases(rounds: usize, reverse: bool) {
                 .iter()
                 .map(|s| match metric {
                     "daily_alias" | "deep_alias" | "alias_half" | "alias_dense" | "alias_all" | "filename_alias"
-                    | "date_alias" => s.path().components().collect(),
+                    | "date_alias" | "groups_alias" => s.path().components().collect(),
                     "request_alias" | "both_alias" => s.path().components().collect::<PathBuf>().join("."),
                     _ => s.path().to_owned(),
                 })
@@ -364,7 +384,7 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    for rounds in (4..=11).rev() {
+    for rounds in (4..=12).rev() {
         let flag = format!("--queue-{rounds}");
         if args.contains(&flag) {
             return selection_cases(rounds, args.iter().any(|arg| arg == "--reverse"));
