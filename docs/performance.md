@@ -5541,6 +5541,84 @@ taskset -c 1 rustc --edition=2021 -O -C codegen-units=1 -C target-cpu=native \
 taskset -c 1 "$d/recording_backpressure" --frames-8 | tee "$d/frames-8.tsv"
 ```
 
+## Recording frame drops, fifteenth pass · 录屏丢帧第十五轮 · 錄影掉格第十五輪
+
+**AS15** · [15 rounds · 十五轮 · 十五輪](performance-recording-frames-15.tsv) · [Main pairs · 主测配对 · 主測配對](performance-recording-frames-15-ab.tsv) · [Rebuild pairs · 重建复测 · 重建複測](performance-recording-frames-15-paths.tsv) · [Withdrawn patch · 已撤回补丁 · 已撤回補丁](performance-recording-frames-15.patch) · [Script · 脚本 · 指令碼](../scripts/bench_recording_as11.py) · [Replay · 回放 · 重播](../crates/lumora-capture/benches/recording_backpressure.rs)
+
+Lumora 0.7.0 · A = `c1ce24ee3df5` · B = A + AS15 · Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · `-O -C codegen-units=1 -C target-cpu=native`
+
+**English** · **Withdrawn.** B changed only the inlining hint on `VideoRetry::replacement_wait` from `#[inline(never)]` to `#[inline]`. The main binaries lost the separate symbol for this check and kept `try_pair_wait` separate. In `fast` the replacement writes on its first probe without a deferral. All eight `latest` P50 comparisons improved, but the original frame at 30 fps gained just 1.56% in the main run and the handle at 60 fps gained 1.37% on rebuild. The latter also slowed 1.77% in main BA and 0.29% in rebuilt AB. Original-frame `fast` P95 at 30 fps rose 32.97% in the main run and fell 10.03% on rebuild. Even the unchanged `fixed` control had P50 changes from −5.78% to +7.07%.
+
+**简体中文** · **已撤回。** B 只把 `VideoRetry::replacement_wait` 的内联提示从 `#[inline(never)]` 改成 `#[inline]`。主测二进制中该检查的独立符号消失，`try_pair_wait` 仍独立。主项 `fast` 的替换帧首次探测就写入，无需延后。八组 `latest` P50 均有改善，但原帧模型 30 fps 主测仅快 1.56%，句柄模型 60 fps 复测仅快 1.37%。后者在主测 BA 和复测 AB 下还分别慢了 1.77% 和 0.29%。原帧模型 30 fps 的 `fast` P95 主测增加 32.97%，复测降低 10.03%。未改动的 `fixed` 对照 P50 变化也在 −5.78% 到 +7.07% 之间。
+
+**繁體中文** · **已撤回。** B 只把 `VideoRetry::replacement_wait` 的內嵌提示從 `#[inline(never)]` 改成 `#[inline]`。主測執行檔中該檢查的獨立符號消失，`try_pair_wait` 仍獨立。主項 `fast` 的替換影格首次探測就寫入，無須延後。八組 `latest` P50 均有改善，但原影格模型 30 fps 主測僅快 1.56%，控制代碼模型 60 fps 複測僅快 1.37%。後者在主測 BA 和複測 AB 下還分別慢了 1.77% 和 0.29%。原影格模型 30 fps 的 `fast` P95 主測增加 32.97%，複測降低 10.03%。未改動的 `fixed` 對照 P50 變化也在 −5.78% 到 +7.07% 之間。
+
+**English** · The pre-set gate required each `latest/fast` cell to cut P50 by ≥2%, win >90 of 180 pairs and lower P50 in both orders. Any `latest` cell taking >3% longer at P50 or >10% longer at P95 in both builds also vetoed the change. Three of eight primary cells missed the gate. Both versions passed all 56 retry tests. Frame IDs, writes, drops, probes, deferrals, peak retains and simulated hold times matched. At both rates `latest` wrote/dropped 21,760/10,880 in `fast`, 21,376/11,264 in `pair` and 10,880/21,760 in `blocked_pair` per round. The timings cover Linux replay only. No native macOS capture or encoding was measured.
+
+**简体中文** · 预设门槛要求每组 `latest/fast` 的 P50 至少降低 2%，180 对中胜出超过 90 对，且 AB、BA 的 P50 均降低。任一 `latest` 场景若两次 P50 均慢逾 3% 或两次 P95 均慢逾 10%，也须撤回。八组主项中三组未通过。两版各通过 56 项重试测试，帧编号、写入、丢弃、探测、延后、持帧峰值和模拟持有时长均一致。两种帧率下 `latest` 每轮写入/丢弃分别为 `fast` 21,760/10,880、`pair` 21,376/11,264、`blocked_pair` 10,880/21,760。只测了 Linux 回放，未测 macOS 原生捕获或编码。
+
+**繁體中文** · 預設門檻要求每組 `latest/fast` 的 P50 至少降低 2%，180 對中勝出超過 90 對，且 AB、BA 的 P50 均降低。任一 `latest` 情境若兩次 P50 均慢逾 3% 或兩次 P95 均慢逾 10%，也須撤回。八組主項中三組未通過。兩版各通過 56 項重試測試，影格編號、寫入、捨棄、探測、延後、持格峰值和模擬持有時間均一致。兩種影格率下 `latest` 每輪寫入/捨棄分別為 `fast` 21,760/10,880、`pair` 21,376/11,264、`blocked_pair` 10,880/21,760。只測了 Linux 重播，未測 macOS 原生擷取或編碼。
+
+**English** · I uses relative source paths. II rebuilds with absolute paths. Each cell compares the same 128 × 255 frames over three runs, both starting policies, AB and BA, and 15 rounds. The first TSV is B’s first main replay. Each paired TSV covers both versions and both models. Times are µs per round. P50 averages the two middle values. P95 is rank 171 of 180. Δ = 1 − B/A, positive means faster. Wins count strictly faster B pairs. `replay` is the original frame and `handle` a pointer-sized handle.
+
+**简体中文** · I 使用相对源码路径，II 用绝对路径独立重建。每格同负载 128 段 × 255 帧，3 次运行 × 两种策略起序 × AB/BA × 15 轮。首份 TSV 是 B 首次主测回放，另两份配对 TSV 各含两版和两种模型。单位为微秒/轮，P50 取中间两项均值，P95 取升序第 171/180 项。Δ = 1 − B/A，正值更快，胜数只计 B 严格更快的配对。`replay` 为原帧，`handle` 为指针大小的句柄。
+
+**繁體中文** · I 使用相對原始碼路徑，II 用絕對路徑獨立重建。每格相同負載 128 段 × 255 格，3 次執行 × 兩種策略起序 × AB/BA × 15 輪。首份 TSV 是 B 首次主測重播，另兩份配對 TSV 各含兩版和兩種模型。單位為微秒/輪，P50 取中間兩項平均，P95 取遞增第 171/180 項。Δ = 1 − B/A，正值更快，勝數只計 B 嚴格更快的配對。`replay` 為原影格，`handle` 為指標大小的控制代碼。
+
+**`latest` · Retry · 重试 · 重試**
+
+| Model · 模型 | Case · 场景 · 情境 | fps | I P50 A → B (Δ) | B < A /180 | I P95 A → B (Δ) | II P50 A → B (Δ) | B < A /180 | II P95 A → B (Δ) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| replay | `ready` | 30 | 302 → 283 (+6.29%) | 115 | 545 → 540 (+0.92%) | 306.5 → 278 (+9.30%) | 137 | 563 → 498 (+11.55%) |
+| replay | `ready` | 60 | 300 → 285.5 (+4.83%) | 111 | 562 → 545 (+3.02%) | 304.5 → 280 (+8.05%) | 129 | 555 → 510 (+8.11%) |
+| replay | `pair` | 30 | 831 → 816.5 (+1.74%) | 109 | 1712 → 1625 (+5.08%) | 846.5 → 798 (+5.73%) | 135 | 1600 → 1493 (+6.69%) |
+| replay | `pair` | 60 | 843 → 815.5 (+3.26%) | 111 | 1599 → 1879 (-17.51%) | 854.5 → 797 (+6.73%) | 140 | 1615 → 1512 (+6.38%) |
+| replay | `fast` | 30 | 707 → 696 (+1.56%) | 107 | 1383 → 1839 (-32.97%) | 726 → 686 (+5.51%) | 130 | 1386 → 1247 (+10.03%) |
+| replay | `fast` | 60 | 729 → 699.5 (+4.05%) | 115 | 1444 → 1332 (+7.76%) | 731 → 687 (+6.02%) | 136 | 1366 → 1250 (+8.49%) |
+| replay | `blocked_pair` | 30 | 1176.5 → 1148 (+2.42%) | 106 | 2478 → 2942 (-18.72%) | 1179 → 1131 (+4.07%) | 120 | 2119 → 2224 (-4.96%) |
+| replay | `blocked_pair` | 60 | 1170 → 1155.5 (+1.24%) | 107 | 3004 → 3890 (-29.49%) | 1180 → 1139 (+3.47%) | 122 | 2163 → 2069 (+4.35%) |
+| handle | `ready` | 30 | 293.5 → 306.5 (-4.43%) | 79 | 564 → 578 (-2.48%) | 295 → 278.5 (+5.59%) | 126 | 596 → 557 (+6.54%) |
+| handle | `ready` | 60 | 295 → 304.5 (-3.22%) | 71 | 626 → 592 (+5.43%) | 295 → 278.5 (+5.59%) | 121 | 572 → 565 (+1.22%) |
+| handle | `pair` | 30 | 850 → 820 (+3.53%) | 105 | 2053 → 2042 (+0.54%) | 812 → 802 (+1.23%) | 107 | 1621 → 1487 (+8.27%) |
+| handle | `pair` | 60 | 867 → 820 (+5.42%) | 112 | 2419 → 1750 (+27.66%) | 804.5 → 791.5 (+1.62%) | 109 | 1593 → 1473 (+7.53%) |
+| handle | `fast` | 30 | 722.5 → 681.5 (+5.67%) | 105 | 1449 → 1360 (+6.14%) | 699 → 670 (+4.15%) | 121 | 1403 → 1295 (+7.70%) |
+| handle | `fast` | 60 | 754.5 → 696.5 (+7.69%) | 107 | 2103 → 1419 (+32.52%) | 693.5 → 684 (+1.37%) | 112 | 1383 → 1284 (+7.16%) |
+| handle | `blocked_pair` | 30 | 1182.5 → 1162 (+1.73%) | 94 | 5010 → 4231 (+15.55%) | 1105.5 → 1123.5 (-1.63%) | 83 | 2149 → 2040 (+5.07%) |
+| handle | `blocked_pair` | 60 | 1191 → 1186.5 (+0.38%) | 93 | 4202 → 2295 (+45.38%) | 1121 → 1122 (-0.09%) | 93 | 2102 → 2020 (+3.90%) |
+
+<details>
+<summary>Fixed control · 固定策略对照 · 固定策略對照</summary>
+
+| Model · 模型 | Case · 场景 · 情境 | fps | I P50 A → B (Δ) | B < A /180 | I P95 A → B (Δ) | II P50 A → B (Δ) | B < A /180 | II P95 A → B (Δ) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| replay | `ready` | 30 | 362 → 342.5 (+5.39%) | 117 | 702 → 691 (+1.57%) | 360.5 → 335 (+7.07%) | 143 | 699 → 608 (+13.02%) |
+| replay | `ready` | 60 | 351.5 → 335 (+4.69%) | 111 | 720 → 710 (+1.39%) | 356 → 335.5 (+5.76%) | 123 | 684 → 635 (+7.16%) |
+| replay | `pair` | 30 | 524.5 → 530.5 (-1.14%) | 82 | 1026 → 1007 (+1.85%) | 529.5 → 522.5 (+1.32%) | 92 | 979 → 951 (+2.86%) |
+| replay | `pair` | 60 | 530 → 528 (+0.38%) | 94 | 1033 → 1032 (+0.10%) | 526 → 525 (+0.19%) | 97 | 1020 → 957 (+6.18%) |
+| replay | `fast` | 30 | 533 → 534.5 (-0.28%) | 88 | 1053 → 1008 (+4.27%) | 544 → 531 (+2.39%) | 92 | 1005 → 1052 (-4.68%) |
+| replay | `fast` | 60 | 540.5 → 539 (+0.28%) | 96 | 1063 → 1034 (+2.73%) | 539 → 532.5 (+1.21%) | 100 | 1029 → 1015 (+1.36%) |
+| replay | `blocked_pair` | 30 | 523.5 → 525.5 (-0.38%) | 86 | 1360 → 972 (+28.53%) | 528 → 524 (+0.76%) | 97 | 964 → 952 (+1.24%) |
+| replay | `blocked_pair` | 60 | 524.5 → 528 (-0.67%) | 78 | 1013 → 1027 (-1.38%) | 532 → 522 (+1.88%) | 102 | 969 → 989 (-2.06%) |
+| handle | `ready` | 30 | 293.5 → 301 (-2.56%) | 81 | 595 → 571 (+4.03%) | 292.5 → 298 (-1.88%) | 82 | 585 → 587 (-0.34%) |
+| handle | `ready` | 60 | 289.5 → 304 (-5.01%) | 68 | 569 → 594 (-4.39%) | 291 → 294 (-1.03%) | 85 | 583 → 588 (-0.86%) |
+| handle | `pair` | 30 | 477.5 → 475 (+0.52%) | 85 | 921 → 903 (+1.95%) | 454 → 471.5 (-3.85%) | 69 | 886 → 912 (-2.93%) |
+| handle | `pair` | 60 | 495.5 → 476 (+3.94%) | 95 | 1018 → 905 (+11.10%) | 450 → 476 (-5.78%) | 65 | 884 → 908 (-2.71%) |
+| handle | `fast` | 30 | 504.5 → 488.5 (+3.17%) | 97 | 1496 → 946 (+36.76%) | 477.5 → 484.5 (-1.47%) | 89 | 935 → 953 (-1.93%) |
+| handle | `fast` | 60 | 493.5 → 493 (+0.10%) | 89 | 1056 → 975 (+7.67%) | 475 → 486.5 (-2.42%) | 74 | 924 → 954 (-3.25%) |
+| handle | `blocked_pair` | 30 | 485 → 474 (+2.27%) | 94 | 929 → 927 (+0.22%) | 453 → 469.5 (-3.64%) | 64 | 881 → 904 (-2.61%) |
+| handle | `blocked_pair` | 60 | 479 → 481 (-0.42%) | 79 | 1116 → 959 (+14.07%) | 455 → 468 (-2.86%) | 73 | 887 → 919 (-3.61%) |
+
+</details>
+
+**Reproduce · 复现 · 重現** · Linux
+
+```sh
+python3 -B scripts/bench_recording_as11.py --as15
+python3 -B scripts/bench_recording_as11.py --as15 --absolute-paths
+```
+
+Both commands patch only B under `target/`. · 两条命令都只给 `target/` 下的 B 打补丁。 · 兩條指令都只對 `target/` 下的 B 套用補丁。
+
 ## Recording frame drops, fourteenth pass · 录屏丢帧第十四轮 · 錄影掉格第十四輪
 
 **AS14** · [14 rounds · 十四轮 · 十四輪](performance-recording-frames-14.tsv) · [Paired timings · 配对计时 · 配對計時](performance-recording-frames-14-ab.tsv) · [Rejected patch · 已撤回补丁 · 已撤回補丁](performance-recording-frames-14.patch) · [Script · 脚本 · 指令碼](../scripts/bench_recording_as11.py) · [Replay · 回放 · 重播](../crates/lumora-capture/benches/recording_backpressure.rs) · [VideoRetry](../crates/lumora-capture/src/recorder/video_retry.rs) · [Tests · 测试 · 測試](../crates/lumora-capture/tests/video_retry.rs)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AS11 / AS12 / AS13 / AS14 · Short recording replay · 录屏丢帧短回放 · 錄影掉格短重播"""
+"""AS11–AS15 · Short recording replay · 录屏丢帧短回放 · 錄影掉格短重播"""
 
 import argparse
 import csv
@@ -14,7 +14,7 @@ import tempfile
 CAPTURE = Path("crates/lumora-capture")
 RETRY = Path("src/recorder/video_retry.rs")
 BENCH = Path("benches/recording_backpressure.rs")
-BASES = {11: "2dc0a66", 12: "c40a6bc", 13: "f12bfa3", 14: "HEAD"}
+BASES = {11: "2dc0a66", 12: "c40a6bc", 13: "f12bfa3", 14: "HEAD", 15: "c1ce24ee3df5"}
 MODELS = ("recording_backpressure", "handle")
 POLICIES = ("fixed", "latest")
 CASES = ("ready", "pair", "fast", "blocked_pair")
@@ -44,11 +44,15 @@ def build(dest, rounds, absolute_paths=False):
         root = dest / version
         (root / RETRY).parent.mkdir(parents=True)
         (root / BENCH).parent.mkdir()
-        if version == "A":
+        if version == "A" or rounds == 15:
             code = subprocess.check_output(["git", "show", f"{BASES[rounds]}:{CAPTURE / RETRY}"])
         else:
             code = (CAPTURE / RETRY).read_bytes()
         (root / RETRY).write_bytes(code)
+        if rounds == 15 and version == "B":
+            # Reproduce the isolated candidate even after a rollback.
+            subprocess.run(["git", "apply", "-p3", f"--directory={os.path.relpath(root)}",
+                            "docs/performance-recording-frames-15.patch"], check=True)
         for model, source in zip(MODELS, (driver, handle_driver(driver))):
             # Keep the temporary path out of both builds' source locations.
             path = BENCH.with_name(model + ".rs")
@@ -112,6 +116,8 @@ if __name__ == "__main__":
                         help="13 rounds vs f12bfa3 · 对照 f12bfa3 跑十三轮 · 對照 f12bfa3 跑十三輪")
     passes.add_argument("--as14", dest="rounds", action="store_const", const=14,
                         help="14 rounds vs HEAD · 对照 HEAD 跑十四轮 · 對照 HEAD 跑十四輪")
+    passes.add_argument("--as15", dest="rounds", action="store_const", const=15,
+                        help="15 rounds with isolated patch · 隔离补丁跑十五轮 · 隔離補丁跑十五輪")
     parser.add_argument("--absolute-paths", action="store_true",
                         help="Path control · 绝对路径对照 · 絕對路徑對照")
     args = parser.parse_args()

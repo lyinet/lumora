@@ -1,0 +1,11 @@
+diff --git a/crates/lumora-capture/src/recorder/video_retry.rs b/crates/lumora-capture/src/recorder/video_retry.rs
+--- a/crates/lumora-capture/src/recorder/video_retry.rs
++++ b/crates/lumora-capture/src/recorder/video_retry.rs
+@@ -323,5 +323,5 @@ impl<T> VideoRetry<T> {
+-    // Keep the deferral checks out of the inlined ordinary probe.
+-    #[inline(never)]
++    // Inline the replacement check but keep pair trials out of the ordinary probe.
++    #[inline]
+     fn replacement_wait(&mut self, now: Instant, due: Instant) -> Option<Duration> {
+         if due > now {
+             return Some(due - now);
