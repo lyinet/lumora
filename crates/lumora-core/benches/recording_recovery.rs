@@ -11,6 +11,7 @@
 //! --recovery-10 adds consecutive growth, a plateau and a delayed increase.
 //! --recovery-11 checks compact tails after growth and early wide returns.
 //! --recovery-12 checks the interior of a first repeat and early wide returns.
+//! --recovery-13 repeats the same cases with coalesced packed reads.
 //! No decoder or AVFoundation dependency.
 use lumora_core::recording::draft::complete_prefix;
 use std::fs::{self, File};
@@ -126,7 +127,7 @@ fn main() -> io::Result<()> {
     let path = std::env::temp_dir().join(format!("lumora-recovery-{}.mp4", std::process::id()));
     let args: Vec<_> = std::env::args().collect();
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
-    let pass = (2..=12).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
+    let pass = (2..=13).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
     let reverse = has("--reverse");
     let focused = pass >= 3;
     let positional_scan = pass >= 2;
@@ -150,6 +151,7 @@ fn main() -> io::Result<()> {
     let ax10 = ax9 && !expect_ax9;
     let ax11 = ax10 && !expect_ax10;
     let ax12 = ax11 && !expect_ax11;
+    let ax13 = ax12 && !has("--expect-ax12");
     // After one run of k compact groups, probe only the middle k - 2.
     let probe_saving = if ax12 { 1568 - 192 } else { 0 };
     // AX9 reserves an extra 16 bytes for an extended mdat after padding.
@@ -215,7 +217,17 @@ fn main() -> io::Result<()> {
         };
         cases.extend([
             ("long_init", 256 * 1024, fragments(32, &[128]), 1024, counters((34, 35999), (34, 7256), (34, 7392))),
-            ("packed", 512, fragments(32, &[128]), 12, counters((12, 18159), (11, 18655), (11, 18663))),
+            (
+                "packed",
+                512,
+                fragments(32, &[128]),
+                12,
+                counters(
+                    (12, 18159),
+                    (11, 18655),
+                    if ax13 { (7, 192 + 2 * 2048 + 3 * 4096 + 2111) } else { (11, 18663) },
+                ),
+            ),
             ("drift", 256 * 1024, fragments(32, &[32, 64]), 12, counters((34, 5647), (34, 5183), (33, 3271))),
         ]);
     }
@@ -301,7 +313,13 @@ fn main() -> io::Result<()> {
             ("metadata", 65536, ramp.clone(), 12, ramp_counts),
             ("metadata_long", 65536, ramp.clone(), 12, long),
             ("ramp", 65536, ramp.clone(), 12, ramp_counts),
-            ("packed_wide", 128, fragments(32, &[512]), 12, (11, 19175)),
+            (
+                "packed_wide",
+                128,
+                fragments(32, &[512]),
+                12,
+                if ax13 { (8, 192 + 3 * 2048 + 3 * 4096 + 1335) } else { (11, 19175) },
+            ),
         ]);
         if pass >= 9 {
             // The 8-byte mdat fits after 72 bytes of padding, but not 73.

@@ -37,6 +37,7 @@ pub fn complete_prefix(input: &mut (impl Read + Seek)) -> io::Result<u64> {
 // Cover short init boxes plus a compact moof and the following mdat header.
 const INITIAL: usize = 192;
 const WINDOW: usize = 2048;
+const PACKED_WINDOW: usize = 2 * WINDOW;
 // Cover up to 64 bytes of intervening boxes plus an extended mdat header.
 const SHORT_REFILL: usize = 64 + 16;
 
@@ -240,7 +241,7 @@ pub fn complete_prefix_at(
     len: u64,
     mut read_exact_at: impl FnMut(&mut [u8], u64) -> io::Result<()>,
 ) -> io::Result<u64> {
-    let mut window = [0; WINDOW];
+    let mut window = [0; PACKED_WINDOW];
     let max_gap = (WINDOW - 8) as u64;
     let (mut base, mut limit) = (0, 0);
     let (mut previous, mut anchor) = (0, 0);
@@ -250,20 +251,29 @@ pub fn complete_prefix_at(
         let last = std::mem::replace(&mut previous, pos);
         // Compare consecutive words so adjacent boxes can still share
         // a full refill after crossing a window boundary.
-        let ahead = if pos - last <= max_gap {
+        let cached = pos + 8 <= limit;
+        let ahead = if cached || pos - last <= max_gap {
             // Before the first jump, keep only the last spacing (usually
             // moof to mdat) so the init segment cannot inflate later reads.
             if span.bytes == 0 {
                 anchor = last;
             }
-            if pos + 8 <= limit {
+            if cached {
                 let start = (pos - base) as usize;
                 return Ok(window[start..start + 8].try_into().unwrap());
             }
             if pos == 0 {
                 INITIAL
             } else {
-                refill.size(hint)
+                // A nearby mdat exhausted a full window. Coalesce the
+                // next two windows only while fragments stay packed.
+                let packed = matches!(hint, ReadHint::AfterMdat) && limit - base >= WINDOW as u64;
+                let size = refill.size(hint);
+                if packed {
+                    PACKED_WINDOW
+                } else {
+                    size
+                }
             }
         } else if matches!(hint, ReadHint::AfterMoov) {
             // A large init box tells us nothing about fragment spacing.
@@ -271,7 +281,7 @@ pub fn complete_prefix_at(
             // refill, and measure from here even if the moof itself is huge.
             anchor = pos;
             span = HeaderSpan::default();
-            window.len()
+            WINDOW
         } else {
             refill.jump(hint);
             // Include every word since the last jump, even extended sizes.
@@ -1243,6 +1253,50 @@ mod tests {
             append_sized_fragment(&mut bytes, 512, 136);
         }
         assert_eq!(complete_reads(&bytes), [(0, INITIAL), (24 + 512, WINDOW)]);
+    }
+
+    #[test]
+    fn packed_refill_requires_a_nearby_payload_and_resets_on_a_jump() {
+        for (gap, size) in [(2040, PACKED_WINDOW), (2041, 576)] {
+            let mut bytes = boxes(&[b"ftyp", b"moov"]);
+            for _ in 0..3 {
+                append_sized_fragment(&mut bytes, 512, 136);
+            }
+            append_sized_fragment(&mut bytes, 512, gap);
+            let fifth = append_fragment(&mut bytes, 512);
+            let sixth = append_fragment(&mut bytes, 512);
+            let next = if gap == 2040 { 576 } else { 544 };
+            assert_eq!(complete_reads(&bytes), [(0, INITIAL), (536, WINDOW), (fifth, size), (sixth, next)]);
+        }
+    }
+
+    #[test]
+    fn packed_refill_covers_complete_words_and_propagates_errors() {
+        let mut prefix = boxes(&[b"ftyp", b"moov"]);
+        for _ in 0..4 {
+            append_sized_fragment(&mut prefix, 512, 136);
+        }
+        // The next moof is 2,041 bytes past the mdat header, but its
+        // entire first word still fits in the coalesced window.
+        let start = append_sized_fragment(&mut prefix, 2039, 2041);
+        for moof in [8, 9] {
+            let mut bytes = prefix.clone();
+            append_sized_fragment(&mut bytes, moof, 64);
+            let mut expected = vec![(0, INITIAL), (536, WINDOW), (start, PACKED_WINDOW)];
+            if moof == 9 {
+                expected.push((start + PACKED_WINDOW - 7, 64));
+            }
+            assert_eq!(complete_reads(&bytes), expected);
+            let error = complete_prefix_at(bytes.len() as u64, |buf, at| {
+                let offset = at as usize;
+                if offset == start {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                buf.copy_from_slice(&bytes[offset..offset + buf.len()]);
+                Ok(())
+            });
+            assert_eq!(error.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        }
     }
 
     #[test]
