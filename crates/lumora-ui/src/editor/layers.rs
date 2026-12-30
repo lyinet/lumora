@@ -318,6 +318,9 @@ impl<L> Layers<L> {
             }
             Some(())
         };
+        // For one removal and one insertion, keep the old slot until we
+        // know whether badge numbering needs the survivor-only cache.
+        let mut vacated = None;
         let inserted = match *edits {
             [Insert(i), Insert(j)] => {
                 self.entries.reserve(2);
@@ -340,7 +343,7 @@ impl<L> Layers<L> {
                 }
                 let old = j - usize::from(j > i);
                 removable(old, id)?;
-                self.entries.remove(old);
+                vacated = Some(old);
                 [Some(i - usize::from(i > j)), None]
             }
             [Remove { index, id }, Insert(i)] => {
@@ -354,7 +357,7 @@ impl<L> Layers<L> {
                     return Some(true);
                 }
                 removable(index, id)?;
-                self.entries.remove(index);
+                vacated = Some(index);
                 [Some(i), None]
             }
             [Insert(i), Reorder { from, to }] => {
@@ -393,12 +396,22 @@ impl<L> Layers<L> {
             matches!(item.shape, Shape::Step { .. }).then_some(item.id)
         });
         if removed_badges != [None; 2] || added_badges != [None; 2] {
+            if let Some(index) = vacated {
+                self.entries.remove(index);
+            }
             self.sync_badge_splices(doc, inserted, removed_badges, added_badges, None, &mut build);
         } else {
             for i in inserted.into_iter().flatten() {
                 let item = &items[i];
                 let layer = build(item, None);
-                self.entries.insert(i, Cached { item: item.clone(), step: None, layer });
+                let child = Cached { item: item.clone(), step: None, layer };
+                if let Some(from) = vacated {
+                    // Rotate only the affected interval, leaving the suffix in place.
+                    self.move_layer(from, i);
+                    self.entries[i] = child;
+                } else {
+                    self.entries.insert(i, child);
+                }
             }
         }
         Some(true)
@@ -1536,6 +1549,37 @@ mod tests {
         check(&doc, 1.0, hidden, &[14, 9, 15, 16]);
         assert!(doc.redo() && doc.redo());
         check(&doc, 1.0, hidden, &[9, 17, 18]);
+    }
+
+    #[test]
+    fn paired_removal_and_insertion_keep_siblings_in_both_orders_and_on_undo() {
+        use lumora_core::annotate::Command;
+
+        for insert_first in [false, true] {
+            for (from, to) in [(0, 2), (2, 0), (0, 0)] {
+                let mut doc = Document::new(Size::new(160.0, 90.0));
+                let badge = Shape::Step { center: Point::ZERO };
+                let ids = doc.add_many(vec![redaction(0), badge, redaction(1), redaction(2)], Style::default());
+                let mut check = check_reloads();
+                check(&doc, 1.0, None, &[1, 2, 3, 4]);
+                let item = Annotation { id: 100, shape: redaction(3), style: Style::default() };
+                let index = to + usize::from(insert_first && from < to);
+                let insert = Command::Insert { index, item };
+                if insert_first {
+                    assert!(doc.execute(insert) && doc.remove(ids[from]));
+                } else {
+                    assert!(doc.remove(ids[from]) && doc.execute(insert));
+                }
+                let mut expected = vec![1, 2, 3, 4];
+                expected.remove(from);
+                expected.insert(to, 5);
+                check(&doc, 1.0, None, &expected);
+                assert!(doc.undo() && doc.undo());
+                let mut restored = [1, 2, 3, 4];
+                restored[from] = 6;
+                check(&doc, 1.0, None, &restored);
+            }
+        }
     }
 
     #[test]

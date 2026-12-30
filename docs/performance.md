@@ -11546,6 +11546,55 @@ When a style change and a badge insertion or removal land in the same frame, the
 
 **繁體中文** · N 為初始圖層數。每份樣本計時 8 幀改動和 8 幀復原兩步後的恢復，涵蓋熱快取同步和父圖層清單準備。編輯、復原、`render_all` 核對和 macOS 原生繪製均不計時。兩版在 Linux x86_64、EPYC 9D25 的 CPU 1 上隔離建置，使用 rustc 1.99.1、thin LTO、單個程式碼產生單元和同一新版基準，僅 `layers.rs` 不同。每組按 AB BA BA AB 依序執行，每個行程每項預熱 1 次、取樣 9 次。TSV 單位為毫秒，P95 為最大值。表中為 A → B（耗時變化，B 勝數）。每項取 4 個行程 P50 的中位數，分組合計使用未捨入值，勝數按每對內的合計比較。各分組有重疊。
 
+## Live editor layers, fifteenth pass · 编辑器图层合成第十五轮 · 編輯器圖層合成第十五輪
+
+**X15** · [Raw data · 原始数据 · 原始資料](performance-editor-reconcile-15.tsv) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs) · [Layers · 图层 · 圖層](../crates/lumora-ui/src/editor/layers.rs) · Lumora 0.7.0 · A = `d25cbbef1a72` · B = `work`
+
+**English** · When a frame removes one ordinary layer and inserts another, the cache now rotates just the interval between their positions and overwrites the vacated child. Either edit can come first. Badge insertions and removals keep the existing renumbering path. Across 32 and 1,024 layers, the four target cases together took 40.69–44.47% less time and won all 16 pairs. The two 1,024-layer cases each won 16/16.
+
+**简体中文** · 同一帧删除一个普通图层并插入另一个时，缓存只旋转两个位置之间的区间，再覆盖腾出的子层。两种编辑顺序都适用。徽标增删沿用原编号逻辑。32 层和 1,024 层共 4 项目标场景合计耗时下降 40.69% 至 44.47%，合计耗时在 16 对中均更短。两个 1,024 层场景各自均胜 16 对。
+
+**繁體中文** · 同一幀刪除一個普通圖層並插入另一個時，快取只旋轉兩個位置之間的區間，再覆寫騰出的子圖層。兩種編輯順序都適用。徽標增刪沿用原編號邏輯。32 層和 1,024 層共 4 項目標情境合計耗時下降 40.69% 至 44.47%，合計耗時在 16 對中均更短。兩個 1,024 層情境各自均勝 16 對。
+
+| P50 · µs / 16 | 1 | 2 | 3 | 4 · Reversed · 反序 |
+| --- | ---: | ---: | ---: | ---: |
+| X15 (4) | 155.284 → 88.066 (-43.29%, 4/4) | 158.256 → 87.884 (-44.47%, 4/4) | 152.721 → 90.576 (-40.69%, 4/4) | 156.190 → 89.390 (-42.77%, 4/4) |
+| `remove_insert_32` | 5.292 → 4.100 (-22.51%, 3/4) | 5.383 → 4.080 (-24.21%, 4/4) | 5.288 → 4.120 (-22.09%, 4/4) | 5.313 → 4.261 (-19.80%, 3/4) |
+| `insert_remove_32` | 5.472 → 4.066 (-25.70%, 3/4) | 5.535 → 4.065 (-26.56%, 4/4) | 5.487 → 4.061 (-25.99%, 4/4) | 5.360 → 4.180 (-22.00%, 3/4) |
+| `remove_insert_1024` | 72.003 → 40.536 (-43.70%, 4/4) | 72.258 → 40.330 (-44.19%, 4/4) | 70.936 → 42.218 (-40.48%, 4/4) | 71.828 → 40.902 (-43.06%, 4/4) |
+| `insert_remove_1024` | 72.518 → 39.364 (-45.72%, 4/4) | 75.080 → 39.410 (-47.51%, 4/4) | 71.010 → 40.176 (-43.42%, 4/4) | 73.690 → 40.047 (-45.65%, 4/4) |
+| Controls · 对照 · 對照 (58) | 9604.819 → 9477.217 (-1.33%, 2/4) | 9434.698 → 9433.466 (-0.01%, 2/4) | 9482.893 → 9598.908 (+1.22%, 2/4) | 9478.056 → 9331.406 (-1.55%, 3/4) |
+| All · 全部 (62) | 9760.103 → 9565.282 (-2.00%, 2/4) | 9592.954 → 9521.350 (-0.75%, 3/4) | 9635.614 → 9689.484 (+0.56%, 2/4) | 9634.246 → 9420.796 (-2.22%, 3/4) |
+
+**English** · Of 58 controls, 21, 22, 24 and 29 slowed down respectively. The first five rows below regressed in every run. The last three include the largest relative slowdown in each of runs 2–4. In run 3, `badge_remove_move_1024` rose 21.39% with two wins and two losses. It fell 2.28% in the reverse-order check. The sum over all 62 cases rose 0.56% in run 3. The cause remains undetermined.
+
+**简体中文** · 58 项对照中各组分别有 21、22、24、29 项变慢。下表前 5 项每组都变慢，末 3 项分别为第 2 至 4 组相对回退最大项。第 3 组 `badge_remove_move_1024` 耗时增加 21.39%，两快两慢，反序复测下降 2.28%。第 3 组全部 62 项合计耗时增加 0.56%。原因尚未确定。
+
+**繁體中文** · 58 項對照中各組分別有 21、22、24、29 項變慢。下表前 5 項每組都變慢，末 3 項分別為第 2 至 4 組相對退步最大項。第 3 組 `badge_remove_move_1024` 耗時增加 21.39%，兩快兩慢，反序複測下降 2.28%。第 3 組全部 62 項合計耗時增加 0.56%。原因尚未確定。
+
+| Δ · B wins · B 胜数 · B 勝數 | 1 | 2 | 3 | 4 |
+| --- | ---: | ---: | ---: | ---: |
+| `badge_insert_move_1024` | +3.59% · 1/4 | +2.05% · 1/4 | +1.16% · 2/4 | +0.55% · 2/4 |
+| `badge_remove_insert_32` | +1.47% · 2/4 | +2.18% · 0/4 | +1.11% · 0/4 | +0.91% · 0/4 |
+| `style_renumber_32` | +1.13% · 1/4 | +0.70% · 1/4 | +0.31% · 2/4 | +1.12% · 1/4 |
+| `style_removed_32` | +1.20% · 1/4 | +2.28% · 1/4 | +0.84% · 0/4 | +1.41% · 0/4 |
+| `style_added_32` | +1.82% · 1/4 | +0.95% · 0/4 | +2.10% · 1/4 | +1.28% · 1/4 |
+| `renumber_style_1024` | +0.54% · 2/4 | +2.49% · 1/4 | -1.28% · 3/4 | -0.86% · 2/4 |
+| `badge_remove_move_1024` | -1.10% · 3/4 | -0.85% · 4/4 | +21.39% · 2/4 | -2.28% · 2/4 |
+| `badge_remove_two_32` | -0.04% · 2/4 | -1.31% · 2/4 | +0.29% · 1/4 | +8.91% · 1/4 |
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-structural --short
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-reconcile --short
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-badge-style --short
+```
+
+**English** · Both isolated builds used Linux x86_64, EPYC 9D25 CPU 1, rustc 1.99.1, thin LTO, one codegen unit and the unchanged X14 workloads. Only `layers.rs` differed. Each side ran the three flags above in sequence. Runs 1–3 used AB BA BA AB, then run 4 reused the binaries in BA AB AB BA order. Each process warmed up once and took nine samples per case. A sample times warm cache sync and parent list preparation over eight changed frames and eight frames after undoing both edits. Editing, undo, `render_all` checks and native drawing are excluded. TSV values are in ms, P95 is the maximum. Tables show A → B, time change and B wins. Sum unrounded medians of four process P50s per case and compare sums within each pair for wins.
+
+**简体中文** · 两版均在 Linux x86_64、EPYC 9D25 的 CPU 1 上隔离构建，使用 rustc 1.99.1、thin LTO、单个代码生成单元及原 X14 负载，仅 `layers.rs` 不同。每版依次运行上面三组参数。第 1 至 3 组按 AB BA BA AB，第 4 组复用二进制，改为 BA AB AB BA。每进程每项预热 1 次、采样 9 次。每样本只计 8 帧改动和 8 帧撤销两步后的热缓存同步与父层列表准备，排除编辑、撤销、`render_all` 核对和原生绘制。TSV 单位为毫秒，P95 为最大值。表中给出 A → B、耗时变化和 B 胜数。每项取 4 个进程 P50 的中位数，用未舍入值求和，按每对内的合计比较胜负。
+
+**繁體中文** · 兩版均在 Linux x86_64、EPYC 9D25 的 CPU 1 上隔離建置，使用 rustc 1.99.1、thin LTO、單個程式碼產生單元及原 X14 負載，僅 `layers.rs` 不同。每版依序執行上面三組參數。第 1 至 3 組按 AB BA BA AB，第 4 組重用執行檔，改為 BA AB AB BA。每個行程每項預熱 1 次、取樣 9 次。每份樣本只計 8 幀改動和 8 幀復原兩步後的熱快取同步與父圖層清單準備，排除編輯、復原、`render_all` 核對和原生繪製。TSV 單位為毫秒，P95 為最大值。表中列出 A → B、耗時變化和 B 勝數。每項取 4 個行程 P50 的中位數，用未捨入值求和，按每對內的合計比較勝負。
+
 ## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
 
 **AF** · [TSV](performance-history-cleanup.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d2be636 + AF · Linux x86_64 · CPU 1 · rustc 1.99.1
