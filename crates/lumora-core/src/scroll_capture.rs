@@ -850,11 +850,29 @@ struct Cmp<'a> {
     a: &'a Sig,
     b: &'a Sig,
     cols: &'a [usize],
+    /// One for each selected column, zero for fixed cells.
+    mask: &'a [u8; CELLS],
     plain_a: Vec<bool>,
     plain_b: Vec<bool>,
 }
 
 impl Cmp<'_> {
+    // A fixed divider can leave several runs of moving content. Compare
+    // full rows in byte lanes and discard the fixed cells before summing.
+    // Keep one copy outside the different score iterators' dense loops.
+    #[inline(never)]
+    fn gapped_differences(&self, a: &[u8], b: &[u8]) -> usize {
+        if let (Some(a), Some(b)) = (a.first_chunk::<CELLS>(), b.first_chunk::<CELLS>()) {
+            let mut bad = 0u8;
+            for i in 0..CELLS {
+                bad += u8::from(!same(a[i], b[i])) & self.mask[i];
+            }
+            usize::from(bad)
+        } else {
+            self.cols.iter().filter(|&&c| !same(a[c], b[c])).count()
+        }
+    }
+
     /// Score the row pairs `(ya, yb)`; gives up (returning `None`) once more
     /// than `limit` of the possible cells differ.
     fn score(&self, pairs: impl Iterator<Item = (usize, usize)> + Clone, limit: f64) -> Option<Score> {
@@ -874,7 +892,7 @@ impl Cmp<'_> {
             let bad = if end - first == count {
                 differences(&ra[first..end], &rb[first..end])
             } else {
-                self.cols.iter().filter(|&&c| !same(ra[c], rb[c])).count()
+                self.gapped_differences(ra, rb)
             };
             s.bad += bad;
             s.total += count;
@@ -961,7 +979,8 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     }
 
     let allowed_changes = band - (FIXED_COLUMN * band as f64).ceil() as usize;
-    let cols: Vec<usize> = (0..a.cells).filter(|&c| changes.by_column[c] > allowed_changes).collect();
+    let mask = changes.by_column.map(|n| u8::from(n > allowed_changes));
+    let cols: Vec<usize> = (0..a.cells).filter(|&c| mask[c] != 0).collect();
     info.fixed_cells = a.cells - cols.len();
     if cols.is_empty() {
         // The band didn't move at all; whatever changed is in the bands.
@@ -973,6 +992,7 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
         plain_a: (0..h).map(|y| plain(a.row(y), &cols)).collect(),
         plain_b: (0..h).map(|y| plain(b.row(y), &cols)).collect(),
         cols: &cols,
+        mask: &mask,
     };
     // A rejected hint may need this again during the full search.
     let still_band =
@@ -2790,16 +2810,78 @@ mod tests {
     }
 
     #[test]
+    fn fixed_dividers_are_ignored_even_when_their_pixels_differ_at_the_matched_offset() {
+        let fixed = [0, 3, 27, 28, 55, 58, 62];
+        for width in [CELLS - 1, CELLS] {
+            let p = page(160, width);
+            let frame = |at| {
+                let mut f = view(&p, at, 113, 0, 0);
+                for (y, row) in f.data.chunks_exact_mut(width).enumerate() {
+                    for c in fixed {
+                        row[c] = (y * 23) as u8;
+                    }
+                }
+                f
+            };
+            for (from, to, expected) in [(0, 17, Push::Appended(17)), (17, 0, Push::Prepended(17))] {
+                let mut s = ScrollStitcher::new(MAX_HEIGHT);
+                assert_eq!(s.push(frame(from)), Push::Started);
+                let mut next = frame(to);
+                next.data[51 * width + 10] ^= 128; // One genuinely changed active cell.
+                assert_eq!(s.push(next), expected);
+                let info = s.last_match().unwrap();
+                assert_eq!(info.fixed_cells, fixed.len());
+                assert!(info.mismatch.unwrap() > 0.0);
+            }
+        }
+    }
+
+    fn score_selected<'a>(a: &'a Sig, b: &'a Sig, cols: &'a [usize], mask: &'a [u8; CELLS]) -> Cmp<'a> {
+        Cmp { a, b, cols, mask, plain_a: vec![false; a.height], plain_b: vec![false; b.height] }
+    }
+
+    #[test]
     fn scores_count_only_selected_columns_with_or_without_gaps() {
         let a = Sig { height: 1, cells: 8, data: vec![0, 30, 60, 90, 120, 150, 180, 210] };
         let b = Sig { height: 1, cells: 8, data: vec![7, 36, 50, 91, 128, 150, 173, 215] };
         for mask in 1..=u8::MAX {
             let cols: Vec<usize> = (0..a.cells).filter(|c| mask & (1 << c) != 0).collect();
-            let cmp = Cmp { a: &a, b: &b, cols: &cols, plain_a: vec![false], plain_b: vec![false] };
+            let active = std::array::from_fn(|c| u8::from(cols.contains(&c)));
+            let cmp = score_selected(&a, &b, &cols, &active);
             let expected = cols.iter().filter(|&&c| a.data[c].abs_diff(b.data[c]) > CELL_TOLERANCE).count();
             let score = cmp.score(std::iter::once((0, 0)), 1.0).unwrap();
             assert_eq!((score.bad, score.total), (expected, cols.len()), "mask={mask}");
             assert_eq!(cmp.score(std::iter::once((0, 0)), 0.0).is_some(), expected == 0);
+        }
+    }
+
+    #[test]
+    fn gapped_scores_match_selected_cells_across_the_full_row_boundary() {
+        for cells in [CELLS - 1, CELLS] {
+            let a = Sig { height: 3, cells, data: (0..3 * cells).map(|i| (i * 37) as u8).collect() };
+            let mut b = a.clone();
+            for (i, v) in b.data.iter_mut().enumerate() {
+                let delta = CELL_TOLERANCE + (i % 2) as u8;
+                *v = if *v < 128 { *v + delta } else { *v - delta };
+            }
+            for gap in 1..cells - 1 {
+                for stride in [1, 2, 7, cells - 1] {
+                    let cols: Vec<_> = (0..cells).step_by(stride).filter(|&c| c != gap).collect();
+                    let active = std::array::from_fn(|c| u8::from(cols.contains(&c)));
+                    let cmp = score_selected(&a, &b, &cols, &active);
+                    let mut bad = 0;
+                    let mut info = 0;
+                    for y in 0..3 {
+                        let n = cols.iter().filter(|&&c| a.row(y)[c].abs_diff(b.row(y)[c]) > CELL_TOLERANCE).count();
+                        bad += n;
+                        info += usize::from(n * 8 <= cols.len());
+                    }
+                    let pairs = (0..3).map(|y| (y, y));
+                    let s = cmp.score(pairs.clone(), 1.0).unwrap();
+                    assert_eq!((s.bad, s.total, s.info), (bad, 3 * cols.len(), info), "{cells} {gap} {stride}");
+                    assert_eq!(cmp.score(pairs, 0.0).is_some(), bad == 0);
+                }
+            }
         }
     }
 

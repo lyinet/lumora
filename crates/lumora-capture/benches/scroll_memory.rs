@@ -9,6 +9,8 @@
 //! `-- --stitch-6` also times upward scrolling with a fixed left sidebar.
 //! `-- --stitch-10` adds 1920 and 1919 px frames (uniform and uneven cells).
 //! `-- --stitch-11` also covers 2303, 2560 and 2559 px frames.
+//! `-- --stitch-12` runs a short set with and without a fixed divider.
+//! It prints one row per case with peak bytes and five raw times in ns.
 //! `-- --memory-2` also covers short captures, small steps and reversals.
 //! `-- --memory-3` repeats the short peak-memory set after the first-growth
 //! reservation change.
@@ -140,6 +142,11 @@ impl Case {
     }
 
     fn sample(&self, page: &[u8], hinted: bool) -> (usize, u128) {
+        let fixed = (self.sidebar != 0).then_some(self.sidebar * CELLS / self.width);
+        self.sample_checked(page, hinted, fixed, false)
+    }
+
+    fn sample_checked(&self, page: &[u8], hinted: bool, fixed: Option<usize>, mark_overlap: bool) -> (usize, u128) {
         let base = begin_peak();
         let mut ns = 0;
         let mut stitcher = ScrollStitcher::new(MAX_HEIGHT);
@@ -165,13 +172,24 @@ impl Case {
             };
             // The live peak includes one input frame. Only charge the
             // stitcher for pushing it and assembling the final image.
-            let frame = self.frame(page, pos * self.step);
+            let mut frame = self.frame(page, pos * self.step);
+            if mark_overlap && i > 0 {
+                // One white cell at mid-height changes the overlap but never
+                // the appended rows. The synthetic page has no white cells.
+                let mid = self.height / 2 * self.width;
+                let cell = |x| (mid + self.width * x / CELLS) * 4;
+                frame.data[cell(10)..cell(11)].fill(255);
+            }
             let start = Instant::now();
             let push = stitcher.push_hinted(frame, hint);
             ns += start.elapsed().as_nanos();
             assert_eq!(push, expected);
-            if self.sidebar != 0 && i > 0 {
-                assert_eq!(stitcher.last_match().unwrap().fixed_cells, self.sidebar * CELLS / self.width);
+            if let Some(count) = fixed.filter(|_| i > 0) {
+                let info = stitcher.last_match().unwrap();
+                assert_eq!(info.fixed_cells, count);
+                if mark_overlap {
+                    assert!(info.mismatch.unwrap() > 0.0);
+                }
             }
         }
         let start = Instant::now();
@@ -216,7 +234,53 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
     }
 }
 
+fn short_stitch_cases() {
+    // Width, fixed centre divider, transient mark, scroll hints.
+    let mut cases = [
+        ("split", 1280, true, true, false),
+        ("split_1366", 1366, true, true, false),
+        ("split_2560", 2560, true, true, false),
+        ("split_clean", 1280, true, false, true),
+        ("dense_marked", 1280, false, true, false),
+        ("down", 1280, false, false, true),
+        ("uneven", 1366, false, false, true),
+        ("w2560", 2560, false, false, true),
+    ];
+    if std::env::args().any(|arg| arg == "--reverse") {
+        cases.reverse();
+    }
+    for (name, width, divider, mark, hinted) in cases {
+        let case = Case {
+            width,
+            height: 800,
+            header: 32,
+            footer: 16,
+            sidebar: 0,
+            step: 240,
+            positions: &[0, 1, 2, 3, 4, 5, 6, 7],
+        };
+        let mut data = page(width, case.height + 7 * case.step, 0);
+        if divider {
+            for row in data.chunks_exact_mut(width * 4) {
+                row[width * 30 / CELLS * 4..width * 34 / CELLS * 4].fill(255);
+            }
+        }
+        let run = || case.sample_checked(&data, hinted, Some(if divider { 4 } else { 0 }), mark);
+        let peak = run().0;
+        let times = std::array::from_fn::<_, 5, _>(|_| {
+            let (bytes, ns) = run();
+            assert_eq!(bytes, peak);
+            ns
+        });
+        println!("{name}\t{peak}\t{}\t{}\t{}\t{}\t{}", times[0], times[1], times[2], times[3], times[4]);
+    }
+}
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--stitch-12") {
+        short_stitch_cases();
+        return;
+    }
     let extended = std::env::args().any(|arg| arg == "--stitch-11");
     let wide = extended || std::env::args().any(|arg| arg == "--stitch-10");
     let sidebar = wide || std::env::args().any(|arg| arg == "--stitch-6");
