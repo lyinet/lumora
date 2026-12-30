@@ -44,18 +44,20 @@ pub fn is_cjk(c: char) -> bool {
 }
 
 pub(crate) fn joiner(left: &str, right: &str) -> &'static str {
-    if joins_without_space(left, right) {
+    if ends_in_cjk(left) && attaches_to_cjk(right) {
         ""
     } else {
         " "
     }
 }
 
-fn joins_without_space(left: &str, right: &str) -> bool {
+fn ends_in_cjk(text: &str) -> bool {
     // An ASCII final byte rules out CJK without decoding either boundary.
-    left.as_bytes().last().is_some_and(|b| !b.is_ascii())
-        && left.ends_with(is_cjk)
-        && right.starts_with(|c: char| c.is_ascii_punctuation() || is_cjk(c))
+    text.as_bytes().last().is_some_and(|b| !b.is_ascii()) && text.ends_with(is_cjk)
+}
+
+fn attaches_to_cjk(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_punctuation() || is_cjk(c))
 }
 
 /// Vertical overlap of two boxes as a fraction of the shorter one.
@@ -402,25 +404,52 @@ fn join_rows<'a, R>(
 
 fn append_runs<'a>(out: &mut String, runs: impl Iterator<Item = &'a TextBox>) {
     let start = out.len();
+    // Carry the last visible edge within this row. Blanks leave it intact.
+    let mut prev_cjk = false;
     for b in runs {
-        let t = match b.text.as_bytes() {
-            [b'!'..=b'~'] | [b'!'..=b'~', .., b'!'..=b'~'] => b.text.as_str(),
-            // A single three-byte scalar from U+3000 up is nonblank
-            // except for the ideographic space itself.
-            [0xe3..=0xef, _, _] if b.text != "\u{3000}" => b.text.as_str(),
-            // In valid UTF-8 these lead bytes put both edges at U+4000
-            // or above, beyond the last Unicode whitespace character.
-            [0xe4..=0xef, .., 0xe4..=0xef, _, _] => b.text.as_str(),
-            _ => b.text.trim(),
-        };
-        // Aligned rows may contain blank runs, including at the left edge.
-        if t.is_empty() {
+        let text = b.text.as_str();
+        let bytes = text.as_bytes();
+        // Printable ASCII edges need neither trimming nor a final UTF-8
+        // lookup. Interior characters can belong to any script.
+        if let [first @ b'!'..=b'~'] | [first @ b'!'..=b'~', .., b'!'..=b'~'] = bytes {
+            if out.len() != start && !(prev_cjk && first.is_ascii_punctuation()) {
+                out.push(' ');
+            }
+            if bytes.len() == 1 {
+                out.push(char::from(*first));
+            } else {
+                out.push_str(text);
+            }
+            prev_cjk = false;
             continue;
         }
-        if out.len() != start && !joins_without_space(out, t) {
+        let t = match bytes {
+            // Both edges start at U+4000 or higher, beyond the last space.
+            [0xe4..=0xef, .., 0xe4..=0xef, _, _] => text,
+            // U+3000 is the only whitespace scalar in this range.
+            [0xe3..=0xef, _, _] if text != "\u{3000}" => text,
+            _ => {
+                let t = text.trim();
+                if t.is_empty() {
+                    continue;
+                }
+                t
+            }
+        };
+        let (attach, last_cjk) = match t.as_bytes() {
+            // One three-byte scalar, even after trimming. Classify it once
+            // for both edges instead of decoding it again on the next run.
+            [0xe0..=0xef, _, _] => {
+                let cjk = t.starts_with(is_cjk);
+                (prev_cjk && cjk, cjk)
+            }
+            _ => (prev_cjk && attaches_to_cjk(t), ends_in_cjk(t)),
+        };
+        if out.len() != start && !attach {
             out.push(' ');
         }
         out.push_str(t);
+        prev_cjk = last_cjk;
     }
 }
 
@@ -669,6 +698,38 @@ mod tests {
             assert_eq!(assemble(&boxes), expected);
             boxes.reverse();
             assert_eq!(assemble(&boxes), expected);
+        }
+    }
+
+    #[test]
+    fn spacing_tracks_the_previous_visible_run_within_each_row() {
+        // Mix single scalars, different leading and trailing scripts and
+        // empty runs. Compute expected spacing directly from Unicode scalars.
+        let glyphs =
+            ["", " ", "\u{3000}", "!", "！", "1", "A", "字", "あ", "한", "。", "é", "🦀", "𠀀", "\u{a000}", "\u{ffff}"];
+        let mixed = ["あ漢", "A漢", "字B", " A ", "\t字\u{a0}", "。!", "!字", "字 字", "\u{3000}。"];
+        let runs: Vec<_> = glyphs.into_iter().chain(mixed).map(|w| tb(w, 0.0, 0.0, 1.0)).collect();
+        for a in &runs {
+            for b in &runs {
+                for c in &runs {
+                    let row = [a, b, c];
+                    let mut expected = String::from("前\n");
+                    let mut previous = None;
+                    for t in row.map(|r| r.text.trim()).into_iter().filter(|t| !t.is_empty()) {
+                        if let Some(left) = previous {
+                            let right = t.chars().next().unwrap();
+                            if !is_cjk(left) || !(right.is_ascii_punctuation() || is_cjk(right)) {
+                                expected.push(' ');
+                            }
+                        }
+                        expected.push_str(t);
+                        previous = t.chars().next_back();
+                    }
+                    let mut actual = String::from("前\n");
+                    append_runs(&mut actual, row.into_iter());
+                    assert_eq!(actual, expected, "{row:?}");
+                }
+            }
         }
     }
 

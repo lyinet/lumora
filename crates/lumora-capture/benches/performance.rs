@@ -10,6 +10,7 @@
 //! Append `-- --ocr-batch-8` for single-character runs and Unicode whitespace.
 //! Append `-- --ocr-batch-9` for aligned rows with changing column order.
 //! Append `-- --ocr-batch-10` for Han and kana runs, mixed edges and whitespace.
+//! Append `-- --ocr-batch-11` for Hangul, punctuation, script changes and multi-character runs.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -404,6 +405,19 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
                 ("kana", ["ひ", "ら", "が", "な", "カ", "ナ", "。"], "ひらがなカナ。"),
                 ("mixed_edges", ["中文", "字A", "B字", "繁體", "!", "한글", "🦀"], "中文字A B字繁體! 한글 🦀"),
                 ("whitespace", ["　", "　前", "\u{a0}", "後\t", " ", "。", "\u{2003}A "], "前後。 A"),
+            ] {
+                let batch = ocr_pages_with_runs(&words, suffix);
+                measure(case, &batch.split, &batch.expected);
+            }
+        }
+        if pass >= 11 {
+            // Keep seven runs per label. Exercise both edges of the same
+            // glyph, intervening blanks, and runs with unlike edges.
+            for (case, words, suffix) in [
+                ("hangul", ["화", "면", "갈", "무", "리", "중", "。"], "화면갈무리중。"),
+                ("punct", ["文", "　", "!", "字", "。", ",", "?"], "文! 字。, ?"),
+                ("switches", ["字", "A", "あ", "한", "€", "文", "🦀"], "字 A あ한 € 文 🦀"),
+                ("words", ["編輯", "文字", "かな", "交A", "B界", "한글", "です"], "編輯文字かな交A B界한글です"),
             ] {
                 let batch = ocr_pages_with_runs(&words, suffix);
                 measure(case, &batch.split, &batch.expected);
@@ -1006,6 +1020,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-11") {
+        ocr_batch_refresh(11);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-10") {
