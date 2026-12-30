@@ -562,8 +562,43 @@ fn an_overtaken_pair_trial_needs_a_quiet_second() {
 }
 
 #[test]
+fn overdue_pair_history_starts_when_the_original_extension_is_spent() {
+    let start = Instant::now();
+    let tick = Duration::from_nanos(1);
+    for fps in 30..=60 {
+        let period = Duration::from_secs(1) / fps;
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        let cutoff = long - VIDEO_RETRY_DELAY;
+        for offset in [cutoff - tick, cutoff, cutoff + tick] {
+            // The replacement is exactly on time. Only the original
+            // timer has any dispatch lag, equal to the replacement offset.
+            let mut slot = VideoRetry::new(fps);
+            direct(&mut slot);
+            overdue_miss(&mut slot, start, offset, Duration::ZERO);
+            assert_eq!(busy(&mut slot, start + period), (long - offset).max(VIDEO_RETRY_DELAY));
+
+            // A single nanosecond of remaining backoff makes this a
+            // regular short miss instead of the first overdue pair.
+            let mut slot = VideoRetry::new(fps);
+            direct(&mut slot);
+            overdue_miss(&mut slot, start, offset, Duration::ZERO);
+            direct(&mut slot);
+            overdue_miss(&mut slot, start + period * 2, period, Duration::ZERO);
+            direct(&mut slot);
+            let at = start + period * 5;
+            let expected = if offset >= cutoff {
+                Retry::Defer(cutoff)
+            } else {
+                Retry::Probe { sample: (), replacement_due: Some(at + period + VIDEO_RETRY_DELAY) }
+            };
+            assert_eq!(poll_pair(&mut slot, at, period, Duration::ZERO), expected, "{fps} fps, {offset:?}");
+        }
+    }
+}
+
+#[test]
 fn repeated_overdue_replacement_charges_only_its_own_dispatch_lag() {
-    for fps in [30, 60] {
+    for fps in 30..=60 {
         let period = Duration::from_secs(1) / fps;
         let long = Duration::from_micros(750_000 / u64::from(fps));
         let cutoff = long - VIDEO_RETRY_DELAY;
@@ -577,6 +612,17 @@ fn repeated_overdue_replacement_charges_only_its_own_dispatch_lag() {
             direct(&mut slot);
             overdue_miss(&mut slot, start + period * 4, period, lag);
             assert_eq!(busy(&mut slot, start + period * 6), (long - lag).max(VIDEO_RETRY_DELAY));
+
+            // At the exact cutoff the replacement has no extension left.
+            // It must not consume the next trial's one-second cooldown.
+            let again = start + Duration::from_millis(300);
+            direct(&mut slot);
+            overdue_miss(&mut slot, again, period, Duration::ZERO);
+            short_miss(&mut slot, again + period * 2, Duration::ZERO);
+            direct(&mut slot);
+            overdue_miss(&mut slot, again + period * 4, period, Duration::ZERO);
+            let expected = if lag < cutoff { VIDEO_RETRY_DELAY } else { long };
+            assert_eq!(busy(&mut slot, again + period * 6), expected, "{fps} fps, {lag:?}");
         }
     }
 }

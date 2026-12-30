@@ -293,20 +293,11 @@ impl<T> VideoRetry<T> {
         self.backoff_after_miss(now, due, replacement_due);
     }
 
-    /// Only discount the superseded frame's wait when the previous burst
-    /// also had an overdue replacement followed by a missed short probe.
-    fn short_probe_deadline(&mut self, now: Instant, due: Instant, overdue: Option<Instant>) -> Instant {
-        let Some(latest) = overdue else { return due };
-        if !matches!(self.burst, Burst::Confirming(MissPattern::AfterOverdue))
-            || now.saturating_duration_since(latest) >= Duration::new(0, self.late_delay_ns - SHORT_NS)
-        {
-            return due;
-        }
-        if self.allow_overdue_trial(now) {
-            latest
-        } else {
-            due
-        }
+    // At the boundary dispatch has already consumed the whole extension.
+    // An overflowing deadline is later than any representable callback.
+    fn extension_spent(&self, now: Instant, due: Instant) -> bool {
+        let extension = Duration::new(0, self.late_delay_ns - SHORT_NS);
+        due.checked_add(extension).is_some_and(|limit| now >= limit)
     }
 
     // An abrupt recovery can overtake a longer wait. Require a quiet
@@ -392,23 +383,34 @@ impl<T> VideoRetry<T> {
     // Recheck the burst after backoff, which can end a run of misses.
     #[inline(never)]
     fn learn_after_miss(&mut self, now: Instant, due: Instant, replacement_due: Option<Instant>) {
-        let overdue = replacement_due.filter(|&latest| latest > due);
-        let deadline = self.short_probe_deadline(now, due, overdue);
-        self.backoff(now.saturating_duration_since(deadline));
+        if let Some(latest) = replacement_due.filter(|&latest| latest > due) {
+            // Only a matching prior burst can discount the superseded wait.
+            // A trial cannot itself be evidence for another borrowed wait.
+            if matches!(self.burst, Burst::Confirming(MissPattern::AfterOverdue))
+                && !self.extension_spent(now, latest)
+                && self.allow_overdue_trial(now)
+            {
+                self.backoff(now.saturating_duration_since(latest));
+                return;
+            }
+
+            // A replacement often arrives a full frame late. Once dispatch
+            // has consumed the extension, backoff would keep the 8 ms wait.
+            if self.delay_ns == SHORT_NS && self.extension_spent(now, due) {
+                self.schedule =
+                    Schedule::Hinted(now + Duration::new(0, self.hint_window_ns()), self.overdue_hint(now, latest));
+                self.burst = Burst::Learning(MissPattern::Ordinary);
+                return;
+            }
+        }
+
+        self.backoff(now.saturating_duration_since(due));
         if self.delay_ns == SHORT_NS {
-            // Dispatch already supplied the whole wait. Do not count a
-            // subsequent busy frame in this burst as another isolated miss.
+            // A short miss late enough to consume its own extension must
+            // not count as another isolated miss in this burst.
             if matches!(self.burst, Burst::Learning(_) | Burst::Confirming(_)) {
-                if let Some(latest) = overdue {
-                    self.schedule =
-                        Schedule::Hinted(now + Duration::new(0, self.hint_window_ns()), self.overdue_hint(now, latest));
-                }
                 self.burst = Burst::Learning(MissPattern::Ordinary);
             }
-            return;
-        };
-        // The trial itself is not evidence for borrowing another long wait.
-        if deadline != due {
             return;
         }
         if !Self::cooldown_elapsed(self.trial_started, now) {
