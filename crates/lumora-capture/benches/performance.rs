@@ -12,6 +12,7 @@
 //! Append `-- --ocr-batch-10` for Han and kana runs, mixed edges and whitespace.
 //! Append `-- --ocr-batch-11` for Hangul, punctuation, script changes and multi-character runs.
 //! Append `-- --ocr-batch-12` for nested, touching and half-overlapping rows.
+//! Append `-- --ocr-batch-13` for multi-character words, padding and mixed script boundaries.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -290,6 +291,22 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
             )
         });
     };
+    let measure_whole = |cjk_case: &str, padded_case: &str| {
+        let mut cjk = pages.whole.clone();
+        for line in cjk.iter_mut().flatten() {
+            line.text = format!("截图 {} 擷取", line.text);
+        }
+        let expected: Vec<_> = pages
+            .expected
+            .iter()
+            .map(|page| page.lines().map(|s| format!("截图 {s} 擷取")).collect::<Vec<_>>().join("\n"))
+            .collect();
+        measure(cjk_case, &cjk, &expected);
+        for line in cjk.iter_mut().flatten() {
+            line.text = format!("\u{3000}{}\u{a0}", line.text);
+        }
+        measure(padded_case, &cjk, &expected);
+    };
     measure("lines", &pages.whole, &pages.expected);
     if pass >= 5 {
         measure("runs", &pages.split, &pages.expected);
@@ -459,6 +476,32 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
                 .collect();
             measure("late_split", &runs, &expected);
         }
+        if pass >= 13 {
+            measure_whole("cjk_lines", "padded_lines");
+            // Keep the same label and seven observations per row, including
+            // mixed boundaries where the next separator depends on the last word.
+            for (case, words, suffix) in [
+                ("han_words", ["截图", "編輯", "測試", "搜索", "選取", "文字", "中文"], "截图編輯測試搜索選取文字中文"),
+                (
+                    "kana_words",
+                    ["かな", "カナ", "画像", "編集", "テスト", "本文", "です"],
+                    "かなカナ画像編集テスト本文です",
+                ),
+                (
+                    "padded_words",
+                    ["　截图", "編輯　", "\t文字", "  ", "　検索　", "かな\u{a0}", " 한글 "],
+                    "截图編輯文字検索かな한글",
+                ),
+                (
+                    "mixed_words",
+                    ["一頁", "A界", "編輯!", ",字", "🦀文", "圖A", "檔案"],
+                    "一頁 A界編輯! ,字 🦀文圖A 檔案",
+                ),
+            ] {
+                let batch = ocr_pages_with_runs(&words, suffix);
+                measure(case, &batch.split, &batch.expected);
+            }
+        }
         return;
     }
     let mut varied = pages.whole.clone();
@@ -468,20 +511,7 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
         }
     }
     measure("varied", &varied, &pages.expected);
-    let mut cjk = pages.whole.clone();
-    for line in cjk.iter_mut().flatten() {
-        line.text = format!("截图 {} 擷取", line.text);
-    }
-    let expected: Vec<_> = pages
-        .expected
-        .iter()
-        .map(|page| page.lines().map(|s| format!("截图 {s} 擷取")).collect::<Vec<_>>().join("\n"))
-        .collect();
-    measure("cjk", &cjk, &expected);
-    for line in cjk.iter_mut().flatten() {
-        line.text = format!("\u{3000}{}\u{a0}", line.text);
-    }
-    measure("padded", &cjk, &expected);
+    measure_whole("cjk", "padded");
     measure("runs", &pages.split, &pages.expected);
 }
 
@@ -1056,6 +1086,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-13") {
+        ocr_batch_refresh(13);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-12") {

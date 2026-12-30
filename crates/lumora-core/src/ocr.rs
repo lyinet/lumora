@@ -104,8 +104,8 @@ fn try_local_sort(runs: &mut [(&TextBox, f64)], before: impl Fn(f64, f64) -> boo
 
 #[inline]
 fn has_text(b: &TextBox) -> bool {
-    // A printable ASCII first byte already proves the run is nonblank.
-    b.text.as_bytes().first().is_some_and(u8::is_ascii_graphic) || b.text.chars().any(|c| !c.is_whitespace())
+    // Graphic ASCII and scalars starting at U+4000 cannot be whitespace.
+    matches!(b.text.as_bytes(), [b'!'..=b'~' | 0xe4.., ..]) || b.text.chars().any(|c| !c.is_whitespace())
 }
 
 fn sorted_runs(boxes: &[TextBox]) -> Vec<(&TextBox, f64)> {
@@ -279,7 +279,7 @@ fn ordered_lines<'a>(boxes: impl Iterator<Item = &'a TextBox> + Clone) -> Option
         bottom = r.max_y();
         capacity += b.text.len() + 2;
     }
-    Some(join_lines(boxes.map(|b| (&b.rect, std::iter::once(b))), capacity))
+    Some(join_whole_lines(boxes, capacity))
 }
 
 /// Disjoint, aligned rows can be put in reading order independently.
@@ -356,7 +356,7 @@ pub fn assemble(boxes: &[TextBox]) -> String {
     let mut sorted = sorted_runs(boxes);
     let capacity = sorted.iter().map(|(b, _)| b.text.len() + 2).sum();
     if separate_lines(&sorted) {
-        return join_lines(sorted.iter().map(|(b, _)| (&b.rect, std::iter::once(*b))), capacity);
+        return join_whole_lines(sorted.iter().map(|(b, _)| *b), capacity);
     }
     if let Some(rows) = contiguous_rows(&sorted) {
         for row in &rows {
@@ -369,6 +369,22 @@ pub fn assemble(boxes: &[TextBox]) -> String {
     }
     let lines = group_lines(sorted);
     join_lines(lines.iter().map(|line| (&line.rect, line.boxes.iter().copied())), capacity)
+}
+
+fn trim_run(text: &str) -> &str {
+    match text.as_bytes() {
+        [b'!'..=b'~'] | [b'!'..=b'~', .., b'!'..=b'~'] => text,
+        // Both edges start at U+4000 or higher, beyond the last space.
+        [0xe4..=0xef, .., 0xe4..=0xef, _, _] => text,
+        // U+3000 is the only whitespace scalar in this range.
+        [0xe3..=0xef, _, _] if text != "\u{3000}" => text,
+        _ => text.trim(),
+    }
+}
+
+// A whole line needs trimming, but neither edge can affect another run.
+fn join_whole_lines<'a>(lines: impl Iterator<Item = &'a TextBox> + Clone, capacity: usize) -> String {
+    join_rows(lines.map(|b| (&b.rect, b.text.as_str())), capacity, |out, text| out.push_str(trim_run(text)))
 }
 
 fn join_lines<'a, I: Iterator<Item = &'a TextBox>>(
@@ -405,6 +421,12 @@ fn join_rows<'a, R>(
     out
 }
 
+// In valid UTF-8 these prefixes cover exactly U+4E00..=U+9FFF and
+// U+3040..=U+30FF. Other scripts and punctuation still use is_cjk.
+fn common_cjk(lead: u8, second: u8) -> bool {
+    matches!((lead, second), (0xe5..=0xe9, _) | (0xe4, 0xb8..) | (0xe3, 0x81..=0x83))
+}
+
 fn append_runs<'a>(out: &mut String, runs: impl Iterator<Item = &'a TextBox>) {
     let start = out.len();
     // Carry the last visible edge within this row. Blanks leave it intact.
@@ -426,19 +448,25 @@ fn append_runs<'a>(out: &mut String, runs: impl Iterator<Item = &'a TextBox>) {
             prev_cjk = false;
             continue;
         }
-        let t = match bytes {
-            // Both edges start at U+4000 or higher, beyond the last space.
-            [0xe4..=0xef, .., 0xe4..=0xef, _, _] => text,
-            // U+3000 is the only whitespace scalar in this range.
-            [0xe3..=0xef, _, _] if text != "\u{3000}" => text,
-            _ => {
-                let t = text.trim();
-                if t.is_empty() {
-                    continue;
-                }
-                t
-            }
+        // A matching lead three bytes from the end starts the final scalar.
+        // Neither edge needs trimming, regardless of the word's interior.
+        let cjk = match bytes {
+            [a, b, _] => common_cjk(*a, *b),
+            [a, b, _, .., x, y, _] => common_cjk(*a, *b) && common_cjk(*x, *y),
+            _ => false,
         };
+        if cjk {
+            if out.len() != start && !prev_cjk {
+                out.push(' ');
+            }
+            out.push_str(text);
+            prev_cjk = true;
+            continue;
+        }
+        let t = trim_run(text);
+        if t.is_empty() {
+            continue;
+        }
         let (attach, last_cjk) = match t.as_bytes() {
             // One three-byte scalar, even after trimming. Classify it once
             // for both edges instead of decoding it again on the next run.
@@ -766,11 +794,27 @@ mod tests {
     }
 
     #[test]
+    fn common_cjk_prefixes_match_the_scalar_ranges() {
+        // Exhaust every three-byte scalar, including all prefix boundaries.
+        for c in '\u{800}'..='\u{ffff}' {
+            let mut buf = [0; 4];
+            let text = c.encode_utf8(&mut buf);
+            let bytes = text.as_bytes();
+            let fast = common_cjk(bytes[0], bytes[1]);
+            assert_eq!(fast, matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'), "{c:?}");
+            if fast {
+                assert!(is_cjk(c) && !c.is_whitespace());
+            }
+            assert_eq!(trim_run(text), text.trim());
+        }
+    }
+
+    #[test]
     fn run_edges_match_unicode_trim_and_spacing() {
         let edges = [
             "", " ", "\t", "\u{b}", "\u{85}", "\u{a0}", "\u{1680}", "\u{200a}", "\u{2028}", "\u{202f}", "\u{205f}",
-            "\u{2fff}", "\u{3000}", "、", "か", "\u{3fff}", "\u{4000}", "\u{4dff}", "一", "\u{9fff}", "\u{a000}", "한",
-            "\u{ffff}", "𠀀", "a", "!",
+            "\u{2fff}", "\u{3000}", "、", "か", "\u{3fff}", "\u{4000}", "\u{4dff}", "一", "\u{9fff}", "\u{303f}",
+            "\u{3040}", "\u{30ff}", "\u{3100}", "한글", "\u{a000}", "한", "\u{ffff}", "𠀀", "a", "!",
         ];
         for left in edges {
             for right in edges {
@@ -778,6 +822,8 @@ mod tests {
                     let raw = format!("{left}{middle}{right}");
                     let boxes = [tb("前", 0.0, 0.0, 1.0), tb(&raw, 1.0, 0.0, 1.0), tb("後", 2.0, 0.0, 1.0)];
                     let t = raw.trim();
+                    assert_eq!(trim_run(&raw), t, "{raw:?}");
+                    assert_eq!(has_text(&boxes[1]), !t.is_empty(), "{raw:?}");
                     let expected = if t.is_empty() {
                         "前後".to_string()
                     } else {
