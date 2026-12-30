@@ -1,0 +1,143 @@
+--- a/crates/lumora-core/src/recording/draft.rs
++++ b/crates/lumora-core/src/recording/draft.rs
+@@ -268,7 +268,12 @@
+                 INITIAL
+             } else {
+-                // A nearby mdat exhausted a full window. Coalesce the
+-                // next two windows only while fragments stay packed.
+-                let packed = matches!(hint, ReadHint::AfterMdat) && limit - base >= WINDOW as u64;
++                // Only a nearby payload can start coalescing. If a wide
++                // moof then pushes the media header past a packed window,
++                // keep that window size for the next read.
++                let packed = match hint {
++                    ReadHint::AfterMdat => limit - base >= WINDOW as u64,
++                    ReadHint::MediaHeader => limit - base == PACKED_WINDOW as u64,
++                    _ => false,
++                };
+                 let size = refill.size(hint);
+                 if packed {
+@@ -1293,4 +1298,48 @@
+
+     #[test]
++    fn packed_window_continues_across_media_headers_and_stops_at_eof() {
++        let mut bytes = boxes(&[b"ftyp", b"moov"]);
++        for _ in 0..18 {
++            append_sized_fragment(&mut bytes, 512, 136);
++        }
++        assert_eq!(
++            complete_reads(&bytes),
++            [(0, INITIAL), (536, WINDOW), (2616, PACKED_WINDOW), (7016, PACKED_WINDOW), (11552, 136)]
++        );
++        let error = complete_prefix_at(bytes.len() as u64, |buf, at| {
++            if at == 7016 {
++                return Err(io::ErrorKind::UnexpectedEof.into());
++            }
++            let start = at as usize;
++            buf.copy_from_slice(&bytes[start..start + buf.len()]);
++            Ok(())
++        });
++        assert_eq!(error.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
++    }
++
++    #[test]
++    fn media_header_can_only_renew_a_packed_window_without_a_jump() {
++        let mut bytes = boxes(&[b"ftyp", b"moov"]);
++        for _ in 0..12 {
++            append_sized_fragment(&mut bytes, 128, 520);
++        }
++        // A media header spilling out of a normal window cannot start coalescing.
++        assert_eq!(complete_reads(&bytes)[..3], [(0, INITIAL), (672, WINDOW), (2744, WINDOW)]);
++
++        for (moof, size) in [(2040, PACKED_WINDOW), (2041, 192)] {
++            let mut bytes = boxes(&[b"ftyp", b"moov"]);
++            for _ in 0..4 {
++                append_sized_fragment(&mut bytes, 512, 136);
++            }
++            let start = append_sized_fragment(&mut bytes, 2040, 136);
++            let last = append_fragment(&mut bytes, moof);
++            assert_eq!(
++                complete_reads(&bytes),
++                [(0, INITIAL), (536, WINDOW), (start, PACKED_WINDOW), (last + moof as usize, size)]
++            );
++        }
++    }
++
++    #[test]
+     fn packed_refill_covers_complete_words_and_propagates_errors() {
+         let mut prefix = boxes(&[b"ftyp", b"moov"]);
+--- a/crates/lumora-core/benches/recording_recovery.rs
++++ b/crates/lumora-core/benches/recording_recovery.rs
+@@ -14,4 +14,5 @@
+ //! --recovery-13 repeats the same cases with coalesced packed reads.
+ //! --recovery-14 widens one prediction after a compact group grows.
++//! --recovery-15 keeps a packed window across nearby media headers.
+ //! No decoder or AVFoundation dependency.
+ use lumora_core::recording::draft::complete_prefix;
+@@ -129,5 +130,5 @@
+     let args: Vec<_> = std::env::args().collect();
+     let has = |flag: &str| args.iter().any(|arg| arg == flag);
+-    let pass = (2..=14).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
++    let pass = (2..=15).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
+     let reverse = has("--reverse");
+     let focused = pass >= 3;
+@@ -155,4 +156,5 @@
+     let ax13 = ax12 && !has("--expect-ax12");
+     let ax14 = ax13 && !has("--expect-ax13");
++    let ax15 = ax14 && !has("--expect-ax14");
+     // After one run of k compact groups, probe only the middle k - 2.
+     let probe_saving = if ax12 { 1568 - 192 } else { 0 };
+@@ -323,5 +325,12 @@
+                 fragments(32, &[512]),
+                 12,
+-                if ax13 { (8, 192 + 3 * 2048 + 3 * 4096 + 1335) } else { (11, 19175) },
++                if ax15 {
++                    // Four packed reads now cover the run through the penultimate moof.
++                    (7, 192 + 2048 + 4 * 4096 + 687)
++                } else if ax13 {
++                    (8, 192 + 3 * 2048 + 3 * 4096 + 1335)
++                } else {
++                    (11, 19175)
++                },
+             ),
+         ]);
+--- a/scripts/bench_recording_ax12.py
++++ b/scripts/bench_recording_ax12.py
+@@ -1,4 +1,4 @@
+ #!/usr/bin/env python3
+-"""AX12/AX13/AX14 · Short MP4 recovery benchmark · 录屏恢复短基准 · 錄影復原短基準"""
++"""AX12–AX15 · Short MP4 recovery benchmark · 录屏恢复短基准 · 錄影復原短基準"""
+
+ import argparse
+@@ -11,5 +11,10 @@
+
+ # Keep the published comparisons reproducible after the scanner changes.
+-REVISIONS = {12: ("90fb284", "fb17dbb"), 13: ("94a36a83ebeb", "3c67f8ce6245"), 14: ("3c67f8ce6245", None)}
++REVISIONS = {
++    12: ("90fb284", "fb17dbb"),
++    13: ("94a36a83ebeb", "3c67f8ce6245"),
++    14: ("3c67f8ce6245", "e4d4e13ce620"),
++    15: ("e4d4e13ce620", None),
++}
+ SOURCE = Path("crates/lumora-core/src/recording/draft.rs")
+ BENCH = Path("crates/lumora-core/benches/recording_recovery.rs")
+@@ -41,5 +46,5 @@
+                 cmd = [root / version, f"--recovery-{rounds}"]
+                 policy = rounds - 1 if version == "base" else rounds
+-                if policy < 14:
++                if policy < 15:
+                     cmd.append(f"--expect-ax{policy}")
+                 reverse = run.startswith("reverse")
+@@ -74,4 +79,6 @@
+     group.add_argument("--ax14", dest="rounds", action="store_const", const=14,
+                        help="AX14 vs AX13, twice · 对比 AX14 与 AX13 两次 · 比較 AX14 與 AX13 兩次")
++    group.add_argument("--ax15", dest="rounds", action="store_const", const=15,
++                       help="AX15 vs AX14, twice · 对比 AX15 与 AX14 两次 · 比較 AX15 與 AX14 兩次")
+     rounds = parser.parse_args().rounds or 12
+     Path("target").mkdir(exist_ok=True)
+@@ -81,5 +88,5 @@
+     measure(root, rounds)
+     print(root / "report.tsv")
+-    if rounds == 14:
++    if rounds >= 14:
+         measure(root, rounds, "recheck.tsv")
+         print(root / "recheck.tsv")
