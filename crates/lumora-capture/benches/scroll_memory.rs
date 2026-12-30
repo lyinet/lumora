@@ -29,6 +29,8 @@
 //! after large jumps, longer scrolls and a reversal.
 //! `-- --memory-11` adds neighbouring fine-step lengths, sustained
 //! scrolling and deceleration at both ends.
+//! `-- --memory-12` runs eight short reversal cases, including large
+//! final jumps that force the export to grow either bitmap in chunks.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -293,13 +295,38 @@ fn main() {
     let fine_steps = large_jumps || std::env::args().any(|arg| arg == "--memory-5");
     let memory =
         fine_steps || std::env::args().any(|arg| matches!(arg.as_str(), "--memory-2" | "--memory-3" | "--memory-4"));
-    let timed = memory || sidebar || std::env::args().any(|arg| arg == "--stitch");
+    let export = std::env::args().any(|arg| arg == "--memory-12");
+    let timed = export || memory || sidebar || std::env::args().any(|arg| arg == "--stitch");
     let (width, height, header, footer, step) = if timed { (1280, 800, 32, 16, 240) } else { (256, 120, 0, 0, 37) };
     let down = Case { width, height, header, footer, sidebar: 0, step, positions: &[0, 1, 2, 3, 4, 5, 6, 7] };
     let up = Case { positions: &[7, 6, 5, 4, 3, 2, 1, 0], ..down };
     let mixed = Case { positions: &[2, 1, 0, 1, 2, 3, 4, 5], ..down };
     // Unequal signature cells span two neighbouring widths.
     let uneven = Case { width: 1366, ..down };
+    let both_ends = Case { positions: &[4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8], ..down };
+    let deep_down = Case { step: 480, ..both_ends };
+    let deep_up = Case { step: 480, positions: &[5, 6, 7, 6, 5, 4, 3, 2, 1, 0], ..down };
+    if export {
+        // A 280-row jump leaves 120 rows for the next export allocation.
+        let jump = Case { width: 640, height: 400, header: 16, footer: 8, step: 280, ..down };
+        let far = Case { width: 641, ..jump };
+        let far_down: &[usize] = &[8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let far_up: &[usize] = &[9, 10, 11, 12, 13, 14, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
+        report_cases::<5>(
+            [
+                ("mixed", mixed),
+                ("both_ends", both_ends),
+                ("deep_down", deep_down),
+                ("deep_up", deep_up),
+                ("turn_down", Case { positions: deep_down.positions, ..jump }),
+                ("turn_up", Case { positions: deep_up.positions, ..jump }),
+                ("far_down", Case { positions: far_down, ..far }),
+                ("far_up", Case { positions: far_up, ..far }),
+            ]
+            .into_iter(),
+        );
+        return;
+    }
     if memory {
         let cases = [
             ("two_down", Case { positions: &[0, 1], ..down }),
@@ -308,7 +335,7 @@ fn main() {
             ("six_down", Case { positions: &[0, 1, 2, 3, 4, 5], ..down }),
             ("small_steps", Case { step: 64, ..down }),
             ("ten_small", Case { step: 72, positions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], ..down }),
-            ("both_ends", Case { positions: &[4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8], ..down }),
+            ("both_ends", both_ends),
             ("down", down),
             ("up", up),
             ("mixed", mixed),
@@ -337,8 +364,8 @@ fn main() {
             let reversals = [
                 ("edge_down", Case { step: 560, positions: &[0, 1, 2], ..down }),
                 ("edge_up", Case { step: 560, positions: &[2, 1, 0], ..down }),
-                ("deep_down", Case { step: 480, positions: &[4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8], ..down }),
-                ("deep_up", Case { step: 480, positions: &[5, 6, 7, 6, 5, 4, 3, 2, 1, 0], ..down }),
+                ("deep_down", deep_down),
+                ("deep_up", deep_up),
             ];
             let fine_finishes = [
                 ("slow_down", Case { step: 16, positions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], ..down }),

@@ -1322,28 +1322,61 @@ fn append_reversed_rows(dest: &mut Vec<u8>, rows: &[u8], row_bytes: usize) {
     }
 }
 
-/// Transfer the top of the image first, releasing each chunk before the
-/// next reservation. For long reversals shift the lower bitmap just once.
-fn merge_up_rows(down: &mut Vec<u8>, header: usize, mut up: Vec<u8>, chunk: usize, row_bytes: usize) {
-    let len = up.len();
-    let rotate = len > 2 * chunk;
+/// Consume the source from the tail. Releasing each chunk before reserving
+/// the next keeps the extra live storage to one chunk for tight buffers.
+fn append_reversed_chunks(dest: &mut Vec<u8>, mut src: Vec<u8>, chunk: usize, row_bytes: usize) {
     loop {
-        let keep = up.len().saturating_sub(chunk);
-        let rows = &up[keep..];
-        if rotate {
-            down.reserve_exact(rows.len());
-            append_reversed_rows(down, rows, row_bytes);
-        } else {
-            insert_up_rows(down, header + (len - up.len()), rows, row_bytes);
-        }
+        let keep = src.len().saturating_sub(chunk);
+        let rows = &src[keep..];
+        dest.reserve_exact(rows.len());
+        append_reversed_rows(dest, rows, row_bytes);
         if keep == 0 {
             break;
         }
-        up.truncate(keep);
-        up.shrink_to_fit();
+        src.truncate(keep);
+        src.shrink_to_fit();
     }
-    if rotate {
+}
+
+/// For long reversals shift the lower bitmap just once.
+fn merge_up_rows(down: &mut Vec<u8>, mut header: usize, mut up: Vec<u8>, chunk: usize, row_bytes: usize) {
+    let len = up.len();
+    if len > 2 * chunk {
+        append_reversed_chunks(down, up, chunk, row_bytes);
         down[header..].rotate_right(len);
+        return;
+    }
+    if len > chunk {
+        insert_up_rows(down, header, &up[len - chunk..], row_bytes);
+        up.truncate(len - chunk);
+        up.shrink_to_fit();
+        header += chunk;
+    }
+    insert_up_rows(down, header, &up, row_bytes);
+}
+
+/// Grow the reversed upper bitmap. The header belongs above the new rows.
+fn merge_down_rows(up: &mut Vec<u8>, header: usize, mut down: Vec<u8>, chunk: usize, row_bytes: usize) {
+    if down.len() > 2 * chunk {
+        // Draining the front for each chunk repeatedly moves the entire
+        // remainder. Instead restore the lower rows once after the transfer.
+        let split = up.len();
+        append_reversed_chunks(up, down, chunk, row_bytes);
+        reverse_rows(&mut up[split..], row_bytes);
+        // [reversed upper, header, body] -> [header, upper, body].
+        reverse_rows(&mut up[split..split + header], row_bytes);
+        reverse_rows(&mut up[..split + header], row_bytes);
+        return;
+    }
+    up.reserve_exact(chunk);
+    append_reversed_rows(up, &down[..header], row_bytes);
+    reverse_rows(up, row_bytes);
+    up.extend_from_slice(&down[header..chunk]);
+    if chunk < down.len() {
+        down.drain(..chunk);
+        down.shrink_to_fit();
+        up.reserve_exact(down.len());
+        up.extend_from_slice(&down);
     }
 }
 
@@ -1484,24 +1517,15 @@ impl ScrollStitcher {
                 if !needs_growth {
                     return len;
                 }
-                // Reuse the overlap for each transfer. Bound the number of
-                // reallocations even for a long capture ending in a large jump.
-                const MAX_CHUNKS: usize = 6;
+                // Reuse the overlap when possible. For two tight buffers
+                // the smaller side is at most half the output, so a twelfth
+                // of it adds at most 1/24 of the output, rounded up to a row.
+                const MAX_CHUNKS: usize = 12;
                 ((len / row_bytes).div_ceil(MAX_CHUNKS) * row_bytes).max(overlap).min(len)
             };
             if up.capacity() >= required || (down.capacity() < required && up.capacity() > down.capacity()) {
                 let chunk = chunk_size(down.len()).max(header_bytes);
-                up.reserve_exact(chunk);
-                append_reversed_rows(&mut up, &down[..header_bytes], row_bytes);
-                reverse_rows(&mut up, row_bytes);
-                up.extend_from_slice(&down[header_bytes..chunk]);
-                while chunk < down.len() {
-                    down.drain(..chunk);
-                    down.shrink_to_fit();
-                    let next = chunk.min(down.len());
-                    up.reserve_exact(next);
-                    up.extend_from_slice(&down[..next]);
-                }
+                merge_down_rows(&mut up, header_bytes, down, chunk, row_bytes);
                 up
             } else {
                 merge_up_rows(&mut down, header_bytes, up, chunk_size(up_len), row_bytes);
@@ -2144,8 +2168,8 @@ mod tests {
     #[test]
     fn long_reversals_export_uneven_chunks_into_either_buffer() {
         let p = page(800, 31);
-        // With 38 rows of overlap, both transfers need six chunks and
-        // finish with a short one. Force both allocations to grow on export.
+        // With 38 rows of overlap the transfers need nine and six chunks.
+        // Both finish with a short one. Force growth on export.
         for grow_up in [false, true] {
             let mut s = ScrollStitcher::new(MAX_HEIGHT);
             let (start, end) = if grow_up { (5, 7) } else { (5, 10) };
@@ -2175,6 +2199,32 @@ mod tests {
             let mut down = vec![90, 91, 92, 13, 14, 15];
             merge_up_rows(&mut down, 3, up.clone(), chunk_rows * 3, 3);
             assert_eq!(down, [90, 91, 92, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+        }
+    }
+
+    #[test]
+    fn chunked_exports_preserve_odd_rows_headers_and_short_tails_in_either_buffer() {
+        // Give every byte a distinct position, including the fixed rows.
+        for rb in [1, 2, 3, 4, 7] {
+            for rows in [5, 23, 24, 25] {
+                let pixels: Vec<u8> = (0..(rows + 9) * rb).map(|i| i as u8).collect();
+                for hd in 0..=3 {
+                    let header = hd * rb;
+                    let (top, rest) = pixels.split_at(header);
+                    let (upper, lower) = rest.split_at(9 * rb);
+                    let mut up = Vec::new();
+                    append_reversed_rows(&mut up, upper, rb);
+                    let down = [top, lower].concat();
+                    for chunk in hd.max(1)..=rows {
+                        let mut grown = up.clone();
+                        merge_down_rows(&mut grown, header, down.clone(), chunk * rb, rb);
+                        assert_eq!(grown, pixels);
+                        let mut grown = down.clone();
+                        merge_up_rows(&mut grown, header, up.clone(), chunk * rb, rb);
+                        assert_eq!(grown, pixels);
+                    }
+                }
+            }
         }
     }
 
