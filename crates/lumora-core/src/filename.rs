@@ -211,10 +211,10 @@ pub fn screenshot_path_on_disk(dir: &Path, template: &str, t: &DateTimeParts) ->
 // directory entries after a long run of conflicts (e.g. a fixed template).
 const DIRECT_PROBES: u32 = 8;
 const SCAN_BATCH: usize = 256;
-const NUMBER_SLOTS: usize = 2 * SCAN_BATCH;
+const NUMBER_SLOTS: usize = 4 * SCAN_BATCH;
 const _: () = assert!(DIRECT_PROBES + (NUMBER_SLOTS as u32) < LAST_NUMBER);
 
-// Remember a full scan's worth of consecutive numbers in 64 bytes. A missing
+// Remember a full scan's worth of consecutive numbers in 128 bytes. A missing
 // bit (including beyond the window) always falls back to a real pair check.
 #[derive(Default)]
 struct OccupiedNumbers([u64; NUMBER_SLOTS.div_ceil(64)]);
@@ -263,19 +263,33 @@ fn occupied_numbers(dir: &Path, stem: &str) -> Option<OccupiedNumbers> {
         // the regular pair checks.
         (index < NUMBER_SLOTS && entry.file_type().ok()?.is_file()).then_some(index)
     });
-    Some(scan_slots(slots))
+    Some(scan_slots(slots, occupied))
 }
 
-fn scan_slots(slots: impl Iterator<Item = Option<usize>>) -> OccupiedNumbers {
+fn scan_slots(slots: impl Iterator<Item = Option<usize>>, mut occupied: impl FnMut(u32) -> bool) -> OccupiedNumbers {
     let mut taken = OccupiedNumbers::default();
     // Count every directory entry against the budget, including read errors.
-    // Continue only if one in eight entries marked a distinct candidate.
+    // Keep the second batch affordable for mixed directories. Beyond that,
+    // require at least half of the last batch to be new numbers. The PNG
+    // and its document count once, even across a batch boundary.
+    let mut required = SCAN_BATCH / 8;
     for (i, slot) in slots.take(NUMBER_SLOTS).enumerate() {
         if let Some(index) = slot {
             taken.insert(index);
         }
-        if i + 1 == SCAN_BATCH && taken.count() < SCAN_BATCH / 8 {
-            break;
+        if (i + 1) % SCAN_BATCH == 0 && i + 1 < NUMBER_SLOTS {
+            let distinct = taken.count();
+            if distinct < required {
+                break;
+            }
+            // A hole before a known higher number may end the search early.
+            // Directory order is arbitrary, so confirm it before stopping.
+            // This probe never sets a bit or replaces the final pair check.
+            let gap = (0..distinct).find(|&index| !taken.contains(index));
+            if gap.is_some_and(|index| !occupied(DIRECT_PROBES + 1 + index as u32)) {
+                break;
+            }
+            required = distinct + SCAN_BATCH / 2;
         }
     }
     taken
@@ -549,29 +563,78 @@ mod tests {
     }
 
     #[test]
-    fn scan_budget_counts_distinct_slots_and_stops_after_two_batches() {
-        let threshold = SCAN_BATCH / 8;
-        for hits in [threshold - 1, threshold] {
-            let mut entries = vec![None; 2 * SCAN_BATCH + 1];
-            // Repeated PNG/document pairs contribute only one occupied slot.
-            entries[..threshold].fill(Some(NUMBER_SLOTS - 1));
-            for i in 0..hits {
-                entries[SCAN_BATCH - 1 - i] = Some(NUMBER_SLOTS - 1 - i);
+    fn scan_budget_requires_fresh_numbers_in_each_batch() {
+        for batch in 0..3 {
+            let start = batch * SCAN_BATCH;
+            let threshold = if batch == 0 { SCAN_BATCH / 8 } else { SCAN_BATCH / 2 };
+            for hits in [threshold - 1, threshold] {
+                let mut entries = vec![None; NUMBER_SLOTS + 1];
+                for (i, entry) in entries[..start + hits].iter_mut().enumerate() {
+                    *entry = Some(i);
+                }
+                // Duplicates within this batch and across batches cannot
+                // earn another batch. Missing entries also cost a slot.
+                entries[start + hits..start + SCAN_BATCH - 1].fill(Some(0));
+                let next = start + SCAN_BATCH;
+                entries[next] = Some(next);
+                let mut iter = entries.into_iter();
+                let taken = scan_slots(&mut iter, |_| unreachable!());
+                let continued = hits == threshold;
+                assert_eq!(taken.contains(next), continued);
+                let consumed = if continued { next + SCAN_BATCH } else { next };
+                assert_eq!(iter.len(), NUMBER_SLOTS + 1 - consumed);
             }
-            entries[2 * SCAN_BATCH - 1] = Some(threshold);
-            entries[2 * SCAN_BATCH] = Some(threshold + 1);
-            let mut iter = entries.into_iter();
-            let taken = scan_slots(&mut iter);
-            assert_eq!(iter.len(), if hits == threshold { 1 } else { SCAN_BATCH + 1 });
-            assert_eq!(taken.contains(threshold), hits == threshold);
-            assert!(!taken.contains(threshold + 1));
         }
     }
 
     #[test]
+    fn scan_confirms_a_gap_before_stopping_and_leaves_it_for_the_pair_check() {
+        for batch in 1..=3 {
+            let end = batch * SCAN_BATCH;
+            let gap = end - 1;
+            // Skip the last number in the batch. Even if a probe reports
+            // it occupied, no directory entry has confirmed the type.
+            for occupied in [false, true] {
+                let mut slots = (0..gap).chain([end, end + 1]).map(Some);
+                let mut probes = Vec::new();
+                let taken = scan_slots(&mut slots, |n| {
+                    probes.push(n);
+                    occupied
+                });
+                assert_eq!(probes, [DIRECT_PROBES + 1 + gap as u32]);
+                assert_eq!(slots.count(), usize::from(!occupied));
+                assert!(!taken.contains(gap));
+                assert!(taken.contains(end));
+                assert_eq!(taken.contains(end + 1), occupied);
+            }
+        }
+    }
+
+    #[test]
+    fn scan_accepts_out_of_order_entries_only_when_seen() {
+        let mut requested = Vec::new();
+        let entries = (1..=SCAN_BATCH).chain([0]).map(Some);
+        let taken = scan_slots(entries, |n| {
+            requested.push(n);
+            true
+        });
+        assert_eq!(requested, [DIRECT_PROBES + 1]);
+        assert_eq!(taken.count(), SCAN_BATCH + 1);
+        assert!(taken.contains(0));
+    }
+
+    #[test]
+    fn scan_budget_stops_after_four_dense_batches() {
+        let mut entries = (0..NUMBER_SLOTS).map(Some).chain([None]);
+        let taken = scan_slots(&mut entries, |_| unreachable!());
+        assert_eq!(taken.count(), NUMBER_SLOTS);
+        assert_eq!(entries.next(), Some(None));
+    }
+
+    #[test]
     fn scan_slots_distinguish_word_boundaries_and_duplicate_pairs() {
-        let indices = [0, 62, 63, 64, 127, 128, 255, 256, NUMBER_SLOTS - 1];
-        let taken = scan_slots(indices.into_iter().chain(indices).map(Some));
+        let indices = [0, 62, 63, 64, 127, 128, 255, 256, 511, 512, 767, 768, NUMBER_SLOTS - 1];
+        let taken = scan_slots(indices.into_iter().chain(indices).map(Some), |_| unreachable!());
         assert_eq!(taken.count(), indices.len());
         for i in 0..=NUMBER_SLOTS {
             assert_eq!(taken.contains(i), indices.contains(&i), "slot {i}");
@@ -597,7 +660,7 @@ mod tests {
             |stem| {
                 assert_eq!(stem, "shot");
                 assert_eq!(probes.get(), DIRECT_PROBES);
-                Some(scan_slots([Some(0), Some(2)].into_iter()))
+                Some(scan_slots([Some(0), Some(2)].into_iter(), |_| unreachable!()))
             },
         );
         assert_eq!(path, dir.join(format!("shot ({}).png", DIRECT_PROBES + 4)));
@@ -618,7 +681,7 @@ mod tests {
                 probes.set(probes.get() + 1);
                 true
             },
-            |_| Some(scan_slots((0..NUMBER_SLOTS).map(Some))),
+            |_| Some(scan_slots((0..NUMBER_SLOTS).map(Some), |_| unreachable!())),
         );
         assert_eq!(path, Path::new("shot.png"));
         assert_eq!(probes.get(), LAST_NUMBER - NUMBER_SLOTS as u32);
@@ -654,7 +717,7 @@ mod tests {
         let middle = file(" (32).png");
         File::create_new(&middle).unwrap();
         files.push(middle);
-        for number in [264, 265, 520, 521] {
+        for number in [264, 265, 520, 521, 1032, 1033] {
             let path = file(&format!(" ({number}).lumora"));
             File::create_new(&path).unwrap();
             files.push(path);
@@ -671,8 +734,8 @@ mod tests {
         assert!(taken.contains(first));
         assert!(!taken.contains(first + 1));
         assert!(taken.contains(first + 2));
-        for number in [264, 265, 520, 521] {
-            assert_eq!(taken.contains((number - DIRECT_PROBES - 1) as usize), number <= 520);
+        for number in [264, 265, 520, 521, 1032, 1033] {
+            assert_eq!(taken.contains((number - DIRECT_PROBES - 1) as usize), number <= 1032);
         }
         assert_eq!(screenshot_path_on_disk(&dir, stem, &T), gap);
         let doc = file(" (18).lumora");

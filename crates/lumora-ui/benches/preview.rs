@@ -7,6 +7,9 @@
 //! or --early / --sparse (8 / 16 conflicts, document #64, 384 unrelated files).
 //! --long and --late-gap cover 512 names, full or missing #385.
 //! --overflow extends to 640 names. --mid-gap omits #32 out of 128.
+//! --full-window fills 1024 names. --deep-gap and --front-gap omit #769
+//! and #33 respectively. --past-window fills 1152 names. --dilute mixes
+//! 128 conflicts with 896 unrelated files.
 //! Add --lazy-flight to compare the previous once-per-process flight solve.
 //! Add --uncached to --first-frame for the original three independent solves.
 //! On an interactive Mac, set LUMORA_BENCH_PREVIEW=1 to include real panels.
@@ -284,6 +287,11 @@ fn main() {
             "--late-gap" => Some((384, 512, 0, None)),
             "--overflow" => Some((640, 640, 0, None)),
             "--mid-gap" => Some((31, 128, 0, None)),
+            "--full-window" => Some((1024, 1024, 0, None)),
+            "--deep-gap" => Some((768, 1024, 0, None)),
+            "--front-gap" => Some((32, 1024, 0, None)),
+            "--past-window" => Some((1152, 1152, 0, None)),
+            "--dilute" => Some((128, 128, 896, None)),
             "--occupied" => Some((2, 2, 0, None)),
             _ => None,
         })
