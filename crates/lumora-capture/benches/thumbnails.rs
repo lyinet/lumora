@@ -155,23 +155,31 @@ fn refresh() {
     edited[PAGE / 2].modified_at += 1;
     let mut middle = before.as_ref().clone();
     middle.remove(PAGE / 2);
-    // Leave a full page after deleting eight adjacent or scattered rows.
+    let middle = Rc::new(middle);
+    let tail = Rc::new(before[..PAGE].to_vec());
+    // Run the same sorted snapshots in both directions. Each smaller
+    // snapshot still fills a page after the missing rows are taken out.
     let batch = Rc::new((1..=PAGE + 8).map(capture).collect::<Vec<_>>());
     let mut block = batch.as_ref().clone();
     block.drain(PAGE / 2..PAGE / 2 + 8);
-    let scattered = batch.iter().enumerate().filter(|(i, _)| i % 16 != 0).map(|(_, item)| item.clone()).collect();
+    let block = Rc::new(block);
+    let scattered = Rc::new(batch.iter().enumerate().filter(|(i, _)| i % 16 != 0).map(|(_, x)| x.clone()).collect());
+    let disjoint = Rc::new((200..=200 + PAGE).map(capture).collect());
     for (metric, prior, after, redraw) in [
-        ("memory_prepend_120", &before, added, true),
-        ("memory_remove_120", &before, before[1..].to_vec(), true),
-        ("memory_edit_120", &before, edited, true),
-        ("memory_disjoint_120", &before, (200..=200 + PAGE).map(capture).collect(), true),
-        ("memory_unchanged_120", &before, before.as_ref().clone(), false),
-        ("memory_remove_middle_120", &before, middle, true),
-        ("memory_remove_block_120", &batch, block, true),
-        ("memory_remove_scattered_120", &batch, scattered, true),
-        ("memory_remove_tail_120", &before, before[..PAGE].to_vec(), true),
+        ("memory_prepend_120", &before, &Rc::new(added), true),
+        ("memory_remove_120", &before, &Rc::new(before[1..].to_vec()), true),
+        ("memory_edit_120", &before, &Rc::new(edited), true),
+        ("memory_disjoint_120", &before, &disjoint, true),
+        ("memory_unchanged_120", &before, &Rc::new(before.as_ref().clone()), false),
+        ("memory_remove_middle_120", &before, &middle, true),
+        ("memory_remove_block_120", &batch, &block, true),
+        ("memory_remove_scattered_120", &batch, &scattered, true),
+        ("memory_remove_tail_120", &before, &tail, true),
+        ("memory_insert_middle_120", &middle, &before, true),
+        ("memory_insert_block_120", &block, &batch, true),
+        ("memory_insert_scattered_120", &scattered, &batch, true),
+        ("memory_insert_tail_120", &tail, &before, true),
     ] {
-        let after = Rc::new(after);
         let mut times = Vec::new();
         for n in 0..=SAMPLES {
             let mut search = HistorySearch::new(prior.clone(), Filter::All, "");

@@ -307,9 +307,28 @@ impl HistorySearch {
             };
             let added = self.len().saturating_sub(previous.len());
             let removed = previous.len().saturating_sub(self.len());
-            if added > 0 && added < count && aligned(0, added) {
+            if added > 0 && added < count {
                 keys.truncate(count);
-                keys.rotate_right(added);
+                if aligned(0, added) {
+                    keys.rotate_right(added);
+                } else if !aligned(count - 1, count - 1) {
+                    // New captures can sort between old ones. Walk backwards
+                    // so shifting a survivor right never overwrites an unread
+                    // slot. Each skipped insertion reduces the remaining shift.
+                    let mut shift = added;
+                    for old in (0..count.min(previous.len())).rev() {
+                        while shift > 0 && !aligned(old, old + shift) {
+                            shift -= 1;
+                        }
+                        if shift == 0 {
+                            break;
+                        }
+                        let key = keys[old].take();
+                        if old + shift < count {
+                            keys[old + shift] = key;
+                        }
+                    }
+                }
             } else if removed > 0 && removed < keys.len() && aligned(removed, 0) {
                 keys.truncate(count + removed);
                 keys.drain(..removed);
@@ -1189,6 +1208,79 @@ mod tests {
         assert!(search.replace_items(Rc::new(shorter), 2));
         for ((_, key), old) in search.thumbnail_rows(2).zip(keys) {
             assert!(Rc::ptr_eq(&key, &old));
+        }
+    }
+
+    #[test]
+    fn refresh_reuses_visible_survivors_across_insertions() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let capture = |i| HistoryItem::new(format!("截图-{i:02}.png").into(), ItemKind::Screenshot, meta);
+        let items = Rc::new((0..8).map(|i| capture(2 * i + 1)).collect::<Vec<_>>());
+        // Insert in any combination of gaps, including both ends.
+        for mask in 1..1 << (items.len() + 1) {
+            let after =
+                Rc::new((0..=16).filter(|i| i % 2 == 1 || mask & (1 << (i / 2)) != 0).map(capture).collect::<Vec<_>>());
+            for (cached, limit) in [(8, 8), (8, 4), (4, 8)] {
+                let mut search = HistorySearch::new(items.clone(), Filter::All, "");
+                let old: Vec<_> = search.thumbnail_rows(cached).map(|(_, k)| k).collect();
+                assert!(search.replace_items(after.clone(), limit));
+                let count = cached.min(limit);
+                assert!(search.thumbnail_keys.borrow().len() <= count);
+                for (row, (item, key)) in search.thumbnail_rows(limit).enumerate() {
+                    assert_eq!(item, &after[row]);
+                    assert_eq!(key.as_ref(), item.thumb_key());
+                    if row < count && after.len() - items.len() < count {
+                        if let Some(i) = items.iter().position(|old| old.path == item.path) {
+                            assert!(Rc::ptr_eq(&key, &old[i]), "mask={mask} cached={cached} limit={limit} row={row}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn insertion_rechecks_partial_and_filtered_slots_before_reuse() {
+        let meta = FileMeta { len: 32, created: 123, modified: 124 };
+        let capture = |path: &str| HistoryItem::new(path.into(), ItemKind::Screenshot, meta);
+        let items: Vec<_> = [
+            "dir/show-a",
+            "hidden",
+            "dir/show-b",
+            "dir/show-c",
+            "dir/show-d",
+            "dir/show-e",
+            "dir/show-f",
+            "dir/show-g",
+        ]
+        .into_iter()
+        .map(capture)
+        .collect();
+        let mut after = items.clone();
+        after.insert(2, capture("dir/show-new"));
+        after[3].path = "dir//show-b".into();
+        after[4].size_bytes += 1;
+        after[5].modified_at += 1;
+        for query in ["show", ""] {
+            let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, query);
+            let old: Vec<_> = search.thumbnail_rows(7).take(5).map(|(_, k)| k).collect();
+            assert_eq!(old.len(), 5);
+            search.set_query("show");
+            assert_eq!(search.len(), 7);
+            assert!(search.replace_items(Rc::new(after.clone()), 7));
+            assert_eq!(search.len(), 8);
+            let rows = search.thumbnail_rows(7);
+            assert_eq!(rows.len(), 7);
+            for (row, (item, key)) in rows.enumerate() {
+                assert_eq!(key.as_ref(), item.thumb_key());
+                if row == 0 {
+                    assert!(Rc::ptr_eq(&old[0], &key));
+                } else if row == 5 && query == "show" {
+                    assert!(Rc::ptr_eq(&old[4], &key));
+                } else {
+                    assert!(!old.iter().any(|k| Rc::ptr_eq(k, &key)));
+                }
+            }
         }
     }
 
