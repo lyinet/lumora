@@ -1282,8 +1282,6 @@ impl StripGrowth {
         const MAX_GROWTHS: usize = 8;
         if required > self.reservation_end {
             self.reservation_end = self.next_reservation(required, extra, limit, both_ends);
-            // A capture can stop after a single fine step. Wait for another
-            // request before reserving any unused strips.
             self.remaining = MAX_GROWTHS - 1;
             return required;
         }
@@ -1294,10 +1292,12 @@ impl StripGrowth {
         if self.remaining <= 1 {
             return end;
         }
-        // Share the remaining whole strips across the remaining requests.
-        // Count the current strip once and leave any rounding to later steps.
+        // Keep the first speculative growth small when a large jump gives
+        // way to fine steps. Give it one share of the full growth budget,
+        // then spread the rest evenly over the requests still available.
         let strips = 1 + (end - required) / extra;
-        let now = strips / self.remaining;
+        let shares = if self.remaining == MAX_GROWTHS - 1 { MAX_GROWTHS } else { self.remaining };
+        let now = strips / shares;
         self.remaining -= 1;
         required + now.saturating_sub(1) * extra
     }
@@ -2301,6 +2301,18 @@ mod tests {
         }
         assert_eq!(growth.capacity(928, 16, MAX_OUTPUT_BYTES, false), 928);
         assert_eq!((growth.reservation_end, growth.remaining), (960, 7));
+    }
+
+    #[test]
+    fn first_spare_strips_use_one_share_of_the_full_growth_budget() {
+        let mut growth = StripGrowth::default();
+        assert_eq!(growth.capacity(2004, 4, 4096, false), 2004);
+        assert_eq!((growth.reservation_end, growth.remaining), (2128, 7));
+        // 31 strips left. Take three now, then four of the remaining 28.
+        assert_eq!(growth.capacity(2008, 4, 4096, false), 2016);
+        assert_eq!(growth.clone().capacity(2020, 4, 2022, true), 2020);
+        assert_eq!(growth.capacity(2020, 4, 4096, false), 2032);
+        assert_eq!(growth.remaining, 5);
     }
 
     #[test]

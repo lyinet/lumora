@@ -32,6 +32,7 @@
 //! scrolling and deceleration at both ends.
 //! `-- --memory-12` runs eight short reversal cases, including large
 //! final jumps that force the export to grow either bitmap in chunks.
+//! `-- --memory-13` compares short and sustained fine steps after large jumps.
 //! Add `--reverse` to repeat these cases in the opposite order.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -291,7 +292,8 @@ fn main() {
     let extended = std::env::args().any(|arg| arg == "--stitch-11");
     let wide = extended || std::env::args().any(|arg| arg == "--stitch-10");
     let sidebar = wide || std::env::args().any(|arg| arg == "--stitch-6");
-    let fine_tails = std::env::args().any(|arg| arg == "--memory-11");
+    let short_tails = std::env::args().any(|arg| arg == "--memory-13");
+    let fine_tails = short_tails || std::env::args().any(|arg| arg == "--memory-11");
     let finer_steps = fine_tails || std::env::args().any(|arg| arg == "--memory-10");
     let strip_boundaries = finer_steps || std::env::args().any(|arg| arg == "--memory-9");
     let slow_finish = strip_boundaries || std::env::args().any(|arg| arg == "--memory-8");
@@ -405,18 +407,40 @@ fn main() {
                 28, 29, 30, 31,
             ];
             let fine = |frames| Case { step: 8, positions: &POSITIONS[..frames], ..down };
+            const GLIDE: &[usize] =
+                &[0, 100, 200, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316];
+            let glide = |steps: usize| Case { step: 4, positions: &GLIDE[..4 + steps], ..down };
+            let glide_up = Case { step: 4, positions: &[304, 204, 104, 4, 3, 2, 1, 0], ..down };
+            let glide_reverse = Case { step: 4, positions: &[100, 0, 100, 200, 300, 400, 401, 402, 403, 404], ..down };
+            if short_tails {
+                report_cases::<5>(
+                    [
+                        ("down", down),
+                        ("steady_fine", fine(32)),
+                        ("tail_3", glide(3)),
+                        ("glide_down", glide(4)),
+                        ("tail_5", glide(5)),
+                        ("tail_6", glide(6)),
+                        ("tail_8", glide(8)),
+                        ("tail_16", glide(16)),
+                        ("glide_up", glide_up),
+                        ("rise_4", Case { positions: &[504, 404, 304, 204, 104, 4, 3, 2, 1, 0], ..glide_up }),
+                        ("rise_5", Case { positions: &[505, 405, 305, 205, 105, 5, 4, 3, 2, 1, 0], ..glide_up }),
+                        ("glide_reverse", glide_reverse),
+                    ]
+                    .into_iter(),
+                );
+                return;
+            }
             let tails = [
                 ("six_fine", fine(6)),
                 ("seven_fine", fine(7)),
                 ("nine_fine", fine(9)),
                 ("ten_fine", fine(10)),
                 ("steady_fine", fine(32)),
-                ("glide_down", Case { step: 4, positions: &[0, 100, 200, 300, 301, 302, 303, 304], ..down }),
-                ("glide_up", Case { step: 4, positions: &[304, 204, 104, 4, 3, 2, 1, 0], ..down }),
-                (
-                    "glide_reverse",
-                    Case { step: 4, positions: &[100, 0, 100, 200, 300, 400, 401, 402, 403, 404], ..down },
-                ),
+                ("glide_down", glide(4)),
+                ("glide_up", glide_up),
+                ("glide_reverse", glide_reverse),
             ];
             let tails = tails.into_iter().filter(|_| fine_tails);
             let finishes = finishes.into_iter().filter(|_| finer_steps);
