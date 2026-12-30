@@ -3,9 +3,10 @@
 //! metadata-only path used by Manage Local Links. Use --revoke to compare
 //! first and repeated revocations with reused and fresh adapters. --startup
 //! includes creating a fresh adapter for each sweep or list. --roots checks
-//! live links under paths with different URL escaping needs. No UI or network.
+//! live links under paths with different URL escaping needs. --ids times
+//! batches of 4096 calls to ShareId::from_string. No UI or network.
 use lumora_core::share::{
-    LocalFileShareAdapter, LocalShare, ShareAdapter, ShareError, ShareOptions, SharePrivacy, ShareSource,
+    LocalFileShareAdapter, LocalShare, ShareAdapter, ShareError, ShareId, ShareOptions, SharePrivacy, ShareSource,
 };
 use std::fs;
 use std::hint::black_box;
@@ -178,6 +179,34 @@ fn roots(scratch: &std::path::Path, config: BenchConfig) {
     }
 }
 
+fn parse_ids(config: BenchConfig) {
+    const BATCH: usize = 4096;
+    let lower: String = (0..32).map(|i| char::from_digit(i % 16, 16).unwrap()).collect();
+    let mut mixed = lower.clone();
+    mixed[..16].make_ascii_uppercase();
+    println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
+    for (method, value, valid) in [
+        ("id_lower", lower.as_str(), true),
+        ("id_mixed", mixed.as_str(), true),
+        ("id_bad_first", &format!("x{}", &lower[1..]), false),
+        ("id_bad_last", &format!("{}x", &lower[..31]), false),
+        ("id_short", &lower[..31], false),
+    ] {
+        let timings = measure(
+            config,
+            || {
+                let mut accepted = 0;
+                for _ in 0..BATCH {
+                    accepted += usize::from(black_box(ShareId::from_string(black_box(value))).is_ok());
+                }
+                Ok(accepted)
+            },
+            |accepted| assert_eq!(accepted, if valid { BATCH } else { 0 }),
+        );
+        report(config, method, timings);
+    }
+}
+
 fn manage(store: &LocalFileShareAdapter, path: &std::path::Path, config: BenchConfig) {
     let expected = publish_batch(store, path, config);
     println!("method\twarmup\tsamples\tp50_ns\tp95_ns");
@@ -240,6 +269,9 @@ fn revoke(store: &LocalFileShareAdapter, path: &std::path::Path, config: BenchCo
 
 fn main() {
     let config = BenchConfig::from_args();
+    if std::env::args().any(|arg| arg == "--ids") {
+        return parse_ids(config);
+    }
     let path = std::env::temp_dir().join(format!("lumora-links-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let scratch = Scratch(path);

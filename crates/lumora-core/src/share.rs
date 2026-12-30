@@ -203,7 +203,9 @@ impl ShareId {
     }
 
     fn valid(value: &str) -> bool {
-        value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
+        // Most directory names are valid IDs. A fixed-width reduction lets
+        // the compiler check several bytes at once without an exit per byte.
+        value.len() == 32 && value.bytes().fold(true, |valid, b| valid & b.is_ascii_hexdigit())
     }
 
     pub fn as_str(&self) -> &str {
@@ -744,6 +746,22 @@ mod tests {
         let options = ShareOptions::default();
         assert_eq!(options.privacy, SharePrivacy::Public);
         assert_eq!(options.expires_in_secs, Some(DEFAULT_EXPIRATION_SECS));
+    }
+
+    #[test]
+    fn share_id_checks_every_byte_and_exact_width() {
+        let mut bytes = [b'0'; 32];
+        for offset in 0..bytes.len() {
+            for byte in 0..=127 {
+                bytes[offset] = byte;
+                let value = std::str::from_utf8(&bytes).unwrap();
+                assert_eq!(ShareId::valid(value), byte.is_ascii_hexdigit(), "offset {offset}, byte {byte}");
+            }
+            bytes[offset] = b'0';
+        }
+        assert!(!ShareId::valid(&"a".repeat(31)));
+        assert!(!ShareId::valid(&"a".repeat(33)));
+        assert!(!ShareId::valid(&format!("{}é", "a".repeat(30))));
     }
 
     #[test]

@@ -13000,6 +13000,45 @@ BF5
 
 </details>
 
+## Share links, fourteenth pass · 分享链接第十四轮 · 分享連結第十四輪
+
+**AY14** · [Timings · 计时 · 計時](performance-share-links-14.tsv) · [Rust](../crates/lumora-core/src/share.rs) · [Bench](../crates/lumora-core/benches/share_links.rs) · `c73380513dfe` → worktree · Linux x86_64 · Btrfs · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU
+
+**English** · `ShareId::valid` still rejects the wrong byte length immediately. At 32 bytes it now combines every ASCII hex check with bitwise AND, allowing the compiler to check multiple bytes at once. For lowercase and mixed-case IDs the sum of the two parsing medians fell 76.26% (4.21×). An invalid first byte now costs 2.19 ns more (+7.71%) because the check finishes the entire ID. An invalid last byte took 65.63% less time.
+
+**简体中文** · `ShareId::valid` 仍立即拒绝长度不符的输入。对于 32 字节的 ID，逐字节判断是否为 ASCII 十六进制字符，再按位与合并结果，便于编译器一次检查多个字节。小写和大小写混合两项解析中位数之和下降 76.26%（4.21 倍）。首字节非法时仍会检查完整个 ID，多耗时 2.19 ns（+7.71%）。末字节非法时耗时下降 65.63%。
+
+**繁體中文** · `ShareId::valid` 仍會立即拒絕長度不符的輸入。對於 32 位元組的 ID，逐一判斷是否為 ASCII 十六進位字元，再用位元 AND 合併結果，讓編譯器能一次檢查多個位元組。小寫和大小寫混合兩項解析中位數的總和降低 76.26%（4.21 倍）。首位元組無效時仍會檢查完整個 ID，多耗時 2.19 ns（+7.71%）。末位元組無效時耗時降低 65.63%。
+
+**English** · On ten live links, listing and sweeping together went from 267.106 to 263.250 µs (−1.44% across the two medians). Revocation rose 0.19%, with opposite signs across runs. Validation P95 rose 19.73%. With nine samples, each P95 is just the slowest sample. These short runs cannot establish a tail latency trend.
+
+**简体中文** · 管理 10 条有效链接时，列表与清理中位数之和从 267.106 降至 263.250 µs（−1.44%）。撤销耗时增加 0.19%，两组方向相反。校验 P95 上升 19.73%。每次仅采样 9 次，P95 即最慢一次，短测无法判断尾延迟趋势。
+
+**繁體中文** · 管理 10 條有效連結時，列出連結與清理的中位數總和從 267.106 降至 263.250 µs（−1.44%）。撤銷耗時增加 0.19%，兩組方向相反。驗證 P95 上升 19.73%。每次僅取樣 9 次，P95 即最慢一次，短測無法判斷尾端延遲趨勢。
+
+| Method · 方法 · 方法 | P50 ns/op | Δ P50 | Δ P50 ① / ② | Faster pairs · 更快对数 · 較快配對數 | Δ P95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `id_lower` | 74.525 → 17.666 | -76.30% | -76.22% / -76.39% | 16/16 | -66.18% |
+| `id_mixed` | 74.361 → 17.677 | -76.23% | -76.22% / -76.23% | 16/16 | -55.53% |
+| `id_bad_first` | 28.378 → 30.565 | +7.71% | +7.96% / +7.01% | 1/16 | +5.28% |
+| `id_bad_last` | 89.139 → 30.633 | -65.63% | -65.72% / -65.33% | 16/16 | -58.16% |
+| `id_short` | 26.882 → 26.869 | -0.05% | -0.25% / -2.92% | 7/16 | -21.75% |
+| `validate` | 22288.000 → 22238.000 | -0.22% | +1.29% / -1.20% | 7/16 | +19.73% |
+| `list` | 136114.500 → 133525.500 | -1.90% | -1.64% / -2.25% | 12/16 | -16.83% |
+| `sweep` | 130991.500 → 129724.500 | -0.97% | -1.19% / -0.92% | 13/16 | +0.64% |
+| `revoke` | 74091.000 → 74231.500 | +0.19% | +0.67% / -0.39% | 9/16 | -2.85% |
+
+**English** · Both offline builds used the same driver because the workspace lacked cached `toml`. A = baseline. Run ① used AB BA BA AB BA AB AB BA and ② reversed each pair. Each process warmed up once and took nine samples per method. The table uses the median of 16 process percentiles per version. Divide TSV times by `ops` for ns/op. Each ID sample parses the same borrowed input 4,096 times via `ShareId::from_string`, including allocation and drop. Each management sample times one call.
+
+**简体中文** · 工作区缺少 `toml` 缓存，两版隔离离线构建共用同一基准程序。A 为基线，① 顺序为 AB BA BA AB BA AB AB BA，② 逐对反转。每进程每项预热 1 次、采样 9 次。表中取每版 16 个进程各分位数的中位数。TSV 耗时除以 `ops` 得到单次纳秒数。每个 ID 样本用 `ShareId::from_string` 解析同一借用字符串 4,096 次，计入分配与释放。每个管理样本计时一次调用。
+
+**繁體中文** · 工作區缺少 `toml` 快取，兩版隔離離線建置共用同一基準程式。A 為基準，① 順序為 AB BA BA AB BA AB AB BA，② 逐對反轉。每個行程每項暖機 1 次、取樣 9 次。表中取每版 16 個行程各百分位數的中位數。TSV 耗時除以 `ops` 得到每次操作的奈秒數。每個 ID 樣本用 `ShareId::from_string` 解析同一借用字串 4,096 次，計入記憶體配置與釋放。每個管理樣本計時一次呼叫。
+
+```sh
+taskset -c 1 cargo bench --locked -j 1 -p lumora-core --bench share_links -- --short --ids
+taskset -c 1 cargo bench --locked -j 1 -p lumora-core --bench share_links -- --short --manage
+```
+
 ## Share links, thirteenth pass · 分享链接第十三轮 · 分享連結第十三輪
 
 **AY13** · [Timings · 计时 · 計時](performance-share-links-13.tsv) · [Allocations · 分配次数 · 配置次數](performance-share-links-13-alloc.tsv) · [File calls · 文件调用 · 檔案呼叫](performance-share-links-13-calls.tsv) · [Rust](../crates/lumora-core/src/share/local.rs) · [Bench](../crates/lumora-core/benches/share_links.rs) · `8a9716b` → worktree · Linux x86_64 · Btrfs · CPU 1 · rustc 1.99.1 · thin LTO · 1 CGU
