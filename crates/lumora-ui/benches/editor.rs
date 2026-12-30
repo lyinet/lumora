@@ -19,7 +19,7 @@
 //! Pass `-- --layer-tail` for smart redaction batches and their undo / redo.
 //! Pass `-- --layer-replay` for empty canvases and the redaction reuse limit.
 //! Pass `-- --layer-reconcile --short` for cache sync after two edits between frames.
-//! Pass `-- --layer-structural --short` for paired splices and moves between frames.
+//! Pass `-- --layer-structural --short` for paired splices, moves and badge renumbering.
 
 // Cargo sets cfg(test) for harness-free benches but omits #[test] functions.
 // Native-only fields are passed to black_box with the whole update so the
@@ -160,12 +160,19 @@ fn reconcile_layers(count: usize, cases: &[&str]) {
     let id = doc.items()[mid].id;
     let next = doc.items()[mid + 1].id;
     let other = doc.items()[count / 4].id;
+    let older = doc.items()[3 * count / 4].id;
     let left = count / 4 + 1;
     let earlier = doc.items()[left].id;
     let added = count as u64 * 3 + 1;
     let template = doc.items()[mid].clone();
     let insert = |doc: &mut Document, index, id| {
         doc.execute(lumora_core::annotate::Command::Insert { index, item: Annotation { id, ..template.clone() } })
+    };
+    // The two badges straddle the rotation. Use gaps in their creation
+    // IDs to exercise renumbering independently of the paint indices.
+    let badge = doc.items()[count / 4].clone();
+    let insert_badge = |doc: &mut Document, index, id| {
+        doc.execute(lumora_core::annotate::Command::Insert { index, item: Annotation { id, ..badge.clone() } })
     };
     let restyle = |doc: &mut Document, id| doc.update(id, |a| a.style.opacity = 45);
     for &case in cases {
@@ -190,6 +197,16 @@ fn reconcile_layers(count: usize, cases: &[&str]) {
                         "remove_move" => doc.remove(id) && doc.bring_to_front(earlier),
                         "move_insert" => doc.bring_to_front(earlier) && insert(&mut doc, mid, added),
                         "badge_remove" => doc.remove(other) && doc.remove(id),
+                        "badge_remove_two" => doc.remove(older) && doc.remove(other),
+                        "badge_insert_two" => {
+                            insert_badge(&mut doc, mid, older + 1) && insert_badge(&mut doc, left, other + 1)
+                        }
+                        "badge_remove_insert" => doc.remove(other) && insert_badge(&mut doc, mid, older + 1),
+                        "badge_insert_remove" => insert_badge(&mut doc, left, added) && doc.remove(id),
+                        "badge_insert_move" => insert_badge(&mut doc, left, other + 1) && doc.send_to_back(older),
+                        "badge_move_remove" => doc.send_to_back(id) && doc.remove(other),
+                        "badge_remove_move" => doc.remove(older) && doc.bring_to_front(other),
+                        "badge_move_insert" => doc.bring_to_front(earlier) && insert_badge(&mut doc, mid, older + 1),
                         _ => unreachable!(),
                     });
                 } else {
@@ -1118,6 +1135,14 @@ fn main() {
             "remove_move",
             "move_insert",
             "badge_remove",
+            "badge_remove_two",
+            "badge_insert_two",
+            "badge_remove_insert",
+            "badge_insert_remove",
+            "badge_insert_move",
+            "badge_move_remove",
+            "badge_remove_move",
+            "badge_move_insert",
         ];
         for count in [32, 1024] {
             reconcile_layers(count, &cases);
