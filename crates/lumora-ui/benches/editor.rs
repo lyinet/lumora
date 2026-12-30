@@ -734,8 +734,10 @@ fn stroke_layers(tool: Tool, name: &str, points: usize, live: bool) {
 // the comparison. Each window is named for its starting point count.
 fn stroke_growth(tool: Tool, name: &str) {
     const BATCH: usize = 32;
-    const ENDS: [usize; 2] = [1920, 2560];
-    const WINDOWS: [usize; 4] = [768, 1024, 1536, 2048];
+    const ENDS: [usize; 3] = [1920, 2560, 3072];
+    // Track cache growth separately from the document and curve.
+    const WINDOWS: [usize; 5] = [768, 1024, 1536, 2048, 2304];
+    const BATCHES: usize = ENDS[ENDS.len() - 1] / BATCH;
     let (warmup, samples) = iterations();
     let mut totals = ENDS.map(|_| Vec::with_capacity(samples));
     let mut peaks = ENDS.map(|_| Vec::with_capacity(samples));
@@ -747,7 +749,7 @@ fn stroke_growth(tool: Tool, name: &str) {
         let revision = editor.document().revision();
         let mut cache = Layers::new();
         sync_live_stroke(&mut cache, &editor, false);
-        let mut batches = [0.0; ENDS[1] / BATCH];
+        let mut batches = [0.0; BATCHES];
         for (batch, duration) in batches.iter_mut().enumerate() {
             let first = batch * BATCH;
             let start = Instant::now();
@@ -758,7 +760,7 @@ fn stroke_growth(tool: Tool, name: &str) {
                 black_box((&effect, &update));
             }
             *duration = start.elapsed().as_secs_f64() * 1_000.0;
-            if run < warmup || batch + 1 == ENDS[1] / BATCH {
+            if run < warmup || batch + 1 == BATCHES {
                 let doc = editor.document();
                 let item = &doc.items()[31];
                 assert_eq!(doc.revision() - revision, (first + BATCH - 1) as u64);

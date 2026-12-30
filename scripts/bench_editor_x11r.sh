@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproduce the X11R and X12R short runs from the repository root on Linux.
+# Reproduce the X11R, X12R and X13R short runs from the repository root on Linux.
 set -euo pipefail
 round=x11r
 base=7ecb1db
@@ -9,11 +9,16 @@ if [[ ${1:-} == --x12 ]]; then
   base=1475473
   pairs=12
   shift
+elif [[ ${1:-} == --x13 ]]; then
+  round=x13r
+  base=c72489b
+  pairs=13
+  shift
 fi
 case "$*" in
   --smoke) pairs=1 ;;
   "") ;;
-  *) echo "Usage · 使用方法 · 使用方式  bash scripts/bench_editor_x11r.sh [--x12] [--smoke]" >&2; exit 2 ;;
+  *) echo "Usage · 使用方法 · 使用方式  bash scripts/bench_editor_x11r.sh [--x12|--x13] [--smoke]" >&2; exit 2 ;;
 esac
 
 core=crates/lumora-core/src
@@ -56,11 +61,16 @@ pub use geometry::{Point, Rect, Size};
 RS
 git archive "$base:$core" {geometry,selection,color,snap}.rs annotate/{mod,document,editor,path,render,shape,style}.rs | tar -xm -C "$d"
 git show "$base:crates/lumora-ui/src/editor/layers.rs" > "$d/src/editor/layers.rs"
-git show "$base:crates/lumora-ui/benches/editor.rs" > "$d/benches/editor.rs"
+if [[ $round == x13r ]]; then
+  # Include the extended growth measurements in both builds.
+  cp crates/lumora-ui/benches/editor.rs "$d/benches/"
+else
+  git show "$base:crates/lumora-ui/benches/editor.rs" > "$d/benches/editor.rs"
+fi
 cargo generate-lockfile --offline --manifest-path "$d/Cargo.toml"
 for version in base work; do
   if [[ $version == work ]]; then
-    if [[ $round == x12r ]]; then
+    if [[ $round == x12r || $round == x13r ]]; then
       cp crates/lumora-ui/src/editor/layers.rs "$d/src/editor/"
     else
       cp "$core"/annotate/{document,editor}.rs "$d/annotate/"
@@ -76,9 +86,11 @@ run_pairs() {
   local out="$dir/results.tsv"
   mkdir -p "$dir"
   printf 'flag\tpair\tversion\tmetric\tsamples\tp50_ms\tp95_ms\n' > "$out"
+  local growth=24
+  if [[ $round == x13r ]]; then growth=30; fi
   for flag in --layer-stroke-live --layer-stroke --layer-stroke-growth; do
     rows=8
-    if [[ $flag == --layer-stroke-growth ]]; then rows=24; fi
+    if [[ $flag == --layer-stroke-growth ]]; then rows=$growth; fi
     for ((pair=1; pair<=pairs; ++pair)); do
       order=(base work)
       if ((pair % 2 == reverse)); then order=(work base); fi
@@ -95,7 +107,7 @@ run_pairs() {
       done
     done
   done
-  test "$(wc -l < "$out")" -eq $((1 + 80 * pairs))
+  test "$(wc -l < "$out")" -eq $((1 + 2 * (16 + growth) * pairs))
   echo "$out"
 }
 

@@ -618,6 +618,15 @@ impl<L> Layers<L> {
                 if old.len() + 1 == points.len() =>
             {
                 let layer = build(item, None);
+                // Avoid copying two large point buffers on the same drag.
+                // If both grow together, give the cache 1/8 more than the
+                // document's doubled capacity. Leave smaller copies alone.
+                if old.len() == old.capacity()
+                    && std::mem::size_of_val(old.as_slice()) >= 16 * 1024
+                    && points.capacity() == old.len() * 2
+                {
+                    old.reserve_exact(old.len() + old.len() / 4);
+                }
                 old.push(points[old.len()]);
                 self.revision = Some(doc.revision());
                 Some(LayerUpdate::Replace { index, old: std::mem::replace(&mut cached.layer, layer) })
@@ -1880,6 +1889,46 @@ mod tests {
             assert!(matches!(cache.sync(editor.document(), 2.0, None, build, hide), LayerUpdate::Reload));
             assert_ne!(cache.entries()[0].layer.0, old_text);
             assert_eq!(cache.entries()[1].item, editor.document().items()[1]);
+        }
+    }
+
+    #[test]
+    fn continuous_stroke_keeps_the_cached_samples_through_buffer_growth() {
+        use lumora_core::annotate::{Editor, Input, Tool};
+
+        for tool in [Tool::Pen, Tool::Highlighter] {
+            let mut editor = Editor::new(Size::new(10240.0, 480.0));
+            editor.set_tool(tool);
+            editor.handle(Input::Down { at: Point::ZERO, clicks: 1, shift: false });
+            let mut cache = Layers::new();
+            let sync = |cache: &mut Layers<_>, editor: &Editor| {
+                cache.sync(editor.document(), 1.0, None, |a, _| a.id, |_, _| unreachable!())
+            };
+            sync(&mut cache, &editor);
+            let id = editor.document().items()[0].id;
+            let mut capacity = 0;
+            for i in 1..=3072 {
+                let at = Point::new(3.0 * f64::from(i), f64::from(i % 5));
+                editor.handle(Input::Drag { at, shift: false });
+                assert!(matches!(sync(&mut cache, &editor), LayerUpdate::Replace { index: 0, old } if old == id));
+                let cached = &cache.entries()[0].item;
+                let (Shape::Pen { points } | Shape::Highlighter { points }) = &cached.shape else { unreachable!() };
+                assert_eq!(points.last(), Some(&at));
+                if capacity == 1024 && points.len() == 1025 {
+                    let source = &editor.document().items()[0].shape;
+                    let (Shape::Pen { points: src } | Shape::Highlighter { points: src }) = source else {
+                        unreachable!()
+                    };
+                    // Only a doubling triggers the stagger on this append.
+                    if src.capacity() == 2048 {
+                        assert!(points.capacity() > src.capacity());
+                    }
+                }
+                capacity = points.capacity();
+                if i % 32 == 0 || i < 32 {
+                    assert_eq!(*cached, editor.document().items()[0]);
+                }
+            }
         }
     }
 
