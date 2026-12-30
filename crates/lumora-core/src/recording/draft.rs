@@ -40,13 +40,15 @@ const WINDOW: usize = 2048;
 // Cover up to 64 bytes of intervening boxes plus an extended mdat header.
 const SHORT_REFILL: usize = 64 + 16;
 
-// Count consecutive compact header groups between wider ones. Two equal
-// runs let us trim the next few reads without lowering the normal span.
+// Count consecutive compact header groups between wider ones. One run
+// suggests a shorter read in the middle of the next run. Two equal runs
+// let us trim its full length without lowering the normal span.
 #[derive(Default)]
 struct CompactRuns {
     current: u8,
     previous: u8,
     predicted: u8,
+    probe_missed: bool,
     missed: bool,
 }
 
@@ -58,11 +60,21 @@ impl CompactRuns {
         }
         if needed <= INITIAL as u64 {
             self.current = self.current.saturating_add(1);
+            // Arm a trial only after the first compact group arrives.
+            // Leave the last slot at full span for a one-group shift.
+            if self.current == 1 && self.predicted == 0 && (3..u8::MAX).contains(&self.previous) && !self.probe_missed {
+                self.predicted = self.previous - 1;
+            }
         } else {
             if self.current < self.predicted {
-                // A wide group arrived early. Avoid repeated speculative misses.
-                self.missed = true;
-                return ahead;
+                if self.predicted == self.previous {
+                    // An established prediction missed. Stop speculating.
+                    self.missed = true;
+                    return ahead;
+                }
+                // Only the shorter trial missed. Matching runs can
+                // still establish a reliable interval later in the file.
+                self.probe_missed = true;
             }
             // Saturated counts can represent unequal runs.
             // After a refill, let the next read use the newly grown span.
@@ -745,6 +757,52 @@ mod tests {
     }
 
     #[test]
+    fn first_repeat_trims_only_the_interior_of_a_compact_run() {
+        for count in [0, 1, 2, 3, 4, 7, 8] {
+            let mut bytes = boxes(&[b"ftyp", b"moov"]);
+            append_fragment(&mut bytes, 1536);
+            for _ in 0..count {
+                append_fragment(&mut bytes, 128);
+            }
+            // At eight groups the normal shrink causes a refill. Keep
+            // the newly grown span on the first read in that case too.
+            append_fragment(&mut bytes, 1536);
+            let mut expected = vec![];
+            for i in 0..count.max(1) {
+                let size = if i > 0 && i + 1 < count { INITIAL } else { 1568 };
+                expected.push((append_fragment(&mut bytes, 184), size));
+            }
+            assert!(complete_reads(&bytes).ends_with(&expected));
+        }
+    }
+
+    #[test]
+    fn a_missed_probe_keeps_confirmed_runs_available() {
+        let mut bytes = boxes(&[b"ftyp", b"moov"]);
+        let mut starts = vec![];
+        // The second run ends during the probe. Do not retry after the
+        // third run, but two runs of four still predict the fifth run.
+        for count in [4, 1, 4, 4, 4] {
+            starts.push(append_fragment(&mut bytes, 1536));
+            for _ in 0..count {
+                starts.push(append_fragment(&mut bytes, 128));
+            }
+        }
+        let reads = complete_reads(&bytes);
+        assert_eq!(reads.len(), starts.len() + 2);
+        assert_eq!(reads[8..10], [(starts[7], INITIAL), (starts[7] + 1536, SHORT_REFILL)]);
+        for i in 8..starts.len() {
+            let count = if i >= 18 { INITIAL } else { 1568 };
+            assert_eq!(reads[i + 2], (starts[i], count));
+        }
+    }
+
+    #[test]
+    fn run_probe_includes_the_last_media_word_and_propagates_errors() {
+        check_compact_boundary(&[1536, 128, 128, 128, 1536, 128], 1568);
+    }
+
+    #[test]
     fn early_wide_group_refills_once_and_disables_run_prediction() {
         let mut bytes = boxes(&[b"ftyp", b"moov"]);
         let mut starts = vec![];
@@ -935,9 +993,13 @@ mod tests {
 
     #[test]
     fn compact_tail_checks_the_entire_media_header_and_propagates_refill_errors() {
+        check_compact_boundary(&[128, 256, 512, 1024, 1536, 128, 128], INITIAL);
+    }
+
+    fn check_compact_boundary(prefix: &[u32], on_hit: usize) {
         for (moof, extended) in [(184, false), (185, false), (176, true), (177, true)] {
             let mut bytes = boxes(&[b"ftyp", b"moov"]);
-            for size in [128, 256, 512, 1024, 1536, 128, 128] {
+            for &size in prefix {
                 append_fragment(&mut bytes, size);
             }
             let start = append_fragment(&mut bytes, moof);
@@ -953,19 +1015,21 @@ mod tests {
             let mut expected = vec![(start, INITIAL)];
             if word + 8 > start + INITIAL {
                 expected.extend([(word, SHORT_REFILL), (next, 1568)]);
-                let result = complete_prefix_at(bytes.len() as u64, |buf, at| {
+            } else {
+                expected.push((next, on_hit));
+            }
+            assert!(complete_reads(&bytes).ends_with(&expected));
+            for (fail, _) in expected {
+                let err = complete_prefix_at(bytes.len() as u64, |buf, at| {
                     let at = at as usize;
-                    if at == word {
+                    if at == fail {
                         return Err(io::ErrorKind::UnexpectedEof.into());
                     }
                     buf.copy_from_slice(&bytes[at..at + buf.len()]);
                     Ok(())
                 });
-                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
-            } else {
-                expected.push((next, INITIAL));
+                assert_eq!(err.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
             }
-            assert!(complete_reads(&bytes).ends_with(&expected));
             for cut in header..=word + 8 {
                 assert_eq!(positional(&bytes[..cut]).unwrap(), start as u64);
             }

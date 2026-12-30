@@ -10,6 +10,7 @@
 //! --recovery-9 checks padding at and across the predicted window and short refill.
 //! --recovery-10 adds consecutive growth, a plateau and a delayed increase.
 //! --recovery-11 checks compact tails after growth and early wide returns.
+//! --recovery-12 checks the interior of a first repeat and early wide returns.
 //! No decoder or AVFoundation dependency.
 use lumora_core::recording::draft::complete_prefix;
 use std::fs::{self, File};
@@ -125,7 +126,7 @@ fn main() -> io::Result<()> {
     let path = std::env::temp_dir().join(format!("lumora-recovery-{}.mp4", std::process::id()));
     let args: Vec<_> = std::env::args().collect();
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
-    let pass = (2..=11).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
+    let pass = (2..=12).rev().find(|n| has(&format!("--recovery-{n}"))).unwrap_or(0);
     let reverse = has("--reverse");
     let focused = pass >= 3;
     let positional_scan = pass >= 2;
@@ -140,6 +141,7 @@ fn main() -> io::Result<()> {
     let expect_ax8 = positional_scan && has("--expect-ax8");
     let expect_ax9 = positional_scan && has("--expect-ax9");
     let expect_ax10 = positional_scan && has("--expect-ax10");
+    let expect_ax11 = positional_scan && has("--expect-ax11");
     let legacy = expect_aw || expect_ax3 || expect_ax4;
     let ax6_or_later = !legacy && !expect_ax5;
     let ax7 = ax6_or_later && !expect_ax6;
@@ -147,6 +149,9 @@ fn main() -> io::Result<()> {
     let ax9 = ax8 && !expect_ax8;
     let ax10 = ax9 && !expect_ax9;
     let ax11 = ax10 && !expect_ax10;
+    let ax12 = ax11 && !expect_ax11;
+    // After one run of k compact groups, probe only the middle k - 2.
+    let probe_saving = if ax12 { 1568 - 192 } else { 0 };
     // AX9 reserves an extra 16 bytes for an extended mdat after padding.
     let refill = if ax9 {
         80
@@ -235,9 +240,15 @@ fn main() -> io::Result<()> {
                 65536,
                 fragments(32, &[1536, 128, 128, 128, 128]),
                 12,
-                changed((34, 50911), (34, 51047), (34, 27655)),
+                changed((34, 50911), (34, 51047), (34, 27655 - 2 * probe_saving)),
             ),
-            ("rebound", 65536, rebound, 12, changed((34, 50911), (35, 51687), (35, 35175 - saved_per_miss))),
+            (
+                "rebound",
+                65536,
+                rebound,
+                12,
+                changed((34, 50911), (35, 51687), (35, 35175 - saved_per_miss - 6 * probe_saving)),
+            ),
             ("jitter", 65536, fragments(32, &[128, 128, 144]), 12, counters((34, 7256), (33, 5344))),
         ]);
         if pass >= 7 {
@@ -252,8 +263,14 @@ fn main() -> io::Result<()> {
                 late[i] = 1536;
             }
             cases.extend([
-                ("early", 65536, early, 12, changed((34, 50911), (34, 51047), (35, 50343 - saved_per_miss))),
-                ("late", 65536, late, 12, changed((34, 52312), (34, 52448), (34, 34560))),
+                (
+                    "early",
+                    65536,
+                    early,
+                    12,
+                    changed((34, 50911), (34, 51047), (35, 50343 - saved_per_miss - probe_saving)),
+                ),
+                ("late", 65536, late, 12, changed((34, 52312), (34, 52448), (34, 34560 - 4 * probe_saving))),
             ]);
         }
     }
@@ -366,6 +383,26 @@ fn main() -> io::Result<()> {
                 }
             }
         }
+    }
+    if pass >= 12 {
+        // A wide group, four compact groups, then a second wide group.
+        // The first compact group and the fourth keep the full span.
+        let run = |name, tail: &[usize], probes, early| {
+            let mut sizes = vec![1536, 128, 128, 128, 128, 1536];
+            sizes.extend_from_slice(tail);
+            let groups = sizes.len() as u64;
+            let misses = u64::from(ax12 && early);
+            let bytes = 192 + 2048 + 1600 + (groups - 2) * 1568 - probes * probe_saving + misses * refill;
+            (name, 65536, sizes, 12, (groups + 1 + misses, bytes))
+        };
+        cases.extend([
+            run("run_fit", &[128, 184, 184, 128, 1536], 2, false),
+            run("run_guard", &[128, 128, 128, 1536], 2, false),
+            run("run_first", &[1536], 0, false),
+            run("run_over", &[128, 185, 1536], 1, true),
+            // Two early returns. Only the first one should need a refill.
+            run("run_retry", &[128, 1536, 128, 128, 128, 128, 1536, 128, 1536], 1, true),
+        ]);
     }
     if reverse {
         cases.reverse();
