@@ -869,6 +869,38 @@ fn two_isolated_misses_try_the_adjusted_delay_then_learn_from_the_write() {
 }
 
 #[test]
+fn trial_and_recovery_expire_from_their_own_probes_at_every_frame_rate() {
+    let start = Instant::now();
+    let lag = Duration::from_nanos(123_456);
+    for fps in 30..=60 {
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        let second = start + Duration::from_secs(2) / fps;
+        let trial_limit = second + VIDEO_RETRY_DELAY + lag + long * 8 / 3;
+        for (trial_extra, recovery_extra) in [(1, 0), (0, 0), (0, 1)] {
+            let mut slot = VideoRetry::new(fps);
+            direct(&mut slot);
+            short_miss(&mut slot, start, lag);
+            direct(&mut slot);
+            short_miss(&mut slot, second, lag);
+            direct(&mut slot);
+            let at = trial_limit + Duration::from_nanos(trial_extra);
+            let delay = busy(&mut slot, at);
+            if trial_extra != 0 {
+                assert_eq!(delay, VIDEO_RETRY_DELAY, "expired trial at {fps} fps");
+                continue;
+            }
+            assert_eq!(delay, long - lag, "trial at {fps} fps");
+            let written = at + delay;
+            slot.on_retry_written(written);
+            direct(&mut slot);
+            let next = written + long * 2 + Duration::from_nanos(recovery_extra);
+            let expected = if recovery_extra == 0 { delay } else { VIDEO_RETRY_DELAY };
+            assert_eq!(busy(&mut slot, next), expected, "recovery at {fps} fps");
+        }
+    }
+}
+
+#[test]
 fn recovery_preserves_the_last_nanosecond_of_an_extension() {
     let start = Instant::now();
     let ns = Duration::from_nanos(1);

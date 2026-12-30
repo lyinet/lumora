@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""AW12 · Short encoder replay · 编码背压短回放 · 編碼背壓短重播"""
+"""AW12 / AW13 · Short encoder replay · 编码背压短回放 · 編碼背壓短重播"""
 
+import argparse
 import csv
 import io
 import os
@@ -11,7 +12,7 @@ import tempfile
 
 from bench_recording_as11 import BENCH, CAPTURE, RETRY, handle_driver
 
-BASE = "beda1bf"
+BASES = {12: "beda1bf", 13: "b3b0222bd8e6"}
 ROUNDS = 12
 CASES = ("steady", "alternating", "jitter", "blocked", "blocked_lag", "overdue",
          "direct", "resume", "drain", "cutoff", "burst", "recovery", "unclaimed",
@@ -20,13 +21,13 @@ POLICIES = ("shifted", "latest")
 LAYOUTS = ("bench", "handle")
 
 
-def build(dest):
+def build(dest, base=BASES[12]):
     driver = (CAPTURE / BENCH).read_text()
     for version in "AB":
         root = dest / version
         (root / RETRY).parent.mkdir(parents=True)
         (root / BENCH).parent.mkdir()
-        source = (subprocess.check_output(["git", "show", f"{BASE}:{CAPTURE / RETRY}"])
+        source = (subprocess.check_output(["git", "show", f"{base}:{CAPTURE / RETRY}"])
                   if version == "A" else (CAPTURE / RETRY).read_bytes())
         (root / RETRY).write_bytes(source)
         for layout, code in zip(LAYOUTS, (driver, handle_driver(driver))):
@@ -59,12 +60,12 @@ def replay(binary, reverse, log, counts):
     return samples
 
 
-def measure(dest):
+def measure(dest, version_number=12):
     counts, pairs = {}, {}
     for layout in LAYOUTS:
         for version in "AB":
             replay(dest / version / layout, False, dest / f"{layout}-{version}.warm", counts)
-    with (dest / "encoding-12.tsv").open("w") as out:
+    with (dest / f"encoding-{version_number}.tsv").open("w") as out:
         writer = csv.writer(out, delimiter="\t", lineterminator="\n")
         writer.writerow("run layout direction order case policy fps clips frames written probes held_us".split()
                         + [f"{v}_{i}_us" for v in ("base", "after") for i in range(1, ROUNDS + 1)])
@@ -91,13 +92,17 @@ def measure(dest):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--aw13", action="store_true",
+                        help="AW13 baseline · 第十三轮基线 · 第十三輪基準")
+    version_number = 13 if parser.parse_args().aw13 else 12
     os.chdir(Path(__file__).resolve().parents[1])
     cpus = os.sched_getaffinity(0)
     cpu = 1 if 1 in cpus else min(cpus)
     os.sched_setaffinity(0, {cpu})
     Path("target").mkdir(exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix="encoding-aw12.", dir="target"))
+    directory = Path(tempfile.mkdtemp(prefix=f"encoding-aw{version_number}.", dir="target"))
     os.environ["TMPDIR"] = str(directory.resolve())
     print(directory, "CPU", cpu, flush=True)
-    build(directory)
-    measure(directory)
+    build(directory, BASES[version_number])
+    measure(directory, version_number)

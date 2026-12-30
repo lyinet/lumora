@@ -22,7 +22,7 @@ pub(crate) fn capture_queue_depth(width: u32, height: u32) -> u8 {
 // two timestamps can be live on the serial recording queue.
 enum Schedule {
     Idle,
-    Hinted(Instant, Hint),
+    Hinted(Instant, Hint), // time of the probe that produced the hint
     Armed,
     /// A replacement timer was already deferred once. Do not defer it again.
     Deferred,
@@ -64,12 +64,13 @@ enum PairHistory {
 
 #[derive(Clone, Copy)]
 enum Hint {
-    // Store the pair deadline. Without a direct write the next busy
-    // frame only gets the shorter recovery window.
+    // A direct write promotes this to Pair without restarting the window.
     Overdue(Option<PairHistory>),
     Pair(PairHistory),
     ShortMiss(MissPattern),
-    Extend(u32), // compensated long wait in nanoseconds
+    // Same compensated wait in nanoseconds, different lifetimes.
+    Trial(u32),
+    Recovery(u32),
 }
 
 // Alternating short and long delays can put every long probe on the
@@ -171,7 +172,7 @@ impl<T> VideoRetry<T> {
         self.latest = Some(retain());
         match self.schedule {
             Schedule::Idle => {}
-            Schedule::Hinted(until, hint) => self.apply_hint(until, hint, now),
+            Schedule::Hinted(issued, hint) => self.apply_hint(issued, hint, now),
             Schedule::Armed | Schedule::Replaced(_) => {
                 // A delayed callback may still be queued when a newer busy
                 // frame arrives. Let that frame get its full wait
@@ -185,27 +186,26 @@ impl<T> VideoRetry<T> {
         Some(self.delay())
     }
 
-    fn apply_hint(&mut self, until: Instant, hint: Hint, now: impl FnOnce() -> Instant) {
+    fn apply_hint(&mut self, issued: Instant, hint: Hint, now: impl FnOnce() -> Instant) {
         // Without an intervening direct write, normal backoff takes priority.
         if self.delay_ns != SHORT_NS {
             return;
         }
+        // Only calculate deadlines for hints that survive direct writes and regular backoff.
+        // Both windows include their final nanosecond.
+        let window_ns = match hint {
+            Hint::Overdue(_) | Hint::Recovery(_) => self.recovery_ttl_ns(),
+            Hint::Pair(_) | Hint::ShortMiss(_) | Hint::Trial(_) => self.hint_window_ns(),
+        };
         let now = now();
-        if now > until {
+        if issued.checked_add(Duration::new(0, window_ns)).is_some_and(|until| now > until) {
             return;
         }
         match hint {
-            Hint::Overdue(_) => {
-                // No direct write promoted this miss to a pair. Both
-                // windows start at the miss and include their last ns.
-                let extra_ns = self.hint_window_ns() - self.recovery_ttl_ns();
-                if now <= until - Duration::new(0, extra_ns) {
-                    self.burst = Burst::Learning(MissPattern::AfterOverdue);
-                }
-            }
+            Hint::Overdue(_) => self.burst = Burst::Learning(MissPattern::AfterOverdue),
             Hint::Pair(pair) => self.burst = Burst::Learning(MissPattern::Pair(pair)),
             Hint::ShortMiss(pattern) => self.burst = Burst::Confirming(pattern),
-            Hint::Extend(delay_ns) => self.borrow_wait(now, delay_ns),
+            Hint::Trial(delay_ns) | Hint::Recovery(delay_ns) => self.borrow_wait(now, delay_ns),
         }
     }
 
@@ -234,8 +234,7 @@ impl<T> VideoRetry<T> {
         };
         if !matches!(self.burst, Burst::Uncertain) {
             self.trial_started = None;
-            self.schedule =
-                Schedule::Hinted(now + Duration::new(0, self.recovery_ttl_ns()), Hint::Extend(self.delay_ns));
+            self.schedule = Schedule::Hinted(now, Hint::Recovery(self.delay_ns));
         }
     }
 
@@ -397,8 +396,7 @@ impl<T> VideoRetry<T> {
             // A replacement often arrives a full frame late. Once dispatch
             // has consumed the extension, backoff would keep the 8 ms wait.
             if self.delay_ns == SHORT_NS && self.extension_spent(now, due) {
-                self.schedule =
-                    Schedule::Hinted(now + Duration::new(0, self.hint_window_ns()), self.overdue_hint(now, latest));
+                self.schedule = Schedule::Hinted(now, self.overdue_hint(now, latest));
                 self.burst = Burst::Learning(MissPattern::Ordinary);
                 return;
             }
@@ -418,12 +416,12 @@ impl<T> VideoRetry<T> {
         }
         let hint = match self.burst {
             Burst::Learning(pattern) => Hint::ShortMiss(pattern),
-            Burst::Confirming(_) => Hint::Extend(self.delay_ns),
+            Burst::Confirming(_) => Hint::Trial(self.delay_ns),
             Burst::Uncertain | Burst::Resumed => return,
         };
         // An 8 ms probe can fire much earlier than an extended one. Allow
         // two frame intervals from this miss for the next busy callback.
-        self.schedule = Schedule::Hinted(now + Duration::new(0, self.hint_window_ns()), hint);
+        self.schedule = Schedule::Hinted(now, hint);
     }
 
     /// Return true when the next wait is short. After a borrowed probe,
