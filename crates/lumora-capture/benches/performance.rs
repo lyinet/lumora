@@ -14,6 +14,7 @@
 //! Append `-- --ocr-batch-12` for nested, touching and half-overlapping rows.
 //! Append `-- --ocr-batch-13` for multi-character words, padding and mixed script boundaries.
 //! Append `-- --ocr-batch-14` to replay the same pages for the output capacity comparison.
+//! Append `-- --ocr-batch-15` to replay the same pages for Hangul run boundaries.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -1087,6 +1088,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-15") {
+        ocr_batch_refresh(15);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-14") {

@@ -1,0 +1,47 @@
+diff --git a/crates/lumora-core/src/ocr.rs b/crates/lumora-core/src/ocr.rs
+--- a/crates/lumora-core/src/ocr.rs
++++ b/crates/lumora-core/src/ocr.rs
+@@ -431,6 +431,15 @@
+
+-// In valid UTF-8 these prefixes cover exactly U+4E00..=U+9FFF and
+-// U+3040..=U+30FF. Other scripts and punctuation still use is_cjk.
+-fn common_cjk(lead: u8, second: u8) -> bool {
+-    matches!((lead, second), (0xe5..=0xe9, _) | (0xe4, 0xb8..) | (0xe3, 0x81..=0x83))
++// In valid UTF-8 these ranges cover Han, kana and Hangul syllables.
++// Only the last Hangul prefix straddles the upper bound (U+D7AF).
++fn common_cjk(lead: u8, second: u8, third: u8) -> bool {
++    matches!(
++        (lead, second, third),
++        (0xe5..=0xe9, _, _)
++            | (0xe4, 0xb8.., _)
++            | (0xe3, 0x81..=0x83, _)
++            | (0xea, 0xb0.., _)
++            | (0xeb..=0xec, _, _)
++            | (0xed, ..=0x9d, _)
++            | (0xed, 0x9e, ..=0xaf)
++    )
+ }
+@@ -461,4 +470,4 @@
+         let cjk = match bytes {
+-            [a, b, _] => common_cjk(*a, *b),
+-            [a, b, _, .., x, y, _] => common_cjk(*a, *b) && common_cjk(*x, *y),
++            [a, b, c] => common_cjk(*a, *b, *c),
++            [a, b, c, .., x, y, z] => common_cjk(*a, *b, *c) && common_cjk(*x, *y, *z),
+             _ => false,
+@@ -810,4 +819,8 @@
+             let bytes = text.as_bytes();
+-            let fast = common_cjk(bytes[0], bytes[1]);
+-            assert_eq!(fast, matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'), "{c:?}");
++            let fast = common_cjk(bytes[0], bytes[1], bytes[2]);
++            assert_eq!(
++                fast,
++                matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'),
++                "{c:?}"
++            );
+             if fast {
+@@ -824,3 +837,4 @@
+             "\u{2fff}", "\u{3000}", "、", "か", "\u{3fff}", "\u{4000}", "\u{4dff}", "一", "\u{9fff}", "\u{303f}",
+-            "\u{3040}", "\u{30ff}", "\u{3100}", "한글", "\u{a000}", "한", "\u{ffff}", "𠀀", "a", "!",
++            "\u{3040}", "\u{30ff}", "\u{3100}", "한글", "\u{a000}", "한", "\u{ffff}", "𠀀", "a", "!", "\u{abff}", "가",
++            "\u{d77f}", "\u{d780}", "\u{d7af}", "\u{d7b0}",
+         ];
