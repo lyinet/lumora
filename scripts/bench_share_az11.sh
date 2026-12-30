@@ -8,11 +8,18 @@ portable=0
 reads=0
 resize=0
 metrics="clean middle tail twice exhausted boundary small"
-if [[ ${1:-} == --az12 || ${1:-} == --az13 ]]; then
+if [[ ${1:-} == --az12 || ${1:-} == --az13 || ${1:-} == --az15 ]]; then
   round=${1#--}
-  if [[ $round == az13 ]]; then
+  if [[ $round == az15 ]]; then
+    base=0a65c2076840
+    pairs=2
+    resize=1
+    resize_flag=--parts-resize-after-first
+    metrics="clean middle tail twice exhausted shrink_after_first grow_after_first boundary small"
+  elif [[ $round == az13 ]]; then
     base=8948891
     resize=1
+    resize_flag=--parts-resize
     metrics="clean middle tail twice exhausted shrink grow boundary small"
   else
     base=f2fcd5e
@@ -29,7 +36,7 @@ if [[ ${1:-} == --az12 || ${1:-} == --az13 ]]; then
 fi
 if (( !reads )) && [[ ${1:-} == --smoke ]]; then pairs=1; shift; fi
 if (( $# )); then
-  echo "Usage · 使用方法 · 使用方式  bash scripts/bench_share_az11.sh { [--smoke] | { --az12 | --az13 } [--portable] [--smoke | --reads] }" >&2
+  echo "Usage · 使用方法 · 使用方式  bash scripts/bench_share_az11.sh { [--smoke] | { --az12 | --az13 | --az15 } [--portable] [--smoke | --reads] }" >&2
   exit 2
 fi
 
@@ -45,9 +52,9 @@ taskset -pc "${CPU:-1}" $$ >/dev/null
 pkg=crates/lumora-core
 git archive "$base:$pkg" benches/share_upload.rs src/share.rs src/share/{local,policy_tests,upload,upload_tests}.rs |
   tar -xm -C "$d"
-if ((resize)); then
+if [[ $round == az13* ]]; then
   cp "$pkg/benches/share_upload.rs" "$d/benches/"
-elif ((reads)); then
+elif ((reads && !resize)); then
   git show "$az12_work:$pkg/benches/share_upload.rs" > "$d/benches/share_upload.rs"
 fi
 git show "$base:$pkg/src/lumora_doc.rs" | sed -n '
@@ -90,7 +97,7 @@ run_driver() {
   local v=$1
   local -a args=("$2")
   if ((resize)); then
-    args+=(--parts-resize)
+    args+=("$resize_flag")
     if [[ $v == base ]]; then args+=(--expect-late-abort); fi
   fi
   "$d/$v" "${args[@]}"
@@ -158,7 +165,12 @@ cp "$upload" "$d/base.rs"
 if [[ $round != az11 ]]; then
   # Compare just upload.rs. Optionally exercise the bounded read_to_end
   # fallback on Linux in both builds, leaving other platform choices intact.
-  if ((resize)); then
+  if [[ $round == az15* ]]; then
+    # Reproduce the withdrawn change only in the isolated copy. Both builds
+    # use the patched driver, differing only in the upload implementation.
+    git apply -p3 --directory="$d" docs/performance-share-upload-15.patch
+    cp "$upload" "$d/work.rs"
+  elif ((resize)); then
     cp "$pkg/src/share/upload.rs" "$d/work.rs"
   else
     # The AZ12 parent module predates the shared read_into_spare helper.
@@ -177,7 +189,7 @@ if [[ $round != az11 ]]; then
     build_variant "$v"
   done
   if ((!reads)); then compare "$d" work; fi
-  # AZ13 records calls and bytes from the same binaries, outside timing.
+  # Record calls and bytes from the same binaries, outside timing.
   if ((reads || resize)); then
     header=$'mode\tmetric\tsample\tsyscr'
     if ((resize)); then header+=$'\tputs\tsent_bytes'; fi

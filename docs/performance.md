@@ -6112,6 +6112,70 @@ Use the paired script below with `run=AR` for the separate builds (`measured`, t
 
 下方配對指令碼設定 `run=AR`，分別建置兩版，執行兩輪（`measured`、`repeat`）。兩版共用 `1e7b988` 的測試程式，僅 `share/upload.rs` 不同。補充對照 `same` 將兩版 `send_parts` 函式本體編入同一本機程式，每次計時發佈前切換版本，使用同一檔案並交替先後順序。每版每組預熱 3 次、計時 41 次，表中各百分位數取三組中位數。測試核對無故障、中段重試一次、尾段重試一或兩次、尾段失敗三次的傳送量、請求數、合併及中止次數。隔離建置省略設定模組與 TOML 測試，使用快取的 itoa 1.0.18 和 syn 3.0.9。省略 `--parts` 可執行 T 組。
 
+## Multipart uploads, fifteenth pass · 分享分片第十五轮 · 分享分段第十五輪
+
+**AZ15** · [Timings · 耗时 · 耗時](performance-share-upload-15.tsv) · [Counts · 计数 · 計數](performance-share-upload-15-reads.tsv) · [Withdrawn patch · 已撤回补丁 · 已撤回修補檔](performance-share-upload-15.patch) · [Script · 脚本 · 指令碼](../scripts/bench_share_az11.sh)
+
+Lumora 0.7.0 · A = `0a65c2076840` · B = `work` · Linux x86_64 · AMD EPYC 9D64 · CPU 1 · rustc 1.99.1 · thin LTO
+
+**English** · **Withdrawn.** B checked the open file’s length before reading each new part, keeping buffered retries and the final check. Both buffer modes slowed down in both blocks for an unchanged 8 MiB + 1 byte file. On that control B won just 2/8 fresh and 1/8 reuse pairs. Both builds had P95 spikes above 40 ms. The short run cannot isolate the cause.
+
+**简体中文** · **已撤回。** B 在读取每个新分片前检查已打开文件的长度，保留同片缓冲重试与末片后的检查。文件长度保持 8 MiB 加 1 字节时，两种缓冲模式在两个区组均变慢。新建缓冲区只快了 2/8 对，复用只快了 1/8 对。两版均出现超过 40 毫秒的 P95 尖峰，短测无法确定原因。
+
+**繁體中文** · **已撤回。** B 在讀取每個新分段前檢查已開啟檔案的長度，保留同段緩衝重試與末段後的檢查。檔案長度維持 8 MiB 加 1 位元組時，兩種緩衝模式在兩個區組均變慢。新建緩衝區只快了 2/8 對，重用只快了 1/8 對。兩版均出現超過 40 毫秒的 P95 峰值，短測無法確定原因。
+
+### Resize during the first PUT · 首片发送期间长度变化 · 首段傳送期間長度變化
+
+**English** · The simulated store resized a 32 MiB + 64 KiB file by one byte just before the first PUT returned. B won all 32 P50 pairs across these failed uploads. Both builds aborted once without completing. Shrinkage returned `UnexpectedEof` and growth returned `InvalidSource`. Timing includes resizing and excludes restoration, HTTP and retry waits. Counts below come from a separate run with the same binaries. File length alone cannot detect same-size edits.
+
+**简体中文** · 模拟服务在首片 PUT 返回前把 32 MiB 加 64 KiB 的文件缩短或增长 1 字节。这些失败上传中，B 的 P50 在全部 32 对中更低。两版都只中止一次，未合并。缩短返回 `UnexpectedEof`，增长返回 `InvalidSource`。计时包含改变长度，不含恢复、HTTP 或重试等待。下表用相同二进制另行计数。长度检查无法发现等长改写。
+
+**繁體中文** · 模擬服務在首段 PUT 傳回前將 32 MiB 加 64 KiB 的檔案縮短或增長 1 位元組。這些失敗上傳中，B 的 P50 在全部 32 對中更低。兩版都只中止一次，未合併。縮短傳回 `UnexpectedEof`，增長傳回 `InvalidSource`。計時包含改變長度，不含還原、HTTP 或重試等待。下表使用相同執行檔另行計數。長度檢查無法發現等長改寫。
+
+| A → B | syscr | PUT | Bytes sent · 发送字节 · 傳送位元組 |
+|---|---:|---:|---:|
+| shrink_after_first | 7 → 2 | 4 → 1 | 33,554,432 → 8,388,608 |
+| grow_after_first | 6 → 2 | 5 → 1 | 33,619,968 → 8,388,608 |
+
+### Paired timings · 配对耗时 · 配對耗時
+
+**English** · Both builds used the same driver. Each case had one warmup and nine timed calls per process. P95 is the maximum. Times are medians of process percentiles. Each Δ is the median of paired `(B/A − 1) × 100%` values. Blocks I and II each contain four AB/BA pairs per mode with reversed order in II. No samples were removed. The four resize cases each needed ≥10% lower paired P50, ≥6/8 wins, a gain in both blocks and just one part sent. Any control above +5% P50 in both blocks of the same mode or any correctness failure ruled out adoption.
+
+**简体中文** · 两版使用同一驱动。每个进程每项预热一次、计时九次，P95 为最大值。耗时取各进程分位数的中位数，Δ 取各对 `(B/A − 1) × 100%` 的中位数。每种模式每区组各 4 对 AB/BA，第二区组反序，不剔除样本。四项变长或缩短场景各须配对 P50 至少降低 10%、至少快 6/8 对、两组均提速且只发首片。任一对照在同模式两组 P50 均慢超过 5%，或正确性不符即撤回。
+
+**繁體中文** · 兩版使用同一驅動程式。每個行程每項預熱一次、計時九次，P95 為最大值。耗時取各行程分位數的中位數，Δ 取各對 `(B/A − 1) × 100%` 的中位數。每種模式每區組各 4 對 AB/BA，第二區組反序，不剔除樣本。四項變長或縮短情境各須配對 P50 至少降低 10%、至少快 6/8 對、兩組均加速且只送首段。任一對照在同模式兩組 P50 均慢超過 5%，或正確性不符即撤回。
+
+| Mode · 模式 | Case · 场景 · 情境 | A → B P50 (ms) | Δ P50 I / II | Δ P50 (wins · 胜 · 勝) | A → B P95 (ms) | Δ P95 I / II | Δ P95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| fresh | clean | 8.220595 → 7.911065 | +14.46% / -5.54% | -3.80% (5/8) | 56.524442 → 51.760122 | -13.72% / -18.32% | -13.72% |
+| fresh | middle | 7.731079 → 7.874655 | -1.60% / -0.74% | -0.74% (4/8) | 57.269306 → 45.500498 | -4.28% / -25.91% | -9.83% |
+| fresh | tail | 7.581104 → 7.769667 | +10.57% / -6.39% | -3.61% (5/8) | 57.937910 → 48.165664 | -1.79% / -19.93% | -1.79% |
+| fresh | twice | 7.537379 → 7.714350 | +12.59% / +2.32% | +2.57% (4/8) | 55.710710 → 55.913240 | -4.82% / -13.49% | -4.82% |
+| fresh | exhausted | 7.535170 → 8.019953 | +7.23% / +4.31% | +4.31% (2/8) | 52.117003 → 53.007827 | -6.62% / +22.57% | +7.35% |
+| fresh | shrink_after_first | 23.415363 → 15.437047 | -30.05% / -31.86% | -31.86% (8/8) | 57.826628 → 36.786071 | -20.39% / -39.94% | -27.72% |
+| fresh | grow_after_first | 8.325091 → 1.962241 | -76.00% / -73.08% | -74.64% (8/8) | 53.205092 → 30.243060 | -39.32% / -83.28% | -43.21% |
+| fresh | boundary | 1.788285 → 1.895050 | +6.13% / +15.83% | +12.85% (2/8) | 2.187791 → 14.832083 | +1507.59% / +6.04% | +24.95% |
+| fresh | small | 0.051858 → 0.051988 | -4.12% / +0.31% | -0.09% (4/8) | 0.078242 → 0.071017 | -15.22% / -15.82% | -15.82% |
+| reuse | clean | 7.990254 → 7.627464 | -2.57% / +0.96% | -0.43% (4/8) | 53.233460 → 56.842240 | -8.25% / +8.59% | -3.04% |
+| reuse | middle | 8.470845 → 7.574730 | -12.61% / -11.87% | -12.61% (7/8) | 43.883674 → 57.129991 | +6.74% / -0.54% | +0.66% |
+| reuse | tail | 7.918075 → 7.735496 | -4.03% / -3.19% | -3.19% (6/8) | 50.130770 → 51.770524 | +4.20% / +1.86% | +2.78% |
+| reuse | twice | 8.156333 → 7.570533 | -15.11% / -0.51% | -7.53% (5/8) | 56.991253 → 52.417384 | +0.08% / +0.64% | +0.32% |
+| reuse | exhausted | 8.021005 → 7.810965 | -4.28% / -4.72% | -4.72% (6/8) | 55.105215 → 56.361502 | -3.20% / -4.20% | -3.20% |
+| reuse | shrink_after_first | 23.383780 → 16.508260 | -32.27% / -24.07% | -29.77% (8/8) | 57.193026 → 37.078170 | -40.50% / -6.00% | -26.24% |
+| reuse | grow_after_first | 8.613074 → 1.952441 | -79.63% / -75.89% | -78.41% (8/8) | 54.124518 → 3.803131 | -86.45% / -82.43% | -83.80% |
+| reuse | boundary | 1.874064 → 2.053819 | +5.20% / +10.50% | +5.20% (1/8) | 2.508702 → 3.947463 | +4.06% / +64.68% | +10.98% |
+| reuse | small | 0.052564 → 0.059340 | +16.06% / -9.81% | -0.40% (4/8) | 0.074551 → 0.072549 | +38.17% / -24.37% | +18.95% |
+
+**English** · The script applies the patch in an isolated copy under `target/`. Only the upload implementation differs between timed builds. The shipped code still checks length after setup and after the final part.
+
+**简体中文** · 脚本只在 `target/` 下的隔离副本中应用补丁。两版计时程序仅上传实现不同。产品仍在创建任务后和末片发送后检查长度。
+
+**繁體中文** · 指令碼只在 `target/` 下的隔離副本中套用修補檔。兩版計時程式僅上傳實作不同。產品仍在建立工作後和末段傳送後檢查長度。
+
+```bash
+CPU=1 bash scripts/bench_share_az11.sh --az15
+```
+
 ## Multipart uploads, thirteenth pass · 分享分片第十三轮 · 分享分段第十三輪
 
 **AZ13** · [Timings · 耗时 · 耗時](performance-share-upload-13.tsv) · [Reads and bytes · 读取与字节 · 讀取與位元組](performance-share-upload-13-reads.tsv) · [Script · 脚本 · 指令碼](../scripts/bench_share_az11.sh) · [Probe · 探针 · 探針](../crates/lumora-core/benches/share_upload.rs) · [Upload · 上传 · 上傳](../crates/lumora-core/src/share/upload.rs)

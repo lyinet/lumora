@@ -1,0 +1,155 @@
+diff --git a/crates/lumora-core/benches/share_upload.rs b/crates/lumora-core/benches/share_upload.rs
+index f199fd5..889b7bd 100644
+--- a/crates/lumora-core/benches/share_upload.rs
++++ b/crates/lumora-core/benches/share_upload.rs
+@@ -5,6 +5,7 @@
+ //! Use `-- --parts-reuse-short` to retain a multipart buffer across each case's ten calls.
+ //! On Linux, `-- --parts-reads` counts reads separately from the timing runs.
+ //! Add `--parts-resize` to the short or read runs to change the file during begin.
++//! Use `--parts-resize-after-first` instead to change it as the first PUT returns.
+ //! Add `--expect-late-abort` only when measuring the pre-check baseline.
+
+ use std::fs::{self, File};
+@@ -25,6 +26,7 @@ const RUNS: usize = 9;
+ #[derive(Clone, Copy)]
+ struct Resize {
+     len: usize,
++    after_first: bool,
+     expect_late_abort: bool,
+ }
+
+@@ -106,7 +108,7 @@ impl MultipartStore for Sink {
+     ) -> Result<Box<dyn MultipartUpload + '_>, ShareError> {
+         assert_eq!(len, self.case.len as u64);
+         self.stats.lock().unwrap().begins += 1;
+-        if let Some(resize) = self.case.resize {
++        if let Some(resize) = self.case.resize.filter(|r| !r.after_first) {
+             self.writer.as_ref().unwrap().set_len(resize.len as u64)?;
+         }
+         Ok(Box::new(self))
+@@ -116,7 +118,11 @@ impl MultipartStore for Sink {
+ impl MultipartUpload for &Sink {
+     fn put_part(&mut self, number: u32, bytes: &[u8]) -> Result<(), ShareError> {
+         self.stats.lock().unwrap().puts += 1;
+-        self.receive(number as usize, bytes)
++        self.receive(number as usize, bytes)?;
++        if let Some(resize) = self.case.resize.filter(|r| r.after_first && number == 1) {
++            self.writer.as_ref().unwrap().set_len(resize.len as u64)?;
++        }
++        Ok(())
+     }
+
+     fn complete(&mut self) -> Result<(), ShareError> {
+@@ -137,7 +143,11 @@ impl Case {
+             // A short final part cannot be sent. Growth used to be caught
+             // only after the last announced byte had already been sent.
+             let sent = if !resize.expect_late_abort {
+-                0
++                if resize.after_first {
++                    PART_BYTES
++                } else {
++                    0
++                }
+             } else if resize.len < self.len {
+                 resize.len / PART_BYTES * PART_BYTES
+             } else {
+@@ -271,7 +281,8 @@ impl Case {
+
+ fn main() {
+     let reads = std::env::args().any(|arg| arg == "--parts-reads");
+-    let resize = std::env::args().any(|arg| arg == "--parts-resize");
++    let after_first = std::env::args().any(|arg| arg == "--parts-resize-after-first");
++    let resize = after_first || std::env::args().any(|arg| arg == "--parts-resize");
+     let expect_late_abort = std::env::args().any(|arg| arg == "--expect-late-abort");
+     assert!(!reads || cfg!(target_os = "linux"), "Linux only · 仅限 Linux · 僅限 Linux");
+     let path = std::env::temp_dir().join(format!("lumora-upload-bench-{}.mp4", std::process::id()));
+@@ -320,8 +331,9 @@ fn main() {
+         run(Case { name, fail_part, failures, ..clean });
+     }
+     if resize {
+-        for (name, len) in [("shrink", LARGE - 1), ("grow", LARGE + 1)] {
+-            run(Case { name, resize: Some(Resize { len, expect_late_abort }), ..clean });
++        let (shrink, grow) = if after_first { ("shrink_after_first", "grow_after_first") } else { ("shrink", "grow") };
++        for (name, len) in [(shrink, LARGE - 1), (grow, LARGE + 1)] {
++            run(Case { name, resize: Some(Resize { len, after_first, expect_late_abort }), ..clean });
+         }
+     }
+     let shrink = |len: usize| fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(len as u64).unwrap();
+diff --git a/crates/lumora-core/src/share/upload.rs b/crates/lumora-core/src/share/upload.rs
+index 0fb6627..10dd1cd 100644
+--- a/crates/lumora-core/src/share/upload.rs
++++ b/crates/lumora-core/src/share/upload.rs
+@@ -144,21 +144,20 @@ fn send_parts(
+     total_bytes: u64,
+     scratch: Option<&mut MultipartBuffer>,
+ ) -> Result<(), ShareError> {
+-    // Starting a remote upload can take long enough for the source to change.
+-    // Check the open file before allocating or sending any doomed parts.
+     let length_changed = || ShareError::InvalidSource("file length changed during upload".into());
+-    match file.metadata()?.len().cmp(&total_bytes) {
+-        std::cmp::Ordering::Less => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
+-        std::cmp::Ordering::Greater => return Err(length_changed()),
+-        std::cmp::Ordering::Equal => {}
+-    }
+-
+     // Keep the single-use allocation local so it drops before complete or abort.
+     let mut local = MultipartBuffer::default();
+     let buffer = scratch.unwrap_or(&mut local);
+     let mut remaining = total_bytes;
+     let mut number = 1;
+     while remaining > 0 {
++        // Setup or the preceding PUT may have outlasted a resize. Check the
++        // open file before reading a new part. Retries keep the buffered bytes.
++        match file.metadata()?.len().cmp(&total_bytes) {
++            std::cmp::Ordering::Less => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
++            std::cmp::Ordering::Greater => return Err(length_changed()),
++            std::cmp::Ordering::Equal => {}
++        }
+         let len = remaining.min(PART_BYTES as u64);
+         let part = buffer.read_part(file, len as usize)?;
+         put_with_retry(store, || upload.put_part(number, part))?;
+diff --git a/crates/lumora-core/src/share/upload_tests.rs b/crates/lumora-core/src/share/upload_tests.rs
+index d41e1e6..d357e23 100644
+--- a/crates/lumora-core/src/share/upload_tests.rs
++++ b/crates/lumora-core/src/share/upload_tests.rs
+@@ -269,7 +269,7 @@ fn batch_reuses_storage_across_short_tails_failures_and_different_payloads() {
+ }
+
+ #[test]
+-fn warmed_buffer_retries_the_same_first_part_then_aborts_on_short_read() {
++fn warmed_buffer_retries_the_same_first_part_then_aborts_on_truncation() {
+     let mut buffer = MultipartBuffer::default();
+     let options = ShareOptions { privacy: SharePrivacy::Private, expires_in_secs: Some(30) };
+     let first = S3CompatibleShareAdapter::new(Store::new(P + 1, Fault::None), "/exports/");
+@@ -359,7 +359,7 @@ fn resize_during_begin_aborts_before_sending_even_a_complete_first_part() {
+ }
+
+ #[test]
+-fn short_middle_read_never_sends_a_partial_or_stale_part() {
++fn short_middle_part_never_sends_partial_or_stale_bytes() {
+     let store = Store::new(2 * P + 1, Fault::Resize(1, P as u64 + 17));
+     let err = publish(store, &[Begin, Part(1, P), Abort]).unwrap_err();
+     assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
+@@ -373,10 +373,20 @@ fn short_tail_aborts_before_sending_bytes_from_the_previous_part() {
+ }
+
+ #[test]
+-fn growth_before_tail_never_extends_the_announced_payload() {
++fn growth_before_tail_skips_the_tail() {
+     let store = Store::new(P + 13, Fault::Resize(1, 2 * P as u64));
+-    let err = publish(store, &[Begin, Part(1, P), Part(2, 13), Abort]).unwrap_err();
++    let err = publish(store, &[Begin, Part(1, P), Abort]).unwrap_err();
++    assert!(matches!(err, ShareError::InvalidSource(_)));
++}
++
++#[test]
++fn resize_during_second_put_skips_even_a_complete_third_part() {
++    let calls = &[Begin, Part(1, P), Part(2, P), Abort];
++    let len = 3 * P + 1;
++    let err = publish(Store::new(len, Fault::Resize(2, len as u64 - 1)), calls).unwrap_err();
++    assert!(matches!(err, ShareError::Io(e) if e.kind() == ErrorKind::UnexpectedEof));
++    let err = publish(Store::new(len, Fault::Resize(2, len as u64 + 1)), calls).unwrap_err();
+     assert!(matches!(err, ShareError::InvalidSource(_)));
+ }
+
+ #[test]
