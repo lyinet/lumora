@@ -223,11 +223,32 @@ pub struct GifEstimate {
 
 impl GifEstimate {
     pub fn new(range: TrimRange, fps: u32, size: (u32, u32)) -> Self {
-        let (frames, capped) = gif_frame_count(range, fps.clamp(1, 50));
-        Self { frames, capped, bytes: gif_bytes(frames, size) }
+        GifFrameCount::new(range, fps).estimate(size)
     }
 }
 
+/// The size-independent part of a GIF estimate. Trim handles can move
+/// without changing either the frame count or the cap notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GifFrameCount {
+    frames: usize,
+    capped: bool,
+}
+
+impl GifFrameCount {
+    #[inline]
+    pub fn new(range: TrimRange, fps: u32) -> Self {
+        let (frames, capped) = gif_frame_count(range, fps.clamp(1, 50));
+        Self { frames, capped }
+    }
+
+    #[inline]
+    pub fn estimate(self, size: (u32, u32)) -> GifEstimate {
+        GifEstimate { frames: self.frames, capped: self.capped, bytes: gif_bytes(self.frames, size) }
+    }
+}
+
+#[inline]
 fn gif_frame_count(range: TrimRange, fps: u32) -> (usize, bool) {
     // The one-frame minimum below also handles reversed ranges and NaN,
     // so we can skip TrimRange::len's separate clamp to zero.

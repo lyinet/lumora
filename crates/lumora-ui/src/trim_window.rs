@@ -9,7 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use lumora_core::clip::{gif_size, time_label, GifEstimate, GifWidth, TrimRange, GIF_FPS};
+use lumora_core::clip::{gif_size, time_label, GifWidth, TrimRange, GIF_FPS};
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{language, tr, trf, Msg};
 use objc2::rc::Retained;
@@ -129,8 +129,7 @@ impl State {
         let length = trf(Msg::TrimLength, &[&time_label(r.len()), &time_label(self.duration)]);
         self.length.setStringValue(&NSString::from_str(&length));
         let size = gif_size(self.video.0, self.video.1, self.gif_width());
-        let estimate = GifEstimate::new(r, self.gif_fps(), size);
-        let label = EstimateLabel::new(estimate, size, language());
+        let label = EstimateLabel::new(r, self.gif_fps(), size, language());
         if let Some(text) = label.changed_text(&self.last_estimate) {
             self.estimate.setStringValue(&NSString::from_str(&text));
         }

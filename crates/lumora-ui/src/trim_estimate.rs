@@ -2,32 +2,36 @@
 
 use std::cell::Cell;
 
-use lumora_core::clip::GifEstimate;
+use lumora_core::clip::{GifEstimate, GifFrameCount, TrimRange};
 use lumora_core::format::{append_file_size, append_u64, dimensions, file_size};
 use lumora_core::i18n::{format_args_into, Language, Msg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EstimateLabel {
-    estimate: GifEstimate,
+    count: GifFrameCount,
     size: (u32, u32),
     language: Language,
 }
 
 impl EstimateLabel {
-    pub(crate) fn new(estimate: GifEstimate, size: (u32, u32), language: Language) -> Self {
-        Self { estimate, size, language }
+    pub(crate) fn new(range: TrimRange, fps: u32, size: (u32, u32), language: Language) -> Self {
+        Self { count: GifFrameCount::new(range, fps), size, language }
     }
 
+    // Keep the cache hit in the caller, even with three localized render paths.
+    #[inline(always)]
     pub(crate) fn changed_text(self, previous: &Cell<Option<Self>>) -> Option<String> {
         if previous.get() == Some(self) {
             return None;
         }
+        // Bytes depend only on the frame count and dimensions, both in the key.
+        let estimate = self.count.estimate(self.size);
         // Keep render inside each arm so the compiler knows the literal lengths
         // and can discard the fallback for ordered translations.
         let text = match self.language {
-            Language::En => const { Templates::localized(Language::En) }.render(self),
-            Language::ZhHans => const { Templates::localized(Language::ZhHans) }.render(self),
-            Language::ZhHant => const { Templates::localized(Language::ZhHant) }.render(self),
+            Language::En => const { Templates::localized(Language::En) }.render(estimate, self.size),
+            Language::ZhHans => const { Templates::localized(Language::ZhHans) }.render(estimate, self.size),
+            Language::ZhHant => const { Templates::localized(Language::ZhHant) }.render(estimate, self.size),
         };
         previous.set(Some(self));
         Some(text)
@@ -53,9 +57,8 @@ impl Templates {
     }
 
     #[inline(always)]
-    fn render(&self, label: EstimateLabel) -> String {
-        let GifEstimate { bytes, frames, capped } = label.estimate;
-        let (w, h) = label.size;
+    fn render(&self, estimate: GifEstimate, (w, h): (u32, u32)) -> String {
+        let GifEstimate { bytes, frames, capped } = estimate;
         let mut text = match self.estimate {
             Ok([prefix, before_frames, before_dimensions, suffix]) => {
                 let mut text = String::with_capacity(96);
@@ -123,13 +126,12 @@ const fn literal(bytes: &'static [u8]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lumora_core::clip::{TrimRange, MAX_GIF_FRAMES};
+    use lumora_core::clip::MAX_GIF_FRAMES;
 
     #[test]
     fn only_skip_identical_labels_in_the_same_window() {
         let last = Cell::new(None);
-        let label =
-            |seconds, size, lang| EstimateLabel::new(GifEstimate::new(TrimRange::full(seconds), 20, size), size, lang);
+        let label = |seconds, size, lang| EstimateLabel::new(TrimRange::full(seconds), 20, size, lang);
         let size = (640, 360);
         let full = label(60.0, size, Language::En);
         let first = full.changed_text(&last).unwrap();
@@ -147,11 +149,30 @@ mod tests {
     }
 
     #[test]
+    fn different_ranges_and_rates_can_share_a_label() {
+        for lang in Language::ALL {
+            let last = Cell::new(None);
+            let update = |start, end, fps| {
+                EstimateLabel::new(TrimRange { start, end }, fps, (854, 480), lang).changed_text(&last)
+            };
+            assert!(update(0.0, 1.0, 20).is_some());
+            assert_eq!(update(3.0, 5.0, 10), None);
+            assert_eq!(update(0.0, 0.4, u32::MAX), None);
+            assert!(update(0.0, 0.41, 50).is_some());
+            assert!(update(0.0, 1200.0, 0).is_some());
+            assert!(update(0.0, 1200.5, 1).is_some());
+            assert_eq!(update(0.0, f64::INFINITY, 1), None);
+            assert!(update(0.0, f64::NAN, 1).is_some());
+            assert_eq!(update(1.0, 0.0, 50), None);
+        }
+    }
+
+    #[test]
     fn language_changes_and_frame_updates_match_the_standard_formatter_through_the_cap() {
         let last = Cell::new(None);
         let check = |seconds, fps, size, language| {
             let e = GifEstimate::new(TrimRange::full(seconds), fps, size);
-            let label = EstimateLabel::new(e, size, language);
+            let label = EstimateLabel::new(TrimRange::full(seconds), fps, size, language);
             let mut expected = format_args_into(
                 Msg::GifEstimate.text(language),
                 &[&file_size(e.bytes), &e.frames, &dimensions(size.0, size.1)],
@@ -202,8 +223,8 @@ mod tests {
 
     #[test]
     fn fields_can_repeat_or_move_and_unknown_braces_stay_literal() {
-        let label = EstimateLabel::new(GifEstimate { frames: 2, capped: true, bytes: 1_250 }, (640, 360), Language::En);
+        let estimate = GifEstimate { frames: 2, capped: true, bytes: 1_250 };
         let template = Templates::new("{2} · {1} · {0} {1} {3} {x} {", "{0}/{0}");
-        assert_eq!(template.render(label), "640 × 360 · 2 · 1.2 KB 2 {3} {x} { · 2/2");
+        assert_eq!(template.render(estimate, (640, 360)), "640 × 360 · 2 · 1.2 KB 2 {3} {x} { · 2/2");
     }
 }
