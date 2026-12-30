@@ -19,14 +19,14 @@ pub(crate) fn capture_queue_depth(width: u32, height: u32) -> u8 {
 
 // Probe feedback arrives after the callback consumes its timer. The next
 // busy frame consumes any hint before arming a timer, so only one of the
-// two deadlines can be live on the serial recording queue.
+// two timestamps can be live on the serial recording queue.
 enum Schedule {
     Idle,
     Hinted(Instant, Hint),
     Armed,
     /// A replacement timer was already deferred once. Do not defer it again.
     Deferred,
-    Replaced(Instant),
+    Replaced(Instant), // arrival of the latest replacement
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -176,7 +176,7 @@ impl<T> VideoRetry<T> {
                 // A delayed callback may still be queued when a newer busy
                 // frame arrives. Let that frame get its full wait
                 // instead of probing it at the older frame's deadline.
-                self.schedule = Schedule::Replaced(now() + self.delay());
+                self.schedule = Schedule::Replaced(now());
                 return None;
             }
             Schedule::Deferred => return None,
@@ -245,7 +245,10 @@ impl<T> VideoRetry<T> {
     #[inline]
     pub(crate) fn poll_retry(&mut self, now: Instant) -> Retry<T> {
         let replacement_due = match self.schedule {
-            Schedule::Replaced(due) => {
+            Schedule::Replaced(arrival) => {
+                // The wait stays fixed across replacements. A direct
+                // write resets both the wait and the replacement.
+                let due = arrival + self.delay();
                 if let Some(wait) = self.replacement_wait(now, due) {
                     self.schedule = Schedule::Deferred;
                     return Retry::Defer(wait);
@@ -327,7 +330,8 @@ impl<T> VideoRetry<T> {
         now <= limit
     }
 
-    // Only replacements can defer. Keep this bookkeeping out of ordinary probes.
+    // Keep the deferral checks out of the inlined ordinary probe.
+    #[inline(never)]
     fn replacement_wait(&mut self, now: Instant, due: Instant) -> Option<Duration> {
         if due > now {
             return Some(due - now);

@@ -102,6 +102,51 @@ fn a_new_busy_frame_moves_an_armed_retry_deadline() {
 }
 
 #[test]
+fn only_the_latest_replacement_sets_the_compensated_deadline() {
+    let start = Instant::now();
+    let ns = Duration::from_nanos(1);
+    for fps in 30..=60 {
+        let long = Duration::from_micros(750_000 / fps);
+        for lag in [ns, long - VIDEO_RETRY_DELAY - ns] {
+            let wait = long - lag;
+            for early in [true, false] {
+                let mut slot = VideoRetry::new(fps as u32);
+                slot.backoff(lag);
+                assert_eq!(slot.on_frame(true, || unreachable!(), || 0), Some(wait));
+                for id in 1..=5 {
+                    assert_eq!(slot.on_frame(true, || start + Duration::from_millis(id), || id), None);
+                }
+                let due = start + Duration::from_millis(5) + wait;
+                if early {
+                    assert_eq!(slot.poll_retry(due - ns), Retry::Defer(ns));
+                }
+                let replacement_due = (!early).then_some(due);
+                assert_eq!(slot.poll_retry(due), Retry::Probe { sample: 5, replacement_due });
+                assert_eq!(slot.poll_retry(due), Retry::Empty);
+            }
+        }
+    }
+}
+
+#[test]
+fn direct_write_discards_a_long_replacement_before_callback_reuse() {
+    let start = Instant::now();
+    let mut slot = VideoRetry::new(30);
+    slot.backoff(Duration::from_millis(1));
+    assert_eq!(slot.on_frame(true, || unreachable!(), || 0), Some(Duration::from_millis(24)));
+    for id in 1..=3 {
+        assert_eq!(slot.on_frame(true, || start + Duration::from_millis(id), || id), None);
+    }
+    assert_eq!(slot.on_frame(false, || unreachable!(), || unreachable!()), None);
+    let latest = start + Duration::from_millis(18);
+    assert_eq!(slot.on_frame(true, || latest, || 4), None);
+    // The original callback fires 6 ms after sample 4. Only 2 ms of
+    // its new short wait remain, irrespective of the old long wait.
+    assert_eq!(slot.poll_retry(start + Duration::from_millis(24)), Retry::Defer(Duration::from_millis(2)));
+    assert_eq!(slot.poll_retry(latest + VIDEO_RETRY_DELAY), Retry::Probe { sample: 4, replacement_due: None });
+}
+
+#[test]
 fn success_cancels_stale_retry_and_next_busy_frame_reuses_timer() {
     let mut queue = VideoRetry::new(60);
     assert_eq!(queue.on_frame(true, Instant::now, || 1), Some(VIDEO_RETRY_DELAY));

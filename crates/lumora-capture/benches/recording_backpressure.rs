@@ -15,6 +15,7 @@
 //! Use `-- --encoding-9` for nine short rounds including direct writes, optionally with `--reverse`.
 //! Use `-- --encoding-10` for ten short rounds including delay cutoffs, replacements and recovery.
 //! Use `-- --encoding-11` for eleven short rounds including hint resets and callback reuse.
+//! Use `-- --encoding-12` for twelve short rounds including discarded hints and superseded timers.
 //! Use `-- --frames-4` for a short four-round frame-drop replay.
 //! Use `-- --frames-5` for five rounds with overdue replacements, or
 //! `-- --frames-5-mixed` for short non-periodic clips with dispatch spikes.
@@ -65,6 +66,7 @@ fn main() {
             "--encoding-9" => return encoding_rounds(9),
             "--encoding-10" => return encoding_rounds(10),
             "--encoding-11" => return encoding_rounds(11),
+            "--encoding-12" => return encoding_rounds(12),
             _ => {}
         }
     }
@@ -571,9 +573,14 @@ fn encoding_rounds(rounds: u8) {
         ("burst", [40; 4], [45, 0, 0, 0]),
         // Two isolated short misses prime a compensated wait across direct writes.
         ("recovery", [0, 10, 0, 10], [0, 1, 0, 1]),
+        // Normal long backoff consumes the short-miss hint without a direct write.
+        ("unclaimed", [0, 12, 40, 0], [0; 4]),
+        // A direct write clears two replacements before the callback drains.
+        ("cancel", [40, 40, 40, 0], [48, 0, 0, 0]),
     ];
     let extra = match rounds {
-        10.. => &mut extra[..],
+        12.. => &mut extra[..],
+        10..=11 => &mut extra[..8],
         9 => &mut extra[..5],
         _ => &mut extra[..2],
     };
@@ -584,7 +591,11 @@ fn encoding_rounds(rounds: u8) {
         // The direct write at index 4 releases frame 3. Frame 5 reuses its
         // delayed callback and defers once to complete the short wait.
         ("reuse", [0, 40, 0, 40, 0, 40], [0, 0, 0, 26, 0, 0]),
+        // Five replacements before the callback. The final two frames
+        // share a late callback that fires after capture stops.
+        ("coalesce", [100; 6], [78, 0, 0, 0, 0, 0]),
     ];
+    let transitions = if rounds >= 12 { &mut transitions[..] } else { &mut transitions[..2] };
     let mut policies = if rounds >= 5 {
         [(Policy::Shifted, "shifted"), (Policy::Latest, "latest")]
     } else {
@@ -600,7 +611,7 @@ fn encoding_rounds(rounds: u8) {
     }
     println!("round\tcase\tpolicy\tfps\tclips\tframes\telapsed_us\twritten\tprobes\theld_us");
     if rounds >= 11 && reverse {
-        encoding_cases(rounds, &transitions, policies);
+        encoding_cases(rounds, transitions, policies);
     }
     if rounds >= 6 && reverse {
         encoding_cases(rounds, &pairs, policies);
@@ -616,7 +627,7 @@ fn encoding_rounds(rounds: u8) {
         encoding_cases(rounds, &pairs, policies);
     }
     if rounds >= 11 && !reverse {
-        encoding_cases(rounds, &transitions, policies);
+        encoding_cases(rounds, transitions, policies);
     }
 }
 
@@ -641,10 +652,12 @@ fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N]
                 "recovery" => id % 2 == 0 || id >= 5,
                 "reset" => !matches!(id % 6, 1 | 3),
                 "reuse" => id % 2 == 0,
+                "unclaimed" => matches!(id % 4, 0 | 3),
+                "cancel" => id % 4 == 3,
                 "steady" => id > 0,
                 "alternating" => mode != Policy::Intermittent && id >= 10 && id % 2 == 0,
                 "jitter" => (id > 0 && id % 2 == 0) || id == FRAMES as u32 - 1,
-                "blocked" | "blocked_lag" | "cutoff" | "burst" => false,
+                "blocked" | "blocked_lag" | "cutoff" | "burst" | "coalesce" => false,
                 "overdue" => id % 4 == 3 || (mode == Policy::Latest && id >= 10 && id % 4 != 0),
                 "pair" => id % 3 == 2 || (mode == Policy::Latest && id >= 10 && id % 3 == 1),
                 "blocked_pair" => id % 3 == 2,
@@ -652,10 +665,11 @@ fn encoding_cases<const N: usize>(rounds: u8, cases: &[(&str, [u64; N], [u64; N]
             });
             assert!(ids.iter().copied().eq(expected), "{case} {policy}");
             let counts = match case {
-                "direct" | "drain" => (0, 0),
+                "direct" | "drain" | "cancel" => (0, 0),
                 "resume" => (32, 0),
                 "burst" => (32, 32),
-                "recovery" => (64, 0),
+                "recovery" | "unclaimed" => (64, 0),
+                "coalesce" => (22, 21),
                 "reset" => (43, 0),
                 "reuse" => (43, 21),
                 "jitter" => (65, 63),
