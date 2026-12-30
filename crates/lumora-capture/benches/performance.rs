@@ -11,6 +11,7 @@
 //! Append `-- --ocr-batch-9` for aligned rows with changing column order.
 //! Append `-- --ocr-batch-10` for Han and kana runs, mixed edges and whitespace.
 //! Append `-- --ocr-batch-11` for Hangul, punctuation, script changes and multi-character runs.
+//! Append `-- --ocr-batch-12` for nested, touching and half-overlapping rows.
 //! Append `-- --ocr-preprocess` for assembly alone, including uneven and shuffled boxes.
 //! Append `-- --redact-batch` for local Smart Redact on twelve pages of OCR boxes.
 //! Append `-- --recording-only` for preview and GIF processing. On macOS,
@@ -422,6 +423,41 @@ fn ocr_batch_assembly(pass: u8, pages: &OcrPages) {
                 let batch = ocr_pages_with_runs(&words, suffix);
                 measure(case, &batch.split, &batch.expected);
             }
+        }
+        if pass >= 12 {
+            let mut runs = pages.split.clone();
+            // Same midpoint, different heights. The label encloses the words.
+            for b in runs.iter_mut().flatten() {
+                let inset = b.rect.min_x() / 140.0;
+                b.rect.origin.y += inset;
+                b.rect.size.height -= 2.0 * inset;
+            }
+            measure("nested", &runs, &pages.expected);
+            // Shift the right half of each row down. With height 18 the
+            // next row touches the union. At height 12 the overlap is 50%.
+            runs.clone_from(&pages.split);
+            for b in runs.iter_mut().flatten().filter(|b| b.rect.min_x() >= 280.0) {
+                b.rect.origin.y += 6.0;
+            }
+            measure("touching", &runs, &pages.expected);
+            for b in runs.iter_mut().flatten() {
+                b.rect.size.height = 12.0;
+            }
+            measure("half", &runs, &pages.expected);
+            // The last row falls just below the cutoff. The general matcher
+            // must keep the two halves on separate lines in both directions.
+            for page in &mut runs {
+                let bottom = page.iter().map(|b| b.rect.min_y()).fold(f64::NEG_INFINITY, f64::max);
+                for b in page.iter_mut().filter(|b| b.rect.min_y() == bottom) {
+                    b.rect.origin.y += 0.25;
+                }
+            }
+            let expected: Vec<_> = pages
+                .expected
+                .iter()
+                .map(|s| format!("{}\n擷取 Lumora", s.strip_suffix("擷取 Lumora").unwrap()))
+                .collect();
+            measure("late_split", &runs, &expected);
         }
         return;
     }
@@ -1020,6 +1056,10 @@ fn main() {
     if std::env::args().any(|s| s == "--ocr-preprocess") {
         ocr();
         ocr_batch(true);
+        return;
+    }
+    if std::env::args().any(|s| s == "--ocr-batch-12") {
+        ocr_batch_refresh(12);
         return;
     }
     if std::env::args().any(|s| s == "--ocr-batch-11") {

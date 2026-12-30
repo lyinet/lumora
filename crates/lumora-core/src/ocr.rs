@@ -242,16 +242,19 @@ fn contiguous_rows(sorted: &[(&TextBox, f64)]) -> Option<Vec<Row>> {
             previous_bottom = rect.max_y();
             start = i;
             rect = *r;
-        } else if vertical_overlap(&rect, r) >= 0.5 {
-            // Both rectangles are nonempty. Only the vertical part of
-            // Rect::union is used here and for paragraph spacing. Rebuild
-            // height from the edges even if one run encloses the other.
-            let top = rect.min_y().min(r.min_y());
-            let bottom = rect.max_y().max(r.max_y());
+        } else {
+            // The span checks exclude NaNs. Order each pair of edges once
+            // for both the overlap (inner) and paragraph spacing (outer).
+            let ordered = |a, b| if a < b { (a, b) } else { (b, a) };
+            let (top, inner_top) = ordered(r.min_y(), rect.min_y());
+            let (inner_bottom, bottom) = ordered(r.max_y(), rect.max_y());
+            // Double the overlap instead of halving a possibly subnormal
+            // height. The general matcher still needs the full ratio.
+            if 2.0 * (inner_bottom - inner_top) < rect.height().min(r.height()) {
+                return None;
+            }
             rect.origin.y = top;
             rect.size.height = bottom - top;
-        } else {
-            return None;
         }
     }
     rows.push(Row { rect, runs: start..sorted.len() });
@@ -611,6 +614,35 @@ mod tests {
         assert!(try_local_sort(&mut runs, |a, b| a.total_cmp(&b).is_lt()));
         assert_eq!(runs[1].0.text, "late");
         assert_eq!(assemble(&boxes), format!("line late{}", "\nline".repeat(47)));
+    }
+
+    #[test]
+    fn contiguous_rows_match_overlap_cutoff_in_both_directions() {
+        let unit = f64::from_bits(1);
+        for (height, offset, together) in [
+            (2.0, f64::from_bits(1.0f64.to_bits() - 1), true),
+            (2.0, 1.0, true),
+            (2.0, f64::from_bits(1.0f64.to_bits() + 1), false),
+            // Halving five subnormal units rounds down to two.
+            (5.0 * unit, 3.0 * unit, false),
+            (5.0 * unit, 2.0 * unit, true),
+        ] {
+            let mut boxes = [
+                TextBox::new("後", Rect::new(2.0, 0.0, 1.0, height)),
+                TextBox::new("前", Rect::new(0.0, offset, 1.0, height)),
+            ];
+            for _ in 0..2 {
+                let grouped = lines(&boxes);
+                assert_eq!(grouped.len(), if together { 1 } else { 2 });
+                assert_eq!(contiguous_rows(&sorted_runs(&boxes)).is_some(), together);
+                let expected = join_lines(grouped.iter().map(|line| (&line.rect, line.boxes.iter().copied())), 0);
+                assert_eq!(assemble(&boxes), expected);
+                let mut visited = grouped.iter();
+                for_each_line(&boxes, |row| assert_eq!(row, visited.next().unwrap().boxes));
+                assert!(visited.next().is_none());
+                boxes.reverse();
+            }
+        }
     }
 
     #[test]
