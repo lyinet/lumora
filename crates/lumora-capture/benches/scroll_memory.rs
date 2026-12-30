@@ -11,6 +11,7 @@
 //! `-- --stitch-11` also covers 2303, 2560 and 2559 px frames.
 //! `-- --stitch-12` runs a short set with and without a fixed divider.
 //! It prints one row per case with peak bytes and five raw times in ns.
+//! `-- --stitch-13` adds short steps in both directions with a changing overlap.
 //! `-- --memory-2` also covers short captures, small steps and reversals.
 //! `-- --memory-3` repeats the short peak-memory set after the first-growth
 //! reservation change.
@@ -236,30 +237,33 @@ fn report_cases<const SAMPLES: usize>(cases: impl DoubleEndedIterator<Item = (&'
     }
 }
 
-fn short_stitch_cases() {
-    // Width, fixed centre divider, transient mark, scroll hints.
-    let mut cases = [
-        ("split", 1280, true, true, false),
-        ("split_1366", 1366, true, true, false),
-        ("split_2560", 2560, true, true, false),
-        ("split_clean", 1280, true, false, true),
-        ("dense_marked", 1280, false, true, false),
-        ("down", 1280, false, false, true),
-        ("uneven", 1366, false, false, true),
-        ("w2560", 2560, false, false, true),
+fn short_stitch_cases(fine_steps: bool) {
+    // Width, signed step, fixed centre divider, transient mark, scroll hints.
+    let mut cases = vec![
+        ("split", 1280, 240isize, true, true, false),
+        ("split_1366", 1366, 240, true, true, false),
+        ("split_2560", 2560, 240, true, true, false),
+        ("split_clean", 1280, 240, true, false, true),
+        ("dense_marked", 1280, 240, false, true, false),
+        ("down", 1280, 240, false, false, true),
+        ("uneven", 1366, 240, false, false, true),
+        ("w2560", 2560, 240, false, false, true),
     ];
+    if fine_steps {
+        cases.extend([("split_fine", 1280, 32, true, true, false), ("split_fine_up", 1280, -32, true, true, false)]);
+    }
     if std::env::args().any(|arg| arg == "--reverse") {
         cases.reverse();
     }
-    for (name, width, divider, mark, hinted) in cases {
+    for (name, width, step, divider, mark, hinted) in cases {
         let case = Case {
             width,
             height: 800,
             header: 32,
             footer: 16,
             sidebar: 0,
-            step: 240,
-            positions: &[0, 1, 2, 3, 4, 5, 6, 7],
+            step: step.unsigned_abs(),
+            positions: if step > 0 { &[0, 1, 2, 3, 4, 5, 6, 7] } else { &[7, 6, 5, 4, 3, 2, 1, 0] },
         };
         let mut data = page(width, case.height + 7 * case.step, 0);
         if divider {
@@ -279,8 +283,9 @@ fn short_stitch_cases() {
 }
 
 fn main() {
-    if std::env::args().any(|arg| arg == "--stitch-12") {
-        short_stitch_cases();
+    let fine_stitch = std::env::args().any(|arg| arg == "--stitch-13");
+    if fine_stitch || std::env::args().any(|arg| arg == "--stitch-12") {
+        short_stitch_cases(fine_stitch);
         return;
     }
     let extended = std::env::args().any(|arg| arg == "--stitch-11");

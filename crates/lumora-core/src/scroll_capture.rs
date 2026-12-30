@@ -96,6 +96,9 @@ pub const CELL_TOLERANCE: u8 = 6;
 /// (a blinking caret, a moving scrollbar thumb, a small animation).
 pub const MATCH_TOLERANCE: f64 = 0.06;
 
+/// Mismatch ratios this close are ranked by informative rows, then distance.
+const TIE_EPSILON: f64 = 1e-9;
+
 /// Share of differing cells at no shift below which a frame is unchanged
 /// outright.
 const UNCHANGED_TOLERANCE: f64 = 0.005;
@@ -873,12 +876,9 @@ impl Cmp<'_> {
         }
     }
 
-    /// Score the row pairs `(ya, yb)`; gives up (returning `None`) once more
-    /// than `limit` of the possible cells differ.
-    fn score(&self, pairs: impl Iterator<Item = (usize, usize)> + Clone, limit: f64) -> Option<Score> {
+    /// Stop as soon as the number of differing active cells exceeds `allowed`.
+    fn score(&self, pairs: impl Iterator<Item = (usize, usize)>, allowed: usize) -> Option<Score> {
         let count = self.cols.len();
-        let possible = pairs.clone().count() * count;
-        let allowed = (possible as f64 * limit) as usize;
         // Columns are nonempty, sorted and unique. Fixed sidebars can leave
         // one contiguous span that still benefits from a dense comparison.
         let first = self.cols[0];
@@ -904,6 +904,17 @@ impl Cmp<'_> {
             }
         }
         Some(s)
+    }
+}
+
+/// Even counting every blank row in the denominator, a candidate above this
+/// budget cannot win. Round the tie bound up so rounding never loses a tie.
+fn mismatch_budget(possible: usize, best: Option<f64>) -> usize {
+    let possible = possible as f64;
+    let allowed = (possible * MATCH_TOLERANCE) as usize;
+    match best {
+        Some(ratio) => allowed.min(((ratio + TIE_EPSILON) * possible).ceil() as usize),
+        None => allowed,
     }
 }
 
@@ -996,10 +1007,9 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
     };
     // A rejected hint may need this again during the full search.
     let still_band =
-        std::cell::LazyCell::new(|| cmp.score((top..bottom).map(|y| (y, y)), 1.0).unwrap_or_default().ratio());
+        std::cell::LazyCell::new(|| cmp.score((top..bottom).map(|y| (y, y)), usize::MAX).unwrap_or_default().ratio());
 
     // The best shift among `shifts`: (ratio, info rows, |dy|, dy).
-    const TIE_EPSILON: f64 = 1e-9;
     // The smallest positive mismatch ratio is at least 1 / (rows * columns).
     let only_zero_can_tie = |rows: usize| (rows * cols.len()) as f64 * TIE_EPSILON < 1.0;
     let search = |shifts: &mut dyn ShiftCandidates, exact_only: bool| {
@@ -1022,16 +1032,26 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
             let pair = move |i: usize| if dy > 0 { (top + i + d, top + i) } else { (top + i, top + i + d) };
             // Even two blank rows are skipped only if their first active
             // cells agree. A mismatch here rules out a zero-error overlap.
-            if require_exact {
+            let allowed = if require_exact {
                 let (ya, yb) = pair(0);
                 if !same(a.row(ya)[cols[0]], b.row(yb)[cols[0]]) {
                     continue;
                 }
-            } else if n > 64 && cmp.score((0..n).step_by(7).map(pair), 2.0 * MATCH_TOLERANCE).is_none() {
-                continue; // The sparse pass rules out most inexact shifts cheaply.
-            }
-            let limit = if require_exact { 0.0 } else { MATCH_TOLERANCE };
-            let Some(s) = cmp.score((0..n).map(pair), limit) else { continue };
+                0
+            } else {
+                let allowed = mismatch_budget(n * cols.len(), best.map(|b| b.0));
+                if n > 64 {
+                    // Every sampled mismatch also counts in the full overlap.
+                    // Keep the sparse pass's own rejection threshold as well.
+                    let sample = (0..n).step_by(7);
+                    let sparse = ((sample.len() * cols.len()) as f64 * (2.0 * MATCH_TOLERANCE)) as usize;
+                    if cmp.score(sample.map(pair), sparse.min(allowed)).is_none() {
+                        continue;
+                    }
+                }
+                allowed
+            };
+            let Some(s) = cmp.score((0..n).map(pair), allowed) else { continue };
             let r = s.ratio();
             if s.info < MIN_INFO_ROWS || r > MATCH_TOLERANCE {
                 continue;
@@ -1065,7 +1085,8 @@ fn match_sigs(a: &Sig, b: &Sig, fixed: Option<(usize, usize)>, hint: Option<Hint
             let n = band - d;
             let k = (n / 8).max(16).min(n);
             let pair = move |i: usize| if dy > 0 { (top + i + d, top + i) } else { (top + i, top + i + d) };
-            let edge = if dy > 0 { cmp.score((n - k..n).map(pair), 1.0) } else { cmp.score((0..k).map(pair), 1.0) };
+            let edge = if dy > 0 { n - k..n } else { 0..k };
+            let edge = cmp.score(edge.map(pair), usize::MAX);
             if !matches!(edge, Some(e) if e.ratio() <= MATCH_TOLERANCE) {
                 return false;
             }
@@ -2891,6 +2912,28 @@ mod tests {
     }
 
     #[test]
+    fn sparse_budget_keeps_ties_and_stops_on_the_first_excess_mismatch() {
+        let possible = 100 * CELLS;
+        assert_eq!(mismatch_budget(possible, None), 384);
+        assert_eq!(mismatch_budget(possible, Some(MATCH_TOLERANCE)), 384);
+        let tied = 3.0 / possible as f64;
+        assert!(mismatch_budget(possible, Some(tied - TIE_EPSILON / 2.0)) >= 3);
+
+        let a = Sig { height: 100, cells: CELLS, data: vec![0; possible] };
+        let mut b = a.clone();
+        for y in [0, 7, 14] {
+            b.data[y * CELLS..y * CELLS + 2].fill(CELL_TOLERANCE + 1);
+        }
+        let cols: Vec<_> = (0..CELLS).collect();
+        let cmp = score_selected(&a, &b, &cols, &[1; CELLS]);
+        let allowed = mismatch_budget(possible, Some(tied));
+        let mut visited = 0;
+        let sample = (0..a.height).step_by(7).map(|y| (y, y)).inspect(|_| visited += 1);
+        assert!(cmp.score(sample, allowed).is_none());
+        assert_eq!(visited, allowed / 2 + 1);
+    }
+
+    #[test]
     fn scores_count_only_selected_columns_with_or_without_gaps() {
         let a = Sig { height: 1, cells: 8, data: vec![0, 30, 60, 90, 120, 150, 180, 210] };
         let b = Sig { height: 1, cells: 8, data: vec![7, 36, 50, 91, 128, 150, 173, 215] };
@@ -2899,9 +2942,9 @@ mod tests {
             let active = std::array::from_fn(|c| u8::from(cols.contains(&c)));
             let cmp = score_selected(&a, &b, &cols, &active);
             let expected = cols.iter().filter(|&&c| a.data[c].abs_diff(b.data[c]) > CELL_TOLERANCE).count();
-            let score = cmp.score(std::iter::once((0, 0)), 1.0).unwrap();
+            let score = cmp.score(std::iter::once((0, 0)), usize::MAX).unwrap();
             assert_eq!((score.bad, score.total), (expected, cols.len()), "mask={mask}");
-            assert_eq!(cmp.score(std::iter::once((0, 0)), 0.0).is_some(), expected == 0);
+            assert_eq!(cmp.score(std::iter::once((0, 0)), 0).is_some(), expected == 0);
         }
     }
 
@@ -2927,9 +2970,9 @@ mod tests {
                         info += usize::from(n * 8 <= cols.len());
                     }
                     let pairs = (0..3).map(|y| (y, y));
-                    let s = cmp.score(pairs.clone(), 1.0).unwrap();
+                    let s = cmp.score(pairs.clone(), usize::MAX).unwrap();
                     assert_eq!((s.bad, s.total, s.info), (bad, 3 * cols.len(), info), "{cells} {gap} {stride}");
-                    assert_eq!(cmp.score(pairs, 0.0).is_some(), bad == 0);
+                    assert_eq!(cmp.score(pairs, 0).is_some(), bad == 0);
                 }
             }
         }
@@ -3302,6 +3345,24 @@ mod tests {
         let a = view(&p, 0, 200, 0, 0);
         let b = view(&p, 1, 200, 0, 0);
         assert_eq!(find_offset(&a, &b).unwrap().dy, 1);
+    }
+
+    #[test]
+    fn a_later_noisy_overlap_can_beat_the_first_match_in_both_directions() {
+        let p = periodic_page(300, 32, 64);
+        let first = view(&p, 0, 176, 0, 0);
+        let mut later = view(&p, 80, 176, 0, 0);
+        // The 16-row shift includes both marks. The 80-row shift still
+        // has one mismatch on a sampled row, but wins despite less overlap.
+        later.data[70 * 32] ^= 128;
+        for byte in &mut later.data[126 * 32..126 * 32 + 4] {
+            *byte ^= 128;
+        }
+        for (a, b, dy) in [(&first, &later, 80), (&later, &first, -80)] {
+            let (off, info) = match_sigs(&Sig::of(a), &Sig::of(b), None, None);
+            assert_eq!(off.unwrap().dy, dy);
+            assert!(info.mismatch.unwrap() > 0.0);
+        }
     }
 
     #[test]
