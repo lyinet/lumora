@@ -1,0 +1,119 @@
+diff --git a/crates/lumora-ui/src/editor/layers.rs b/crates/lumora-ui/src/editor/layers.rs
+index 621f14b..989de02 100644
+--- a/crates/lumora-ui/src/editor/layers.rs
++++ b/crates/lumora-ui/src/editor/layers.rs
+@@ -296,6 +296,16 @@ impl<L> Layers<L> {
+         true
+     }
+
++    /// A removal paired with an insertion rotates the outgoing child to
++    /// the insertion index. Only a net insertion still needs to grow the list.
++    fn insert_child(&mut self, index: usize, child: Cached<L>, final_len: usize) {
++        if self.entries.len() == final_len {
++            self.entries[index] = child;
++        } else {
++            self.entries.insert(index, child);
++        }
++    }
++
+     /// Check removals against the original cache, then put survivors in
+     /// final paint order. Defer inserts so that new children and renumbered
+     /// badges are built in that same order, including on undo.
+@@ -318,9 +328,6 @@ impl<L> Layers<L> {
+             }
+             Some(())
+         };
+-        // For one removal and one insertion, keep the old slot until we
+-        // know whether badge numbering needs the survivor-only cache.
+-        let mut vacated = None;
+         let inserted = match *edits {
+             [Insert(i), Insert(j)] => {
+                 self.entries.reserve(2);
+@@ -343,8 +350,9 @@ impl<L> Layers<L> {
+                 }
+                 let old = j - usize::from(j > i);
+                 removable(old, id)?;
+-                vacated = Some(old);
+-                [Some(i - usize::from(i > j)), None]
++                let dest = i - usize::from(i > j);
++                self.move_layer(old, dest);
++                [Some(dest), None]
+             }
+             [Remove { index, id }, Insert(i)] => {
+                 // Undo may restore exactly the same child. An ID alone is
+@@ -357,7 +365,7 @@ impl<L> Layers<L> {
+                     return Some(true);
+                 }
+                 removable(index, id)?;
+-                vacated = Some(index);
++                self.move_layer(index, i);
+                 [Some(i), None]
+             }
+             [Insert(i), Reorder { from, to }] => {
+@@ -396,22 +404,14 @@ impl<L> Layers<L> {
+             matches!(item.shape, Shape::Step { .. }).then_some(item.id)
+         });
+         if removed_badges != [None; 2] || added_badges != [None; 2] {
+-            if let Some(index) = vacated {
+-                self.entries.remove(index);
+-            }
++            // The gap scan skips the outgoing child at the insertion index.
+             self.sync_badge_splices(doc, inserted, removed_badges, added_badges, None, &mut build);
+         } else {
+             for i in inserted.into_iter().flatten() {
+                 let item = &items[i];
+                 let layer = build(item, None);
+                 let child = Cached { item: item.clone(), step: None, layer };
+-                if let Some(from) = vacated {
+-                    // Rotate only the affected interval, leaving the suffix in place.
+-                    self.move_layer(from, i);
+-                    self.entries[i] = child;
+-                } else {
+-                    self.entries.insert(i, child);
+-                }
++                self.insert_child(i, child, items.len());
+             }
+         }
+         Some(true)
+@@ -468,7 +468,7 @@ impl<L> Layers<L> {
+                     doc.step_number(item.id)
+                 };
+                 let layer = build(item, step);
+-                self.entries.insert(end, Cached { item: item.clone(), step, layer });
++                self.insert_child(end, Cached { item: item.clone(), step, layer }, items.len());
+             }
+             start = end + 1;
+         }
+@@ -1582,6 +1582,32 @@ mod tests {
+         }
+     }
+
++    #[test]
++    fn paired_badge_exchange_renumbers_both_sides_in_paint_order() {
++        use lumora_core::annotate::Command;
++
++        let badge = |id| Annotation { id, shape: Shape::Step { center: Point::ZERO }, style: Style::default() };
++        for insert_first in [false, true] {
++            let items = [10, 30, 60, 20, 40].into_iter().map(badge).collect();
++            let mut doc = Document::from_parts(Size::new(160.0, 90.0), items, None).unwrap();
++            let mut check = check_reloads();
++            check(&doc, 1.0, None, &[1, 2, 3, 4, 5]);
++            let insert = Command::Insert { index: 2 + usize::from(insert_first), item: badge(35) };
++            if insert_first {
++                assert!(doc.execute(insert) && doc.remove(10));
++            } else {
++                assert!(doc.remove(10) && doc.execute(insert));
++            }
++            // Badges 30 and 20 change rank on either side of 35. The
++            // children for 60 and 40 keep their original layers throughout.
++            check(&doc, 1.0, None, &[6, 3, 7, 8, 5]);
++            assert!(doc.undo() && doc.undo());
++            check(&doc, 1.0, None, &[9, 10, 3, 11, 5]);
++            assert!(doc.redo() && doc.redo());
++            check(&doc, 1.0, None, &[12, 3, 13, 14, 5]);
++        }
++    }
++
+     #[test]
+     fn reinsertion_checks_content_even_when_the_id_matches() {
+         use lumora_core::annotate::Command;

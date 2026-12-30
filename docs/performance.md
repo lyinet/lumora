@@ -12210,6 +12210,82 @@ cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-badge-style --s
 
 **繁體中文** · 兩版均在 Linux x86_64、EPYC 9D25 的 CPU 1 上隔離建置，使用 rustc 1.99.1、thin LTO、單個程式碼產生單元及原 X14 負載，僅 `layers.rs` 不同。每版依序執行上面三組參數。第 1 至 3 組按 AB BA BA AB，第 4 組重用執行檔，改為 BA AB AB BA。每個行程每項預熱 1 次、取樣 9 次。每份樣本只計 8 幀改動和 8 幀復原兩步後的熱快取同步與父圖層清單準備，排除編輯、復原、`render_all` 核對和原生繪製。TSV 單位為毫秒，P95 為最大值。表中列出 A → B、耗時變化和 B 勝數。每項取 4 個行程 P50 的中位數，用未捨入值求和，按每對內的合計比較勝負。
 
+## Live editor layers, sixteenth pass · 编辑器图层合成第十六轮 · 編輯器圖層合成第十六輪
+
+**X16 · Reverted · 已撤回 · 已撤回** · [Raw data · 原始数据 · 原始資料](performance-editor-reconcile-16.tsv) · [Candidate patch · 候选补丁 · 候選修補程式](performance-editor-reconcile-16.patch) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs) · [Layers · 图层 · 圖層](../crates/lumora-ui/src/editor/layers.rs)
+
+Lumora 0.7.0 · A = `ab6b6aba339e` · B = A + X16 · Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1
+
+**English** · We reverted B. For a removal paired with an insertion involving a badge, B rotated the outgoing child into the insertion slot and overwrote it during renumbering. The four targets took 6.55% and 7.81% less time. Across both runs, all 62 cases combined went from 19,020.8600 to 19,037.5895 µs (+0.09%). Our rule required that sum to fall. The other checks passed. The target sum and each 1,024-layer target improved and won at least 3/4 pairs in each run, with matching cache results.
+
+**简体中文** · 已撤回 B。涉及徽标的一删一插中，B 把待删除的子层旋转到插入位置，重新编号时覆盖该位置。4 项目标合计耗时分别下降 6.55% 和 7.81%。两轮全部 62 项合计从 19,020.8600 增至 19,037.5895 µs（+0.09%），未满足事先约定的总耗时下降条件。其余条件均通过。目标合计和两个 1,024 层目标各自在每轮都更快，且每轮至少胜 3/4 对，缓存结果一致。
+
+**繁體中文** · 已撤回 B。涉及徽標的一刪一插中，B 把待刪除的子圖層旋轉到插入位置，重新編號時覆寫該位置。4 項目標合計耗時分別下降 6.55% 和 7.81%。兩輪全部 62 項合計從 19,020.8600 增至 19,037.5895 µs（+0.09%），未滿足事先約定的總耗時下降條件。其餘條件均通過。目標合計和兩個 1,024 層目標各自在每輪都更快，且每輪至少勝 3/4 對，快取結果一致。
+
+| P50 · µs / 16 | 1 · Main · 主测 · 主測 | 2 · Reversed · 反序 |
+| --- | ---: | ---: |
+| X16 (4) | 697.684 → 651.990 (-6.55%, 3/4) | 700.637 → 645.906 (-7.81%, 4/4) |
+| `badge_remove_insert_32` | 18.650 → 17.254 (-7.49%, 4/4) | 18.482 → 17.366 (-6.04%, 4/4) |
+| `badge_insert_remove_32` | 7.180 → 5.718 (-20.37%, 4/4) | 7.115 → 5.800 (-18.49%, 4/4) |
+| `badge_remove_insert_1024` | 569.695 → 555.611 (-2.47%, 3/4) | 573.828 → 549.800 (-4.19%, 4/4) |
+| `badge_insert_remove_1024` | 102.158 → 73.408 (-28.14%, 4/4) | 101.212 → 72.940 (-27.93%, 4/4) |
+| Controls · 对照 · 對照 (58) | 8808.966 → 8849.526 (+0.46%, 2/4) | 8813.574 → 8890.168 (+0.87%, 0/4) |
+| All · 全部 (62) | 9506.649 → 9501.516 (-0.05%, 2/4) | 9514.211 → 9536.074 (+0.23%, 1/4) |
+
+**English** · Of 58 controls, 33 slowed in the first run and 44 in reverse. The 28 below slowed in both. The largest absolute increase in both runs was `remove_style_1024` (+5.52% and +5.20%). The short runs do not establish the cause or whether the small overall increase would persist.
+
+**简体中文** · 58 项对照中，主测 33 项变慢，反序复测 44 项变慢。下列 28 项两轮均变慢。两轮耗时增加最多的都是 `remove_style_1024`（+5.52% 和 +5.20%）。短测无法确定原因，也无法判断总体的小幅回退是否会持续。
+
+**繁體中文** · 58 項對照中，主測 33 項變慢，反序複測 44 項變慢。下列 28 項兩輪均變慢。兩輪耗時增加最多的都是 `remove_style_1024`（+5.52% 和 +5.20%）。短測無法確定原因，也無法判斷整體的小幅退步是否會持續。
+
+<details>
+<summary>Controls slower in both runs · 两轮均回退的对照 · 兩輪均退步的對照 (28)</summary>
+
+| Δ · B wins · B 胜数 · B 勝數 | 1 | 2 |
+| --- | ---: | ---: |
+| `remove_style_1024` | +5.52% · 1/4 | +5.20% · 1/4 |
+| `move_insert_1024` | +4.12% · 1/4 | +4.39% · 0/4 |
+| `insert_move_1024` | +2.67% · 1/4 | +5.77% · 0/4 |
+| `style_insert_32` | +3.32% · 1/4 | +3.43% · 0/4 |
+| `remove_two_32` | +1.11% · 1/4 | +4.26% · 0/4 |
+| `badge_insert_move_32` | +0.98% · 1/4 | +3.71% · 0/4 |
+| `insert_style_1024` | +2.51% · 1/4 | +2.10% · 0/4 |
+| `style_added_32` | +1.51% · 2/4 | +2.89% · 0/4 |
+| `insert_two_32` | +0.98% · 1/4 | +2.79% · 1/4 |
+| `move_insert_32` | +1.72% · 1/4 | +1.73% · 1/4 |
+| `badge_move_remove_32` | +1.13% · 2/4 | +1.74% · 1/4 |
+| `style_insert_1024` | +1.21% · 0/4 | +1.22% · 1/4 |
+| `style_removed_32` | +1.00% · 2/4 | +1.27% · 1/4 |
+| `style_remove_32` | +1.81% · 1/4 | +0.41% · 1/4 |
+| `badge_remove_32` | +0.14% · 2/4 | +1.91% · 0/4 |
+| `renumber_style_32` | +0.78% · 2/4 | +1.20% · 1/4 |
+| `badge_remove_move_32` | +0.66% · 1/4 | +1.17% · 0/4 |
+| `remove_move_1024` | +0.53% · 1/4 | +1.17% · 0/4 |
+| `mixed_1024` | +0.07% · 1/4 | +1.59% · 1/4 |
+| `badge_move_insert_32` | +0.44% · 2/4 | +1.14% · 0/4 |
+| `remove_style_32` | +0.58% · 1/4 | +0.98% · 1/4 |
+| `badge_remove_move_1024` | +0.05% · 2/4 | +1.44% · 1/4 |
+| `badge_remove_two_1024` | +1.20% · 1/4 | +0.21% · 2/4 |
+| `mixed_32` | +0.85% · 2/4 | +0.55% · 1/4 |
+| `badge_insert_two_32` | +0.61% · 2/4 | +0.70% · 0/4 |
+| `move_remove_32` | +0.23% · 2/4 | +0.92% · 2/4 |
+| `insert_remove_1024` | +0.41% · 3/4 | +0.29% · 2/4 |
+| `block_1024` | +0.36% · 2/4 | +0.24% · 2/4 |
+
+</details>
+
+```sh
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-structural --short
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-reconcile --short
+cargo bench --locked -j 1 -p lumora-ui --bench editor -- --layer-badge-style --short
+```
+
+**English** · The commands above select the original workloads. We used isolated builds with thin LTO and one codegen unit. Only `layers.rs` differed. We ran all three flags in sequence per side, first AB BA BA AB, then BA AB AB BA with the same binaries. Each process warmed up once and took nine samples per case. Each sample timed warm cache sync and parent list preparation for eight changed frames and eight frames after undo. Editing, undo, `render_all` checks and native drawing were excluded. TSV times are in ms, with P95 equal to the maximum. The table shows A → B, relative change and B wins. We summed unrounded per-case medians of four process P50s and counted wins by comparing sums within pairs.
+
+**简体中文** · 上述命令对应原有负载。实测采用隔离构建，启用 thin LTO 和单个代码生成单元，只有 `layers.rs` 不同。每版依次运行三组参数，先 AB BA BA AB，再用相同二进制按 BA AB AB BA 反序复测。每进程每项预热 1 次、采样 9 次。每样本计时 8 帧改动和 8 帧撤销后的热缓存同步与父层列表准备，排除编辑、撤销、`render_all` 核对和原生绘制。TSV 单位为毫秒，P95 为最大值。表中列出 A → B、耗时变化与 B 胜数。每项取 4 个进程 P50 的中位数再按未舍入值求和，按每对内的合计比较胜负。
+
+**繁體中文** · 上述命令對應原有負載。實測採用隔離建置，啟用 thin LTO 和單個程式碼產生單元，只有 `layers.rs` 不同。每版依序執行三組參數，先 AB BA BA AB，再用相同執行檔按 BA AB AB BA 反序複測。每個行程每項預熱 1 次、取樣 9 次。每份樣本計時 8 幀改動和 8 幀復原後的熱快取同步與父圖層清單準備，排除編輯、復原、`render_all` 核對和原生繪製。TSV 單位為毫秒，P95 為最大值。表中列出 A → B、耗時變化與 B 勝數。每項取 4 個行程 P50 的中位數再按未捨入值求和，按每對內的合計比較勝負。
+
 ## History cleanup, second pass · 历史清理第二轮 · 歷史清理第二輪
 
 **AF** · [TSV](performance-history-cleanup.tsv) · [Rust](../crates/lumora-core/benches/history_cleanup.rs) · Lumora 0.7.0 · d2be636 + AF · Linux x86_64 · CPU 1 · rustc 1.99.1
