@@ -8,6 +8,7 @@
 //! `--batch-9` adds repeated subfolders under distinct and colliding ancestors.
 //! `--batch-10` adds two repeated levels, short chains and a third collision.
 //! `--batch-11` adds three repeated levels and a fourth collision control.
+//! `--batch-12` adds four repeated levels and a fifth collision control.
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -409,11 +410,11 @@ fn nested_folders(mut index: HistoryIndex, pass: u8) {
     }
     reverse_batch(&index, "nested_collision", &index.items[960..]);
     if pass >= 11 {
-        repeated_folders(index);
+        repeated_folders(index, pass);
     }
 }
 
-fn repeated_folders(mut index: HistoryIndex) {
+fn repeated_folders(mut index: HistoryIndex, pass: u8) {
     // Stride across runs so even the short selection varies at all three levels.
     let short: Vec<_> = index.items.iter().rev().step_by(17).take(5).map(|row| row.path.clone()).collect();
     batch(&index, "repeated", &short);
@@ -441,7 +442,7 @@ fn repeated_folders(mut index: HistoryIndex) {
         row.path = row.path.parent().unwrap().join("./Screen.png/");
     }
     batch(&index, "repeated_alias", &paths);
-    // A fourth collision exhausts the retry budget even with a distinct fifth directory.
+    // Four crowded levels with a distinct fifth directory.
     for (i, row) in index.items.iter_mut().enumerate() {
         row.path = format!(
             "Captures/{i:04}/zone-{:02}/run-{:02}/set-{:02}/day-{:02}/Screen.png",
@@ -453,6 +454,56 @@ fn repeated_folders(mut index: HistoryIndex) {
         .into();
     }
     reverse_batch(&index, "repeated_collision", &index.items[768..]);
+    if pass >= 12 {
+        layered_folders(index);
+    }
+}
+
+fn layered_folders(mut index: HistoryIndex) {
+    // Stride across zones so all four levels vary even for small selections.
+    for (count, stride) in [(5, 85), (64, 13)] {
+        let paths: Vec<_> = index.items.iter().rev().step_by(stride).take(count).map(|row| row.path.clone()).collect();
+        batch(&index, "layered", &paths);
+    }
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!(
+            "Captures/{i:04}-processed/Archive/{:02}-processed/{:02}-processed/Shared/{:02}-processed/{:02}-processed/Images/Screen.png",
+            i / 64 % 4,
+            i / 16 % 4,
+            i / 4 % 4,
+            i % 4
+        )
+        .into();
+    }
+    reverse_batch(&index, "layered_deep", &index.items[768..]);
+    for (i, row) in index.items.iter_mut().enumerate() {
+        let region = ["East", "North", "South", "West"][i / 16 % 4];
+        let group = ["May", "June", "July", "March"][i % 4];
+        row.path =
+            format!("Captures/{i:04}/zone-{:02}/{region}/Shared/set-{:02}/{group}/Screen.png", i / 64 % 4, i / 4 % 4)
+                .into();
+    }
+    reverse_batch(&index, "layered_mixed", &index.items[768..]);
+    let mut paths: Vec<_> = index.items.iter().rev().step_by(17).map(|row| row.path.clone()).collect();
+    paths.push(paths[0].join("."));
+    paths.push("Captures/9999/zone-00/East/Shared/set-00/May/Screen.png".into());
+    for row in index.items.iter_mut().step_by(5) {
+        row.path = row.path.parent().unwrap().join("./Screen.png/");
+    }
+    batch(&index, "layered_alias", &paths);
+    // The distinct sixth directory is beyond the retry budget.
+    for (i, row) in index.items.iter_mut().enumerate() {
+        row.path = format!(
+            "Captures/{i:04}/zone-{:02}/part-{:02}/run-{:02}/set-{:02}/day-{:02}/Screen.png",
+            i / 128 % 2,
+            i / 64 % 2,
+            i / 16 % 4,
+            i / 4 % 4,
+            i % 4
+        )
+        .into();
+    }
+    reverse_batch(&index, "layered_collision", &index.items[768..]);
 }
 
 // Keep the old age predicate here too, independent of the current cutoff.
@@ -484,7 +535,7 @@ fn banner(index: &HistoryIndex) {
 }
 
 fn main() {
-    for pass in [11, 10, 9, 8, 7, 6] {
+    for pass in [12, 11, 10, 9, 8, 7, 6] {
         let flag = format!("--batch-{pass}");
         if std::env::args().any(|arg| arg == flag) {
             return shared_endings(pass);
