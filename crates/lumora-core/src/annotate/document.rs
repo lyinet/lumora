@@ -109,9 +109,10 @@ struct StrokeReplay {
     slot: usize,
     id: AnnotationId,
     revision: u64,
-    // After a hit, let one shorter or equal stroke pass without evicting
-    // this buffer. A second restore without a hit takes over the cache.
-    skip_up_to: usize,
+    // A run of other restores can pass until their combined point count
+    // exceeds this stroke's. Removing a stroke after a miss ends the run.
+    remaining_points: usize,
+    skipped_stroke: bool,
     detached: Option<Shape>,
 }
 
@@ -246,7 +247,14 @@ impl History {
         let reversible = self.stroke.as_ref().is_some_and(|s| s.preserved_by(&cmd));
         self.push(Step::Command(cmd), reversible.then_some((revision - 1, revision)));
         if let Some(id) = inserted {
-            self.stroke = Some(StrokeReplay { slot: self.cursor - 1, id, revision, skip_up_to: 0, detached: None });
+            self.stroke = Some(StrokeReplay {
+                slot: self.cursor - 1,
+                id,
+                revision,
+                remaining_points: 0,
+                skipped_stroke: false,
+                detached: None,
+            });
         }
     }
 
@@ -721,7 +729,8 @@ impl DocumentState {
                     cached.detached = Some(self.items.remove(index).shape);
                     self.mark_edit(LayerEdit::Remove { index, id: item.id });
                 }
-                cached.skip_up_to = item.stroke_len().unwrap_or(0);
+                cached.remaining_points = item.stroke_len().unwrap_or(0);
+                cached.skipped_stroke = false;
                 cached.revision = self.revision;
             }
             other => {
@@ -732,8 +741,9 @@ impl DocumentState {
                 }
                 let restored = if insert { item.stroke_len() } else { None };
                 match (other.filter(|s| s.id != item.id), restored) {
-                    (Some(cached), Some(len)) if cached.skip_up_to != 0 && len <= cached.skip_up_to => {
-                        cached.skip_up_to = 0;
+                    (Some(cached), Some(len)) if cached.remaining_points != 0 && len <= cached.remaining_points => {
+                        cached.remaining_points -= len;
+                        cached.skipped_stroke = true;
                         cached.revision = self.revision;
                     }
                     (_, Some(len)) => {
@@ -741,11 +751,18 @@ impl DocumentState {
                             slot,
                             id: item.id,
                             revision: self.revision,
-                            skip_up_to: len,
+                            remaining_points: len,
+                            skipped_stroke: false,
                             detached: None,
                         });
                     }
-                    (Some(cached), None) => cached.revision = self.revision,
+                    (Some(cached), None) => {
+                        // Replaying just a shorter stroke must still take over on its next restore.
+                        if cached.skipped_stroke && !insert && item.stroke_len().is_some() {
+                            cached.remaining_points = 0;
+                        }
+                        cached.revision = self.revision;
+                    }
                     (None, None) => {}
                 }
             }
@@ -962,7 +979,8 @@ impl Document {
                 slot: self.history.cursor - 1,
                 id,
                 revision: self.state.revision,
-                skip_up_to: 0,
+                remaining_points: 0,
+                skipped_stroke: false,
                 detached: Some(item.shape),
             });
         } else {
@@ -1676,6 +1694,61 @@ mod tests {
             assert!(removed.undo() && removed.undo());
             check(removed, Document::redo, Document::undo);
         }
+    }
+
+    #[test]
+    fn consecutive_restores_share_one_stroke_budget() {
+        let buffer = |shape: &Shape| match shape {
+            Shape::Pen { points } => points.as_ptr(),
+            _ => panic!("expected a pen"),
+        };
+        for lengths in [[8, 3, 5], [3, 5, 8]] {
+            let mut added = doc();
+            let ids = lengths.map(|len| {
+                let points = vec![Point::new(len as f64, 1.0); len];
+                let shape = if len == 8 { Shape::Pen { points } } else { Shape::Highlighter { points } };
+                added.add(shape, Style::default())
+            });
+            let long = ids[if lengths[0] == 8 { 0 } else { 2 }];
+            let expected = added.items().to_vec();
+            let mut deleted = Document::from_parts(added.size(), expected.clone(), None).unwrap();
+            assert!(ids.into_iter().rev().all(|id| deleted.remove(id)));
+            assert!((0..3).all(|_| deleted.undo()));
+
+            let check = |mut d: Document, detach: fn(&mut Document) -> bool, restore: fn(&mut Document) -> bool| {
+                let mut previous = None;
+                for _ in 0..3 {
+                    assert!((0..3).all(|_| detach(&mut d)));
+                    assert!(d.is_empty());
+                    if let Some(ptr) = previous {
+                        let cached = d.history().stroke.as_ref().unwrap();
+                        assert_eq!(buffer(cached.detached.as_ref().unwrap()), ptr);
+                    }
+                    assert!((0..3).all(|_| restore(&mut d)));
+                    assert_eq!(d.items(), expected);
+                    assert_eq!(d.history().stroke.as_ref().unwrap().id, long);
+                    let current = buffer(&d.get(long).unwrap().shape);
+                    if let Some(ptr) = previous {
+                        assert_eq!(current, ptr);
+                    }
+                    previous = Some(current);
+                }
+            };
+            check(added, Document::undo, Document::redo);
+            check(deleted, Document::redo, Document::undo);
+        }
+    }
+
+    #[test]
+    fn exceeding_the_remaining_point_budget_switches_strokes() {
+        let mut d = doc();
+        let [long, _, last] =
+            [8, 3, 6].map(|len| d.add(Shape::Pen { points: vec![Point::ZERO; len] }, Style::default()));
+        assert!(d.undo() && d.undo() && d.undo());
+        assert!(d.redo() && d.redo());
+        assert_eq!(d.history().stroke.as_ref().unwrap().id, long);
+        assert!(d.redo());
+        assert_eq!(d.history().stroke.as_ref().unwrap().id, last);
     }
 
     #[test]

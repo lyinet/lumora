@@ -4,6 +4,7 @@
 //! Pass `-- --undo-stroke-edits --short` for strokes replayed with adjacent edits.
 //! Pass `-- --undo-stroke-splices --short` for strokes mixed with edits to other layers.
 //! Pass `-- --undo-stroke-pairs --short` for consecutive pen and highlighter edits.
+//! Pass `-- --undo-stroke-triples --short` to vary the position of a long stroke among three edits.
 //! Pass `-- --undo-series` for runs of 64 individual insertions or deletions.
 //! Pass `-- --undo-interleaved --short` for splices alternating with other edits.
 //! Pass `-- --undo-batches` for consecutive groups, mixed additions and clears.
@@ -967,6 +968,34 @@ fn undo_stroke_pairs() {
     }
 }
 
+fn undo_stroke_triples() {
+    for (layers, long) in [(32, 32), (1024, 2048)] {
+        let original = fixture(layers);
+        let replay = |name: &str, doc: Document, start: &[Annotation]| {
+            let mut editors = vec![Editor::with_document(doc); 8];
+            replay_history(&format!("{name}_{layers}"), &mut editors, start, 3, 3);
+        };
+        for (order, lengths) in
+            [("first", [long, 8, 8]), ("middle", [8, long, 8]), ("last", [8, 8, long]), ("equal", [long; 3])]
+        {
+            let mut doc = original.clone();
+            let mut ids = Vec::new();
+            for (index, len) in lengths.into_iter().enumerate() {
+                let points = (0..len).map(|i| Point::new(f64::from(i) / 4.0, f64::from(i % 31))).collect();
+                let shape = if index == 1 { Shape::Highlighter { points } } else { Shape::Pen { points } };
+                ids.push(doc.add(shape, Style::default()));
+            }
+            let loaded = doc.items().to_vec();
+            replay(&format!("add_triple_{order}"), doc, original.items());
+
+            let mut doc = Document::from_parts(original.size(), loaded.clone(), original.crop()).unwrap();
+            assert!(ids.into_iter().rev().all(|id| doc.remove(id)));
+            assert_eq!(doc.items(), original.items());
+            replay(&format!("delete_triple_{order}"), doc, &loaded);
+        }
+    }
+}
+
 fn undo_series() {
     const STEPS: usize = 64;
     // Individual changes advance the revision once each, with no enclosing batch.
@@ -1378,6 +1407,9 @@ fn main() {
     }
     if std::env::args().any(|s| s == "--undo-stroke-pairs") {
         return undo_stroke_pairs();
+    }
+    if std::env::args().any(|s| s == "--undo-stroke-triples") {
+        return undo_stroke_triples();
     }
     if std::env::args().any(|s| s == "--undo-series") {
         return undo_series();

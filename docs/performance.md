@@ -7212,6 +7212,104 @@ The driver alternated the second-pass source and the current source in one relea
 
 指令程式在同一個 release 二進位檔中交替執行第二輪原始碼和目前原始碼。每個情境有三組配對，每個版本每組暖身 3 次並計時 41 次。計時外核對位元組數、請求數、完成、中止和重試行為。隔離建置省略設定模組和 TOML 測試，使用快取相依套件。
 
+## Editor undo and redo, sixteenth pass · 编辑器撤销与重做第十六轮 · 編輯器復原與重做第十六輪
+
+**AU16** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-16.tsv) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs) · [Document](../crates/lumora-core/src/annotate/document.rs) · Lumora 0.7.0 · A = `75c97852726a` · B = `work`
+
+**English** · Kept. When two short strokes were restored in a row, the second could evict the single cached long stroke. The cache now retains that buffer while the other strokes’ combined point count fits within the cached stroke’s length. Removing another stroke after a skipped restore ends this allowance, so replaying just a shorter stroke can still take over. On this build the extra flag and padding grew `Document` from 320 to 328 bytes. History still retains at most one extra point buffer.
+
+**简体中文** · 保留。连续恢复两条短笔迹时，第二条原本可能挤掉缓存的长笔迹。现在只要连续恢复的其他笔迹总点数不超过缓存笔迹的长度，就能保留它。跳过一次替换后再移除其他笔迹，这份额度就失效，因此单独反复回放短笔迹仍能接管缓存。本次构建中，标志位及对齐填充使 `Document` 从 320 增至 328 字节。历史仍最多额外保留一份点缓冲区。
+
+**繁體中文** · 保留。連續復原兩條短筆跡時，第二條原本可能擠掉快取中的長筆跡。現在只要連續復原的其他筆跡總點數不超過快取筆跡的長度，就能保留它。略過一次替換後再移除其他筆跡，這份額度就失效，因此單獨反覆重播短筆跡仍能接管快取。本次建置中，旗標及對齊填補使 `Document` 從 320 增至 328 位元組。歷程仍最多額外保留一份點緩衝區。
+
+| Group · 分组 · 分組 | AB BA BA AB · A → B (µs, Δ, B wins) | BA AB AB BA · A → B (µs, Δ, B 胜 / 勝) | Slower · 变慢 · 變慢 (1 / 2 / both 两轮 兩輪) |
+|---|---:|---:|---:|
+| Restores at 1,024 layers · 1,024 层恢复 · 1,024 層復原 × 4 | 50.4605 → 6.6850 (-86.75%, 4/4) | 43.1295 → 6.6545 (-84.57%, 4/4) | 0 / 0 / 0 |
+| Restores · 恢复 · 復原 × 8 | 55.7690 → 11.4975 (-79.38%, 4/4) | 48.4480 → 11.4025 (-76.46%, 4/4) | 0 / 0 / 0 |
+| Removals · 移除 × 8 | 10.2295 → 9.5185 (-6.95%, 4/4) | 8.8325 → 9.4345 (+6.82%, 1/4) | 3 / 6 / 3 |
+| First or last · 首尾 × 16 | 65.9985 → 21.0160 (-68.16%, 4/4) | 57.2805 → 20.8370 (-63.62%, 4/4) | 3 / 6 / 3 |
+| Middle · 居中 · 置中 × 8 | 10.6910 → 9.7555 (-8.75%, 4/4) | 10.2710 → 9.7555 (-5.02%, 2/4) | 4 / 2 / 1 |
+| Equal · 等长 · 等長 × 8 | 50.5995 → 47.4610 (-6.20%, 3/4) | 47.6615 → 47.6715 (+0.02%, 3/4) | 1 / 3 / 1 |
+| Triples · 三笔 · 三筆 × 32 | 127.2890 → 78.2325 (-38.54%, 4/4) | 115.2130 → 78.2640 (-32.07%, 4/4) | 8 / 11 / 5 |
+| AU15 × 88 | 106.8765 → 104.0525 (-2.64%, 2/4) | 102.0570 → 103.6210 (+1.53%, 1/4) | 43 / 60 / 31 |
+| Controls · 对照 · 對照 × 104 | 168.1670 → 161.2690 (-4.10%, 3/4) | 159.9895 → 161.0480 (+0.66%, 2/4) | 48 / 65 / 33 |
+| Total · 总计 · 總計 × 120 | 234.1655 → 182.2850 (-22.16%, 4/4) | 217.2700 → 181.8850 (-16.29%, 4/4) | 51 / 71 / 36 |
+| `redo_add_triple_first_1024` | 14.4115 → 1.5575 (-89.19%, 4/4) | 10.3355 → 1.5425 (-85.08%, 4/4) | 0 / 0 / 0 |
+| `undo_delete_triple_first_1024` | 12.8045 → 1.7330 (-86.47%, 4/4) | 10.9210 → 1.7580 (-83.90%, 4/4) | 0 / 0 / 0 |
+| `redo_add_triple_last_1024` | 11.3470 → 1.5220 (-86.59%, 4/4) | 10.5960 → 1.4570 (-86.25%, 4/4) | 0 / 0 / 0 |
+| `undo_delete_triple_last_1024` | 11.8975 → 1.8725 (-84.26%, 4/4) | 11.2770 → 1.8970 (-83.18%, 4/4) | 0 / 0 / 0 |
+
+**English** · We required each of the four restores at 1,024 layers with the long stroke first or last, the 16 first/last cases combined and all 120 combined to get faster and win at least three pairs in each run. All six won 4/4 twice. The four restores at 1,024 layers together took 86.75% and 84.57% less time (7.55× and 6.48×). Total time fell 22.16% and 16.29%. The 88 earlier cases changed direction (−2.64%, +1.53%). Of 120 cases, 51 and 71 slowed down, including 36 in both runs. Those 36 cases together added 1.1645 and 1.4720 µs. The largest relative increase was `redo_delete_triple_first_32` (+21.65%, +25.33%). The largest absolute increases were `redo_batch8_order_4096` (+0.2100 µs) and `undo_delete_triple_equal_1024` (+1.0515 µs). The gains are concentrated in long-stroke restores. These short runs cannot establish the cause of individual regressions or predict interactive latency.
+
+**简体中文** · 预设门槛为 4 个 1,024 层恢复项各自、首尾 16 项合计和全部 120 项合计在两轮中都变快，且每轮各至少胜 3 对。六项均两轮各胜 4/4。4 个 1,024 层恢复项合计耗时下降 86.75% 和 84.57%（7.55× 和 6.48×）。总耗时下降 22.16% 和 16.29%。原 88 项先快 2.64%，再慢 1.53%。120 项中分别有 51 和 71 项变慢，36 项两轮均慢，这 36 项合计增加 1.1645 和 1.4720 µs。相对回退最大的是 `redo_delete_triple_first_32`（+21.65%、+25.33%）。每轮绝对增幅最大的是 `redo_batch8_order_4096`（+0.2100 µs）和 `undo_delete_triple_equal_1024`（+1.0515 µs）。收益集中在长笔迹恢复，短测无法确定各项回退原因或推算交互延迟。
+
+**繁體中文** · 預設門檻為 4 個 1,024 層復原項各自、首尾 16 項合計和全部 120 項合計在兩輪中都變快，且每輪各至少勝 3 對。六項均兩輪各勝 4/4。4 個 1,024 層復原項合計耗時下降 86.75% 和 84.57%（7.55× 和 6.48×）。總耗時下降 22.16% 和 16.29%。原 88 項先快 2.64%，再慢 1.53%。120 項中分別有 51 和 71 項變慢，36 項兩輪均慢，這 36 項合計增加 1.1645 和 1.4720 µs。相對退步最大的是 `redo_delete_triple_first_32`（+21.65%、+25.33%）。每輪絕對增幅最大的是 `redo_batch8_order_4096`（+0.2100 µs）和 `undo_delete_triple_equal_1024`（+1.0515 µs）。收益集中在長筆跡復原，短測無法確定各項退步原因或推算互動延遲。
+
+<details>
+<summary>Slower in both runs · 两轮均变慢 · 兩輪均變慢 (36)</summary>
+
+| Metric · 指标 · 指標 | 1 · A → B (µs, Δ, B wins) | 2 · A → B (µs, Δ, B 胜 / 勝) |
+|---|---:|---:|
+| `redo_delete_triple_first_32` | 0.8315 → 1.0115 (+21.65%, 1/4) | 0.8310 → 1.0415 (+25.33%, 0/4) |
+| `undo_delete_short_long_1024` | 0.9710 → 1.0410 (+7.21%, 1/4) | 0.8715 → 1.0115 (+16.06%, 0/4) |
+| `undo_add_triple_first_32` | 0.8660 → 0.9710 (+12.12%, 1/4) | 0.8510 → 0.9710 (+14.10%, 0/4) |
+| `redo_pen_clear_1024` | 0.4510 → 0.4660 (+3.33%, 2/4) | 0.4460 → 0.4950 (+10.99%, 0/4) |
+| `redo_pen_badge_1024` | 0.6410 → 0.6910 (+7.80%, 1/4) | 0.6210 → 0.6760 (+8.86%, 1/4) |
+| `redo_add_long_short_32` | 0.6505 → 0.6560 (+0.85%, 2/4) | 0.6260 → 0.6810 (+8.79%, 1/4) |
+| `undo_delete_triple_equal_32` | 1.6575 → 1.7280 (+4.25%, 1/4) | 1.6075 → 1.7425 (+8.40%, 0/4) |
+| `undo_delete_marker_badge_32` | 0.5410 → 0.5510 (+1.85%, 1/4) | 0.5460 → 0.5860 (+7.33%, 0/4) |
+| `redo_marker_batch8_order_1024` | 1.0260 → 1.0970 (+6.92%, 1/4) | 1.0670 → 1.1370 (+6.56%, 1/4) |
+| `redo_delete_short_long_1024` | 0.9260 → 0.9360 (+1.08%, 2/4) | 0.8465 → 0.9010 (+6.44%, 0/4) |
+| `undo_marker_batch8_order_1024` | 1.4870 → 1.4920 (+0.34%, 2/4) | 1.4120 → 1.4820 (+4.96%, 0/4) |
+| `undo_add_triple_last_32` | 0.9760 → 1.0115 (+3.64%, 1/4) | 0.9760 → 1.0170 (+4.20%, 0/4) |
+| `undo_delete_marker_badge_1024` | 0.7060 → 0.7310 (+3.54%, 1/4) | 0.6760 → 0.7010 (+3.70%, 1/4) |
+| `undo_add_triple_middle_32` | 0.8510 → 0.9170 (+7.76%, 1/4) | 0.8865 → 0.9170 (+3.44%, 0/4) |
+| `redo_insert_pen_32` | 0.3160 → 0.3200 (+1.27%, 2/4) | 0.3155 → 0.3250 (+3.01%, 0/4) |
+| `redo_nudge_only_32` | 1.3825 → 1.4370 (+3.94%, 1/4) | 1.3770 → 1.4170 (+2.90%, 0/4) |
+| `undo_nudge_only_32` | 1.3875 → 1.4220 (+2.49%, 1/4) | 1.3820 → 1.4220 (+2.89%, 0/4) |
+| `redo_batch8_order_1024` | 2.1380 → 2.1585 (+0.96%, 2/4) | 2.1180 → 2.1740 (+2.64%, 0/4) |
+| `redo_delete_equal_32` | 0.5860 → 0.6010 (+2.56%, 1/4) | 0.5710 → 0.5860 (+2.63%, 0/4) |
+| `redo_badge_pen_1024` | 0.6510 → 0.6560 (+0.77%, 1/4) | 0.6460 → 0.6610 (+2.32%, 1/4) |
+| `undo_nudge_only_1024` | 1.4275 → 1.4670 (+2.77%, 1/4) | 1.4325 → 1.4625 (+2.09%, 0/4) |
+| `redo_add_nudge_1024` | 1.6730 → 1.7025 (+1.76%, 0/4) | 1.6630 → 1.6975 (+2.07%, 0/4) |
+| `undo_badge_pen_32` | 0.4610 → 0.4655 (+0.98%, 2/4) | 0.4660 → 0.4755 (+2.04%, 1/4) |
+| `undo_insert_pen_32` | 0.3310 → 0.3355 (+1.36%, 1/4) | 0.3300 → 0.3360 (+1.82%, 0/4) |
+| `undo_delete_short_long_32` | 0.6310 → 0.6460 (+2.38%, 1/4) | 0.6410 → 0.6510 (+1.56%, 1/4) |
+| `redo_nudge_only_1024` | 1.4375 → 1.4525 (+1.04%, 0/4) | 1.4320 → 1.4525 (+1.43%, 0/4) |
+| `redo_add_equal_32` | 0.7360 → 0.7365 (+0.07%, 2/4) | 0.7260 → 0.7360 (+1.38%, 1/4) |
+| `undo_pen_clear_32` | 0.4000 → 0.4005 (+0.12%, 2/4) | 0.4010 → 0.4060 (+1.25%, 2/4) |
+| `redo_add_nudge_32` | 1.6530 → 1.6925 (+2.39%, 0/4) | 1.6520 → 1.6725 (+1.24%, 0/4) |
+| `redo_delete_crop_4096` | 1.3120 → 1.3320 (+1.52%, 1/4) | 1.2920 → 1.3070 (+1.16%, 2/4) |
+| `undo_nudge_only_4096` | 1.4825 → 1.5220 (+2.66%, 0/4) | 1.5025 → 1.5170 (+0.97%, 1/4) |
+| `undo_delete_marker_crop_32` | 0.6110 → 0.6210 (+1.64%, 2/4) | 0.5955 → 0.6010 (+0.92%, 1/4) |
+| `redo_delete_marker_crop_1024` | 0.8565 → 0.8665 (+1.17%, 2/4) | 0.8560 → 0.8615 (+0.64%, 1/4) |
+| `undo_delete_crop_32` | 1.4525 → 1.4970 (+3.06%, 1/4) | 1.4630 → 1.4720 (+0.62%, 0/4) |
+| `undo_add_nudge_32` | 1.3720 → 1.3820 (+0.73%, 0/4) | 1.3670 → 1.3720 (+0.37%, 2/4) |
+| `redo_delete_crop_1024` | 1.2320 → 1.2620 (+2.44%, 1/4) | 1.2165 → 1.2170 (+0.04%, 3/4) |
+
+</details>
+
+```sh
+cargo test --locked -j 1 -p lumora-core --lib annotate:: -- --test-threads=1
+for suite in undo-stroke-triples undo-stroke-pairs undo-stroke-splices undo-stroke-edits undo-splice undo-interleaved; do
+    cargo bench --locked -j 1 -p lumora-ui --bench editor -- "--$suite" --short
+done
+```
+
+**English** · Use the AU16 driver for both builds. Each new sample times eight editors taking three undo or redo steps, including redraw checks. Setup, state checks and drawing are excluded. Add pen, highlighter, pen in order or reload and delete in reverse. Short strokes have 8 points. Long strokes have 32 or 2,048 points on 32 or 1,024 background layers. The first/last group splits into restores (redo add, undo delete) and removals. Controls cover a long middle stroke, three equally long strokes and AU15. Groups overlap. Per process and metric, warm up once and take 9 samples. For each run, sum the per-metric medians of four process P50s before rounding. Compare sums within each pair for wins. Reuse both binaries in reverse order for run 2.
+
+**简体中文** · 两版共用 AU16 驱动。新增项每个样本计时 8 个编辑器各撤销或重做 3 步，含重绘信号检查，排除准备、状态核对和绘制。按画笔、荧光笔、画笔的顺序添加，或重新加载后反向删除。短笔迹 8 点，32 和 1,024 个背景图层下长笔迹分别为 32 和 2,048 点。长笔迹在首尾时分为恢复（重做新增、撤销删除）和移除。对照包括长笔迹居中、三条等长和 AU15。分组有重叠。每进程每项预热 1 次、采样 9 次。每轮先取各项 4 个进程 P50 的中位数，再求和、舍入。按对内合计计胜。第二轮复用二进制并反转顺序。
+
+**繁體中文** · 兩版共用 AU16 驅動。新增項每個樣本計時 8 個編輯器各復原或重做 3 步，含重繪訊號檢查，排除準備、狀態核對和繪製。按畫筆、螢光筆、畫筆的順序新增，或重新載入後反向刪除。短筆跡 8 點，32 和 1,024 個背景圖層下長筆跡分別為 32 和 2,048 點。長筆跡在首尾時分為復原（重做新增、復原刪除）和移除。對照包括長筆跡置中、三條等長和 AU15。分組有重疊。每個程序每項預熱 1 次、取樣 9 次。每輪先取各項 4 個程序 P50 的中位數，再求和、捨入。按對內合計計勝。第二輪重用執行檔並反轉順序。
+
+Linux x86_64 · AMD EPYC 9D25 · CPU 1 · rustc 1.99.1 · thin LTO · 1 codegen unit
+
+**English** · The commands above assume a complete workspace. Offline Cargo lacked `toml`. Isolated builds used `itoa` 1.0.18 and `syn` 3.0.9 instead of the locked 1.0.19 and 3.0.10. Only `document.rs` differed between builds. Isolated tests skipped `pref_serde_uses_tags`. Native macOS drawing was outside the test.
+
+**简体中文** · 上述命令适用于依赖齐全的工作区。离线 Cargo 缺少 `toml`。隔离构建使用 `itoa` 1.0.18 和 `syn` 3.0.9，工作区锁定版本为 1.0.19 和 3.0.10。两版仅 `document.rs` 不同。隔离测试跳过 `pref_serde_uses_tags`，未测 macOS 原生绘制。
+
+**繁體中文** · 上述指令適用於相依套件齊全的工作區。離線 Cargo 缺少 `toml`。隔離建置使用 `itoa` 1.0.18 和 `syn` 3.0.9，工作區鎖定版本為 1.0.19 和 3.0.10。兩版僅 `document.rs` 不同。隔離測試略過 `pref_serde_uses_tags`，未測 macOS 原生繪製。
+
 ## Editor undo and redo, fifteenth pass · 编辑器撤销与重做第十五轮 · 編輯器復原與重做第十五輪
 
 **AU15** · [Raw data · 原始数据 · 原始資料](performance-editor-undo-15.tsv) · [Benchmark · 基准 · 基準](../crates/lumora-ui/benches/editor.rs) · [Document](../crates/lumora-core/src/annotate/document.rs) · Lumora 0.7.0 · A = `ed4d9c4c0730` · B = `work`
