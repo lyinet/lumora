@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AS11 · Short recording replay · 录屏丢帧短回放 · 錄影掉格短重播"""
+"""AS11 / AS12 · Short recording replay · 录屏丢帧短回放 · 錄影掉格短重播"""
 
 import argparse
 import csv
@@ -14,7 +14,7 @@ import tempfile
 CAPTURE = Path("crates/lumora-capture")
 RETRY = Path("src/recorder/video_retry.rs")
 BENCH = Path("benches/recording_backpressure.rs")
-BASE = "2dc0a66"
+BASES = {11: "2dc0a66", 12: "c40a6bc"}
 MODELS = ("recording_backpressure", "handle")
 POLICIES = ("fixed", "latest")
 CASES = ("ready", "pair", "fast", "blocked_pair")
@@ -38,14 +38,14 @@ def handle_driver(source):
     return source
 
 
-def build(dest, absolute_paths=False):
+def build(dest, rounds, absolute_paths=False):
     driver = (CAPTURE / BENCH).read_text()
     for version in "AB":
         root = dest / version
         (root / RETRY).parent.mkdir(parents=True)
         (root / BENCH).parent.mkdir()
         if version == "A":
-            code = subprocess.check_output(["git", "show", f"{BASE}:{CAPTURE / RETRY}"])
+            code = subprocess.check_output(["git", "show", f"{BASES[rounds]}:{CAPTURE / RETRY}"])
         else:
             code = (CAPTURE / RETRY).read_bytes()
         (root / RETRY).write_bytes(code)
@@ -59,16 +59,16 @@ def build(dest, absolute_paths=False):
                             "-C", "target-cpu=native", "-D", "warnings", path, "-o", model], cwd=root, check=True)
 
 
-def replay(dest, run, model, first, order, version, reference):
-    cmd = [dest / version / model, "--frames-11"]
+def replay(dest, rounds, run, model, first, order, version, reference):
+    cmd = [dest / version / model, f"--frames-{rounds}"]
     if first == "latest":
         cmd.append("--reverse")
     data = subprocess.check_output(cmd)
     (dest / f"{run}-{model}-{first}-{order}-{version}.tsv").write_bytes(data)
     if (run, model, first, order, version) == (1, MODELS[0], "fixed", "AB", "B"):
-        (dest / "frames-11.tsv").write_bytes(data)
+        (dest / f"frames-{rounds}.tsv").write_bytes(data)
     rows = list(csv.DictReader(io.StringIO(data.decode()), delimiter="\t"))
-    assert len(rows) == 11 * 16
+    assert len(rows) == rounds * 16
     samples = {}
     for i, row in enumerate(rows):
         key = row["policy"], row["case"], row["fps"]
@@ -83,15 +83,15 @@ def replay(dest, run, model, first, order, version, reference):
     return samples
 
 
-def measure(dest):
+def measure(dest, rounds):
     reference, totals = {}, {}
-    with (dest / "frames-11-ab.tsv").open("w") as out:
+    with (dest / f"frames-{rounds}-ab.tsv").open("w") as out:
         writer = csv.writer(out, delimiter="\t", lineterminator="\n")
         writer.writerow("run model first order policy case fps base_us after_us".split())
         for run, model, first, order in itertools.product(range(1, 4), MODELS, POLICIES, ("AB", "BA")):
             pair = {}
             for version in order:
-                pair[version] = replay(dest, run, model, first, order, version, reference)
+                pair[version] = replay(dest, rounds, run, model, first, order, version, reference)
             for key in pair["A"]:
                 times = [pair[v][key] for v in "AB"]
                 writer.writerow([run, model, first, order, *key, *[",".join(map(str, x)) for x in times]])
@@ -104,6 +104,8 @@ def measure(dest):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--as12", dest="rounds", action="store_const", const=12, default=11,
+                        help="12 rounds vs c40a6bc · 对照 c40a6bc 跑十二轮 · 對照 c40a6bc 跑十二輪")
     parser.add_argument("--absolute-paths", action="store_true",
                         help="Path control · 绝对路径对照 · 絕對路徑對照")
     args = parser.parse_args()
@@ -112,8 +114,8 @@ if __name__ == "__main__":
     cpu = 1 if 1 in cpus else min(cpus)
     os.sched_setaffinity(0, {cpu})
     Path("target").mkdir(exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix="frame-drop-as11-run.", dir="target"))
+    directory = Path(tempfile.mkdtemp(prefix=f"frame-drop-as{args.rounds}-run.", dir="target"))
     os.environ["TMPDIR"] = str(directory.resolve())
     print(directory, "CPU", cpu, flush=True)
-    build(directory, args.absolute_paths)
-    measure(directory)
+    build(directory, args.rounds, args.absolute_paths)
+    measure(directory, args.rounds)

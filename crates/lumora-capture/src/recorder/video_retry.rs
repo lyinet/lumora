@@ -92,7 +92,7 @@ pub(crate) struct VideoRetry<T> {
     late_delay_ns: u32,
     cadence: Cadence,
     burst: Burst,
-    trial_after: Option<Instant>,
+    trial_started: Option<Instant>,
     last_overdue_pattern: Option<Instant>,
 }
 
@@ -109,7 +109,7 @@ impl<T> VideoRetry<T> {
             late_delay_ns,
             cadence: Cadence::Alternating(0),
             burst: Burst::Uncertain,
-            trial_after: None,
+            trial_started: None,
             last_overdue_pattern: None,
         }
     }
@@ -213,9 +213,9 @@ impl<T> VideoRetry<T> {
         self.delay_ns = delay_ns;
         self.burst = Burst::Resumed;
         // A borrowed timer may be overtaken before it even probes.
-        // Limit further trials for one second unless a write proves
-        // the delay works. Regular backoff remains available.
-        self.trial_after = Some(now + Duration::from_secs(1));
+        // A successful write clears this timestamp. Only compute the
+        // cooldown deadline if another trial actually needs it.
+        self.trial_started = Some(now);
     }
 
     /// Bridge one directly writable frame in a recurring stall. Expire
@@ -233,7 +233,7 @@ impl<T> VideoRetry<T> {
             Cadence::Alternating(_) => Cadence::Alternating(0),
         };
         if !matches!(self.burst, Burst::Uncertain) {
-            self.trial_after = None;
+            self.trial_started = None;
             self.schedule =
                 Schedule::Hinted(now + Duration::new(0, self.recovery_ttl_ns()), Hint::Extend(self.delay_ns));
         }
@@ -309,9 +309,13 @@ impl<T> VideoRetry<T> {
     // An abrupt recovery can overtake a longer wait. Require a quiet
     // second or a successful long probe before another overdue trial.
     fn allow_overdue_trial(&mut self, now: Instant) -> bool {
-        // Even a rejected attempt restarts the quiet period. An unrepresentable
-        // deadline is still in the future for every possible callback.
-        let Some(last) = self.last_overdue_pattern.replace(now) else { return true };
+        // Even a rejected attempt restarts the quiet period.
+        Self::cooldown_elapsed(self.last_overdue_pattern.replace(now), now)
+    }
+
+    fn cooldown_elapsed(start: Option<Instant>, now: Instant) -> bool {
+        // An unrepresentable deadline is still in the future for every callback.
+        let Some(last) = start else { return true };
         last.checked_add(Duration::from_secs(1)).is_some_and(|until| now >= until)
     }
 
@@ -344,7 +348,7 @@ impl<T> VideoRetry<T> {
     fn try_pair_wait(&mut self, now: Instant, due: Instant) -> Option<Duration> {
         if !self.pair_lag_fits(now, due)
             || !self.allow_overdue_trial(now)
-            || self.trial_after.is_some_and(|until| now < until)
+            || !Self::cooldown_elapsed(self.trial_started, now)
         {
             return None;
         }
@@ -403,7 +407,7 @@ impl<T> VideoRetry<T> {
         if deadline != due {
             return;
         }
-        if self.trial_after.is_some_and(|until| now < until) {
+        if !Self::cooldown_elapsed(self.trial_started, now) {
             return;
         }
         let hint = match self.burst {

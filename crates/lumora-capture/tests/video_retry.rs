@@ -895,6 +895,54 @@ fn failed_or_overtaken_trials_require_fresh_misses_after_one_second() {
 }
 
 #[test]
+fn overtaken_wait_expires_at_one_second_for_both_trial_paths() {
+    let start = Instant::now();
+    let second = Duration::from_secs(1);
+    let ns = Duration::from_nanos(1);
+    for fps in 30..=60 {
+        let period = second / fps;
+        let long = Duration::from_micros(750_000 / u64::from(fps));
+        let step = long * 2;
+        let trial = start + step * 2;
+        for elapsed in [second - ns, second, second + ns] {
+            let overtake = || {
+                // Start with isolated misses so the pair-specific cooldown is clear.
+                let mut slot = VideoRetry::new(fps);
+                for at in [start, start + step] {
+                    direct(&mut slot);
+                    short_miss(&mut slot, at, Duration::ZERO);
+                }
+                direct(&mut slot);
+                assert_eq!(slot.on_frame(true, || trial, || ()), Some(long));
+                direct(&mut slot);
+                assert_eq!(slot.poll_retry(trial + long), Retry::Empty);
+                slot
+            };
+            let now = trial + elapsed;
+            let mut slot = overtake();
+            // The first miss must qualify, even though the second always comes after expiry.
+            let first = now - VIDEO_RETRY_DELAY;
+            short_miss(&mut slot, first, Duration::ZERO);
+            direct(&mut slot);
+            short_miss(&mut slot, first + step, Duration::ZERO);
+            direct(&mut slot);
+            let expected = if elapsed < second { VIDEO_RETRY_DELAY } else { long };
+            assert_eq!(busy(&mut slot, first + step * 2), expected, "{fps} fps, {elapsed:?}");
+
+            let mut slot = overtake();
+            let at = now - period - VIDEO_RETRY_DELAY;
+            prime_pairs(&mut slot, at - period * 6, period);
+            let expected = if elapsed < second {
+                Retry::Probe { sample: (), replacement_due: Some(now) }
+            } else {
+                Retry::Defer(long - VIDEO_RETRY_DELAY)
+            };
+            assert_eq!(poll_pair(&mut slot, at, period, Duration::ZERO), expected, "{fps} fps, {elapsed:?}");
+        }
+    }
+}
+
+#[test]
 fn trial_cooldown_does_not_block_normal_backoff_or_proven_recovery() {
     let mut slot = VideoRetry::new(60);
     let start = Instant::now();
