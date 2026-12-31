@@ -25,6 +25,7 @@ type ThumbnailSlot = Option<(usize, Rc<str>)>;
 pub struct HistorySearch {
     items: Rc<Vec<HistoryItem>>,
     filter: Filter,
+    favorites_only: bool,
     text_only: bool,
     terms: Vec<String>,
     hits: Vec<usize>,
@@ -49,12 +50,15 @@ impl HistorySearch {
     fn rescan(&mut self) {
         self.ocr_insertions.clear();
         self.hits.clear();
-        if self.filter == Filter::All && !self.text_only && self.terms.is_empty() {
+        if self.filter == Filter::All && !self.favorites_only && !self.text_only && self.terms.is_empty() {
             self.hits.extend(0..self.items.len());
             return;
         }
         self.hits.extend(self.items.iter().enumerate().filter_map(|(i, item)| {
-            (self.filter.accepts(item) && matches_terms(item, &self.terms, self.text_only)).then_some(i)
+            ((!self.favorites_only || item.favorite)
+                && self.filter.accepts(item)
+                && matches_terms(item, &self.terms, self.text_only))
+            .then_some(i)
         }));
     }
 
@@ -199,7 +203,10 @@ impl HistorySearch {
             item.ocr_text = Some(text);
             // Backfill only populates missing text. It cannot remove a name
             // match or affect any other row. Use the query at delivery time.
-            if (!self.text_only && self.terms.is_empty()) || !self.filter.accepts(item) {
+            if (!self.text_only && self.terms.is_empty())
+                || (self.favorites_only && !item.favorite)
+                || !self.filter.accepts(item)
+            {
                 continue;
             }
             let Err(slot) = self.hits.binary_search(&position) else { continue };
@@ -216,6 +223,15 @@ impl HistorySearch {
         if self.filter != filter {
             self.selected.clear();
             self.filter = filter;
+            self.rescan();
+        }
+    }
+
+    /// Narrow the current type and search without changing either one.
+    pub fn set_favorites_only(&mut self, enabled: bool) {
+        if self.favorites_only != enabled {
+            self.favorites_only = enabled;
+            self.selected.clear();
             self.rescan();
         }
     }
@@ -270,6 +286,7 @@ impl HistorySearch {
         let mut next = Self {
             items,
             filter: self.filter,
+            favorites_only: self.favorites_only,
             text_only: self.text_only,
             terms: std::mem::take(&mut self.terms),
             ..Self::default()
@@ -497,6 +514,7 @@ fn packed_key(keys: &[ThumbnailSlot], next: &mut usize, row: usize, index: usize
 fn same_cell(a: &HistoryItem, b: &HistoryItem) -> bool {
     a.path.as_os_str() == b.path.as_os_str()
         && a.kind == b.kind
+        && a.favorite == b.favorite
         && a.document == b.document
         && a.created_at == b.created_at
         && a.modified_at == b.modified_at
@@ -738,6 +756,70 @@ mod tests {
 
     fn results(index: &HistoryIndex) -> Vec<(usize, HistoryItem, String)> {
         vec![(0, index.items[0].clone(), "  已完成 ready  ".into()), (1, index.items[1].clone(), "   ".into())]
+    }
+
+    #[test]
+    fn favorites_combine_with_type_names_ocr_and_selection() {
+        let mut items = sample();
+        items[0].favorite = true;
+        items[2].favorite = true;
+        let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "need");
+        search.set_all_selected(true);
+        search.set_favorites_only(true);
+        assert!(search.selected().is_empty());
+        assert!(search.iter().eq([&items[0], &items[2]]));
+        search.set_filter(Filter::Recordings);
+        assert!(search.iter().eq([&items[2]]));
+        search.set_filter(Filter::Screenshots);
+        search.set_query("need EXAM");
+        assert!(search.iter().eq([&items[0]]));
+        search.set_text_only(true);
+        assert!(search.is_empty());
+        search.set_query("need");
+        assert!(search.iter().eq([&items[0]]));
+        search.set_all_selected(true);
+        items[0].favorite = false;
+        assert!(search.replace_items(Rc::new(items.clone()), 1));
+        assert!(search.is_empty());
+        assert!(search.selected().is_empty());
+        search.set_filter(Filter::All);
+        assert!(search.is_empty());
+        search.set_favorites_only(false);
+        assert!(search.iter().eq(&items[..2]));
+        search.set_query("");
+        assert_eq!(search.len(), 2);
+    }
+
+    #[test]
+    fn star_change_redraws_a_visible_tile_without_changing_its_thumbnail_or_selection() {
+        let mut items = sample();
+        let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
+        let key = search.thumbnail_rows(1).next().unwrap().1;
+        search.set_selected(0, true);
+        items[0].favorite = true;
+        assert!(search.replace_items(Rc::new(items.clone()), 1));
+        assert!(search.get(0).unwrap().favorite);
+        assert!(search.selected().contains(&items[0].path));
+        assert_eq!(search.thumbnail_rows(1).next().unwrap().1, key);
+        assert!(!search.replace_items(Rc::new(items), 1));
+    }
+
+    #[test]
+    fn live_ocr_only_inserts_matching_favorites() {
+        let mut idx = pending();
+        idx.items[1].favorite = true;
+        let mut snapshot = Rc::new(idx.items.clone());
+        let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "ready");
+        let mut batch = results(&idx);
+        batch[1].2 = "ready".into();
+        let (_, patch) = idx.backfill_ocr_batch(batch, search.can_patch_ocr(&snapshot));
+        search.set_favorites_only(true);
+        search.set_text_only(true);
+        assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+        assert!(search.replace_items(snapshot.clone(), 2));
+        assert!(search.iter().eq([&idx.items[1]]));
+        search.set_favorites_only(false);
+        assert!(search.iter().eq(&idx.items[..2]));
     }
 
     #[test]

@@ -5,9 +5,9 @@
 use std::rc::Rc;
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
-use lumora_core::annotate::template::{AnnotationTemplate, TEMPLATE_FILE};
+use lumora_core::annotate::template::{TemplateLibrary, TEMPLATE_FILE};
 use lumora_core::geometry::{Rect, Size};
-use lumora_core::i18n::Msg;
+use lumora_core::i18n::{tr, Msg};
 use lumora_ui::editor::EditorWindow;
 use lumora_ui::events::{EditorAction, EditorImage};
 use lumora_ui::quick_access::CardContent;
@@ -40,27 +40,36 @@ impl App {
         let editor = EditorWindow::show(self.mtm, id, image, scale, &name, beautify, document, self.sink.clone());
         editor.set_ai_enabled(self.settings.borrow().ai.enabled);
         if let Some(path) = &self.settings_path {
-            editor.set_annotation_template(AnnotationTemplate::load(&path.with_file_name(TEMPLATE_FILE)));
+            if let Ok(saved) = TemplateLibrary::load(&path.with_file_name(TEMPLATE_FILE), tr(Msg::TemplateMine)) {
+                editor.set_annotation_templates(saved);
+            }
         }
         self.editors.borrow_mut().insert(id, editor);
     }
 
     pub fn on_editor(self: &Rc<Self>, id: u64, action: EditorAction) {
         match action {
-            EditorAction::StoreTemplate(saved) => {
-                let stored = self
-                    .settings_path
-                    .as_ref()
-                    .is_some_and(|path| AnnotationTemplate::store(&path.with_file_name(TEMPLATE_FILE), saved).is_ok());
-                if !stored {
+            EditorAction::StoreTemplates { previous, updated } => {
+                let Some(path) = self.settings_path.as_ref().map(|p| p.with_file_name(TEMPLATE_FILE)) else {
                     self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
                     return;
-                }
+                };
+                let Ok(current) = previous.reload_for_edit(&path, tr(Msg::TemplateMine)) else {
+                    self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
+                    return;
+                };
+                // Another editor may have saved while the naming dialog was open.
+                let stored = current == previous && updated.store(&path).is_ok();
+                let saved = if stored { &updated } else { &current };
                 for editor in self.editors.borrow().values() {
-                    editor.set_annotation_template(saved);
+                    editor.set_annotation_templates(saved.clone());
                 }
-                let message = if saved.is_some() { Msg::TemplateSaved } else { Msg::TemplateRemoved };
-                self.notify(Notice::Success(message), None);
+                if stored {
+                    let removed = updated.entries().len() < previous.entries().len();
+                    self.notify(Notice::Success(if removed { Msg::TemplateRemoved } else { Msg::TemplateSaved }), None);
+                } else {
+                    self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
+                }
             }
             EditorAction::Copied(_) => self.notify(Notice::Success(Msg::ToastCopied), None),
             EditorAction::Save(img) => self.write_annotated(id, img, true),

@@ -65,7 +65,11 @@ In the current source, select an annotation or choose a drawing tool. Click the 
 
 Under **Annotation Templates**, choose a red arrow, blue rounded box or yellow highlighter. On narrow windows, look under **…**. Choosing a template clears the selection and sets up your next annotation. Existing marks and undo history stay intact.
 
-To reuse a look across screenshots, select a colored annotation or configure a drawing tool with nothing selected. Choose **Save as My Template**. The single custom slot supports **Replace My Template** and **Delete My Template**. Lumora stores the tool and its appearance in `annotation-template.json` beside the local settings. It saves no image, text or coordinates. Finish cropping before choosing a template.
+To reuse a style, select a colored annotation or set up a drawing tool with nothing selected. Under **Personal Templates**, choose **Save New Template…** and enter a unique name of up to 32 characters. Click a name in the list to use that tool and style for your next mark. Finish cropping before using templates.
+
+You can keep **8 personal templates** in addition to the three built-ins. **Replace Template…** updates a saved style with the current one. **Rename Template…** and **Delete Template…** let you pick an entry by name. At the limit, replace a style in place or delete a template to free a slot.
+
+Your previous single template appears as **My Template**. The first successful change updates the local file `annotation-template.json` beside your settings. It contains only names, tools and appearance settings. Images, annotation text and coordinates stay out of this file.
 
 | Control | Effect |
 |---|---|
@@ -86,6 +90,7 @@ Each style adjustment is one undo step. By default Lumora saves an editable `.lu
 - **Capture Text** copies recognised text using Vision on your Mac. Recover a table as Markdown or CSV, restore indentation in code or make a checklist. Summaries and translation require AI Writing.
 - **Smart Redact** (<kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>R</kbd> in the editor) detects faces and sensitive text such as email addresses, phone numbers, IDs and credentials locally. Pixelate or blur matches in one undoable group. Choose categories and automatic redaction in **Settings → Capture**. Review the result before sharing.
 - **Capture History** searches saved captures by file name and screenshot text. Reopen the editable document when available. The optional 30- or 90-day retention setting asks before moving files to the Trash. Choose **Text only** to search OCR results. Click **Copy Text** or press **⌘⇧C** on a focused image to copy its text.
+- **Favorites** in Capture History. Click the star next to a file name to **Add to Favorites** or **Remove from Favorites**. Choose **Favorites only** to narrow the current type, file name or OCR search. It also works with **Text only**. Stars survive restarts and edits. Retention and Trash actions still apply to favorites.
 - **[Keyboard and VoiceOver](docs/history-keyboard.md#english)** in Capture History. Press **⌘F** to search and **⌘⇧F** to focus the first result. Use the arrow keys to browse, Space to select and Return to open.
 - **[Batch export](docs/export-queue.md#english)** copies selected screenshots and recordings to a folder. Track progress, cancel remaining work or retry failures from the Export Queue menu.
 
@@ -217,7 +222,7 @@ cargo clippy --workspace --all-targets --target x86_64-apple-darwin -- -D warnin
 
 Settings are stored as TOML at `~/Library/Application Support/Lumora/settings.toml`. Missing keys fall back to defaults, unknown keys are ignored, and a corrupt file is moved aside to `settings.toml.bak`. A cleared shortcut is saved as `""` and stays cleared.
 
-The capture history index (`history.json`) includes file names, dimensions and OCR text. It sits beside the settings file, along with a `Thumbnails/` cache. Both are rebuilt on the next scan if removed. For log locations and debugging, see [Troubleshooting](#troubleshooting).
+The capture history index (`history.json`) stores file names, dimensions, OCR text and favorites. It sits beside the settings file, along with a `Thumbnails/` cache. A scan can rebuild the file list and thumbnails, but deleting the index removes your stars. For log locations and debugging, see [Troubleshooting](#troubleshooting).
 
 </details>
 

@@ -561,11 +561,31 @@ impl State {
                 }
             }
 
+            // Keep the star off the image and clear of the selection checkbox.
+            let (symbol, tip) =
+                if item.favorite { ("star.fill", &mut tips.remove_favorite) } else { ("star", &mut tips.add_favorite) };
+            let weak = Rc::downgrade(self);
+            let path = item.path.clone();
+            let favorite = !item.favorite;
+            let star_target = ActionTarget::new(mtm, move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.emit(HistoryAction::SetFavorite { path: path.clone(), favorite });
+                }
+            });
+            let star = symbol_button(mtm, symbol, tip.text, &star_target);
+            labels.set_action(&star, tip, &file_name);
+            if item.favorite {
+                star.setContentTintColor(Some(&NSColor::controlAccentColor()));
+            }
+            star.setFrame(cg_rect(Rect::new(cw - BUTTON, thumb_h + 3.0, BUTTON, BUTTON)));
+            cell.addSubview(&star);
+            targets.push(star_target);
+
             let name = NSTextField::labelWithString(&NSString::from_str(&file_name), mtm);
             name.setFont(Some(&NSFont::systemFontOfSize_weight(typography::BODY, weight::MEDIUM)));
             name.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
             name.setToolTip(Some(&NSString::from_str(&item.path.display().to_string())));
-            name.setFrame(cg_rect(Rect::new(0.0, thumb_h + 6.0, cw, 18.0)));
+            name.setFrame(cg_rect(Rect::new(0.0, thumb_h + 6.0, cw - BUTTON - 4.0, 18.0)));
             cell.addSubview(&name);
 
             let meta = NSTextField::labelWithString(&NSString::from_str(&self.meta_line(item)), mtm);
@@ -672,7 +692,7 @@ impl HistoryWindow {
 
     /// Open using the same decoded-image cache as previous windows.
     pub fn show_with_cache(mtm: MainThreadMarker, sink: EventSink, cache: HistoryThumbnails) -> Self {
-        // Top bar: filter · count … text only · search.
+        // Top bar: type · count … favorites only · text only · search.
         let filter_target_slot: Rc<RefCell<Weak<State>>> = Rc::new(RefCell::new(Weak::new()));
         let slot = filter_target_slot.clone();
         let filter_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
@@ -701,6 +721,25 @@ impl HistoryWindow {
         seg.sizeToFit();
         let seg_w = seg.frame().size.width;
         let slot = filter_target_slot.clone();
+        let favorites_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+            let Some(s) = slot.borrow().upgrade() else { return };
+            let Some(button) = sender.downcast_ref::<NSButton>() else { return };
+            s.search.borrow_mut().set_favorites_only(button.state() == NSControlStateValueOn);
+            s.limit.set(PAGE);
+            s.rebuild();
+        });
+        // SAFETY: the target is retained in _bar_targets.
+        let favorites_only = unsafe {
+            NSButton::checkboxWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryFavoritesOnly)),
+                Some(&favorites_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        favorites_only.sizeToFit();
+        let favorites_w = favorites_only.frame().size.width;
+        let slot = filter_target_slot.clone();
         let text_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
             let Some(s) = slot.borrow().upgrade() else { return };
             let Some(button) = sender.downcast_ref::<NSButton>() else { return };
@@ -728,7 +767,9 @@ impl HistoryWindow {
         // Measure translated controls before creating or restoring the window.
         // Reserve at least 60 points for the result count.
         let count_x = PAD + seg_w + 12.0;
-        let right_width = text_w + 10.0 + SEARCH_W + PAD;
+        let controls_w = favorites_w + 10.0 + text_w + 10.0 + PAD;
+        let search_w = SEARCH_W.min((WIDTH - count_x - 70.0 - controls_w).max(160.0));
+        let right_width = controls_w + search_w;
         let min_w = MIN_W.max(count_x + 60.0 + 10.0 + right_width);
         let visible = screen_under_mouse(mtm).map(|s| s.visibleFrame()).map(crate::util::rect);
         let (w, h) = match visible {
@@ -757,7 +798,15 @@ impl HistoryWindow {
         seg.setAutoresizingMask(top_pin);
         content.addSubview(&seg);
 
-        let text_x = w - right_width;
+        let favorites_x = w - right_width;
+        favorites_only.setFrame(cg_rect(Rect::new(favorites_x, h - BAR + 13.0, favorites_w, 26.0)));
+        favorites_only.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
+        let favorites_help = NSString::from_str(tr(Msg::HistoryFavoritesHelp));
+        favorites_only.setToolTip(Some(&favorites_help));
+        favorites_only.setAccessibilityHelp(Some(&favorites_help));
+        content.addSubview(&favorites_only);
+
+        let text_x = favorites_x + favorites_w + 10.0;
         text_only.setFrame(cg_rect(Rect::new(text_x, h - BAR + 13.0, text_w, 26.0)));
         text_only.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
         let text_help = NSString::from_str(tr(Msg::HistoryTextOnlyHelp));
@@ -768,14 +817,14 @@ impl HistoryWindow {
         let count = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         count.setFont(Some(&NSFont::systemFontOfSize_weight(typography::CAPTION, weight::MEDIUM)));
         count.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        let count_w = text_x - count_x - 10.0;
+        let count_w = favorites_x - count_x - 10.0;
         count.setFrame(cg_rect(Rect::new(count_x, h - BAR + 17.0, count_w, 18.0)));
         count.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
         content.addSubview(&count);
 
         let search = NSSearchField::initWithFrame(
             NSSearchField::alloc(mtm),
-            cg_rect(Rect::new(w - PAD - SEARCH_W, h - BAR + 13.0, SEARCH_W, 26.0)),
+            cg_rect(Rect::new(w - PAD - search_w, h - BAR + 13.0, search_w, 26.0)),
         );
         search.setPlaceholderString(Some(&NSString::from_str(tr(Msg::HistorySearchPlaceholder))));
         // Search as the user types so OCR and file-name matches do not require
@@ -998,6 +1047,7 @@ impl HistoryWindow {
             cell_targets: RefCell::new(Vec::new()),
             _bar_targets: RefCell::new(vec![
                 filter_target,
+                favorites_target,
                 text_target,
                 search_target,
                 select_all_target,

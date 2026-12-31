@@ -1,13 +1,12 @@
 //! Capture history: an index of past screenshots, recordings and `.lumora`
 //! documents, browsed in the history window (⌥⇧H).
 //!
-//! The index is a cache, never the source of truth. It is rebuilt by
-//! scanning the save folder ([`scan_folder`]) and merged with
+//! The history view merges a save-folder scan ([`scan_folder`]) with
 //! `~/Library/Application Support/Lumora/history.json` ([`HistoryIndex`]),
 //! which remembers what a scan can't cheaply recompute: dimensions, captures
 //! saved under an older file-name template or another folder, and OCR text
-//! recognised on this Mac (for search). Losing it loses nothing but that
-//! cache, so a corrupt or newer-schema file is moved aside and rebuilt.
+//! recognised on this Mac (for search). Favorites live only in this index.
+//! A corrupt or newer-schema file is moved aside before rebuilding.
 //!
 //! Which files count as Lumora's: every `.lumora` document; a PNG with a
 //! `.lumora` sibling or whose name matches the file-name template; a movie
@@ -107,6 +106,9 @@ pub struct HistoryItem {
     pub width_px: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_px: Option<u32>,
+    /// Explicit user preference, independent of edits, OCR and retention.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
     /// Text recognised on this Mac; `Some("")` = looked, found none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ocr_text: Option<String>,
@@ -128,6 +130,7 @@ impl HistoryItem {
             size_bytes: meta.len,
             width_px: None,
             height_px: None,
+            favorite: false,
             ocr_text: None,
         }
     }
@@ -1518,7 +1521,27 @@ impl HistoryIndex {
 
     /// Write atomically, creating the folder.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        crate::lumora_doc::write_atomic(path, self.to_json().as_bytes())
+        crate::lumora_doc::write_atomic(path, &serde_json::to_vec_pretty(self)?)
+    }
+
+    /// Persist a star change before publishing it. A stale action must never
+    /// recreate a removed row. Return whether the index revision should advance.
+    pub fn save_favorite(&mut self, index_path: &Path, path: &Path, favorite: bool) -> std::io::Result<bool> {
+        let row = self
+            .items
+            .iter()
+            .position(|i| i.path == path)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        let previous = self.items[row].favorite;
+        if previous == favorite {
+            return Ok(false);
+        }
+        self.items[row].favorite = favorite;
+        if let Err(error) = self.save(index_path) {
+            self.items[row].favorite = previous;
+            return Err(error);
+        }
+        Ok(true)
     }
 
     /// Newest first; ties by path, so the order is stable.
@@ -1537,6 +1560,16 @@ impl HistoryIndex {
     /// Insert or replace the item for `item.path`, keeping cached OCR text
     /// and dimensions when the file is unchanged.
     pub fn upsert(&mut self, mut item: HistoryItem) {
+        // Saving a document after its PNG disappears and exporting it again
+        // both change the primary path. Only the star follows across files.
+        let counterpart = if item.kind == ItemKind::Document {
+            self.items.iter().position(|i| i.document.as_ref() == Some(&item.path))
+        } else {
+            item.document.as_ref().and_then(|doc| self.items.iter().position(|i| &i.path == doc))
+        };
+        if let Some(row) = counterpart {
+            item.favorite |= self.items.remove(row).favorite;
+        }
         if let Some(old) = self.get_mut(&item.path) {
             carry_cache(old, &mut item);
             *old = item;
@@ -1650,13 +1683,22 @@ impl HistoryIndex {
     ///
     /// * Scanned items replace their old entries; OCR text and dimensions
     ///   carry over while the file is unchanged (same size and mtime), and
-    ///   the first-seen creation time is kept.
+    ///   favorites and the first-seen creation time survive edits.
     /// * Old entries the scan didn't produce (another folder, an older file
     ///   name template) stay while their file exists (`stat`), refreshed;
     ///   missing ones are dropped.
     /// * An old entry whose file a scanned item now owns (an orphaned
     ///   document whose PNG reappeared) is dropped as a duplicate.
     pub fn refresh(&mut self, scanned: Vec<HistoryItem>, stat: impl Fn(&Path) -> Option<FileMeta>) {
+        // Keep stars when a document gains or loses its PNG and changes
+        // primary path. Collect only the starred editable documents.
+        let starred_docs: HashSet<_> = self
+            .items
+            .iter()
+            .filter(|i| i.favorite)
+            .filter_map(HistoryItem::editable_document)
+            .map(Path::to_path_buf)
+            .collect();
         let mut old: HashMap<PathBuf, HistoryItem> = self.items.drain(..).map(|i| (i.path.clone(), i)).collect();
         let mut claimed: HashSet<PathBuf> = HashSet::new();
         let mut items = Vec::with_capacity(scanned.len() + old.len());
@@ -1664,6 +1706,7 @@ impl HistoryIndex {
             if let Some(prev) = old.remove(&item.path) {
                 carry_cache(&prev, &mut item);
             }
+            item.favorite |= item.editable_document().is_some_and(|doc| starred_docs.contains(doc));
             claimed.insert(item.path.clone());
             claimed.extend(item.document.iter().cloned());
             items.push(item);
@@ -1713,8 +1756,9 @@ impl HistoryIndex {
 }
 
 /// Keep `prev`'s cached values on `item` when it describes the same file
-/// contents; always keep the first-seen creation time.
+/// contents. Always keep the first-seen creation time and user star.
 fn carry_cache(prev: &HistoryItem, item: &mut HistoryItem) {
+    item.favorite |= prev.favorite;
     if prev.created_at > 0 {
         item.created_at = prev.created_at;
     }
@@ -3477,6 +3521,80 @@ mod tests {
         assert_eq!(p.items[0].size_bytes, 0);
         assert_eq!(p.items[0].ocr_text, None);
         assert_eq!(HistoryIndex::parse(r#"{"schema_version":1}"#).unwrap(), HistoryIndex::default());
+    }
+
+    #[test]
+    fn favorites_round_trip_old_index_edits_rescans_and_failures() {
+        let dir = temp_dir("favorites");
+        let file = dir.join(INDEX_FILE_NAME);
+        let path = Path::new("A.png");
+        let old =
+            r#"{"schema_version":1,"items":[{"path":"A.png","kind":"screenshot","created_at":1,"ocr_text":"abc"}]}"#;
+        std::fs::write(&file, old).unwrap();
+        let mut idx = HistoryIndex::load(&file).unwrap();
+        assert!(!idx.items[0].favorite);
+        assert!(!idx.save_favorite(&file, path, false).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+        assert!(idx.save_favorite(&file, path, true).unwrap());
+        let mut idx = HistoryIndex::load(&file).unwrap();
+        assert!(idx.items[0].favorite);
+        assert_eq!(idx.items[0].ocr_text.as_deref(), Some("abc"));
+        assert!(idx.save_favorite(&dir, path, false).is_err());
+        assert!(idx.items[0].favorite);
+        assert_eq!(HistoryIndex::load(&file).unwrap(), idx);
+        idx.upsert(item("A.png", ItemKind::Screenshot, 2));
+        assert!(idx.items[0].favorite);
+        assert_eq!(idx.items[0].ocr_text, None);
+        idx.refresh(vec![item("A.png", ItemKind::Screenshot, 3)], |_| None);
+        assert!(idx.items[0].favorite);
+        idx.refresh(vec![], |_| Some(meta(222, 4)));
+        assert!(idx.items[0].favorite);
+        assert!(idx.save_favorite(&file, path, false).unwrap());
+        let mut idx = HistoryIndex::load(&file).unwrap();
+        assert!(!idx.items[0].favorite);
+        assert!(!idx.to_json().contains("favorite"));
+        assert!(idx.remove(path));
+        assert!(idx.save_favorite(&file, path, true).is_err());
+        assert!(idx.items.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn favorite_follows_document_when_its_png_disappears_or_returns() {
+        let mut shot = item("A.png", ItemKind::Screenshot, 2);
+        shot.document = Some("A.lumora".into());
+        let doc = item("A.lumora", ItemKind::Document, 1);
+        let mut idx = HistoryIndex::default();
+        idx.upsert(HistoryItem { favorite: true, ..shot.clone() });
+        idx.refresh(vec![doc.clone()], |_| None);
+        assert_eq!(idx.items.len(), 1);
+        assert!(idx.items[0].favorite);
+        idx.refresh(vec![shot.clone()], |_| None);
+        assert!(idx.items[0].favorite);
+        idx.refresh(vec![doc], |_| None);
+        idx.upsert(shot);
+        assert_eq!(idx.items.len(), 1);
+        assert!(idx.items[0].favorite);
+        assert_eq!(idx.items[0].kind, ItemKind::Screenshot);
+    }
+
+    #[test]
+    fn saving_an_orphaned_document_transfers_the_star_before_rescan() {
+        let mut shot = item("A.png", ItemKind::Screenshot, 2);
+        shot.document = Some("A.lumora".into());
+        shot.favorite = true;
+        shot.ocr_text = Some("old screenshot".into());
+        let mut idx = HistoryIndex::default();
+        idx.upsert(shot.clone());
+        idx.upsert(item("B.png", ItemKind::Screenshot, 3));
+
+        // The editor saves the document after its PNG disappeared.
+        let doc = item("A.lumora", ItemKind::Document, 2);
+        idx.upsert(doc.clone());
+        assert_eq!(idx.get(&doc.path), Some(&HistoryItem { favorite: true, ..doc }));
+        assert!(idx.get(&shot.path).is_none());
+        assert_eq!(idx.items.len(), 2);
+        assert!(!idx.get(Path::new("B.png")).unwrap().favorite);
     }
 
     #[test]

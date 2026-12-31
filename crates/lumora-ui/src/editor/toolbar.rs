@@ -16,7 +16,7 @@ use std::rc::Rc;
 use lumora_core::annotate::editor::{Tool, ToolOptions};
 use lumora_core::annotate::shape::RedactMode;
 use lumora_core::annotate::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style, OPACITY_MAX, OPACITY_MIN, PALETTE};
-use lumora_core::annotate::AnnotationTemplate;
+use lumora_core::annotate::template::{AnnotationTemplate, TemplateLibrary};
 use lumora_core::color::Rgb8;
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{tr, Msg};
@@ -34,6 +34,7 @@ use objc2_foundation::{NSArray, NSString};
 use objc2_quartz_core::CALayer;
 
 use super::views::DragTile;
+use super::TemplateAction;
 use crate::tokens::{color, motion, radius, size};
 use crate::util::{cg_color, cg_rect, cg_rgb8, spring_scalar, symbol, weight, without_actions, ActionTarget};
 
@@ -47,7 +48,7 @@ pub enum ToolbarAction {
     /// Opacity in percent (10–100), from the slider on mouse-up.
     Opacity(u8),
     UseTemplate(AnnotationTemplate),
-    StoreTemplate(Option<AnnotationTemplate>),
+    EditTemplate(TemplateAction),
     /// Pop up the styles and templates menu.
     ShapeStyleMenu,
     Fill(Fill),
@@ -165,7 +166,7 @@ pub struct Toolbar {
     last_has_selection: Cell<bool>,
     /// What the style bar styles: the selection's kind, else the tool.
     last_target: Cell<Tool>,
-    saved_template: Cell<Option<AnnotationTemplate>>,
+    templates: RefCell<TemplateLibrary>,
     menu_targets: RefCell<Vec<Retained<ActionTarget>>>,
 }
 
@@ -587,7 +588,7 @@ impl Toolbar {
             last: Cell::new(None),
             last_has_selection: Cell::new(false),
             last_target: Cell::new(Tool::default()),
-            saved_template: Cell::new(None),
+            templates: RefCell::default(),
             menu_targets: RefCell::new(Vec::new()),
         };
         toolbar.fit(width);
@@ -635,8 +636,12 @@ impl Toolbar {
         without_actions(|| self.pill.setHidden(!pill_shown));
     }
 
-    pub fn set_annotation_template(&self, saved: Option<AnnotationTemplate>) {
-        self.saved_template.set(saved);
+    pub fn set_annotation_templates(&self, saved: TemplateLibrary) {
+        self.templates.replace(saved);
+    }
+
+    pub fn annotation_templates(&self) -> TemplateLibrary {
+        self.templates.borrow().clone()
     }
 
     /// Pop up the overflow menu under "…" with the hidden items.
@@ -740,11 +745,11 @@ impl Toolbar {
                 }
                 SlotKind::ShapeStyle => {
                     for (title, entries) in
-                        style_sections(self.last_target.get(), style, current, self.saved_template.get())
+                        style_sections(self.last_target.get(), style, current, &self.templates.borrow())
                     {
                         let items = entries
                             .into_iter()
-                            .map(|(m, checked, a)| item(&style_title(m, a), template_swatch(a), checked, a))
+                            .map(|(m, checked, a)| item(&m, template_swatch(a), checked, a))
                             .collect();
                         menu.addItem(&submenu(tr(title), items));
                     }
@@ -814,7 +819,7 @@ impl Toolbar {
     pub fn show_style_menu(&self, current: Option<AnnotationTemplate>) {
         let Some(mtm) = MainThreadMarker::new() else { return };
         let Some((_, style, _)) = self.last.get() else { return };
-        let sections = style_sections(self.last_target.get(), style, current, self.saved_template.get());
+        let sections = style_sections(self.last_target.get(), style, current, &self.templates.borrow());
         if sections.is_empty() {
             return;
         }
@@ -843,7 +848,7 @@ impl Toolbar {
                 let it = unsafe {
                     NSMenuItem::initWithTitle_action_keyEquivalent(
                         NSMenuItem::alloc(mtm),
-                        &NSString::from_str(&style_title(m, action)),
+                        &NSString::from_str(&m),
                         Some(ActionTarget::action()),
                         &NSString::new(),
                     )
@@ -975,7 +980,7 @@ impl Toolbar {
 
 /// One section of the shape-style menu: its title and (title, checked,
 /// action) entries.
-type StyleSection = (Msg, Vec<(Msg, bool, ToolbarAction)>);
+type StyleSection = (Msg, Vec<(String, bool, ToolbarAction)>);
 
 fn template_swatch(action: ToolbarAction) -> Option<Retained<NSImage>> {
     match action {
@@ -984,56 +989,74 @@ fn template_swatch(action: ToolbarAction) -> Option<Retained<NSImage>> {
     }
 }
 
-fn style_title(msg: Msg, action: ToolbarAction) -> String {
-    if let (Msg::TemplateMine, ToolbarAction::UseTemplate(template)) = (msg, action) {
-        return lumora_core::i18n::trf(msg, &[&tr(tool_tip(template.tool())), &template.color().hex()]);
-    }
-    tr(msg).to_owned()
-}
-
 /// Shared by the pop-up menu and the "…" overflow menu. Build only on
 /// opening, so selection changes and edits in other windows are reflected.
 fn style_sections(
     target: Tool,
     style: Style,
     current: Option<AnnotationTemplate>,
-    saved: Option<AnnotationTemplate>,
+    saved: &TemplateLibrary,
 ) -> Vec<StyleSection> {
     let mut out = Vec::new();
     if target.uses_fill() {
         let msgs = [Msg::FillNone, Msg::FillSolid, Msg::FillTranslucent];
-        let entries = Fill::ALL.iter().zip(msgs).map(|(f, m)| (m, style.fill == *f, ToolbarAction::Fill(*f))).collect();
+        let entries = Fill::ALL
+            .iter()
+            .zip(msgs)
+            .map(|(f, m)| (tr(m).to_owned(), style.fill == *f, ToolbarAction::Fill(*f)))
+            .collect();
         out.push((Msg::SectionFill, entries));
     }
     if target == Tool::Arrow {
         let msgs = [Msg::HeadsNone, Msg::HeadsFilled, Msg::HeadsOpen, Msg::HeadsBoth];
-        let entries =
-            ArrowHeads::ALL.iter().zip(msgs).map(|(h, m)| (m, style.heads == *h, ToolbarAction::Heads(*h))).collect();
+        let entries = ArrowHeads::ALL
+            .iter()
+            .zip(msgs)
+            .map(|(h, m)| (tr(m).to_owned(), style.heads == *h, ToolbarAction::Heads(*h)))
+            .collect();
         out.push((Msg::SectionHeads, entries));
     }
     if target.uses_dash() {
         let msgs = [Msg::DashSolid, Msg::DashDashed, Msg::DashDotted];
-        let entries = Dash::ALL.iter().zip(msgs).map(|(d, m)| (m, style.dash == *d, ToolbarAction::Dash(*d))).collect();
+        let entries = Dash::ALL
+            .iter()
+            .zip(msgs)
+            .map(|(d, m)| (tr(m).to_owned(), style.dash == *d, ToolbarAction::Dash(*d)))
+            .collect();
         out.push((Msg::SectionLine, entries));
     }
     if target != Tool::Crop {
-        let entry = |msg, template| (msg, current == Some(template), ToolbarAction::UseTemplate(template));
-        let mut entries = vec![
-            entry(Msg::TemplateArrow, AnnotationTemplate::red_arrow()),
-            entry(Msg::TemplateBox, AnnotationTemplate::blue_box()),
-            entry(Msg::TemplateHighlighter, AnnotationTemplate::yellow_highlighter()),
-        ];
-        if let Some(template) = saved {
-            entries.push(entry(Msg::TemplateMine, template));
+        let entry = |title, template| (title, current == Some(template), ToolbarAction::UseTemplate(template));
+        out.push((
+            Msg::AnnotationTemplates,
+            vec![
+                entry(tr(Msg::TemplateArrow).to_owned(), AnnotationTemplate::red_arrow()),
+                entry(tr(Msg::TemplateBox).to_owned(), AnnotationTemplate::blue_box()),
+                entry(tr(Msg::TemplateHighlighter).to_owned(), AnnotationTemplate::yellow_highlighter()),
+            ],
+        ));
+        let mut personal = Vec::new();
+        for named in saved.entries() {
+            let template = named.template;
+            let title = format!("{} · {} · {}", named.name, tr(tool_tip(template.tool())), template.color().hex());
+            personal.push(entry(title, template));
         }
-        if let Some(template) = current.filter(|t| Some(*t) != saved) {
-            let msg = if saved.is_some() { Msg::TemplateReplace } else { Msg::TemplateSave };
-            entries.push((msg, false, ToolbarAction::StoreTemplate(Some(template))));
+        let mut edit = |msg, action| personal.push((tr(msg).to_owned(), false, ToolbarAction::EditTemplate(action)));
+        if let Some(template) = current {
+            if !saved.is_full() {
+                edit(Msg::TemplateSave, TemplateAction::Save(template));
+            }
+            if saved.entries().iter().any(|e| e.template != template) {
+                edit(Msg::TemplateReplace, TemplateAction::Replace(template));
+            }
         }
-        if saved.is_some() {
-            entries.push((Msg::TemplateRemove, false, ToolbarAction::StoreTemplate(None)));
+        if !saved.entries().is_empty() {
+            edit(Msg::TemplateRename, TemplateAction::Rename);
+            edit(Msg::TemplateRemove, TemplateAction::Remove);
         }
-        out.push((Msg::AnnotationTemplates, entries));
+        if !personal.is_empty() {
+            out.push((Msg::TemplatePersonal, personal));
+        }
     }
     out
 }
@@ -1099,28 +1122,43 @@ mod tests {
 
     #[test]
     fn template_menu_follows_selection_and_slot_state() {
-        let saved = AnnotationTemplate::blue_box();
-        let current = AnnotationTemplate::red_arrow();
-        let actions = |target, current, saved| {
-            style_sections(target, Style::default(), current, saved)
+        let one = AnnotationTemplate::blue_box();
+        let two = AnnotationTemplate::red_arrow();
+        let mut saved = TemplateLibrary::default();
+        let menu = |target, current, library: &TemplateLibrary, section| {
+            style_sections(target, Style::default(), current, library)
                 .into_iter()
-                .find(|(title, _)| *title == Msg::AnnotationTemplates)
+                .find(|(title, _)| *title == section)
                 .map(|(_, entries)| entries)
                 .unwrap_or_default()
         };
-        assert!(actions(Tool::Crop, None, Some(saved)).is_empty());
         for tool in Tool::ALL.into_iter().filter(|t| *t != Tool::Crop) {
-            let entries = actions(tool, None, None);
+            let entries = menu(tool, None, &saved, Msg::AnnotationTemplates);
             assert_eq!(entries.len(), 3);
             assert!(entries.iter().all(|(_, _, a)| matches!(a, ToolbarAction::UseTemplate(_))));
+            assert!(menu(tool, None, &saved, Msg::TemplatePersonal).is_empty());
         }
-        let fresh = actions(Tool::Arrow, Some(current), None);
-        assert!(fresh.contains(&(Msg::TemplateSave, false, ToolbarAction::StoreTemplate(Some(current)))));
-        let occupied = actions(Tool::Arrow, Some(current), Some(saved));
-        assert!(occupied.contains(&(Msg::TemplateReplace, false, ToolbarAction::StoreTemplate(Some(current)))));
-        assert!(occupied.contains(&(Msg::TemplateRemove, false, ToolbarAction::StoreTemplate(None))));
-        let same = actions(Tool::Rect, Some(saved), Some(saved));
-        assert!(same.contains(&(Msg::TemplateMine, true, ToolbarAction::UseTemplate(saved))));
-        assert!(!same.iter().any(|(msg, _, _)| *msg == Msg::TemplateReplace));
+        let edit = ToolbarAction::EditTemplate;
+        assert_eq!(menu(Tool::Rect, Some(one), &saved, Msg::TemplatePersonal)[0].2, edit(TemplateAction::Save(one)));
+        assert!(saved.add("One {1}", one));
+        assert!(saved.add("二", two));
+        assert!(style_sections(Tool::Crop, Style::default(), None, &saved).is_empty());
+        let items = menu(Tool::Arrow, Some(two), &saved, Msg::TemplatePersonal);
+        assert!(items[0].0.starts_with("One {1} · ") && items[0].0.ends_with(&one.color().hex()));
+        assert_eq!(items[0].2, ToolbarAction::UseTemplate(one));
+        assert!(items[1].0.starts_with("二 · ") && items[1].1);
+        assert_eq!(items[1].2, ToolbarAction::UseTemplate(two));
+        assert_eq!(items[2].2, edit(TemplateAction::Save(two)));
+        assert_eq!(items[3].2, edit(TemplateAction::Replace(two)));
+        let manage = menu(Tool::Select, None, &saved, Msg::TemplatePersonal);
+        assert_eq!(manage.len(), 4);
+        assert_eq!(manage[2].2, edit(TemplateAction::Rename));
+        assert_eq!(manage[3].2, edit(TemplateAction::Remove));
+        for i in 2..lumora_core::annotate::template::MAX_TEMPLATES {
+            assert!(saved.add(&i.to_string(), two));
+        }
+        let full = menu(Tool::Arrow, Some(two), &saved, Msg::TemplatePersonal);
+        assert!(!full.iter().any(|item| item.2 == edit(TemplateAction::Save(two))));
+        assert!(full.iter().any(|item| item.2 == edit(TemplateAction::Replace(two))));
     }
 }

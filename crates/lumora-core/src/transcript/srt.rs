@@ -98,9 +98,19 @@ pub fn parse_timestamp(ts: &str) -> Result<f64, String> {
         return Err(bad());
     }
     let frac_ms = num(frac)? * 10u64.pow(3 - u32::try_from(frac.len()).map_err(|_| bad())?);
+    let total_ms =
+        h.checked_mul(3_600_000).and_then(|ms| ms.checked_add((m * 60 + s) * 1000 + frac_ms)).ok_or_else(bad)?;
     #[allow(clippy::cast_precision_loss)]
-    let total = ((h * 3600 + m * 60 + s) * 1000 + frac_ms) as f64 / 1000.0;
-    Ok(total)
+    Ok(total_ms as f64 / 1000.0)
+}
+
+fn parse_timing(line: &str) -> Result<(f64, f64), String> {
+    let (a, b) = line.split_once("-->").ok_or_else(|| "missing '-->'".to_owned())?;
+    Ok((parse_timestamp(a)?, parse_timestamp(b.split_whitespace().next().unwrap_or(""))?))
+}
+
+fn cue_text(lines: &[(usize, &str)]) -> String {
+    lines.iter().fold(String::new(), |acc, (_, line)| join_text(&acc, line))
 }
 
 /// Parse SubRip text into segments. Tolerates CRLF / CR line endings, a BOM,
@@ -116,38 +126,46 @@ pub fn parse_timestamp(ts: &str) -> Result<f64, String> {
 pub fn parse_srt(input: &str) -> Result<Vec<Segment>, String> {
     let text = input.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut segments: Vec<Segment> = Vec::new();
-    let mut block: Vec<(usize, &str)> = Vec::new();
-    let mut blocks: Vec<Vec<(usize, &str)>> = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
-            if !block.is_empty() {
-                blocks.push(std::mem::take(&mut block));
-            }
-        } else {
-            block.push((i + 1, line));
-        }
-    }
-    if !block.is_empty() {
-        blocks.push(block);
-    }
-
-    for block in blocks {
+    let lines: Vec<_> = text.lines().enumerate().map(|(i, line)| (i + 1, line.trim())).collect();
+    for block in lines.split(|(_, line)| line.is_empty()).filter(|b| !b.is_empty()) {
         let Some(pos) = block.iter().position(|(_, l)| l.contains("-->")) else {
-            let extra = block.iter().fold(String::new(), |acc, (_, l)| join_text(&acc, l.trim()));
+            let extra = cue_text(block);
             match segments.last_mut() {
                 Some(prev) => prev.text = join_text(&prev.text, &extra),
-                None if block.len() == 1 && block[0].1.trim() == "WEBVTT" => {}
+                None if block.len() == 1 && block[0].1 == "WEBVTT" => {}
                 None => return Err(format!("line {}: text before first cue", block[0].0)),
             }
             continue;
         };
         let (line_no, timing) = block[pos];
-        let (a, b) = timing.split_once("-->").ok_or_else(|| format!("line {line_no}: missing '-->'"))?;
-        let b = b.split_whitespace().next().unwrap_or("");
-        let start = parse_timestamp(a).map_err(|e| format!("line {line_no}: {e}"))?;
-        let end = parse_timestamp(b).map_err(|e| format!("line {line_no}: {e}"))?;
-        let body = block[pos + 1..].iter().fold(String::new(), |acc, (_, l)| join_text(&acc, l.trim()));
-        segments.push(Segment::new(start, end, body));
+        let mut times = parse_timing(timing).map_err(|e| format!("line {line_no}: {e}"))?;
+        // An explicit index can start anywhere. For mixed input, infer the
+        // expected number from cue order until an index is available.
+        let mut number = block[..pos].last().and_then(|(_, s)| s.parse::<usize>().ok()).unwrap_or(segments.len() + 1);
+        let body = &block[pos + 1..];
+        // A missing blank line can put several cues in one block. Only
+        // split on valid timings, leaving literal arrows in spoken text.
+        let mut first = 0;
+        for (i, &(_, line)) in body.iter().enumerate() {
+            if !line.contains("-->") {
+                continue;
+            }
+            let Ok(next) = parse_timing(line) else { continue };
+            let mut last = i;
+            // Without a separator a score or year can look like an index.
+            // Only consume the expected successor after nonempty text.
+            number = number.saturating_add(1);
+            if i > first + 1 {
+                let candidate = body[i - 1].1;
+                if candidate.bytes().all(|b| b.is_ascii_digit()) && candidate.parse() == Ok(number) {
+                    last -= 1;
+                }
+            }
+            segments.push(Segment::new(times.0, times.1, cue_text(&body[first..last])));
+            times = next;
+            first = i + 1;
+        }
+        segments.push(Segment::new(times.0, times.1, cue_text(&body[first..])));
     }
     Ok(segments)
 }
@@ -204,6 +222,66 @@ mod tests {
             to_srt(&segs),
             "1\n00:00:00,000 --> 00:00:01,500\nHello world\n\n\
              2\n01:01:01,000 --> 01:01:02,250\n第二句\n\n"
+        );
+    }
+
+    #[test]
+    fn adjacent_cues_without_blank_line_export_as_separate_blocks() {
+        let input = "1\r\n00:00:00,000 --> 00:00:01,000\r\nFirst\r\n2\r\n00:00:01,000 --> 00:00:02,000\r\nSecond";
+        let cues = parse_srt(input).unwrap();
+        assert_eq!(cues, [Segment::new(0.0, 1.0, "First"), Segment::new(1.0, 2.0, "Second")]);
+        let srt = to_srt(&cues);
+        assert_eq!(srt, "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n2\n00:00:01,000 --> 00:00:02,000\nSecond\n\n");
+        assert_eq!(parse_srt(&srt).unwrap(), cues);
+        assert_eq!(
+            to_vtt(&cues),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nFirst\n\n00:00:01.000 --> 00:00:02.000\nSecond\n\n"
+        );
+    }
+
+    #[test]
+    fn missing_separators_keep_unindexed_cues_and_literal_arrows() {
+        let input = "00:00.000 --> 00:01.000\n42\n00:01.000 --> 00:02.000 align:start\nA --> B\nand C\n\
+                     3\n00:02.000 --> 00:03.000\n第三句";
+        assert_eq!(
+            parse_srt(input).unwrap(),
+            [Segment::new(0.0, 1.0, "42"), Segment::new(1.0, 2.0, "A --> B and C"), Segment::new(2.0, 3.0, "第三句"),]
+        );
+        assert!(parse_timestamp("18446744073709551615:00:00,000").is_err());
+    }
+
+    #[test]
+    fn missing_separators_preserve_numeric_lines_in_unindexed_text() {
+        let input = "00:00.000 --> 00:01.000\nScore\n42\n00:01.000 --> 00:02.000\nYear\n2026\n\
+                     00:02.000 --> 00:03.000\nDone";
+        let cues = parse_srt(input).unwrap();
+        assert_eq!(
+            cues,
+            [Segment::new(0., 1., "Score 42"), Segment::new(1., 2., "Year 2026"), Segment::new(2., 3., "Done")]
+        );
+        assert_eq!(parse_srt(&to_srt(&cues)).unwrap(), cues);
+    }
+
+    #[test]
+    fn adjacent_numbered_cues_keep_the_score_before_the_next_index() {
+        let input = "17\n00:00 --> 00:01\nScore\n42\n18\n00:01 --> 00:02\nNext\n19\n00:02 --> 00:03\nDone";
+        assert_eq!(
+            parse_srt(input).unwrap(),
+            [Segment::new(0., 1., "Score 42"), Segment::new(1., 2., "Next"), Segment::new(2., 3., "Done")]
+        );
+    }
+
+    #[test]
+    fn wrapped_cues_end_with_a_blank_line_before_the_next_timestamp() {
+        let first = "a".repeat(MAX_LATIN);
+        let cues = [Segment::new(0.0, 1.0, format!("{first} tail")), Segment::new(1.0, 2.0, "A & <B>")];
+        assert_eq!(
+            to_srt(&cues),
+            format!("1\n00:00:00,000 --> 00:00:01,000\n{first}\ntail\n\n2\n00:00:01,000 --> 00:00:02,000\nA & <B>\n\n")
+        );
+        assert_eq!(
+            to_vtt(&cues),
+            format!("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n{first}\ntail\n\n00:00:01.000 --> 00:00:02.000\nA &amp; &lt;B&gt;\n\n")
         );
     }
 

@@ -130,8 +130,11 @@ impl std::fmt::Debug for EditorImage {
 /// What the annotation editor tells the app.
 #[derive(Debug)]
 pub enum EditorAction {
-    /// Save, replace or remove the local annotation template.
-    StoreTemplate(Option<lumora_core::annotate::AnnotationTemplate>),
+    /// The snapshot prevents stale menu actions from overwriting a newer library.
+    StoreTemplates {
+        previous: lumora_core::annotate::template::TemplateLibrary,
+        updated: lumora_core::annotate::template::TemplateLibrary,
+    },
     /// ⌘C: the flattened image is already on the clipboard.
     Copied(EditorImage),
     /// ⌘S: write this over the capture's file.
@@ -247,6 +250,11 @@ pub enum HistoryAction {
     Reopen(std::path::PathBuf),
     Copy(std::path::PathBuf),
     CopyText(std::path::PathBuf),
+    /// The desired state is explicit so repeated clicks on a stale tile are idempotent.
+    SetFavorite {
+        path: std::path::PathBuf,
+        favorite: bool,
+    },
     Share(std::path::PathBuf),
     Reveal(std::path::PathBuf),
     /// Move to the Trash (the app confirms first).

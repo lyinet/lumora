@@ -11,13 +11,18 @@ use super::{StrokeWidth, Style, Tool, ToolOptions, OPACITY_MAX, OPACITY_MIN, PAL
 use crate::color::Rgb8;
 use crate::lumora_doc::{DashDto, FillDto, HeadsDto, WidthDto};
 
-/// The single user slot, stored beside the app's settings.
+/// Personal templates live beside the app settings, including legacy single slots.
 pub const TEMPLATE_FILE: &str = "annotation-template.json";
+
+/// Built-ins do not count toward this limit.
+pub const MAX_TEMPLATES: usize = 8;
+pub const MAX_NAME_CHARS: usize = 32;
+const MAX_BYTES: u64 = 4096;
 
 /// Only the options used by this tool travel with it. In particular a
 /// saved pen cannot silently change the next arrow's heads or curve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Kind {
     Arrow { curved: bool, heads: HeadsDto, dash: DashDto },
     Rect { rounded: bool, fill: FillDto, dash: DashDto },
@@ -123,36 +128,140 @@ impl AnnotationTemplate {
             Kind::Pen | Kind::Highlighter | Kind::Step => {}
         }
     }
+}
 
-    /// Invalid or missing templates must never prevent opening an editor.
-    pub fn load(path: &Path) -> Option<Self> {
-        const MAX_BYTES: u64 = 4096;
-        // Bound work on editor open, even if the file grows between checks.
-        let meta = fs::symlink_metadata(path).ok()?;
-        if !meta.is_file() || meta.len() > MAX_BYTES {
-            return None;
-        }
-        let mut bytes = Vec::with_capacity(meta.len() as usize);
-        fs::File::open(path).ok()?.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return None;
-        }
-        let template: Self = serde_json::from_slice(&bytes).ok()?;
-        (OPACITY_MIN..=OPACITY_MAX).contains(&template.opacity).then_some(template)
+/// The name is the only user-entered string in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedTemplate {
+    pub name: String,
+    pub template: AnnotationTemplate,
+}
+
+/// Insertion order is also the order in both editor menus.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct TemplateLibrary {
+    entries: Vec<NamedTemplate>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum StoredTemplates {
+    Library { entries: Vec<NamedTemplate> },
+    Legacy(AnnotationTemplate),
+}
+
+impl TemplateLibrary {
+    pub fn entries(&self) -> &[NamedTemplate] {
+        &self.entries
     }
 
-    /// Replace the slot atomically. Deletion of an empty slot is harmless.
-    pub fn store(path: &Path, template: Option<Self>) -> io::Result<()> {
-        let Some(template) = template else {
+    pub fn is_full(&self) -> bool {
+        self.entries.len() >= MAX_TEMPLATES
+    }
+
+    fn name_available(&self, name: &str, except: Option<usize>) -> bool {
+        if name.is_empty()
+            || name.chars().count() > MAX_NAME_CHARS
+            || name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            return false;
+        }
+        let key = name.to_lowercase();
+        !self.entries.iter().enumerate().any(|(i, e)| Some(i) != except && e.name.to_lowercase() == key)
+    }
+
+    /// Trim surrounding whitespace and reject duplicate names without replacing a slot.
+    pub fn add(&mut self, name: &str, template: AnnotationTemplate) -> bool {
+        let name = name.trim();
+        if self.is_full() || !self.name_available(name, None) {
+            return false;
+        }
+        self.entries.push(NamedTemplate { name: name.to_owned(), template });
+        true
+    }
+
+    pub fn rename(&mut self, index: usize, name: &str) -> bool {
+        let name = name.trim();
+        if !self.name_available(name, Some(index)) {
+            return false;
+        }
+        let Some(entry) = self.entries.get_mut(index) else { return false };
+        entry.name = name.to_owned();
+        true
+    }
+
+    pub fn replace(&mut self, index: usize, template: AnnotationTemplate) -> bool {
+        let Some(entry) = self.entries.get_mut(index) else { return false };
+        entry.template = template;
+        true
+    }
+
+    pub fn remove(&mut self, index: usize) -> bool {
+        if index >= self.entries.len() {
+            return false;
+        }
+        self.entries.remove(index);
+        true
+    }
+
+    /// Read legacy data in memory. Only a successful edit rewrites the file.
+    /// A missing file is an empty library, a broken file is an error.
+    pub fn load(path: &Path, legacy_name: &str) -> io::Result<Self> {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid annotation templates");
+        let meta = match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            other => other?,
+        };
+        if !meta.is_file() || meta.len() > MAX_BYTES {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)?.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(invalid());
+        }
+        let entries = match serde_json::from_slice(&bytes).map_err(|_| invalid())? {
+            StoredTemplates::Library { entries } => entries,
+            StoredTemplates::Legacy(template) => vec![NamedTemplate { name: legacy_name.to_owned(), template }],
+        };
+        let mut library = Self::default();
+        for entry in entries {
+            if !(OPACITY_MIN..=OPACITY_MAX).contains(&entry.template.opacity)
+                || !library.add(&entry.name, entry.template)
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(library)
+    }
+
+    /// Re-read before comparing with this editor's snapshot. A legacy slot
+    /// has no stored name, so reuse the label the editor saw at open time.
+    /// Named slots always use the on-disk names, including external renames.
+    pub fn reload_for_edit(&self, path: &Path, fallback: &str) -> io::Result<Self> {
+        let legacy_name = match self.entries() {
+            [slot] => slot.name.as_str(),
+            _ => fallback,
+        };
+        Self::load(path, legacy_name)
+    }
+
+    /// Replace the file atomically. Deleting the last slot removes the file.
+    pub fn store(&self, path: &Path) -> io::Result<()> {
+        if self.entries.is_empty() {
             return match fs::remove_file(path) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
                 result => result,
             };
-        };
+        }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let bytes = serde_json::to_vec(&template)?;
+        let bytes = serde_json::to_vec(self)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "annotation templates too large"));
+        }
         let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
         // Never truncate a pre-existing file. Only clean up a temp file we created.
         let mut file = fs::File::create_new(&tmp)?;
@@ -294,51 +403,163 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let path = dir.join(TEMPLATE_FILE);
         let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        let original = Some(AnnotationTemplate::blue_box());
-        let next = Some(AnnotationTemplate::red_arrow());
-        AnnotationTemplate::store(&path, original).unwrap();
+        let mut original = TemplateLibrary::default();
+        assert!(original.add("First", AnnotationTemplate::blue_box()));
+        let mut next = original.clone();
+        assert!(next.add("Second", AnnotationTemplate::red_arrow()));
+        original.store(&path).unwrap();
         fs::write(&tmp, b"occupied").unwrap();
-        assert!(AnnotationTemplate::store(&path, next).is_err());
+        assert!(next.store(&path).is_err());
         assert_eq!(fs::read(&tmp).unwrap(), b"occupied");
-        assert_eq!(AnnotationTemplate::load(&path), original);
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), original);
         fs::remove_file(&tmp).unwrap();
-        AnnotationTemplate::store(&path, None).unwrap();
+        TemplateLibrary::default().store(&path).unwrap();
         fs::create_dir(&path).unwrap();
-        assert!(AnnotationTemplate::store(&path, next).is_err());
+        assert!(next.store(&path).is_err());
         assert!(!tmp.exists());
         fs::remove_dir(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }
 
     #[test]
-    fn local_slot_saves_only_appearance_replaces_and_deletes() {
+    fn named_slots_save_only_appearance_replace_and_delete() {
         let dir = std::env::temp_dir().join(format!("lumora-template-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("prefs").join(TEMPLATE_FILE);
-        assert_eq!(AnnotationTemplate::load(&path), None);
+        let mut library = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert!(library.entries().is_empty());
         let mut ed = editor();
         ed.set_tool(Tool::Text);
         ed.set_options(ToolOptions { text_background: true, ..Default::default() });
         ed.commit_text(None, Point::new(167.5, 83.5), "sample label", Size::new(95.0, 40.0));
         let saved = ed.annotation_template().unwrap();
-        AnnotationTemplate::store(&path, Some(saved)).unwrap();
+        assert!(library.add("Caption", saved));
+        assert!(library.add("Blue", AnnotationTemplate::blue_box()));
+        library.store(&path).unwrap();
         let raw = fs::read_to_string(&path).unwrap();
         assert!(!raw.contains("sample label") && !raw.contains("167.5") && !raw.contains("83.5"));
         let mut other = editor();
-        other.use_template(AnnotationTemplate::load(&path).unwrap());
+        let mut loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(loaded, library);
+        other.use_template(loaded.entries()[0].template);
         assert_eq!(other.tool(), Tool::Text);
         assert!(other.options().text_background && other.document().is_empty());
         let replacement = AnnotationTemplate::red_arrow();
-        AnnotationTemplate::store(&path, Some(replacement)).unwrap();
-        assert_eq!(AnnotationTemplate::load(&path), Some(replacement));
-        for invalid in ["{}", "broken", &raw.replace("\"opacity\":100", "\"opacity\":0"), &" ".repeat(4097)] {
-            fs::write(&path, invalid).unwrap();
-            assert_eq!(AnnotationTemplate::load(&path), None);
-        }
-        AnnotationTemplate::store(&path, None).unwrap();
+        assert!(loaded.replace(0, replacement));
+        assert_eq!(loaded.entries()[0].name, "Caption");
+        assert_eq!(loaded.entries()[0].template, replacement);
+        assert!(loaded.rename(1, "框"));
+        assert!(loaded.remove(0));
+        loaded.store(&path).unwrap();
+        let mut last = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(last.entries(), &[NamedTemplate { name: "框".into(), template: AnnotationTemplate::blue_box() }]);
+        assert!(last.remove(0));
+        last.store(&path).unwrap();
         assert!(!path.exists());
-        AnnotationTemplate::store(&path, None).unwrap();
+        last.store(&path).unwrap();
         fs::remove_dir(path.parent().unwrap()).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn first_edit_after_language_change_accepts_only_the_unchanged_legacy_slot() {
+        let path = std::env::temp_dir().join(format!("legacy-language-{}.json", std::process::id()));
+        let arrow = serde_json::to_vec(&AnnotationTemplate::red_arrow()).unwrap();
+        fs::write(&path, &arrow).unwrap();
+        let previous = TemplateLibrary::load(&path, "My Template").unwrap();
+        let mut updated = previous.clone();
+        assert!(updated.add("Review", AnnotationTemplate::blue_box()));
+        assert_ne!(TemplateLibrary::load(&path, "我的範本").unwrap(), previous);
+        assert_eq!(previous.reload_for_edit(&path, "我的範本").unwrap(), previous);
+        assert_eq!(fs::read(&path).unwrap(), arrow);
+        updated.store(&path).unwrap();
+        assert_eq!(TemplateLibrary::load(&path, "我的模板").unwrap(), updated);
+        assert_ne!(previous.reload_for_edit(&path, "我的範本").unwrap(), previous);
+
+        let mut renamed = previous.clone();
+        assert!(renamed.rename(0, "Other"));
+        renamed.store(&path).unwrap();
+        assert_ne!(previous.reload_for_edit(&path, "我的範本").unwrap(), previous);
+        fs::write(&path, serde_json::to_vec(&AnnotationTemplate::blue_box()).unwrap()).unwrap();
+        assert_ne!(previous.reload_for_edit(&path, "我的範本").unwrap(), previous);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn legacy_slot_migrates_only_on_edit_and_keeps_its_style() {
+        let path = std::env::temp_dir().join(format!("legacy-template-{}.json", std::process::id()));
+        // Fixed single-slot fixture, independent of the current serializer.
+        let bytes = br#"{"kind":{"arrow":{"curved":false,"heads":"filled","dash":"solid"}},"color":[255,59,48],"width":"thick","opacity":100}"#;
+        fs::write(&path, bytes).unwrap();
+        let mut library = TemplateLibrary::load(&path, "我的範本").unwrap();
+        assert_eq!(library.entries()[0].name, "我的範本");
+        assert_eq!(library.entries()[0].template, AnnotationTemplate::red_arrow());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(library.add("Review", AnnotationTemplate::blue_box()));
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        fs::write(&tmp, "occupied").unwrap();
+        assert!(library.store(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        fs::remove_file(tmp).unwrap();
+        library.store(&path).unwrap();
+        assert_eq!(TemplateLibrary::load(&path, "My Template").unwrap(), library);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn names_capacity_and_invalid_indices_cannot_overwrite_another_slot() {
+        let mut library = TemplateLibrary::default();
+        let t = AnnotationTemplate::yellow_highlighter();
+        assert!(library.add("  Review  ", t));
+        assert_eq!(library.entries()[0].name, "Review");
+        for name in [" ", "review", "ReView ", "a\nb", "a\0b", "a\u{2028}b", &"文".repeat(MAX_NAME_CHARS + 1)] {
+            assert!(!library.add(name, t));
+        }
+        assert!(library.rename(0, "REVIEW"));
+        for i in 1..MAX_TEMPLATES {
+            assert!(library.add(&format!("{i}{}", "🟡".repeat(MAX_NAME_CHARS - 1)), t));
+        }
+        assert!(library.is_full());
+        let snapshot = library.clone();
+        assert!(!library.add("extra", t));
+        assert!(!library.rename(1, " review "));
+        assert!(!library.rename(0, " "));
+        assert!(!library.rename(MAX_TEMPLATES, "New"));
+        assert!(!library.replace(MAX_TEMPLATES, t));
+        assert!(!library.remove(MAX_TEMPLATES));
+        assert_eq!(snapshot, library);
+        let path = std::env::temp_dir().join(format!("full-template-{}.json", std::process::id()));
+        library.store(&path).unwrap();
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), library);
+        fs::remove_file(path).unwrap();
+        assert!(library.remove(2));
+        assert!(library.add("extra", t));
+        assert_eq!(library.entries()[2], snapshot.entries()[3]);
+    }
+
+    #[test]
+    fn rejects_corrupt_oversized_or_ambiguous_files_as_a_whole() {
+        let path = std::env::temp_dir().join(format!("bad-template-{}.json", std::process::id()));
+        let t = AnnotationTemplate::blue_box();
+        let mut bad = t;
+        bad.opacity = 0;
+        let entry = |name: &str| serde_json::json!({"name":name,"template":t});
+        let many: Vec<_> = (0..=MAX_TEMPLATES).map(|i| entry(&i.to_string())).collect();
+        for input in [
+            "{}".to_owned(),
+            "broken".to_owned(),
+            " ".repeat(4097),
+            serde_json::to_string(&bad).unwrap(),
+            serde_json::json!({"entries":[entry("A"),entry("a")]}).to_string(),
+            serde_json::json!({"entries":[entry("")]}).to_string(),
+            serde_json::json!({"entries":[entry("A"),{"name":"B","template":bad}]}).to_string(),
+            serde_json::json!({"entries":many}).to_string(),
+            serde_json::json!({"entries":[entry("OK")], "image":"synthetic"}).to_string(),
+        ] {
+            fs::write(&path, &input).unwrap();
+            assert!(TemplateLibrary::load(&path, "Legacy").is_err(), "{input}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), input);
+        }
+        fs::remove_file(path).unwrap();
     }
 }

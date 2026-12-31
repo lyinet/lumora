@@ -44,6 +44,24 @@ struct VersionedIndex {
 
 type SharedIndex = Arc<Mutex<VersionedIndex>>;
 
+impl VersionedIndex {
+    /// Called under the same lock as scans and OCR. Unlike a cache update,
+    /// a favorite must reach disk before its revision becomes visible.
+    fn save_favorite(
+        &mut self,
+        index_path: &Path,
+        path: &Path,
+        favorite: bool,
+    ) -> std::io::Result<(Vec<HistoryItem>, u64)> {
+        // A tile can only exist after the first index load.
+        let index = self.index.as_mut().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        if index.save_favorite(index_path, path, favorite)? {
+            self.revision += 1;
+        }
+        Ok((index.items.clone(), self.revision))
+    }
+}
+
 enum OcrUpdate {
     Patch(OcrPatch),
     Full(Vec<HistoryItem>),
@@ -279,10 +297,6 @@ impl App {
         utility().exec_async(move || {
             let Some(item) = item_for(&path) else { return };
             let snapshot = with_index(&shared, &index_path, |idx, _| {
-                // A document whose PNG reappeared is now listed with it.
-                if let Some(doc) = item.document.as_deref() {
-                    idx.remove(doc);
-                }
                 idx.upsert(item);
                 (idx.items.clone(), true)
             });
@@ -441,6 +455,7 @@ impl App {
             HistoryAction::Reopen(path) => self.history_reopen(&path),
             HistoryAction::Copy(path) => self.history_copy(&path),
             HistoryAction::CopyText(path) => self.history_copy_text(&path),
+            HistoryAction::SetFavorite { path, favorite } => self.history_set_favorite(path, favorite),
             HistoryAction::Share(path) => {
                 if self.history_item(&path).is_some_and(|item| item.kind != ItemKind::Document) {
                     self.share_capture(path);
@@ -465,6 +480,19 @@ impl App {
             }
             HistoryAction::TrashExpired => self.history_trash_expired(),
         }
+    }
+
+    fn history_set_favorite(self: &Rc<Self>, path: PathBuf, favorite: bool) {
+        let shared = self.history.borrow().index.clone();
+        let index_path = self.history_index_path();
+        user_initiated().exec_async(move || {
+            let result = shared.lock().unwrap_or_else(|p| p.into_inner()).save_favorite(&index_path, &path, favorite);
+            on_main(move |app| match result {
+                Ok(snapshot) if app.history_open() => app.history_loaded(snapshot),
+                Ok(_) => {}
+                Err(_) => app.notify(Notice::Error(Msg::HistoryFavoriteFailed), None),
+            });
+        });
     }
 
     fn history_item(&self, path: &Path) -> Option<HistoryItem> {

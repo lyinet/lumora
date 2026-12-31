@@ -15,6 +15,8 @@ pub(crate) struct HistoryTip {
 /// Resolve button tips once per grid, in the same language as its templates.
 pub(crate) struct HistoryTips {
     pub(crate) select: HistoryTip,
+    pub(crate) add_favorite: HistoryTip,
+    pub(crate) remove_favorite: HistoryTip,
     pub(crate) reopen: HistoryTip,
     pub(crate) play: HistoryTip,
     pub(crate) copy: HistoryTip,
@@ -43,6 +45,8 @@ impl HistoryTips {
         };
         Self {
             select: tip(Msg::HistorySelectItem),
+            add_favorite: tip(Msg::HistoryAddFavorite),
+            remove_favorite: tip(Msg::HistoryRemoveFavorite),
             reopen: tip(Msg::HistoryReopen),
             play: tip(Msg::HistoryPlay),
             copy: tip(Msg::Copy),
@@ -147,6 +151,8 @@ mod tests {
             let tips = HistoryTips::new(lang);
             for (mut tip, msg) in [
                 (tips.select, Msg::HistorySelectItem),
+                (tips.add_favorite, Msg::HistoryAddFavorite),
+                (tips.remove_favorite, Msg::HistoryRemoveFavorite),
                 (tips.reopen, Msg::HistoryReopen),
                 (tips.play, Msg::HistoryPlay),
                 (tips.copy, Msg::Copy),

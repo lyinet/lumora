@@ -32,6 +32,7 @@ mod beautify_panel;
 mod composite;
 mod layers;
 mod render;
+mod templates;
 mod toolbar;
 mod views;
 
@@ -48,7 +49,7 @@ use lumora_core::annotate::document::{Annotation, AnnotationId};
 use lumora_core::annotate::editor::{Editor, Effect, Input, Key, Tool};
 use lumora_core::annotate::render::{ops_bounds, render as render_ops};
 use lumora_core::annotate::shape::{RedactMode, Shape};
-use lumora_core::annotate::AnnotationTemplate;
+use lumora_core::annotate::template::TemplateLibrary;
 use lumora_core::beautify::{preview_geometry, Adjust, Background, BeautifyStyle, Preset, Rgba};
 use lumora_core::geometry::{Point, Rect, Size};
 use lumora_core::i18n::{tr, trf, Msg};
@@ -70,6 +71,7 @@ use crate::ai_sheet::{AiSheet, Phase, SheetEvent, SheetHandler};
 
 use self::layers::{LayerUpdate, Layers};
 use self::render::{annotation_font, build_layer, flatten, LayerContext, RedactionCache};
+pub use self::templates::TemplateAction;
 pub use self::toolbar::ToolbarAction;
 use self::toolbar::{Toolbar, ToolbarHandler};
 use self::views::{CanvasView, DragTile, EditorWindowDelegate, Pointer};
@@ -207,8 +209,8 @@ pub fn flatten_document(
 
 impl EditorWindow {
     /// Refresh the menu in this window without changing its drawing defaults.
-    pub fn set_annotation_template(&self, saved: Option<AnnotationTemplate>) {
-        self.state.toolbar.set_annotation_template(saved);
+    pub fn set_annotation_templates(&self, saved: TemplateLibrary) {
+        self.state.toolbar.set_annotation_templates(saved);
     }
 
     /// Adopt a beautify style changed elsewhere (Settings, another
@@ -813,9 +815,16 @@ impl State {
                 ToolbarAction::Heads(h) => ed.set_heads(h),
                 ToolbarAction::Dash(d) => ed.set_dash(d),
                 ToolbarAction::UseTemplate(template) => ed.use_template(template),
-                ToolbarAction::StoreTemplate(saved) => {
+                ToolbarAction::EditTemplate(action) => {
                     drop(ed);
-                    (this.sink)(UiEvent::Editor { id: this.id, action: EditorAction::StoreTemplate(saved) });
+                    // A modal may run the event loop. Hold no editor or toolbar borrow across it.
+                    let previous = this.toolbar.annotation_templates();
+                    if let Some(updated) = templates::edit(this.mtm, action, &previous) {
+                        (this.sink)(UiEvent::Editor {
+                            id: this.id,
+                            action: EditorAction::StoreTemplates { previous, updated },
+                        });
+                    }
                     Effect::None
                 }
                 ToolbarAction::ShapeStyleMenu => {
