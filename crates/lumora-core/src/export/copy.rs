@@ -1,14 +1,17 @@
 //! A bounded, cancellable copy. The only public name is created by a
 //! no-clobber link to a completed, independent staging file in that folder.
-use super::{ExportFailure, ExportSource};
+use super::{ExportFailure, ExportSource, ManifestEntry, ManifestOutcome};
+use serde::ser::{SerializeSeq, Serializer};
 use std::collections::HashMap;
 use std::fs::{self, File, Metadata, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 const CHUNK: usize = 256 * 1024;
+const MANIFEST_NAME: &str = "Lumora Export.json";
+const MAX_NAME_BYTES: usize = 255;
 
 struct Staging(PathBuf);
 
@@ -36,6 +39,30 @@ fn stage(folder: &Path) -> io::Result<(Staging, File)> {
             Err(e) => return Err(e),
         }
     }
+}
+
+fn stage_manifest(
+    folder: &Path,
+    entries: &[ManifestEntry],
+    cancelled: &mut impl FnMut() -> bool,
+) -> io::Result<Option<Staging>> {
+    if cancelled() {
+        return Ok(None);
+    }
+    let (temp, file) = stage(folder)?;
+    let mut output = BufWriter::new(file);
+    let mut json = serde_json::Serializer::pretty(&mut output);
+    let mut rows = json.serialize_seq(Some(entries.len()))?;
+    for entry in entries {
+        if cancelled() {
+            return Ok(None);
+        }
+        rows.serialize_element(entry)?;
+    }
+    rows.end()?;
+    output.flush()?;
+    output.get_ref().sync_all()?;
+    Ok(Some(temp))
 }
 
 fn open_source(source: &ExportSource) -> io::Result<(File, Metadata)> {
@@ -131,14 +158,50 @@ impl Copier {
 
         // classify() only admits UTF-8 capture names with a known extension.
         let name = source.path.file_name().and_then(|n| n.to_str()).ok_or(Source)?;
-        let (stem, ext) = name.rsplit_once('.').ok_or(Source)?;
+        self.link(&temp, name, cancelled).map_err(|_| Destination)
+    }
+
+    pub(super) fn publish_manifest(
+        &mut self,
+        entries: &[ManifestEntry],
+        mut cancelled: impl FnMut() -> bool,
+    ) -> ManifestOutcome {
+        let result = stage_manifest(&self.folder, entries, &mut cancelled).and_then(|temp| match temp {
+            Some(temp) => self.link(&temp, MANIFEST_NAME, cancelled),
+            None => Ok(None),
+        });
+        match result {
+            Ok(Some(path)) => ManifestOutcome::Saved(path),
+            Ok(None) => ManifestOutcome::Cancelled,
+            Err(_) => ManifestOutcome::Failed(self.folder.clone()),
+        }
+    }
+
+    fn destination(&self, name: &str, suffix: u64) -> io::Result<PathBuf> {
+        if suffix == 1 && name.len() <= MAX_NAME_BYTES {
+            return Ok(self.folder.join(name));
+        }
+        // Keep the dot with the extension. A leading dot alone belongs to the stem.
+        let split = name.rfind('.').filter(|&i| i != 0).unwrap_or(name.len());
+        let (stem, extension) = name.split_at(split);
+        let number = if suffix == 1 { String::new() } else { format!(" ({suffix})") };
+        // Recompute on every collision, including the transition from (9) to (10).
+        let budget = MAX_NAME_BYTES.checked_sub(number.len() + extension.len()).ok_or(io::ErrorKind::InvalidInput)?;
+        let mut end = stem.len().min(budget);
+        while !stem.is_char_boundary(end) {
+            end -= 1;
+        }
+        Ok(self.folder.join(format!("{}{number}{extension}", &stem[..end])))
+    }
+
+    // Both media and manifests go through the same no-clobber commit point.
+    fn link(&mut self, temp: &Staging, name: &str, mut cancelled: impl FnMut() -> bool) -> io::Result<Option<PathBuf>> {
         let mut suffix = self.next_suffix.get(name).copied().unwrap_or(1);
         loop {
             if cancelled() {
                 return Ok(None);
             }
-            let path =
-                if suffix == 1 { self.folder.join(name) } else { self.folder.join(format!("{stem} ({suffix}).{ext}")) };
+            let path = self.destination(name, suffix)?;
             match fs::hard_link(&temp.0, &path) {
                 Ok(()) => {
                     if suffix > 1 {
@@ -147,8 +210,32 @@ impl Copier {
                     return Ok(Some(path));
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => suffix += 1,
-                Err(_) => return Err(Destination),
+                Err(e) => return Err(e),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extensionless_names_and_long_stems_fit_every_suffix() {
+        let copier = Copier::new(PathBuf::from("out"));
+        for (name, suffix, expected) in [
+            ("capture".into(), 2, "capture (2)".into()),
+            (".hidden".into(), 2, ".hidden (2)".into()),
+            ("capture.v1.mov".into(), 3, "capture.v1 (3).mov".into()),
+            ("a".repeat(400), 1, "a".repeat(255)),
+            ("b".repeat(255), 9, format!("{} (9)", "b".repeat(251))),
+            ("图".repeat(120), 10, format!("{} (10)", "图".repeat(83))),
+            (format!("{}.jpeg", "📷".repeat(100)), 100, format!("{} (100).jpeg", "📷".repeat(61))),
+            (format!("{}.png", "x".repeat(512)), u64::MAX, format!("{} ({}).png", "x".repeat(228), u64::MAX)),
+        ] {
+            let path = copier.destination(&name, suffix).unwrap();
+            assert_eq!(path, Path::new("out").join(expected));
+            assert!(path.file_name().unwrap().to_str().unwrap().len() <= 255);
         }
     }
 }

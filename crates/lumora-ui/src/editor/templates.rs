@@ -13,6 +13,7 @@ use crate::util::cg_rect;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemplateAction {
     Save(AnnotationTemplate),
+    Duplicate(usize),
     Replace(AnnotationTemplate),
     Rename,
     Remove,
@@ -25,7 +26,7 @@ fn choose(mtm: MainThreadMarker, action: TemplateAction, saved: &TemplateLibrary
         TemplateAction::Rename => (Msg::TemplateRenamePrompt, Msg::TemplateConfirmRename),
         TemplateAction::Remove => (Msg::TemplateDeletePrompt, Msg::Delete),
         TemplateAction::Replace(_) => (Msg::TemplateReplacePrompt, Msg::TemplateConfirmReplace),
-        TemplateAction::Save(_) => return None,
+        TemplateAction::Save(_) | TemplateAction::Duplicate(_) => return None,
     };
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(tr(prompt)));
@@ -70,14 +71,26 @@ fn name(mtm: MainThreadMarker, initial: &str, mut apply: impl FnMut(&str) -> boo
     None
 }
 
+fn show_limit(mtm: MainThreadMarker) {
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&trf(Msg::TemplateLimit, &[&MAX_TEMPLATES])));
+    alert.setInformativeText(&NSString::from_str(tr(Msg::TemplateLimitHint)));
+    let _ = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::TemplateLimitOK)));
+    alert.runModal();
+}
+
 pub(super) fn edit(mtm: MainThreadMarker, action: TemplateAction, saved: &TemplateLibrary) -> Option<TemplateLibrary> {
+    if saved.is_full() && matches!(action, TemplateAction::Save(_) | TemplateAction::Duplicate(_)) {
+        show_limit(mtm);
+        return None;
+    }
     let mut updated = saved.clone();
     match action {
         TemplateAction::Save(template) => {
-            if updated.is_full() {
-                return None;
-            }
             name(mtm, "", |s| updated.add(s, template))?;
+        }
+        TemplateAction::Duplicate(index) => {
+            updated.duplicate(index);
         }
         TemplateAction::Rename => {
             let index = choose(mtm, action, saved)?;

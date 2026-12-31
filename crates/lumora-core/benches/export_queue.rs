@@ -407,7 +407,8 @@ fn copies(root: &Path, collide: bool, files: usize, size: usize, metric: &str) {
         }
         let ns = start.elapsed().as_nanos();
         assert_eq!(queue.saved(), files);
-        assert_eq!(fs::read_dir(&out).unwrap().count(), files);
+        let manifests = if batch { 1 } else { files };
+        assert_eq!(fs::read_dir(&out).unwrap().count(), files + manifests);
         for (path, data) in &outputs {
             assert_eq!(&fs::read(path).unwrap(), data);
         }

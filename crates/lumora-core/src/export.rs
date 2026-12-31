@@ -13,13 +13,44 @@ mod copy;
 #[cfg(test)]
 mod tests;
 
-/// A lightweight snapshot. Never keep OCR text, a document or recording
-/// sidecars alive in the queue, even when the history window closes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Snapshot only the selected primary file and its manifest fields. A retry
+/// must describe the same revision, even after History closes or changes.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ExportSource {
     path: PathBuf,
     size: u64,
     modified: u64,
+    created_at: u64,
+    tags: Vec<String>,
+    ocr_text: Option<String>,
+}
+
+impl std::fmt::Debug for ExportSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExportSource")
+            .field("size", &self.size)
+            .field("modified", &self.modified)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Only the final basename goes into the JSON, never the local source path.
+#[derive(serde::Serialize)]
+struct ManifestEntry {
+    file_name: String,
+    created_at: u64,
+    tags: Vec<String>,
+    ocr_text: Option<String>,
+}
+
+/// One outcome per batch with at least one completed copy. Manifest errors
+/// are separate from file counts so Retry Failed never duplicates a copy.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ManifestOutcome {
+    Saved(PathBuf),
+    /// The destination folder where the manifest could not be saved.
+    Failed(PathBuf),
+    Cancelled,
 }
 
 impl ExportSource {
@@ -35,7 +66,14 @@ impl ExportSource {
                 let path = selected
                     .filter(|path| path.as_os_str() == item.path.as_os_str())
                     .unwrap_or_else(|| item.path.clone());
-                Some(Self { path, size: item.size_bytes, modified: item.modified_at })
+                Some(Self {
+                    path,
+                    size: item.size_bytes,
+                    modified: item.modified_at,
+                    created_at: item.created_at,
+                    tags: item.tags.iter().cloned().collect(),
+                    ocr_text: item.ocr_text.clone(),
+                })
             }
             _ => None,
         }
@@ -137,6 +175,7 @@ pub struct ExportQueue {
     saved: usize,
     cancelled: usize,
     failed: Vec<(ExportSource, ExportFailure)>,
+    manifests: Vec<ManifestOutcome>,
     last_output: Option<PathBuf>,
 }
 
@@ -152,6 +191,7 @@ pub struct BatchResult {
     saved: usize,
     cancelled: usize,
     failed: Vec<(ExportSource, ExportFailure)>,
+    manifest: Option<ManifestOutcome>,
     last_output: Option<PathBuf>,
 }
 
@@ -193,6 +233,10 @@ impl ExportQueue {
         &self.failed
     }
 
+    pub fn manifests(&self) -> &[ManifestOutcome] {
+        &self.manifests
+    }
+
     pub fn last_output(&self) -> Option<&Path> {
         self.last_output.as_deref()
     }
@@ -228,6 +272,7 @@ impl ExportQueue {
         self.saved += result.saved;
         self.cancelled += result.cancelled;
         self.failed.extend(result.failed);
+        self.manifests.extend(result.manifest);
         if result.last_output.is_some() {
             self.last_output = result.last_output;
         }
@@ -237,15 +282,33 @@ impl ExportQueue {
 impl ExportBatch {
     /// Run off the UI thread. A failed source never blocks later items.
     pub fn run(self, mut on_item: impl FnMut()) -> BatchResult {
-        let Self { sources, progress, copier, .. } = self;
-        let mut result =
-            BatchResult { progress, copier, saved: 0, failed: Vec::new(), cancelled: 0, last_output: None };
+        let Self { sources, progress, copier } = self;
+        let mut result = BatchResult {
+            progress,
+            copier,
+            saved: 0,
+            failed: Vec::new(),
+            cancelled: 0,
+            manifest: None,
+            last_output: None,
+        };
+        let mut entries = Vec::with_capacity(sources.len());
         let mut remaining = sources.into_iter();
+        let cancelled = || result.progress.cancel.load(Ordering::Relaxed);
         while let Some(source) = remaining.next() {
-            let cancel = &result.progress.cancel;
-            match result.copier.publish(&source, || cancel.load(Ordering::Relaxed)) {
+            match result.copier.publish(&source, cancelled) {
                 Ok(Some(path)) => {
-                    result.saved += 1;
+                    // Copier only publishes UTF-8 names with a known extension.
+                    entries.push(ManifestEntry {
+                        file_name: path
+                            .file_name()
+                            .expect("published capture has a name")
+                            .to_string_lossy()
+                            .into_owned(),
+                        created_at: source.created_at,
+                        tags: source.tags,
+                        ocr_text: source.ocr_text,
+                    });
                     result.last_output = Some(path);
                 }
                 Ok(None) => {
@@ -256,6 +319,10 @@ impl ExportBatch {
             }
             result.progress.processed.fetch_add(1, Ordering::Relaxed);
             on_item();
+        }
+        result.saved = entries.len();
+        if !entries.is_empty() {
+            result.manifest = Some(result.copier.publish_manifest(&entries, cancelled));
         }
         result
     }

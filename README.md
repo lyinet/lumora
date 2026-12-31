@@ -65,11 +65,17 @@ In the current source, select an annotation or choose a drawing tool. Click the 
 
 Under **Annotation Templates**, choose a red arrow, blue rounded box or yellow highlighter. On narrow windows, look under **…**. Choosing a template clears the selection and sets up your next annotation. Existing marks and undo history stay intact.
 
-To reuse a style, select a colored annotation or set up a drawing tool with nothing selected. Under **Personal Templates**, choose **Save New Template…** and enter a unique name of up to 32 characters. Click a name in the list to use that tool and style for your next mark. Finish cropping before using templates.
+To reuse a style, select a colored annotation or set up a drawing tool with nothing selected. Under **Personal Templates**, choose **Save New Template…** and enter a unique name with at least one visible character and up to 32 characters in total. Click a name in the list to use that tool and style for your next mark. Finish cropping before using templates.
+
+Each entry shows the tool, size, opacity and color. The size is the font size for text (15, 22 or 34 pt), the badge diameter for numbered steps, and the stroke width for other tools. Templates also remember the options for that tool, such as text background, arrowheads, fill, rounded corners and line pattern.
 
 You can keep **8 personal templates** in addition to the three built-ins. **Replace Template…** updates a saved style with the current one. **Rename Template…** and **Delete Template…** let you pick an entry by name. At the limit, replace a style in place or delete a template to free a slot.
 
+Under **Personal Templates**, choose **Duplicate “Review”** to copy a template named Review in one click. Lumora names the copy **Review (2)**. Duplicating either entry gives you **Review (3)** if that name is free. Lumora skips numbers already in use. It shortens the copy’s name as needed to fit the 32-character limit. A shortened copy keeps visible text before the number. Duplicating it continues the same numbering while the original exists. The original stays unchanged. Once saved, the copy appears in all open editors and is available after restart. If all eight slots are full, Lumora asks you to delete a template first.
+
 Your previous single template appears as **My Template**. The first successful change updates the local file `annotation-template.json` beside your settings. It contains only names, tools and appearance settings. Images, annotation text and coordinates stay out of this file.
+
+Lumora loads the first eight valid entries in file order. It trims names and keeps the first valid match for each name regardless of case. It skips entries with invisible-only names, invalid styles or duplicate JSON fields, then continues with the next entry. Opening the editor leaves the file untouched. Your next successful edit saves the filtered list.
 
 | Control | Effect |
 |---|---|
@@ -93,10 +99,10 @@ Each style adjustment is one undo step. By default Lumora saves an editable `.lu
 - **History cleanup**. In **Settings → General → Keep history**, choose **Keep everything** (default), **30 days**, **90 days** or **180 days**. **Keep favorites during cleanup** and **Keep tagged captures during cleanup** are independent and on by default. Either protection is enough to keep a capture. These settings survive restarts.
 - In **Capture History**, choose **Preview Cleanup…** when older captures qualify. The preview covers the entire history, even when filtered. It shows the number of captures and their total file size, including linked documents and recording sidecars. Only **Move to Trash** confirms the move and updates the index. Cancel leaves files in place. Cleanup never runs automatically. You can still move a protected capture to the Trash manually.
 - **Favorites** in Capture History. Click the star next to a file name to **Add to Favorites** or **Remove from Favorites**. Choose **Favorites only** to narrow the current type, file name or OCR search. It also works with **Text only**. Stars survive restarts and edits.
-- Select several history rows to **Favorite Selected** or **Unfavorite Selected** in one step. **Export OCR Markdown…** writes their OCR text to one Markdown file and marks captures without OCR text, while the existing **Export…** action still copies image and recording files to a folder.
+- Select several history rows to **Favorite Selected** or **Unfavorite Selected** in one step. **Export OCR Markdown…** writes their OCR text to one Markdown file and marks captures without OCR text.
 - **Tags** in Capture History. Select one or more captures, type a tag name or pick an existing one, then choose **Add Tag** or **Remove Tag**. Each action changes just that tag on the selection. Names are case-sensitive and can include spaces. Choose a tag in **All Tags** to combine it with the type, **Favorites only**, file name or OCR search, including **Text only**. Choose **All Tags** again to clear just the tag filter.
 - **[Keyboard and VoiceOver](docs/history-keyboard.md#english)** in Capture History. Press **⌘F** to search and **⌘⇧F** to focus the first result. Use the arrow keys to browse, Space to select and Return to open.
-- **[Batch export](docs/export-queue.md#english)** copies selected screenshots and recordings to a folder. Track progress, cancel remaining work or retry failures from the Export Queue menu.
+- **[Batch export](docs/export-queue.md#english)**. Select screenshots or recordings in Capture History, or use **Select All** for every filtered match across pages. Choose **Export…** and a folder. Each batch saves the copies and a `Lumora Export.json` manifest with the final file names, capture times, tags and indexed OCR text. Name conflicts get numbered suffixes. Failed items do not stop the batch. Review each error or retry failed files in **Export Queue…**. Cancelling keeps completed copies and discards the unfinished manifest.
 
 ### From recording to tutorial
 

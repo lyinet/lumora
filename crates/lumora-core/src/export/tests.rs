@@ -1,6 +1,8 @@
 use super::*;
-use crate::history::FileMeta;
+use crate::history::{FileMeta, Filter, HistorySearch};
+use serde_json::{json, Value};
 use std::fs;
+use std::rc::Rc;
 use std::sync::atomic::AtomicU64;
 
 struct Scratch(PathBuf);
@@ -26,6 +28,10 @@ impl Scratch {
         let kind = if classify(&path) == Some(FileClass::Image) { ItemKind::Screenshot } else { ItemKind::Recording };
         let meta = FileMeta::of(&path).unwrap();
         ExportSource::from_item(&HistoryItem::new(path, kind, meta)).unwrap()
+    }
+
+    fn manifest(&self) -> Value {
+        serde_json::from_slice(&fs::read(self.out().join("Lumora Export.json")).unwrap()).unwrap()
     }
 
     fn outputs(&self) -> usize {
@@ -55,7 +61,7 @@ fn selection_is_ordered_unique_and_never_exports_sidecars_or_documents() {
     let item = |name: &str, kind| HistoryItem::new(name.into(), kind, FileMeta { len: 7, modified: 2, created: 1 });
     let mut screenshot = item("z.PNG", ItemKind::Screenshot);
     screenshot.document = Some("z.lumora".into());
-    screenshot.ocr_text = Some("ignored".repeat(1000));
+    screenshot.ocr_text = Some("selected".repeat(1000));
     let items = [
         screenshot.clone(),
         screenshot,
@@ -717,7 +723,76 @@ fn no_clobber_even_for_repeated_unicode_names_and_gaps() {
         fs::write(dest, b"independent").unwrap();
         assert_eq!(fs::read(d.0.join(format!("{i}/图.png"))).unwrap(), [i as u8]);
     }
-    assert_eq!(d.outputs(), 8);
+    assert_eq!(d.outputs(), 9);
+    let manifest = d.manifest();
+    assert_eq!(manifest.as_array().unwrap().len(), 6);
+    for (row, n) in manifest.as_array().unwrap().iter().zip([2, 4, 5, 6, 7, 8]) {
+        assert_eq!(row["file_name"], format!("图 ({n}).png"));
+    }
+}
+
+#[test]
+fn max_length_ascii_collisions_resize_the_stem_at_ten_and_log_actual_names() {
+    let d = Scratch::new();
+    let name = format!("{}.PNG", "a".repeat(251));
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), (1..=11).map(|i| d.source(&format!("{i}/{name}"), &[i])).collect());
+    drain(&mut q);
+    assert_eq!(q.saved(), 11);
+    let rows = d.manifest();
+    for i in 1..=11 {
+        let expected = match i {
+            1 => name.clone(),
+            2..=9 => format!("{} ({i}).PNG", "a".repeat(247)),
+            _ => format!("{} ({i}).PNG", "a".repeat(246)),
+        };
+        assert_eq!(expected.len(), 255);
+        assert_eq!(rows[i - 1]["file_name"], expected);
+        assert_eq!(fs::read(d.out().join(expected)).unwrap(), [i as u8]);
+    }
+    assert_eq!(d.outputs(), 12);
+}
+
+#[test]
+fn max_length_unicode_collisions_keep_whole_characters_and_skip_occupied_names() {
+    let d = Scratch::new();
+    let prefix = "图".repeat(82);
+    let name = format!("{prefix}📷x.png");
+    assert_eq!(name.len(), 255);
+    fs::write(d.out().join(&name), b"original").unwrap();
+    fs::write(d.out().join(format!("{prefix} (2).png")), b"keep").unwrap();
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![d.source(&name, b"new")]);
+    drain(&mut q);
+    assert_eq!(q.saved(), 1);
+    let actual = format!("{prefix} (3).png");
+    assert_eq!(d.manifest()[0]["file_name"], actual);
+    assert_eq!(fs::read(d.out().join(actual)).unwrap(), b"new");
+    assert_eq!(fs::read(d.out().join(name)).unwrap(), b"original");
+    assert_eq!(fs::read(d.out().join(format!("{prefix} (2).png"))).unwrap(), b"keep");
+    assert_eq!(d.outputs(), 4);
+}
+
+#[test]
+fn distinct_names_that_shorten_to_the_same_stem_never_overwrite_each_other() {
+    let d = Scratch::new();
+    let prefix = "a".repeat(247);
+    let one = format!("{prefix}0001.png");
+    let two = format!("{prefix}0002.png");
+    fs::write(d.out().join(&one), b"old-one").unwrap();
+    fs::write(d.out().join(&two), b"old-two").unwrap();
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![d.source(&one, b"first"), d.source(&two, b"second")]);
+    drain(&mut q);
+    assert_eq!(q.saved(), 2);
+    let rows = d.manifest();
+    for (i, bytes) in [b"first".as_slice(), b"second"].into_iter().enumerate() {
+        let name = format!("{prefix} ({}).png", i + 2);
+        assert_eq!(rows[i]["file_name"], name);
+        assert_eq!(fs::read(d.out().join(name)).unwrap(), bytes);
+    }
+    assert_eq!(fs::read(d.out().join(one)).unwrap(), b"old-one");
+    assert_eq!(fs::read(d.out().join(two)).unwrap(), b"old-two");
 }
 
 #[test]
@@ -742,7 +817,13 @@ fn cancel_stops_active_and_queued_work_but_preserves_later_additions() {
     assert_eq!(q.saved(), 2);
     assert_eq!(q.cancelled(), 2);
     assert!(!d.out().join("b.png").exists());
-    assert_eq!(d.outputs(), 2);
+    assert_eq!(d.outputs(), 3);
+    assert_eq!(
+        q.manifests(),
+        &[ManifestOutcome::Cancelled, ManifestOutcome::Saved(d.out().join("Lumora Export.json"))]
+    );
+    assert_eq!(d.manifest().as_array().unwrap().len(), 1);
+    assert_eq!(d.manifest()[0]["file_name"], "c.png");
 }
 
 #[test]
@@ -778,7 +859,9 @@ fn missing_changed_and_empty_sources_fail_individually() {
     drain(&mut q);
     assert_eq!(q.failed(), [missing, changed, empty].map(|s| (s, ExportFailure::Source)));
     assert_eq!(q.saved(), 1);
-    assert_eq!(d.outputs(), 1);
+    assert_eq!(d.outputs(), 2);
+    assert_eq!(d.manifest().as_array().unwrap().len(), 1);
+    assert_eq!(d.manifest()[0]["file_name"], "d.mp4");
 }
 
 #[test]
@@ -814,7 +897,9 @@ fn failed_only_retry_uses_a_new_destination_and_resets_counts() {
     drain(&mut q);
     assert!(q.failed().is_empty());
     assert_eq!(q.saved(), 1);
-    assert_eq!(d.outputs(), 2);
+    assert_eq!(d.outputs(), 4);
+    assert_eq!(q.manifests(), &[ManifestOutcome::Saved(d.out().join("Lumora Export (2).json"))]);
+    assert_eq!(d.manifest()[0]["file_name"], "a.png");
 }
 
 #[cfg(unix)]
@@ -833,7 +918,8 @@ fn symlinks_are_neither_followed_nor_overwritten() {
     assert_eq!(q.failed(), &[(a, ExportFailure::Source)]);
     assert!(d.out().join("b.png").is_symlink());
     assert_eq!(fs::read(d.out().join("b (2).png")).unwrap(), b"def");
-    assert_eq!(d.outputs(), 2);
+    assert_eq!(d.outputs(), 3);
+    assert_eq!(d.manifest()[0]["file_name"], "b (2).png");
 }
 
 #[cfg(unix)]
@@ -864,6 +950,8 @@ fn cancelling_before_dispatch_and_late_result_cannot_release_another_worker() {
     q.cancel_remaining();
     assert_eq!(q.cancelled(), 1);
     assert!(q.start_next().is_none());
+    assert!(q.manifests().is_empty());
+    assert_eq!(d.outputs(), 0);
     q.enqueue(d.out(), vec![a.clone()]);
     let mut other = ExportQueue::default();
     other.enqueue(d.out(), vec![a]);
@@ -876,4 +964,169 @@ fn cancelling_before_dispatch_and_late_result_cannot_release_another_worker() {
     q.finish(batch.run(|| {}));
     assert_eq!(q.saved(), 1);
     assert_eq!(q.cancelled(), 0);
+}
+
+#[test]
+fn multi_select_snapshots_only_successful_rows_with_their_actual_names() {
+    let d = Scratch::new();
+    let capture = |name: &str, data: &[u8], created| {
+        let path = d.source(name, data).path;
+        let mut meta = FileMeta::of(&path).unwrap();
+        meta.created = created;
+        HistoryItem::new(path, ItemKind::Screenshot, meta)
+    };
+    let mut first = capture("a/截图.png", b"one", 1_700_000_003);
+    first.tags.extend(["项目 A".into(), "a,\"b".into()]);
+    first.ocr_text = Some("识别\n\"quoted\"\\end\t🖋".into());
+    first.document = Some(d.0.join("private.lumora"));
+    let mut missing = capture("gone.png", b"missing", 1_700_000_002);
+    missing.ocr_text = Some("absent from manifest".into());
+    fs::remove_file(&missing.path).unwrap();
+    let last = capture("b/截图.png", b"two", 1_700_000_001);
+    let ignored = capture("skip.png", b"skip", 1_700_000_000);
+    let items = Rc::new(vec![first, missing, last, ignored]);
+    let mut search = HistorySearch::new(items.clone(), Filter::All, "");
+    for index in [2, 0, 1, 0] {
+        search.set_selected(index, true);
+    }
+    let sources = selected_sources(&items, search.selected().clone());
+    assert_eq!(sources.len(), 3);
+    assert!(!format!("{sources:?}").contains("quoted"));
+    drop(search);
+    drop(items);
+
+    fs::write(d.out().join("Lumora Export.json"), b"previous").unwrap();
+    fs::write(d.out().join("截图.png"), b"untouched").unwrap();
+    let mut queue = ExportQueue::default();
+    queue.enqueue(d.out(), sources);
+    let batch = queue.start_next().unwrap();
+    let manifest = d.out().join("Lumora Export (2).json");
+    queue.finish(batch.run(|| assert!(!manifest.exists())));
+    assert_eq!(queue.progress(), (3, 3));
+    assert_eq!(queue.saved(), 2);
+    assert_eq!(queue.failed().len(), 1);
+    assert_eq!(queue.failed()[0].0.path(), d.0.join("gone.png"));
+    assert_eq!(queue.failed()[0].1, ExportFailure::Source);
+    assert_eq!(queue.manifests(), &[ManifestOutcome::Saved(manifest.clone())]);
+    assert_eq!(d.outputs(), 5);
+    assert_eq!(fs::read(d.out().join("截图.png")).unwrap(), b"untouched");
+    assert_eq!(fs::read(d.out().join("截图 (2).png")).unwrap(), b"one");
+    assert_eq!(fs::read(d.out().join("截图 (3).png")).unwrap(), b"two");
+    assert_eq!(fs::read(d.out().join("Lumora Export.json")).unwrap(), b"previous");
+    let rows: Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+    assert_eq!(
+        rows,
+        json!([
+            {"file_name":"截图 (2).png", "created_at":1700000003, "tags":["a,\"b", "项目 A"], "ocr_text":"识别\n\"quoted\"\\end\t🖋"},
+            {"file_name":"截图 (3).png", "created_at":1700000001, "tags":[], "ocr_text":null}
+        ])
+    );
+}
+
+#[test]
+fn filtered_select_all_exports_matches_beyond_the_first_page() {
+    let d = Scratch::new();
+    let mut items = Vec::new();
+    for i in 0..124 {
+        let path = d.source(&format!("item-{i}.png"), &[i]).path;
+        let meta = FileMeta::of(&path).unwrap();
+        let mut item = HistoryItem::new(path, ItemKind::Screenshot, meta);
+        item.ocr_text = Some(if i == 1 { "excluded" } else { "needle" }.into());
+        if i != 2 {
+            item.tags.insert("keep".into());
+        }
+        item.favorite = i != 3;
+        items.push(item);
+    }
+    let items = Rc::new(items);
+    let mut search = HistorySearch::new(items.clone(), Filter::Screenshots, "needle");
+    search.set_text_only(true);
+    search.set_favorites_only(true);
+    search.set_tag_filter(Some("keep"));
+    search.set_all_selected(true);
+    assert_eq!(search.selected().len(), 121);
+    let mut queue = ExportQueue::default();
+    queue.enqueue(d.out(), selected_sources(&items, search.selected().clone()));
+    drain(&mut queue);
+    assert_eq!(queue.saved(), 121);
+    assert_eq!(d.outputs(), 122);
+    let rows = d.manifest();
+    assert_eq!(rows.as_array().unwrap().len(), 121);
+    for (index, i) in std::iter::once(0).chain(4..124).enumerate() {
+        let name = format!("item-{i}.png");
+        assert_eq!(rows[index]["file_name"], name);
+        assert_eq!(fs::read(d.out().join(name)).unwrap(), [i as u8]);
+    }
+}
+
+#[test]
+fn cancel_after_last_copy_leaves_completed_media_but_no_manifest() {
+    let d = Scratch::new();
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![d.source("last.png", b"ok")]);
+    let batch = q.start_next().unwrap();
+    let result = batch.run(|| q.cancel_remaining());
+    q.finish(result);
+    assert_eq!(q.manifests(), &[ManifestOutcome::Cancelled]);
+    assert_eq!(q.progress(), (1, 1));
+    assert_eq!(q.saved(), 1);
+    assert_eq!(fs::read(d.out().join("last.png")).unwrap(), b"ok");
+    assert_eq!(d.outputs(), 1);
+}
+
+#[test]
+fn cancelling_while_serializing_or_before_link_removes_private_manifest() {
+    let d = Scratch::new();
+    let mut copier = copy::Copier::new(d.out());
+    let rows: Vec<_> = (0..2)
+        .map(|i| ManifestEntry {
+            file_name: format!("{i}.png"),
+            created_at: i,
+            tags: Vec::new(),
+            ocr_text: Some("x".repeat(20_000)),
+        })
+        .collect();
+    for stop in [3, 4] {
+        let mut checks = 0;
+        let outcome = copier.publish_manifest(&rows, || {
+            checks += 1;
+            assert!(!d.out().join("Lumora Export.json").exists());
+            checks == stop
+        });
+        assert_eq!(outcome, ManifestOutcome::Cancelled);
+        assert_eq!(d.outputs(), 0);
+    }
+}
+
+#[test]
+fn failed_manifest_is_reported_separately_and_does_not_retry_saved_media() {
+    let d = Scratch::new();
+    let moved = d.0.join("moved");
+    let mut q = ExportQueue::default();
+    q.enqueue(d.out(), vec![d.source("ok.png", b"ok")]);
+    let batch = q.start_next().unwrap();
+    q.finish(batch.run(|| fs::rename(d.out(), &moved).unwrap()));
+    assert_eq!(q.manifests(), &[ManifestOutcome::Failed(d.out())]);
+    assert_eq!(q.saved(), 1);
+    assert!(q.failed().is_empty());
+    assert_eq!(q.progress(), (1, 1));
+    assert_eq!(fs::read(moved.join("ok.png")).unwrap(), b"ok");
+    assert_eq!(fs::read_dir(moved).unwrap().count(), 1);
+}
+
+#[test]
+fn no_success_produces_no_empty_manifest_and_retry_preserves_metadata() {
+    let d = Scratch::new();
+    let mut src = d.source("retry.png", b"queued");
+    src.ocr_text = Some(String::new());
+    src.tags.push("saved tag".into());
+    let mut q = ExportQueue::default();
+    q.enqueue(d.0.join("absent"), vec![src]);
+    drain(&mut q);
+    assert!(q.manifests().is_empty());
+    assert_eq!(q.failed()[0].1, ExportFailure::Destination);
+    q.enqueue(d.out(), vec![q.failed()[0].0.clone()]);
+    drain(&mut q);
+    assert_eq!(d.manifest()[0]["ocr_text"], "");
+    assert_eq!(d.manifest()[0]["tags"], json!(["saved tag"]));
 }

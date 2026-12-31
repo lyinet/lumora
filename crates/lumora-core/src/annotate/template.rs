@@ -5,7 +5,8 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{StrokeWidth, Style, Tool, ToolOptions, OPACITY_MAX, OPACITY_MIN, PALETTE};
 use crate::color::Rgb8;
@@ -104,6 +105,36 @@ impl AnnotationTemplate {
         Rgb8::new(r, g, b)
     }
 
+    /// The same width control sets text size, badge diameter or stroke width.
+    pub fn size_points(self) -> f64 {
+        let width = StrokeWidth::from(self.width);
+        match self.kind {
+            Kind::Text { .. } => width.font_size(),
+            Kind::Step => width.badge_diameter(),
+            Kind::Highlighter => width.highlighter_points(),
+            _ => width.points(),
+        }
+    }
+
+    pub fn opacity(self) -> u8 {
+        self.opacity
+    }
+
+    // Serde also accepts positional arrays for structs. The settings format
+    // requires named fields for both the style and its tool-specific options.
+    fn from_config(StyleValue(value): StyleValue) -> Option<Self> {
+        match value.get("kind")? {
+            Value::String(_) => {}
+            Value::Object(kind) if kind.values().all(Value::is_object) => {}
+            _ => return None,
+        }
+        serde_json::from_value(value).ok()
+    }
+
+    fn is_valid(self) -> bool {
+        (OPACITY_MIN..=OPACITY_MAX).contains(&self.opacity)
+    }
+
     pub(super) fn apply(self, style: &mut Style, options: &mut ToolOptions) {
         style.color = self.color();
         style.width = self.width.into();
@@ -147,8 +178,99 @@ pub struct TemplateLibrary {
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum StoredTemplates {
-    Library { entries: Vec<NamedTemplate> },
-    Legacy(AnnotationTemplate),
+    Library { entries: Vec<StoredEntry> },
+    Legacy(StyleValue),
+}
+
+// Consume an invalid row in full so the next row can still be decoded.
+// Keep the library envelope and the legacy single-template format strict.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum StoredEntry {
+    Named { name: String, template: StyleValue },
+    Invalid(serde::de::IgnoredAny),
+}
+
+// A plain Value silently keeps the last occurrence of a key. Check each
+// object while Serde still exposes every key, including nested tool options.
+// StoredEntry's untagged fallback can then discard just the ambiguous row.
+struct StyleValue(Value);
+
+impl<'de> Deserialize<'de> for StyleValue {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StyleVisitor;
+
+        impl<'de> de::Visitor<'de> for StyleVisitor {
+            type Value = StyleValue;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an annotation style with unique fields")
+            }
+
+            fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<StyleValue, M::Error> {
+                let mut fields = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if fields.contains_key(&key) {
+                        return Err(de::Error::custom("duplicate annotation style field"));
+                    }
+                    fields.insert(key, map.next_value::<StyleValue>()?.0);
+                }
+                Ok(StyleValue(Value::Object(fields)))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<StyleValue, A::Error> {
+                let mut items = Vec::new();
+                while let Some(StyleValue(item)) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(StyleValue(Value::Array(items)))
+            }
+
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<StyleValue, E> {
+                Ok(StyleValue(s.into()))
+            }
+
+            fn visit_bool<E: de::Error>(self, b: bool) -> Result<StyleValue, E> {
+                Ok(StyleValue(b.into()))
+            }
+
+            fn visit_u64<E: de::Error>(self, n: u64) -> Result<StyleValue, E> {
+                Ok(StyleValue(n.into()))
+            }
+        }
+
+        deserializer.deserialize_any(StyleVisitor)
+    }
+}
+
+// Format controls, Unicode default-ignorables and blank fillers don't count
+// towards visibility. Never strip them from a name containing visible text:
+// joiners and variation selectors are part of valid emoji sequences.
+fn is_visible_name_char(c: char) -> bool {
+    !c.is_whitespace()
+        && !matches!(c as u32,
+            0x00ad | 0x034f | 0x0600..=0x0605 | 0x061c | 0x06dd | 0x070f | 0x0890..=0x0891 | 0x08e2
+            | 0x115f..=0x1160 | 0x17b4..=0x17b5 | 0x180b..=0x180f
+            | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f
+            | 0x2800 | 0x3164 | 0xfe00..=0xfe0f | 0xfeff | 0xffa0 | 0xfff0..=0xfffb
+            | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3
+            | 0x1d173..=0x1d17a | 0xe0000..=0xe0fff
+        )
+}
+
+// Both recognizing an existing copy and creating a new one must use the
+// same character boundary and trimming rules. Numbered suffixes are ASCII.
+fn copy_prefix(name: &str, suffix_len: usize) -> &str {
+    let limit = MAX_NAME_CHARS - suffix_len;
+    // A long run of invisible characters can push all visible text past
+    // the cutoff. Skip it only in that case, leaving emoji sequences intact.
+    let name = if name.chars().take(limit).any(is_visible_name_char) {
+        name
+    } else {
+        name.trim_start_matches(|c| !is_visible_name_char(c))
+    };
+    let end = name.char_indices().nth(limit).map_or(name.len(), |(i, _)| i);
+    name[..end].trim_end_matches(|c: char| c.is_whitespace() || c == '\u{200d}')
 }
 
 impl TemplateLibrary {
@@ -161,7 +283,7 @@ impl TemplateLibrary {
     }
 
     fn name_available(&self, name: &str, except: Option<usize>) -> bool {
-        if name.is_empty()
+        if !name.chars().any(is_visible_name_char)
             || name.chars().count() > MAX_NAME_CHARS
             || name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         {
@@ -174,11 +296,42 @@ impl TemplateLibrary {
     /// Trim surrounding whitespace and reject duplicate names without replacing a slot.
     pub fn add(&mut self, name: &str, template: AnnotationTemplate) -> bool {
         let name = name.trim();
-        if self.is_full() || !self.name_available(name, None) {
+        if self.is_full() || !template.is_valid() || !self.name_available(name, None) {
             return false;
         }
         self.entries.push(NamedTemplate { name: name.to_owned(), template });
         true
+    }
+
+    /// Append a copy without changing the original or the active editor style.
+    pub fn duplicate(&mut self, index: usize) -> bool {
+        if self.is_full() {
+            return false;
+        }
+        let Some(source) = self.entries.get(index) else { return false };
+        let template = source.template;
+        // Keep numbered copies in the same series while the base name exists.
+        // Leave unrelated names such as "Review (2026)" alone.
+        let mut base = source.name.as_str();
+        if let Some((stem, suffix)) = base.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
+            let suffix_len = base.len() - stem.len();
+            if (2..=MAX_TEMPLATES + 1).any(|n| suffix == n.to_string())
+                && self.entries.iter().enumerate().any(|(i, e)| i != index && copy_prefix(&e.name, suffix_len) == stem)
+            {
+                base = stem;
+            }
+        }
+        let name = base.to_owned();
+        // Try more distinct suffixes than there are occupied slots. A long
+        // source name can itself equal one of the truncated candidates.
+        for number in 2..=MAX_TEMPLATES + 1 {
+            let suffix = format!(" ({number})");
+            let prefix = copy_prefix(&name, suffix.len());
+            if self.add(&format!("{prefix}{suffix}"), template) {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn rename(&mut self, index: usize, name: &str) -> bool {
@@ -192,6 +345,9 @@ impl TemplateLibrary {
     }
 
     pub fn replace(&mut self, index: usize, template: AnnotationTemplate) -> bool {
+        if !template.is_valid() {
+            return false;
+        }
         let Some(entry) = self.entries.get_mut(index) else { return false };
         entry.template = template;
         true
@@ -205,8 +361,9 @@ impl TemplateLibrary {
         true
     }
 
-    /// Read legacy data in memory. Only a successful edit rewrites the file.
-    /// A missing file is an empty library, a broken file is an error.
+    /// Keep the first MAX_TEMPLATES valid, uniquely named entries in file order.
+    /// A missing file is empty. A broken envelope or legacy slot is an error.
+    /// Filtering and legacy migration only reach disk on a successful edit.
     pub fn load(path: &Path, legacy_name: &str) -> io::Result<Self> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid annotation templates");
         let meta = match fs::symlink_metadata(path) {
@@ -221,16 +378,23 @@ impl TemplateLibrary {
         if bytes.len() as u64 > MAX_BYTES {
             return Err(invalid());
         }
-        let entries = match serde_json::from_slice(&bytes).map_err(|_| invalid())? {
-            StoredTemplates::Library { entries } => entries,
-            StoredTemplates::Legacy(template) => vec![NamedTemplate { name: legacy_name.to_owned(), template }],
-        };
         let mut library = Self::default();
-        for entry in entries {
-            if !(OPACITY_MIN..=OPACITY_MAX).contains(&entry.template.opacity)
-                || !library.add(&entry.name, entry.template)
-            {
-                return Err(invalid());
+        match serde_json::from_slice(&bytes).map_err(|_| invalid())? {
+            StoredTemplates::Library { entries } => {
+                for entry in entries {
+                    let StoredEntry::Named { name, template } = entry else { continue };
+                    let Some(style) = AnnotationTemplate::from_config(template) else { continue };
+                    library.add(&name, style);
+                    if library.is_full() {
+                        break;
+                    }
+                }
+            }
+            StoredTemplates::Legacy(value) => {
+                let template = AnnotationTemplate::from_config(value).ok_or_else(invalid)?;
+                if !library.add(legacy_name, template) {
+                    return Err(invalid());
+                }
             }
         }
         Ok(library)
@@ -376,6 +540,40 @@ mod tests {
     }
 
     #[test]
+    fn saved_tools_reload_with_their_own_sizes_colors_and_options() {
+        let path = std::env::temp_dir().join(format!("template-tools-{}.json", std::process::id()));
+        let mut ed = editor();
+        ed.set_options(ToolOptions {
+            curved_arrow: true,
+            rounded_rect: true,
+            text_background: true,
+            ..Default::default()
+        });
+        ed.set_fill(Fill::Translucent);
+        ed.set_heads(ArrowHeads::Both);
+        ed.set_dash(Dash::Dotted);
+        let mut saved = TemplateLibrary::default();
+        for (i, tool) in Tool::ALL.into_iter().filter(|t| t.uses_color()).enumerate() {
+            ed.set_tool(tool);
+            ed.set_width(StrokeWidth::ALL[i % StrokeWidth::ALL.len()]);
+            ed.set_color(Rgb8::new(i as u8, 64, 128));
+            ed.set_opacity(OPACITY_MIN + i as u8);
+            assert!(saved.add(&format!("Style {i}"), ed.annotation_template().unwrap()));
+        }
+        saved.store(&path).unwrap();
+        let loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(loaded, saved);
+        let mut other = editor();
+        for entry in loaded.entries() {
+            assert_eq!(other.use_template(entry.template), Effect::Redraw);
+            assert_eq!(other.annotation_template(), Some(entry.template));
+        }
+        assert!(other.document().is_empty());
+        assert!(!other.document().history().can_undo());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn gestures_crops_and_selected_redactions_are_protected() {
         let mut ed = editor();
         let template = AnnotationTemplate::blue_box();
@@ -430,6 +628,9 @@ mod tests {
         assert!(library.entries().is_empty());
         let mut ed = editor();
         ed.set_tool(Tool::Text);
+        ed.set_color(Rgb8::new(23, 48, 135));
+        ed.set_width(StrokeWidth::Thick);
+        ed.set_opacity(65);
         ed.set_options(ToolOptions { text_background: true, ..Default::default() });
         ed.commit_text(None, Point::new(167.5, 83.5), "sample label", Size::new(95.0, 40.0));
         let saved = ed.annotation_template().unwrap();
@@ -444,6 +645,15 @@ mod tests {
         other.use_template(loaded.entries()[0].template);
         assert_eq!(other.tool(), Tool::Text);
         assert!(other.options().text_background && other.document().is_empty());
+        assert_eq!(other.style().color, Rgb8::new(23, 48, 135));
+        assert_eq!(other.style().width.font_size(), 34.0);
+        assert_eq!(other.style().opacity, 65);
+        assert_eq!(other.annotation_template(), Some(saved));
+        other.commit_text(None, Point::new(20.0, 30.0), "new label", Size::new(90.0, 40.0));
+        let mark = &other.document().items()[0];
+        assert_eq!(mark.style.width.font_size(), saved.size_points());
+        assert_eq!(mark.style.opacity, saved.opacity());
+        assert!(matches!(mark.shape, Shape::Text { background: true, .. }));
         let replacement = AnnotationTemplate::red_arrow();
         assert!(loaded.replace(0, replacement));
         assert_eq!(loaded.entries()[0].name, "Caption");
@@ -538,22 +748,335 @@ mod tests {
     }
 
     #[test]
-    fn rejects_corrupt_oversized_or_ambiguous_files_as_a_whole() {
+    fn duplicate_appends_the_requested_style_with_the_first_free_number() {
+        let mut library = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        let rect = AnnotationTemplate::blue_box();
+        assert!(!library.duplicate(0));
+        assert!(library.add("review (2)", rect));
+        assert!(library.add("Review", arrow));
+        assert!(library.add("Review (4)", rect));
+        let original = library.clone();
+        assert!(!library.duplicate(3));
+        assert_eq!(library, original);
+        assert!(library.duplicate(1));
+        assert!(library.duplicate(1));
+        assert_eq!(&library.entries()[..3], original.entries());
+        assert_eq!(library.entries()[3], NamedTemplate { name: "Review (3)".into(), template: arrow });
+        assert_eq!(library.entries()[4], NamedTemplate { name: "Review (5)".into(), template: arrow });
+        assert!(library.rename(3, "Independent"));
+        assert!(library.replace(3, rect));
+        assert_eq!(library.entries()[1], original.entries()[1]);
+        assert!(library.duplicate(1));
+        assert_eq!(library.entries()[5].name, "Review (3)");
+    }
+
+    #[test]
+    fn duplicating_a_numbered_copy_continues_the_series_with_its_own_style() {
+        let mut library = TemplateLibrary::default();
+        let original = AnnotationTemplate::red_arrow();
+        let edited = AnnotationTemplate::blue_box();
+        assert!(library.add("Review", original));
+        assert!(library.duplicate(0));
+        assert_eq!(library.entries()[1].name, "Review (2)");
+        assert!(library.replace(1, edited));
+        assert!(library.duplicate(1));
+        assert_eq!(library.entries()[2], NamedTemplate { name: "Review (3)".into(), template: edited });
+        assert_eq!(library.entries()[0].template, original);
+        assert!(library.add("Review (2026)", original));
+        assert!(library.duplicate(3));
+        assert_eq!(library.entries()[4].name, "Review (2026) (2)");
+    }
+
+    #[test]
+    fn duplicating_a_trimmed_copy_continues_the_numbering_after_reload() {
+        let path = std::env::temp_dir().join(format!("template-trimmed-copy-{}.json", std::process::id()));
+        let original = AnnotationTemplate::red_arrow();
+        let edited = AnnotationTemplate::blue_box();
+        let prefix = "图".repeat(26);
+        for gap in ["  ", "\u{3000}\u{3000}", " \u{200d}"] {
+            let name = format!("{prefix}{gap}标注样式");
+            let mut library = TemplateLibrary::default();
+            assert!(library.add(&name, original));
+            assert!(library.duplicate(0));
+            assert_eq!(library.entries()[1].name, format!("{prefix} (2)"));
+            assert!(library.replace(1, edited));
+            library.store(&path).unwrap();
+
+            let mut saved = TemplateLibrary::load(&path, "Legacy").unwrap();
+            assert!(saved.duplicate(1));
+            assert_eq!(&saved.entries()[..2], library.entries());
+            assert_eq!(saved.entries()[2], NamedTemplate { name: format!("{prefix} (3)"), template: edited });
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn shortened_copies_keep_visible_text_beyond_an_invisible_prefix() {
+        for (filler, text) in [("\u{200d}", "Note"), ("\u{200b}", "👩‍💻"), ("\u{fe0f}", "审阅")] {
+            let name = format!("{}{text}", filler.repeat(28));
+            let mut library = TemplateLibrary::default();
+            assert!(library.add(&name, AnnotationTemplate::blue_box()));
+            assert!(library.duplicate(0));
+            assert!(library.duplicate(1));
+            assert_eq!(library.entries()[0].name, name);
+            assert_eq!(library.entries()[1].name, format!("{text} (2)"));
+            assert_eq!(library.entries()[2].name, format!("{text} (3)"));
+        }
+    }
+
+    #[test]
+    fn duplicate_reserves_space_for_the_suffix_and_reloads_a_full_library() {
+        let path = std::env::temp_dir().join(format!("template-copies-{}.json", std::process::id()));
+        let style = AnnotationTemplate::yellow_highlighter();
+        let prefix = "🟡文".repeat(14);
+        let mut library = TemplateLibrary::default();
+        assert!(library.add(&format!("{prefix}画笔样式"), style));
+        for n in 2..=MAX_TEMPLATES {
+            assert!(library.duplicate(0));
+            let copy = &library.entries()[n - 1];
+            assert_eq!(copy.name, format!("{prefix} ({n})"));
+            assert_eq!(copy.name.chars().count(), MAX_NAME_CHARS);
+            assert_eq!(copy.template, style);
+        }
+        assert!(library.is_full());
+        library.store(&path).unwrap();
+        let saved = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(saved, library);
+        assert!(!library.duplicate(1));
+        assert_eq!(library, saved);
+        assert!(library.remove(0));
+        assert!(library.duplicate(0));
+        assert_eq!(library.entries().last().unwrap().name, format!("{prefix} (9)"));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn duplicating_a_legacy_slot_preserves_emoji_and_migrates_only_on_save() {
+        let path = std::env::temp_dir().join(format!("template-duplicate-legacy-{}.json", std::process::id()));
+        let style = AnnotationTemplate::blue_box();
+        let bytes = serde_json::to_vec(&style).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let mut library = TemplateLibrary::load(&path, "👩‍💻").unwrap();
+        assert!(library.duplicate(0));
+        assert_eq!(library.entries()[1], NamedTemplate { name: "👩‍💻 (2)".into(), template: style });
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        library.store(&path).unwrap();
+        assert_eq!(TemplateLibrary::load(&path, "Other").unwrap(), library);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn template_size_matches_the_active_tool_at_each_width() {
+        let mut ed = editor();
+        for width in StrokeWidth::ALL {
+            ed.set_width(width);
+            for (tool, points) in [
+                (Tool::Text, width.font_size()),
+                (Tool::Highlighter, width.highlighter_points()),
+                (Tool::Step, width.badge_diameter()),
+                (Tool::Arrow, width.points()),
+                (Tool::Rect, width.points()),
+            ] {
+                ed.set_tool(tool);
+                assert_eq!(ed.annotation_template().unwrap().size_points(), points);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_slots_do_not_block_a_new_save_or_replace_a_good_style() {
+        let path = std::env::temp_dir().join(format!("invalid-slots-{}.json", std::process::id()));
+        let mut bad = AnnotationTemplate::blue_box();
+        bad.opacity = 0;
+        let raw = serde_json::json!({"entries":[false, {}, {"name":"Bad","template":bad}]}).to_string();
+        fs::write(&path, &raw).unwrap();
+        let mut library = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert!(library.entries().is_empty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        assert!(!library.add("Bad", bad));
+        assert!(library.add("Review", AnnotationTemplate::red_arrow()));
+        assert!(!library.replace(0, bad));
+        assert_eq!(library.entries()[0].template, AnnotationTemplate::red_arrow());
+        library.store(&path).unwrap();
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), library);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn positional_arrays_and_invisible_names_cannot_claim_a_template_slot() {
+        use serde_json::json;
+
+        let path = std::env::temp_dir().join(format!("template-format-{}.json", std::process::id()));
+        let style = AnnotationTemplate::red_arrow();
+        let positional = json!(["pen", [1, 2, 3], "thin", 50]);
+        fs::write(&path, positional.to_string()).unwrap();
+        assert!(TemplateLibrary::load(&path, "Legacy").is_err());
+        let mut bad_kind = serde_json::to_value(style).unwrap();
+        bad_kind["kind"] = json!({"text": [true]});
+        let input = json!({"entries":[
+            ["Review", style],
+            {"name":"Review","template":positional},
+            {"name":"Review","template":bad_kind},
+            {"name":" \u{200b}\u{feff} ","template":style},
+            {"name":"Review","template":AnnotationTemplate::blue_box()},
+        ]});
+        fs::write(&path, input.to_string()).unwrap();
+        let saved = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(
+            saved.entries(),
+            &[NamedTemplate { name: "Review".into(), template: AnnotationTemplate::blue_box() }]
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn names_need_a_visible_character_on_add_rename_and_load() {
+        use serde_json::json;
+
+        let path = std::env::temp_dir().join(format!("template-names-{}.json", std::process::id()));
+        let style = AnnotationTemplate::red_arrow();
+        let mut library = TemplateLibrary::default();
+        assert!(library.add("Review", style));
+        let mut entries = Vec::new();
+        for name in [
+            "\u{200e}",
+            "\u{200f}",
+            "\u{202e}",
+            "\u{2066}",
+            "\u{061c}",
+            "\u{00ad}",
+            "\u{034f}",
+            "\u{200b}\u{200c}\u{200d}",
+            " \u{202a}\u{202c}\u{2069}\u{feff} ",
+            "\u{fe0f}\u{e0100}",
+            "\u{13430}\u{1343f}\u{1d173}\u{e007f}",
+            "\u{2800}\u{3164}\u{ffa0}",
+        ] {
+            assert!(!library.add(name, style), "{name:?}");
+            assert!(!library.rename(0, name), "{name:?}");
+            assert_eq!(library.entries()[0].name, "Review");
+            entries.push(json!({"name":name, "template":style}));
+        }
+        let emoji = "👩‍💻";
+        assert!(library.rename(0, emoji));
+        assert!(library.add("🏳️‍🌈", style));
+        entries.extend(library.entries().iter().map(|e| json!(e)));
+        let bytes = serde_json::to_vec(&json!({"entries":entries})).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), library);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        fs::remove_file(path).unwrap();
+    }
+
+    // Use raw JSON throughout. Constructing a Value would erase the duplicate keys.
+    #[test]
+    fn ambiguous_entries_are_skipped_without_claiming_names_or_stopping_the_list() {
+        let path = std::env::temp_dir().join(format!("template-keys-{}.json", std::process::id()));
+        let style = r#"{"kind":"pen","color":[1,2,3],"width":"thin","opacity":70}"#;
+        let input = r#"{"entries":[
+            {"name":"First","template":STYLE},
+            {"name":"A","name":"B","template":STYLE},
+            {"name":"C","template":null,"template":STYLE},
+            {"name":"D","template":{"opacity":0,"kind":"pen","color":[1,2,3],"width":"thin","opaci\u0074y":90}},
+            {"name":"E","template":{"kind":{"text":{"background":false,"background":true}},
+                                    "color":[1,2,3],"width":"thin","opacity":70}},
+            {"name":"F","template":{"kind":{"text":{},"text":{"background":true}},
+                                    "color":[1,2,3],"width":"thin","opacity":70}},
+            {"name":"D","template":STYLE},
+            {"name":"Last","template":STYLE}
+        ]}"#
+        .replace("STYLE", style);
+        fs::write(&path, &input).unwrap();
+        let saved = TemplateLibrary::load(&path, "Legacy").unwrap();
+        let names: Vec<_> = saved.entries().iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["First", "D", "Last"]);
+        assert_eq!(saved.entries()[1].template.opacity(), 70);
+        assert_eq!(fs::read_to_string(&path).unwrap(), input);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn duplicate_legacy_or_envelope_fields_are_invalid_data() {
+        let path = std::env::temp_dir().join(format!("template-legacy-keys-{}.json", std::process::id()));
+        for input in [
+            r#"{"kind":"pen","color":[1,2,3],"width":"thin","opacity":0,"opacity":70}"#,
+            r#"{"kind":"pen","kind":"pen","color":[1,2,3],"width":"thin","opacity":70}"#,
+            r#"{"kind":{"text":{"background":false,"background":true}},"color":[1,2,3],"width":"thin","opacity":70}"#,
+            r#"{"entries":[],"entries":[]}"#,
+        ] {
+            fs::write(&path, input).unwrap();
+            assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap_err().kind(), io::ErrorKind::InvalidData);
+            assert_eq!(fs::read_to_string(&path).unwrap(), input);
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn mixed_entries_keep_the_first_valid_styles_in_order_until_the_limit() {
+        use serde_json::json;
+
+        let path = std::env::temp_dir().join(format!("mixed-templates-{}.json", std::process::id()));
+        let arrow = AnnotationTemplate::red_arrow();
+        let rect = AnnotationTemplate::blue_box();
+        let entry = |name: &str, template| json!({"name":name, "template":template});
+        let mut entries = vec![
+            json!(null),
+            json!({"name":"Review"}),
+            entry("  Review  ", arrow),
+            entry("review", rect),
+            entry(" ", arrow),
+            entry("bad\nname", arrow),
+            entry(&"长".repeat(MAX_NAME_CHARS + 1), arrow),
+            json!({"name":"New", "template":rect, "image":"synthetic"}),
+        ];
+        for (field, value) in [
+            ("color", json!([1, 2, 256])),
+            ("width", json!("huge")),
+            ("kind", json!("unknown")),
+            ("opacity", json!(OPACITY_MIN - 1)),
+            ("opacity", json!(OPACITY_MAX + 1)),
+        ] {
+            let mut bad = entry("框", arrow);
+            bad["template"][field] = value;
+            entries.push(bad);
+        }
+        entries.push(entry("框", rect));
+        entries.extend((2..=MAX_TEMPLATES).map(|i| entry(&i.to_string(), arrow)));
+        let bytes = serde_json::to_vec(&json!({"entries":entries})).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let mut saved = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert!(saved.is_full());
+        assert_eq!(saved.entries()[0], NamedTemplate { name: "Review".into(), template: arrow });
+        assert_eq!(saved.entries()[1], NamedTemplate { name: "框".into(), template: rect });
+        for i in 2..MAX_TEMPLATES {
+            assert_eq!(saved.entries()[i].name, i.to_string());
+        }
+        assert!(!saved.add("extra", rect));
+        assert_eq!(saved.reload_for_edit(&path, "Legacy").unwrap(), saved);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(saved.remove(0));
+        assert!(saved.add("extra", rect));
+        saved.store(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(&saved).unwrap());
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), saved);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn rejects_corrupt_oversized_or_unknown_file_formats() {
         let path = std::env::temp_dir().join(format!("bad-template-{}.json", std::process::id()));
         let t = AnnotationTemplate::blue_box();
         let mut bad = t;
         bad.opacity = 0;
         let entry = |name: &str| serde_json::json!({"name":name,"template":t});
-        let many: Vec<_> = (0..=MAX_TEMPLATES).map(|i| entry(&i.to_string())).collect();
         for input in [
             "{}".to_owned(),
             "broken".to_owned(),
             " ".repeat(4097),
             serde_json::to_string(&bad).unwrap(),
-            serde_json::json!({"entries":[entry("A"),entry("a")]}).to_string(),
-            serde_json::json!({"entries":[entry("")]}).to_string(),
-            serde_json::json!({"entries":[entry("A"),{"name":"B","template":bad}]}).to_string(),
-            serde_json::json!({"entries":many}).to_string(),
+            serde_json::json!({"entries":null}).to_string(),
+            serde_json::json!({"entries":entry("A")}).to_string(),
             serde_json::json!({"entries":[entry("OK")], "image":"synthetic"}).to_string(),
         ] {
             fs::write(&path, &input).unwrap();

@@ -1038,7 +1038,10 @@ fn style_sections(
         let mut personal = Vec::new();
         for named in saved.entries() {
             let template = named.template;
-            let title = format!("{} · {} · {}", named.name, tr(tool_tip(template.tool())), template.color().hex());
+            let size =
+                lumora_core::i18n::trf(Msg::TemplateSizeOpacity, &[&template.size_points(), &template.opacity()]);
+            let title =
+                format!("{} · {} · {size} · {}", named.name, tr(tool_tip(template.tool())), template.color().hex());
             personal.push(entry(title, template));
         }
         let mut edit = |msg, action| personal.push((tr(msg).to_owned(), false, ToolbarAction::EditTemplate(action)));
@@ -1053,6 +1056,11 @@ fn style_sections(
         if !saved.entries().is_empty() {
             edit(Msg::TemplateRename, TemplateAction::Rename);
             edit(Msg::TemplateRemove, TemplateAction::Remove);
+            // Bind each command to the saved style, even with no active drawing tool.
+            for (index, named) in saved.entries().iter().enumerate() {
+                let title = lumora_core::i18n::trf(Msg::TemplateDuplicate, &[&named.name]);
+                personal.push((title, false, ToolbarAction::EditTemplate(TemplateAction::Duplicate(index))));
+            }
         }
         if !personal.is_empty() {
             out.push((Msg::TemplatePersonal, personal));
@@ -1121,6 +1129,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn text_template_menu_shows_font_size_and_opacity_without_formatting_the_name() {
+        use lumora_core::{annotate::Editor, Size};
+
+        let mut editor = Editor::new(Size::new(400.0, 240.0));
+        editor.set_tool(Tool::Text);
+        editor.set_width(StrokeWidth::Thick);
+        editor.set_opacity(65);
+        let template = editor.annotation_template().unwrap();
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.add("标题 {0}", template));
+        let sections = style_sections(Tool::Select, Style::default(), None, &saved);
+        let (_, items) = sections.iter().find(|(msg, _)| *msg == Msg::TemplatePersonal).unwrap();
+        let details = lumora_core::i18n::trf(Msg::TemplateSizeOpacity, &[&34, &65]);
+        assert_eq!(items[0].0, format!("标题 {{0}} · {} · {details} · {}", tr(Msg::ToolText), template.color().hex()));
+        assert_eq!(items[0].2, ToolbarAction::UseTemplate(template));
+    }
+
+    #[test]
     fn template_menu_follows_selection_and_slot_state() {
         let one = AnnotationTemplate::blue_box();
         let two = AnnotationTemplate::red_arrow();
@@ -1151,14 +1177,21 @@ mod tests {
         assert_eq!(items[2].2, edit(TemplateAction::Save(two)));
         assert_eq!(items[3].2, edit(TemplateAction::Replace(two)));
         let manage = menu(Tool::Select, None, &saved, Msg::TemplatePersonal);
-        assert_eq!(manage.len(), 4);
+        assert_eq!(manage.len(), 6);
         assert_eq!(manage[2].2, edit(TemplateAction::Rename));
         assert_eq!(manage[3].2, edit(TemplateAction::Remove));
+        for (i, named) in saved.entries().iter().enumerate() {
+            let title = lumora_core::i18n::trf(Msg::TemplateDuplicate, &[&named.name]);
+            assert!(title.contains(&named.name));
+            assert_eq!(manage[4 + i], (title, false, edit(TemplateAction::Duplicate(i))));
+        }
         for i in 2..lumora_core::annotate::template::MAX_TEMPLATES {
             assert!(saved.add(&i.to_string(), two));
         }
         let full = menu(Tool::Arrow, Some(two), &saved, Msg::TemplatePersonal);
         assert!(!full.iter().any(|item| item.2 == edit(TemplateAction::Save(two))));
         assert!(full.iter().any(|item| item.2 == edit(TemplateAction::Replace(two))));
+        // Keep the action reachable so the editor can explain the capacity limit.
+        assert!(full.iter().any(|item| item.2 == edit(TemplateAction::Duplicate(0))));
     }
 }
