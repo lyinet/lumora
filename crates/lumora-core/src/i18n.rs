@@ -398,6 +398,12 @@ messages! {
     TemplateSaved => "Annotation template saved", "已保存标注模板", "已儲存標註範本";
     TemplateRemoved => "Annotation template deleted", "已删除标注模板", "已刪除標註範本";
     TemplateStoreFailed => "Couldn’t update the annotation template", "无法更新标注模板", "無法更新標註範本";
+    TemplateExported => "Annotation templates exported", "已导出标注模板", "已匯出標註範本";
+    TemplateExportFailed => "Couldn’t export annotation templates", "无法导出标注模板", "無法匯出標註範本";
+    TemplateImported => "Imported {0} templates, skipped {1}", "已导入 {0} 个模板，跳过 {1} 个", "已匯入 {0} 個範本，略過 {1} 個";
+    TemplateImportFailed => "Couldn’t import annotation templates", "无法导入标注模板", "無法匯入標註範本";
+    TemplateExport => "Export Templates…", "导出模板…", "匯出範本…";
+    TemplateImport => "Import Templates…", "导入模板…", "匯入範本…";
     SectionFill => "Fill", "填充", "填色";
     FillNone => "No Fill", "无填充", "無填色";
     FillSolid => "Solid", "实心", "實心";

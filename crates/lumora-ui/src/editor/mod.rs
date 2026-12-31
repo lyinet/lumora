@@ -804,6 +804,16 @@ impl State {
         if !matches!(action, ToolbarAction::Copy | ToolbarAction::Save) {
             State::end_text_edit(this);
         }
+        if matches!(action, ToolbarAction::ExportTemplates | ToolbarAction::ImportTemplates) {
+            let previous = this.toolbar.annotation_templates();
+            let action = match action {
+                ToolbarAction::ExportTemplates => EditorAction::ExportTemplates { library: previous },
+                ToolbarAction::ImportTemplates => EditorAction::ImportTemplates { previous },
+                _ => unreachable!(),
+            };
+            (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(action) });
+            return;
+        }
         let effect = {
             let mut ed = this.editor.borrow_mut();
             match action {

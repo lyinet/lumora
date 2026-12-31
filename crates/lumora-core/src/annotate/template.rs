@@ -175,6 +175,14 @@ pub struct TemplateLibrary {
     entries: Vec<NamedTemplate>,
 }
 
+/// Counts the rows accepted from one template export and the rows discarded
+/// because they were invalid, duplicated, or beyond the personal limit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TemplateImportReport {
+    pub imported: usize,
+    pub skipped: usize,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum StoredTemplates {
@@ -411,6 +419,40 @@ impl TemplateLibrary {
         Self::load(path, legacy_name)
     }
 
+    /// Import an exported library into a snapshot. Existing entries win on a
+    /// case-insensitive name match, and every rejected source row is counted.
+    /// This method never writes the settings file.
+    pub fn import_json(&self, path: &Path) -> io::Result<(Self, TemplateImportReport)> {
+        let bytes = read_template_bytes(path)?;
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid annotation template export");
+        let StoredTemplates::Library { entries } = serde_json::from_slice(&bytes).map_err(|_| invalid())? else {
+            return Err(invalid());
+        };
+        let mut imported = self.clone();
+        let mut report = TemplateImportReport::default();
+        for entry in entries {
+            let accepted = match entry {
+                StoredEntry::Named { name, template } => {
+                    AnnotationTemplate::from_config(template).is_some_and(|style| imported.add(&name, style))
+                }
+                StoredEntry::Invalid(_) => false,
+            };
+            if accepted {
+                report.imported += 1;
+            } else {
+                report.skipped += 1;
+            }
+        }
+        Ok((imported, report))
+    }
+
+    /// Export the complete personal library to a user-selected JSON file.
+    /// Unlike settings storage, an empty library is still a valid export.
+    pub fn export_json(&self, path: &Path) -> io::Result<()> {
+        let bytes = serde_json::to_vec(self)?;
+        write_template_bytes(path, &bytes)
+    }
+
     /// Replace the file atomically. Deleting the last slot removes the file.
     pub fn store(&self, path: &Path) -> io::Result<()> {
         if self.entries.is_empty() {
@@ -426,17 +468,44 @@ impl TemplateLibrary {
         if bytes.len() as u64 > MAX_BYTES {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "annotation templates too large"));
         }
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        // Never truncate a pre-existing file. Only clean up a temp file we created.
-        let mut file = fs::File::create_new(&tmp)?;
-        let result = file.write_all(&bytes);
-        drop(file);
-        let result = result.and_then(|()| fs::rename(&tmp, path));
-        if result.is_err() {
-            let _ = fs::remove_file(tmp);
-        }
-        result
+        write_template_bytes(path, &bytes)
     }
+}
+
+fn read_template_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid annotation templates");
+    let meta = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(invalid()),
+        other => other?,
+    };
+    if !meta.is_file() || meta.len() > MAX_BYTES {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(invalid());
+    }
+    Ok(bytes)
+}
+
+fn write_template_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "annotation templates too large"));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    // Never truncate a pre-existing file. Only clean up a temp file we created.
+    let mut file = fs::File::create_new(&tmp)?;
+    let result = file.write_all(bytes);
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -1084,5 +1153,69 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), input);
         }
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn export_and_import_round_trip_preserves_all_personal_templates() {
+        let dir = std::env::temp_dir().join(format!("template-import-round-trip-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("export.json");
+        let mut original = TemplateLibrary::default();
+        assert!(original.add("Arrow", AnnotationTemplate::red_arrow()));
+        assert!(original.add("框", AnnotationTemplate::blue_box()));
+        original.export_json(&path).unwrap();
+        let (imported, report) = TemplateLibrary::default().import_json(&path).unwrap();
+        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 0 });
+        assert_eq!(imported, original);
+        let exported: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(exported["entries"].as_array().unwrap().len(), 2);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn import_skips_bad_rows_duplicates_and_entries_beyond_eight() {
+        use serde_json::json;
+
+        let path = std::env::temp_dir().join(format!("template-import-rows-{}.json", std::process::id()));
+        let style = AnnotationTemplate::red_arrow();
+        let mut current = TemplateLibrary::default();
+        assert!(current.add("Keep", AnnotationTemplate::blue_box()));
+        let mut entries = vec![
+            json!({"name":"Keep", "template":style}),
+            json!({"name":"New", "template":style}),
+            json!({"name":" \u{200b} ", "template":style}),
+            json!({"name":"Bad Style", "template":{"kind":"unknown","color":[1,2,3],"width":"thin","opacity":70}}),
+        ];
+        for i in 0..8 {
+            entries.push(json!({"name":format!("Extra {i}"), "template":style}));
+        }
+        fs::write(&path, serde_json::to_vec(&json!({"entries":entries})).unwrap()).unwrap();
+        let (merged, report) = current.import_json(&path).unwrap();
+        assert_eq!(report, TemplateImportReport { imported: 7, skipped: 5 });
+        assert_eq!(merged.entries().len(), MAX_TEMPLATES);
+        assert_eq!(merged.entries()[0].name, "Keep");
+        assert_eq!(merged.entries()[1].name, "New");
+        assert_eq!(merged.entries()[7].name, "Extra 5");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn malformed_import_leaves_existing_template_file_byte_exact() {
+        let dir = std::env::temp_dir().join(format!("template-import-failure-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let existing_path = dir.join(TEMPLATE_FILE);
+        let import_path = dir.join("broken.json");
+        let mut current = TemplateLibrary::default();
+        assert!(current.add("Keep", AnnotationTemplate::yellow_highlighter()));
+        current.store(&existing_path).unwrap();
+        let before = fs::read(&existing_path).unwrap();
+        fs::write(&import_path, br#"{"entries":["#).unwrap();
+        assert!(current.import_json(&import_path).is_err());
+        assert_eq!(fs::read(&existing_path).unwrap(), before);
+        assert_eq!(TemplateLibrary::load(&existing_path, "Legacy").unwrap(), current);
+        fs::remove_file(import_path).unwrap();
+        fs::remove_file(existing_path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

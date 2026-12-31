@@ -49,6 +49,8 @@ pub enum ToolbarAction {
     Opacity(u8),
     UseTemplate(AnnotationTemplate),
     EditTemplate(TemplateAction),
+    ExportTemplates,
+    ImportTemplates,
     /// Pop up the styles and templates menu.
     ShapeStyleMenu,
     Fill(Fill),
@@ -1061,7 +1063,9 @@ fn style_sections(
                 let title = lumora_core::i18n::trf(Msg::TemplateDuplicate, &[&named.name]);
                 personal.push((title, false, ToolbarAction::EditTemplate(TemplateAction::Duplicate(index))));
             }
+            personal.push((tr(Msg::TemplateExport).to_owned(), false, ToolbarAction::ExportTemplates));
         }
+        personal.push((tr(Msg::TemplateImport).to_owned(), false, ToolbarAction::ImportTemplates));
         if !personal.is_empty() {
             out.push((Msg::TemplatePersonal, personal));
         }

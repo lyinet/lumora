@@ -11,6 +11,8 @@ use lumora_core::i18n::{tr, Msg};
 use lumora_ui::editor::EditorWindow;
 use lumora_ui::events::{EditorAction, EditorImage};
 use lumora_ui::quick_access::CardContent;
+use lumora_ui::toast::ToastKind;
+use lumora_ui::util::{choose_file_with_extensions, choose_save_path};
 
 use crate::app::{on_main, App, Notice};
 
@@ -71,6 +73,8 @@ impl App {
                     self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
                 }
             }
+            EditorAction::ExportTemplates { library } => self.export_templates(library),
+            EditorAction::ImportTemplates { previous } => self.import_templates(previous),
             EditorAction::Copied(_) => self.notify(Notice::Success(Msg::ToastCopied), None),
             EditorAction::Save(img) => self.write_annotated(id, *img, true),
             EditorAction::AiWrite(req) => self.on_ai_write(id, *req),
@@ -88,6 +92,54 @@ impl App {
                 self.show_card_again(id);
             }
         }
+    }
+
+    fn export_templates(self: &Rc<Self>, library: TemplateLibrary) {
+        let directory = self.settings_path.as_deref().and_then(|p| p.parent()).unwrap_or(self.home.as_path());
+        let Some(path) = choose_save_path(self.mtm, directory, "lumora-annotation-templates.json", "json") else {
+            return;
+        };
+        match library.export_json(&path) {
+            Ok(()) => {
+                self.notify_text(ToastKind::Success, tr(Msg::TemplateExported), Some(&path.display().to_string()))
+            }
+            Err(e) => self.notify_text(ToastKind::Error, tr(Msg::TemplateExportFailed), Some(&e.to_string())),
+        }
+    }
+
+    fn import_templates(self: &Rc<Self>, previous: TemplateLibrary) {
+        let Some(source) = choose_file_with_extensions(self.mtm, &["json"]) else { return };
+        let Some(path) = self.settings_path.as_ref().map(|p| p.with_file_name(TEMPLATE_FILE)) else {
+            self.notify(Notice::Error(Msg::TemplateImportFailed), None);
+            return;
+        };
+        let Ok(current) = previous.reload_for_edit(&path, tr(Msg::TemplateMine)) else {
+            self.notify(Notice::Error(Msg::TemplateImportFailed), None);
+            return;
+        };
+        if current != previous {
+            for editor in self.editors.borrow().values() {
+                editor.set_annotation_templates(current.clone());
+            }
+            self.notify(Notice::Error(Msg::TemplateImportFailed), None);
+            return;
+        }
+        let Ok((updated, report)) = current.import_json(&source) else {
+            self.notify(Notice::Error(Msg::TemplateImportFailed), None);
+            return;
+        };
+        if updated != current {
+            if updated.store(&path).is_err() {
+                self.notify(Notice::Error(Msg::TemplateImportFailed), None);
+                return;
+            }
+        }
+        for editor in self.editors.borrow().values() {
+            editor.set_annotation_templates(updated.clone());
+        }
+        let title = lumora_core::i18n::trf(Msg::TemplateImported, &[&report.imported, &report.skipped]);
+        let kind = if report.skipped == 0 { ToastKind::Success } else { ToastKind::Warning };
+        self.notify_text(kind, &title, None);
     }
 
     /// Replace the capture's image and rewrite its file (and its `.lumora`

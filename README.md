@@ -77,6 +77,8 @@ Your previous single template appears as **My Template**. The first successful c
 
 Lumora loads the first eight valid entries in file order. It trims names and keeps the first valid match for each name regardless of case. It skips entries with invisible-only names, invalid styles or duplicate JSON fields, then continues with the next entry. Opening the editor leaves the file untouched. Your next successful edit saves the filtered list.
 
+Use **Export Templates…** in the **Personal Templates** section to save the current list as a portable JSON file. Use **Import Templates…** to merge an exported file into the current list. Each row is checked for a visible name of at most 32 characters, a supported tool and valid style fields. Invalid rows, duplicate names and rows beyond the eight-template limit are skipped and the result reports both counts. An existing template with the same name, ignoring case, is kept. A malformed file or failed save leaves the existing `annotation-template.json` unchanged.
+
 | Control | Effect |
 |---|---|
 | Opacity | Adjust from 10% to 100%. On a narrow toolbar, choose 100%, 75%, 50% or 25% under **…**. Redactions stay opaque. |
