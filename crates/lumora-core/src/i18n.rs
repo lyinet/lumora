@@ -700,6 +700,15 @@ messages! {
     HistoryDeselectAll => "Deselect All", "取消全选", "取消全選";
     HistorySelectItem => "Select this capture", "选择此项目", "選擇此項目";
     HistoryExport => "Export…", "导出…", "匯出…";
+    HistoryFavoriteSelected => "Favorite Selected", "收藏所选", "加入所選最愛";
+    HistoryUnfavoriteSelected => "Unfavorite Selected", "取消所选收藏", "取消所選最愛";
+    HistoryExportOcr => "Export OCR Markdown…", "导出 OCR Markdown…", "匯出 OCR Markdown…";
+    HistoryOcrMarkdownTitle => "OCR Export", "OCR 导出", "OCR 匯出";
+    HistoryOcrMarkdownMissing => "_No OCR text is available for this capture._", "_此项目没有可用的 OCR 文字。_", "_此項目沒有可用的 OCR 文字。_";
+    HistoryOcrDefaultName => "Lumora OCR Export.md", "Lumora OCR 导出.md", "Lumora OCR 匯出.md";
+    HistoryOcrNone => "Select captures to export their OCR text", "请选择要导出 OCR 文字的项目", "請選擇要匯出 OCR 文字的項目";
+    HistoryOcrExported => "OCR Markdown exported", "OCR Markdown 已导出", "OCR Markdown 已匯出";
+    HistoryOcrExportFailed => "Couldn’t save the OCR Markdown file", "无法保存 OCR Markdown 文件", "無法儲存 OCR Markdown 檔案";
     ExportQueue => "Export Queue…", "导出队列…", "匯出佇列…";
     ExportProgress => "Export Queue ({0}/{1})…", "导出队列（{0}/{1}）…", "匯出佇列（{0}/{1}）…";
     ExportChoose => "Choose a folder for the selected captures ({0} to export, {1} skipped). Editable documents and sidecars are excluded. Existing files are kept.", "为 {0} 项已保存的截图或录屏选择文件夹。已跳过 {1} 项。不导出可编辑文档和附属文件，保留已有文件。", "為 {0} 項已儲存的截圖或錄影選擇資料夾。已略過 {1} 項。不匯出可編輯文件和附屬檔案，保留現有檔案。";

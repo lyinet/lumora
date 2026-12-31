@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use lumora_capture::image::Thumbnailer;
 use lumora_core::history::{self, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, NameMatcher, OcrPatch};
-use lumora_core::i18n::{tr, trf, Msg};
+use lumora_core::i18n::{language, tr, trf, Msg};
 use lumora_core::lumora_doc;
 use lumora_ui::events::{HistoryAction, ThumbRequest};
 use lumora_ui::history_window::{HistoryThumbnails, HistoryWindow};
@@ -56,6 +56,19 @@ impl VersionedIndex {
         // A tile can only exist after the first index load.
         let index = self.index.as_mut().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
         if index.save_favorite(index_path, path, favorite)? {
+            self.revision += 1;
+        }
+        Ok((index.items.clone(), self.revision))
+    }
+
+    fn save_favorites(
+        &mut self,
+        index_path: &Path,
+        paths: &[PathBuf],
+        favorite: bool,
+    ) -> std::io::Result<(Vec<HistoryItem>, u64)> {
+        let index = self.index.as_mut().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        if index.save_favorites(index_path, paths, favorite)? {
             self.revision += 1;
         }
         Ok((index.items.clone(), self.revision))
@@ -456,6 +469,7 @@ impl App {
             HistoryAction::Copy(path) => self.history_copy(&path),
             HistoryAction::CopyText(path) => self.history_copy_text(&path),
             HistoryAction::SetFavorite { path, favorite } => self.history_set_favorite(path, favorite),
+            HistoryAction::SetFavorites { paths, favorite } => self.history_set_favorites(paths, favorite),
             HistoryAction::Share(path) => {
                 if self.history_item(&path).is_some_and(|item| item.kind != ItemKind::Document) {
                     self.share_capture(path);
@@ -472,6 +486,7 @@ impl App {
                 let sources = lumora_core::export::selected_sources(&self.history.borrow().snapshot, paths);
                 self.choose_export_folder(count - sources.len(), sources);
             }
+            HistoryAction::ExportOcrMarkdown(paths) => self.history_export_ocr_markdown(paths),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
             HistoryAction::Trim(path) => {
                 if self.history_check_exists(&path) {
@@ -491,6 +506,41 @@ impl App {
                 Ok(snapshot) if app.history_open() => app.history_loaded(snapshot),
                 Ok(_) => {}
                 Err(_) => app.notify(Notice::Error(Msg::HistoryFavoriteFailed), None),
+            });
+        });
+    }
+
+    fn history_set_favorites(self: &Rc<Self>, paths: Vec<PathBuf>, favorite: bool) {
+        let shared = self.history.borrow().index.clone();
+        let index_path = self.history_index_path();
+        user_initiated().exec_async(move || {
+            let result = shared.lock().unwrap_or_else(|p| p.into_inner()).save_favorites(&index_path, &paths, favorite);
+            on_main(move |app| match result {
+                Ok(snapshot) if app.history_open() => app.history_loaded(snapshot),
+                Ok(_) => {}
+                Err(_) => app.notify(Notice::Error(Msg::HistoryFavoriteFailed), None),
+            });
+        });
+    }
+
+    fn history_export_ocr_markdown(self: &Rc<Self>, paths: HashSet<PathBuf>) {
+        let snapshot = self.history.borrow().snapshot.clone();
+        let Some(markdown) = history::ocr_markdown(&snapshot, &paths, language()) else {
+            self.notify(Notice::Warning(Msg::HistoryOcrNone), None);
+            return;
+        };
+        let dir = self.settings.borrow().save_folder(&self.home);
+        let Some(path) = lumora_ui::util::choose_save_path(self.mtm, &dir, tr(Msg::HistoryOcrDefaultName), "md") else {
+            return;
+        };
+        utility().exec_async(move || {
+            let result = lumora_core::lumora_doc::write_atomic(&path, markdown.as_bytes());
+            on_main(move |app| match result {
+                Ok(()) => {
+                    let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+                    app.notify(Notice::Success(Msg::HistoryOcrExported), name);
+                }
+                Err(_) => app.notify(Notice::Error(Msg::HistoryOcrExportFailed), None),
             });
         });
     }

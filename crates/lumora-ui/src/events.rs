@@ -255,12 +255,19 @@ pub enum HistoryAction {
         path: std::path::PathBuf,
         favorite: bool,
     },
+    /// Set one favorite state for all selected history rows.
+    SetFavorites {
+        paths: Vec<std::path::PathBuf>,
+        favorite: bool,
+    },
     Share(std::path::PathBuf),
     Reveal(std::path::PathBuf),
     /// Move to the Trash (the app confirms first).
     Delete(std::path::PathBuf),
     /// Export the selected history rows, including paged-out matches.
     ExportMany(std::collections::HashSet<std::path::PathBuf>),
+    /// Export OCR text from selected rows into one Markdown file.
+    ExportOcrMarkdown(std::collections::HashSet<std::path::PathBuf>),
     /// Move several selected items to the Trash (the app confirms first).
     DeleteMany(Vec<std::path::PathBuf>),
     /// Open the trim / GIF window (recordings).

@@ -50,7 +50,7 @@ const BAR: f64 = 52.0;
 const BANNER: f64 = 40.0;
 const SELECT_BAR: f64 = 40.0;
 const PAD: f64 = 20.0;
-const MIN_W: f64 = 600.0;
+const MIN_W: f64 = 680.0;
 const MIN_H: f64 = 400.0;
 const SEARCH_W: f64 = 240.0;
 /// Cells built per page ("Show More" adds another).
@@ -171,6 +171,8 @@ struct State {
     selection_bar: Retained<NSView>,
     selection_label: Retained<NSTextField>,
     select_all: Retained<NSButton>,
+    favorite_selected: Retained<NSButton>,
+    ocr_export_selected: Retained<NSButton>,
     export_selected: Retained<NSButton>,
     trash_selected: Retained<NSButton>,
     empty_title: Retained<NSTextField>,
@@ -305,6 +307,13 @@ impl State {
         } else {
             Msg::HistorySelectAll
         })));
+        self.favorite_selected.setTitle(&NSString::from_str(tr(if visible.selected_are_favorite() {
+            Msg::HistoryUnfavoriteSelected
+        } else {
+            Msg::HistoryFavoriteSelected
+        })));
+        self.favorite_selected.setEnabled(selected_count > 0);
+        self.ocr_export_selected.setEnabled(selected_count > 0);
         self.export_selected.setEnabled(selected_count > 0);
         self.trash_selected.setEnabled(selected_count > 0);
     }
@@ -366,6 +375,23 @@ impl State {
         let paths = self.search.borrow().selected().clone();
         if !paths.is_empty() {
             self.emit(HistoryAction::ExportMany(paths));
+        }
+    }
+
+    fn set_favorites(&self) {
+        let search = self.search.borrow();
+        let paths: Vec<_> = search.selected().iter().cloned().collect();
+        let favorite = !search.selected_are_favorite();
+        drop(search);
+        if !paths.is_empty() {
+            self.emit(HistoryAction::SetFavorites { favorite, paths });
+        }
+    }
+
+    fn export_ocr_selection(&self) {
+        let paths = self.search.borrow().selected().clone();
+        if !paths.is_empty() {
+            self.emit(HistoryAction::ExportOcrMarkdown(paths));
         }
     }
 
@@ -904,6 +930,44 @@ impl HistoryWindow {
         let export_w = export_selected.frame().size.width.max(88.0);
 
         let slot = filter_target_slot.clone();
+        let ocr_export_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = slot.borrow().upgrade() {
+                s.export_ocr_selection();
+            }
+        });
+        // SAFETY: the target is retained in _bar_targets.
+        let ocr_export_selected = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryExportOcr)),
+                Some(&ocr_export_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        ocr_export_selected.setBezelStyle(NSBezelStyle::Push);
+        ocr_export_selected.sizeToFit();
+        let ocr_export_w = ocr_export_selected.frame().size.width.max(132.0);
+
+        let slot = filter_target_slot.clone();
+        let favorite_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = slot.borrow().upgrade() {
+                s.set_favorites();
+            }
+        });
+        // SAFETY: the target is retained in _bar_targets.
+        let favorite_selected = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryFavoriteSelected)),
+                Some(&favorite_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        favorite_selected.setBezelStyle(NSBezelStyle::Push);
+        favorite_selected.sizeToFit();
+        let favorite_w = favorite_selected.frame().size.width.max(128.0);
+
+        let slot = filter_target_slot.clone();
         let trash_selected_target = ActionTarget::new(mtm, move |_| {
             if let Some(s) = slot.borrow().upgrade() {
                 let paths = s.selected_paths();
@@ -923,16 +987,26 @@ impl HistoryWindow {
         };
         trash_selected.setBezelStyle(NSBezelStyle::Push);
         trash_selected.sizeToFit();
-        let trash_w = trash_selected.frame().size.width.max(150.0);
+        let trash_w = trash_selected.frame().size.width.max(142.0);
         trash_selected.setFrame(cg_rect(Rect::new(w - PAD - trash_w, 5.0, trash_w, 30.0)));
         let export_x = w - PAD - trash_w - 8.0 - export_w;
-        let select_x = export_x - 8.0 - select_w;
+        let ocr_export_x = export_x - 8.0 - ocr_export_w;
+        let favorite_x = ocr_export_x - 8.0 - favorite_w;
+        let select_x = favorite_x - 8.0 - select_w;
         selection_label.setFrame(cg_rect(Rect::new(PAD, 11.0, (select_x - PAD - 8.0).max(0.0), 18.0)));
         select_all.setFrame(cg_rect(Rect::new(select_x, 5.0, select_w, 30.0)));
+        favorite_selected.setFrame(cg_rect(Rect::new(favorite_x, 5.0, favorite_w, 30.0)));
+        ocr_export_selected.setFrame(cg_rect(Rect::new(ocr_export_x, 5.0, ocr_export_w, 30.0)));
         export_selected.setFrame(cg_rect(Rect::new(export_x, 5.0, export_w, 30.0)));
         export_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         export_selected.setEnabled(false);
+        ocr_export_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        ocr_export_selected.setEnabled(false);
+        favorite_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        favorite_selected.setEnabled(false);
         selection_bar.addSubview(&export_selected);
+        selection_bar.addSubview(&ocr_export_selected);
+        selection_bar.addSubview(&favorite_selected);
         select_all.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         trash_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         trash_selected.setEnabled(false);
@@ -1027,6 +1101,8 @@ impl HistoryWindow {
             selection_bar,
             selection_label,
             select_all,
+            favorite_selected,
+            ocr_export_selected,
             export_selected,
             trash_selected,
             empty_title,
@@ -1051,6 +1127,8 @@ impl HistoryWindow {
                 text_target,
                 search_target,
                 select_all_target,
+                favorite_target,
+                ocr_export_target,
                 export_target,
                 trash_selected_target,
                 trash_target,

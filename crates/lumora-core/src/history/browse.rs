@@ -99,6 +99,13 @@ impl HistorySearch {
         !self.is_empty() && self.selected.len() == self.len()
     }
 
+    /// Whether every currently selected row is already a favorite. The
+    /// selection bar uses this to make one batch button toggle both states.
+    pub fn selected_are_favorite(&self) -> bool {
+        !self.selected.is_empty()
+            && self.items.iter().filter(|item| self.selected.contains(&item.path)).all(|item| item.favorite)
+    }
+
     pub fn set_selected(&mut self, index: usize, selected: bool) {
         let Some(&i) = self.hits.get(index) else { return };
         let path = &self.items[i].path;
@@ -796,9 +803,11 @@ mod tests {
         let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
         let key = search.thumbnail_rows(1).next().unwrap().1;
         search.set_selected(0, true);
+        assert!(!search.selected_are_favorite());
         items[0].favorite = true;
         assert!(search.replace_items(Rc::new(items.clone()), 1));
         assert!(search.get(0).unwrap().favorite);
+        assert!(search.selected_are_favorite());
         assert!(search.selected().contains(&items[0].path));
         assert_eq!(search.thumbnail_rows(1).next().unwrap().1, key);
         assert!(!search.replace_items(Rc::new(items), 1));

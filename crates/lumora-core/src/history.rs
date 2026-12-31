@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::i18n::Msg;
+use crate::i18n::{Language, Msg};
 
 mod browse;
 mod text;
@@ -1395,6 +1395,48 @@ pub fn selected_for_trash<'a>(items: &'a [HistoryItem], paths: &[PathBuf]) -> Ve
     select_slots(items, paths.len(), pending.len(), |path| pending.remove(path))
 }
 
+/// Build one Markdown document from selected history rows. The output keeps
+/// only file names and OCR text, so exporting a batch does not copy local
+/// directory names into the document. Rows without usable OCR stay visible
+/// with a translated marker instead of silently disappearing.
+pub fn ocr_markdown(items: &[HistoryItem], selected: &HashSet<PathBuf>, lang: Language) -> Option<String> {
+    let mut remaining = selected.clone();
+    let mut out = String::new();
+    let mut count = 0;
+    for item in items {
+        if !remaining.remove(&item.path) {
+            continue;
+        }
+        if count == 0 {
+            out.push_str("# ");
+            out.push_str(Msg::HistoryOcrMarkdownTitle.text(lang));
+            out.push_str("\n\n");
+        }
+        count += 1;
+        out.push_str("## ");
+        for ch in item.file_name_lossy().chars() {
+            match ch {
+                '\n' | '\r' => out.push(' '),
+                '#' => out.push_str("\\#"),
+                '\\' => out.push_str("\\\\"),
+                _ => out.push(ch),
+            }
+        }
+        out.push_str("\n\n");
+        match item.ocr_text.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+            Some(text) => {
+                out.push_str(text);
+                out.push_str("\n\n");
+            }
+            None => {
+                out.push_str(Msg::HistoryOcrMarkdownMissing.text(lang));
+                out.push_str("\n\n");
+            }
+        }
+    }
+    (count > 0).then_some(out)
+}
+
 fn select_slots(
     items: &[HistoryItem],
     slots: usize,
@@ -1539,6 +1581,33 @@ impl HistoryIndex {
         self.items[row].favorite = favorite;
         if let Err(error) = self.save(index_path) {
             self.items[row].favorite = previous;
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    /// Persist a batch star change atomically. Stale paths are ignored so a
+    /// selection that raced with a refresh cannot prevent the other rows from
+    /// being updated.
+    pub fn save_favorites(&mut self, index_path: &Path, paths: &[PathBuf], favorite: bool) -> std::io::Result<bool> {
+        if paths.is_empty() {
+            return Ok(false);
+        }
+        let selected: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let mut changed = Vec::new();
+        for (position, item) in self.items.iter_mut().enumerate() {
+            if selected.contains(item.path.as_path()) && item.favorite != favorite {
+                changed.push((position, item.favorite));
+                item.favorite = favorite;
+            }
+        }
+        if changed.is_empty() {
+            return Ok(false);
+        }
+        if let Err(error) = self.save(index_path) {
+            for (position, previous) in changed {
+                self.items[position].favorite = previous;
+            }
             return Err(error);
         }
         Ok(true)
@@ -3521,6 +3590,42 @@ mod tests {
         assert_eq!(p.items[0].size_bytes, 0);
         assert_eq!(p.items[0].ocr_text, None);
         assert_eq!(HistoryIndex::parse(r#"{"schema_version":1}"#).unwrap(), HistoryIndex::default());
+    }
+
+    #[test]
+    fn batch_favorites_and_ocr_markdown_use_virtual_rows() {
+        let mut index = HistoryIndex::default();
+        let mut first = item("shots/one.png", ItemKind::Screenshot, 3);
+        first.ocr_text = Some("  ready text  \n".into());
+        let second = item("shots/two.png", ItemKind::Screenshot, 2);
+        let mut third = item("shots/three.png", ItemKind::Screenshot, 1);
+        third.ocr_text = Some("   ".into());
+        index.items = vec![first, second, third, item("shots/ignored.png", ItemKind::Screenshot, 0)];
+
+        let selected = HashSet::from([
+            PathBuf::from("shots/one.png"),
+            PathBuf::from("shots/two.png"),
+            PathBuf::from("shots/three.png"),
+            PathBuf::from("missing.png"),
+        ]);
+        let markdown = ocr_markdown(&index.items, &selected, Language::En).unwrap();
+        assert_eq!(
+            markdown,
+            "# OCR Export\n\n## one.png\n\nready text\n\n## two.png\n\n_No OCR text is available for this capture._\n\n## three.png\n\n_No OCR text is available for this capture._\n\n"
+        );
+        let simplified = ocr_markdown(&index.items, &selected, Language::ZhHans).unwrap();
+        assert!(simplified.starts_with("# OCR 导出\n"));
+        assert!(simplified.contains("_此项目没有可用的 OCR 文字。_"));
+
+        let dir = temp_dir("batch-favorites");
+        let file = dir.join(INDEX_FILE_NAME);
+        assert!(index.save_favorites(&file, &selected.clone().into_iter().collect::<Vec<_>>(), true).unwrap());
+        assert!(index.items[..3].iter().all(|item| item.favorite));
+        assert!(!index.save_favorites(&file, &selected.clone().into_iter().collect::<Vec<_>>(), true).unwrap());
+        assert!(index.save_favorites(&dir, &[PathBuf::from("shots/one.png")], false).is_err());
+        assert!(index.items[0].favorite);
+        assert!(HistoryIndex::load(&file).unwrap().items[..3].iter().all(|item| item.favorite));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
