@@ -404,6 +404,8 @@ messages! {
     TemplateImportFailed => "Couldn’t import annotation templates", "无法导入标注模板", "無法匯入標註範本";
     TemplateExport => "Export Templates…", "导出模板…", "匯出範本…";
     TemplateImport => "Import Templates…", "导入模板…", "匯入範本…";
+    TemplatePin => "Pin “{0}”", "置顶「{0}」", "置頂「{0}」";
+    TemplateUnpin => "Unpin “{0}”", "取消置顶「{0}」", "取消置頂「{0}」";
     SectionFill => "Fill", "填充", "填色";
     FillNone => "No Fill", "无填充", "無填色";
     FillSolid => "Solid", "实心", "實心";

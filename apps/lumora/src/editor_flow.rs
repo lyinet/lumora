@@ -51,28 +51,8 @@ impl App {
 
     pub fn on_editor(self: &Rc<Self>, id: u64, action: EditorAction) {
         match action {
-            EditorAction::StoreTemplates { previous, updated } => {
-                let Some(path) = self.settings_path.as_ref().map(|p| p.with_file_name(TEMPLATE_FILE)) else {
-                    self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
-                    return;
-                };
-                let Ok(current) = previous.reload_for_edit(&path, tr(Msg::TemplateMine)) else {
-                    self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
-                    return;
-                };
-                // Another editor may have saved while the naming dialog was open.
-                let stored = current == previous && updated.store(&path).is_ok();
-                let saved = if stored { &updated } else { &current };
-                for editor in self.editors.borrow().values() {
-                    editor.set_annotation_templates(saved.clone());
-                }
-                if stored {
-                    let removed = updated.entries().len() < previous.entries().len();
-                    self.notify(Notice::Success(if removed { Msg::TemplateRemoved } else { Msg::TemplateSaved }), None);
-                } else {
-                    self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
-                }
-            }
+            EditorAction::StoreTemplates { previous, updated } => self.store_templates(previous, updated, true),
+            EditorAction::StoreTemplateUsage { previous, updated } => self.store_templates(previous, updated, false),
             EditorAction::ExportTemplates { library } => self.export_templates(library),
             EditorAction::ImportTemplates { previous } => self.import_templates(previous),
             EditorAction::Copied(_) => self.notify(Notice::Success(Msg::ToastCopied), None),
@@ -91,6 +71,31 @@ impl App {
                 drop(editor);
                 self.show_card_again(id);
             }
+        }
+    }
+
+    fn store_templates(self: &Rc<Self>, previous: TemplateLibrary, updated: TemplateLibrary, notify_success: bool) {
+        let Some(path) = self.settings_path.as_ref().map(|p| p.with_file_name(TEMPLATE_FILE)) else {
+            self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
+            return;
+        };
+        let Ok(current) = previous.reload_for_edit(&path, tr(Msg::TemplateMine)) else {
+            self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
+            return;
+        };
+        // Another editor may have saved while the naming dialog was open.
+        let stored = current == previous && updated.store(&path).is_ok();
+        let saved = if stored { &updated } else { &current };
+        for editor in self.editors.borrow().values() {
+            editor.set_annotation_templates(saved.clone());
+        }
+        if stored {
+            if notify_success {
+                let removed = updated.entries().len() < previous.entries().len();
+                self.notify(Notice::Success(if removed { Msg::TemplateRemoved } else { Msg::TemplateSaved }), None);
+            }
+        } else {
+            self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
         }
     }
 

@@ -14,6 +14,7 @@ use crate::util::cg_rect;
 pub enum TemplateAction {
     Save(AnnotationTemplate),
     Duplicate(usize),
+    TogglePinned(usize),
     Replace(AnnotationTemplate),
     Rename,
     Remove,
@@ -26,7 +27,7 @@ fn choose(mtm: MainThreadMarker, action: TemplateAction, saved: &TemplateLibrary
         TemplateAction::Rename => (Msg::TemplateRenamePrompt, Msg::TemplateConfirmRename),
         TemplateAction::Remove => (Msg::TemplateDeletePrompt, Msg::Delete),
         TemplateAction::Replace(_) => (Msg::TemplateReplacePrompt, Msg::TemplateConfirmReplace),
-        TemplateAction::Save(_) | TemplateAction::Duplicate(_) => return None,
+        TemplateAction::Save(_) | TemplateAction::Duplicate(_) | TemplateAction::TogglePinned(_) => return None,
     };
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(tr(prompt)));
@@ -91,6 +92,9 @@ pub(super) fn edit(mtm: MainThreadMarker, action: TemplateAction, saved: &Templa
         }
         TemplateAction::Duplicate(index) => {
             updated.duplicate(index);
+        }
+        TemplateAction::TogglePinned(index) => {
+            updated.toggle_pinned(index);
         }
         TemplateAction::Rename => {
             let index = choose(mtm, action, saved)?;

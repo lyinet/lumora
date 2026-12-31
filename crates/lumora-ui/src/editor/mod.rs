@@ -825,6 +825,19 @@ impl State {
                 ToolbarAction::Heads(h) => ed.set_heads(h),
                 ToolbarAction::Dash(d) => ed.set_dash(d),
                 ToolbarAction::UseTemplate(template) => ed.use_template(template),
+                ToolbarAction::UsePersonalTemplate { index, template } => {
+                    let effect = ed.use_template(template);
+                    drop(ed);
+                    let previous = this.toolbar.annotation_templates();
+                    let mut updated = previous.clone();
+                    if updated.mark_used(index) {
+                        (this.sink)(UiEvent::Editor {
+                            id: this.id,
+                            action: EditorAction::StoreTemplateUsage { previous, updated },
+                        });
+                    }
+                    effect
+                }
                 ToolbarAction::EditTemplate(action) => {
                     drop(ed);
                     // A modal may run the event loop. Hold no editor or toolbar borrow across it.

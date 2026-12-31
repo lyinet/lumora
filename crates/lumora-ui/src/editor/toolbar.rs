@@ -48,6 +48,10 @@ pub enum ToolbarAction {
     /// Opacity in percent (10–100), from the slider on mouse-up.
     Opacity(u8),
     UseTemplate(AnnotationTemplate),
+    UsePersonalTemplate {
+        index: usize,
+        template: AnnotationTemplate,
+    },
     EditTemplate(TemplateAction),
     ExportTemplates,
     ImportTemplates,
@@ -987,6 +991,7 @@ type StyleSection = (Msg, Vec<(String, bool, ToolbarAction)>);
 fn template_swatch(action: ToolbarAction) -> Option<Retained<NSImage>> {
     match action {
         ToolbarAction::UseTemplate(template) => Some(crate::icon::swatch_image(template.color(), 14.0)),
+        ToolbarAction::UsePersonalTemplate { template, .. } => Some(crate::icon::swatch_image(template.color(), 14.0)),
         _ => None,
     }
 }
@@ -1038,13 +1043,14 @@ fn style_sections(
             ],
         ));
         let mut personal = Vec::new();
-        for named in saved.entries() {
+        for index in saved.menu_indices() {
+            let named = &saved.entries()[index];
             let template = named.template;
             let size =
                 lumora_core::i18n::trf(Msg::TemplateSizeOpacity, &[&template.size_points(), &template.opacity()]);
             let title =
                 format!("{} · {} · {size} · {}", named.name, tr(tool_tip(template.tool())), template.color().hex());
-            personal.push(entry(title, template));
+            personal.push((title, current == Some(template), ToolbarAction::UsePersonalTemplate { index, template }));
         }
         let mut edit = |msg, action| personal.push((tr(msg).to_owned(), false, ToolbarAction::EditTemplate(action)));
         if let Some(template) = current {
@@ -1059,9 +1065,13 @@ fn style_sections(
             edit(Msg::TemplateRename, TemplateAction::Rename);
             edit(Msg::TemplateRemove, TemplateAction::Remove);
             // Bind each command to the saved style, even with no active drawing tool.
-            for (index, named) in saved.entries().iter().enumerate() {
+            for index in saved.menu_indices() {
+                let named = &saved.entries()[index];
                 let title = lumora_core::i18n::trf(Msg::TemplateDuplicate, &[&named.name]);
                 personal.push((title, false, ToolbarAction::EditTemplate(TemplateAction::Duplicate(index))));
+                let msg = if saved.is_pinned(index) { Msg::TemplateUnpin } else { Msg::TemplatePin };
+                let title = lumora_core::i18n::trf(msg, &[&named.name]);
+                personal.push((title, false, ToolbarAction::EditTemplate(TemplateAction::TogglePinned(index))));
             }
             personal.push((tr(Msg::TemplateExport).to_owned(), false, ToolbarAction::ExportTemplates));
         }
@@ -1147,7 +1157,7 @@ mod tests {
         let (_, items) = sections.iter().find(|(msg, _)| *msg == Msg::TemplatePersonal).unwrap();
         let details = lumora_core::i18n::trf(Msg::TemplateSizeOpacity, &[&34, &65]);
         assert_eq!(items[0].0, format!("标题 {{0}} · {} · {details} · {}", tr(Msg::ToolText), template.color().hex()));
-        assert_eq!(items[0].2, ToolbarAction::UseTemplate(template));
+        assert_eq!(items[0].2, ToolbarAction::UsePersonalTemplate { index: 0, template });
     }
 
     #[test]
@@ -1175,9 +1185,9 @@ mod tests {
         assert!(style_sections(Tool::Crop, Style::default(), None, &saved).is_empty());
         let items = menu(Tool::Arrow, Some(two), &saved, Msg::TemplatePersonal);
         assert!(items[0].0.starts_with("One {1} · ") && items[0].0.ends_with(&one.color().hex()));
-        assert_eq!(items[0].2, ToolbarAction::UseTemplate(one));
+        assert_eq!(items[0].2, ToolbarAction::UsePersonalTemplate { index: 0, template: one });
         assert!(items[1].0.starts_with("二 · ") && items[1].1);
-        assert_eq!(items[1].2, ToolbarAction::UseTemplate(two));
+        assert_eq!(items[1].2, ToolbarAction::UsePersonalTemplate { index: 1, template: two });
         assert_eq!(items[2].2, edit(TemplateAction::Save(two)));
         assert_eq!(items[3].2, edit(TemplateAction::Replace(two)));
         let manage = menu(Tool::Select, None, &saved, Msg::TemplatePersonal);

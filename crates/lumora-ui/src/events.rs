@@ -135,6 +135,11 @@ pub enum EditorAction {
         previous: lumora_core::annotate::template::TemplateLibrary,
         updated: lumora_core::annotate::template::TemplateLibrary,
     },
+    /// Persist a personal template's last-used timestamp without a save toast.
+    StoreTemplateUsage {
+        previous: lumora_core::annotate::template::TemplateLibrary,
+        updated: lumora_core::annotate::template::TemplateLibrary,
+    },
     /// Export the editor's current personal-template snapshot through AppKit.
     ExportTemplates { library: lumora_core::annotate::template::TemplateLibrary },
     /// Import into the editor's snapshot after the user chooses a JSON file.

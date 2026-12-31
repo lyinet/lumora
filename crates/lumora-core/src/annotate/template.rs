@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{de, Deserialize, Serialize};
 use serde_json::Value;
@@ -170,9 +171,16 @@ pub struct NamedTemplate {
 }
 
 /// Insertion order is also the order in both editor menus.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TemplateLibrary {
     entries: Vec<NamedTemplate>,
+    metadata: Vec<TemplateMetadata>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct TemplateMetadata {
+    pinned: bool,
+    last_used: Option<u64>,
 }
 
 /// Counts the rows accepted from one template export and the rows discarded
@@ -195,8 +203,49 @@ enum StoredTemplates {
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum StoredEntry {
-    Named { name: String, template: StyleValue },
+    Named {
+        name: String,
+        template: StyleValue,
+        #[serde(default)]
+        pinned: bool,
+        #[serde(default)]
+        last_used: Option<u64>,
+    },
     Invalid(serde::de::IgnoredAny),
+}
+
+#[derive(Serialize)]
+struct StoredEntryExport<'a> {
+    name: &'a str,
+    template: AnnotationTemplate,
+    pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_used: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct StoredLibrary<'a> {
+    entries: Vec<StoredEntryExport<'a>>,
+}
+
+impl Serialize for TemplateLibrary {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let entries = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let metadata = self.metadata.get(index).copied().unwrap_or_default();
+                StoredEntryExport {
+                    name: &entry.name,
+                    template: entry.template,
+                    pinned: metadata.pinned,
+                    last_used: metadata.last_used,
+                }
+            })
+            .collect();
+        StoredLibrary { entries }.serialize(serializer)
+    }
 }
 
 // A plain Value silently keeps the last occurrence of a key. Check each
@@ -290,6 +339,46 @@ impl TemplateLibrary {
         self.entries.len() >= MAX_TEMPLATES
     }
 
+    /// Return source indices in the order used by the personal-template menu.
+    /// Sorting is stable, so entries without usage metadata retain file order.
+    pub fn menu_indices(&self) -> Vec<usize> {
+        let mut indices: Vec<_> = (0..self.entries.len()).collect();
+        indices.sort_by(|&a, &b| {
+            let left = self.metadata.get(a).copied().unwrap_or_default();
+            let right = self.metadata.get(b).copied().unwrap_or_default();
+            right.pinned.cmp(&left.pinned).then_with(|| match (left.last_used, right.last_used) {
+                (Some(left), Some(right)) => right.cmp(&left),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            })
+        });
+        indices
+    }
+
+    pub fn is_pinned(&self, index: usize) -> bool {
+        self.metadata.get(index).is_some_and(|metadata| metadata.pinned)
+    }
+
+    pub fn toggle_pinned(&mut self, index: usize) -> bool {
+        let Some(metadata) = self.metadata.get_mut(index) else { return false };
+        metadata.pinned = !metadata.pinned;
+        true
+    }
+
+    /// Record an explicit timestamp so callers and offline tests can avoid a clock dependency.
+    pub fn mark_used_at(&mut self, index: usize, timestamp: u64) -> bool {
+        let Some(metadata) = self.metadata.get_mut(index) else { return false };
+        metadata.last_used = Some(timestamp);
+        true
+    }
+
+    pub fn mark_used(&mut self, index: usize) -> bool {
+        let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) else { return false };
+        let timestamp = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        self.mark_used_at(index, timestamp)
+    }
+
     fn name_available(&self, name: &str, except: Option<usize>) -> bool {
         if !name.chars().any(is_visible_name_char)
             || name.chars().count() > MAX_NAME_CHARS
@@ -301,14 +390,19 @@ impl TemplateLibrary {
         !self.entries.iter().enumerate().any(|(i, e)| Some(i) != except && e.name.to_lowercase() == key)
     }
 
-    /// Trim surrounding whitespace and reject duplicate names without replacing a slot.
-    pub fn add(&mut self, name: &str, template: AnnotationTemplate) -> bool {
+    fn add_stored(&mut self, name: &str, template: AnnotationTemplate, pinned: bool, last_used: Option<u64>) -> bool {
         let name = name.trim();
         if self.is_full() || !template.is_valid() || !self.name_available(name, None) {
             return false;
         }
         self.entries.push(NamedTemplate { name: name.to_owned(), template });
+        self.metadata.push(TemplateMetadata { pinned, last_used });
         true
+    }
+
+    /// Trim surrounding whitespace and reject duplicate names without replacing a slot.
+    pub fn add(&mut self, name: &str, template: AnnotationTemplate) -> bool {
+        self.add_stored(name, template, false, None)
     }
 
     /// Append a copy without changing the original or the active editor style.
@@ -366,6 +460,7 @@ impl TemplateLibrary {
             return false;
         }
         self.entries.remove(index);
+        self.metadata.remove(index);
         true
     }
 
@@ -390,9 +485,9 @@ impl TemplateLibrary {
         match serde_json::from_slice(&bytes).map_err(|_| invalid())? {
             StoredTemplates::Library { entries } => {
                 for entry in entries {
-                    let StoredEntry::Named { name, template } = entry else { continue };
+                    let StoredEntry::Named { name, template, pinned, last_used } = entry else { continue };
                     let Some(style) = AnnotationTemplate::from_config(template) else { continue };
-                    library.add(&name, style);
+                    library.add_stored(&name, style, pinned, last_used);
                     if library.is_full() {
                         break;
                     }
@@ -432,9 +527,8 @@ impl TemplateLibrary {
         let mut report = TemplateImportReport::default();
         for entry in entries {
             let accepted = match entry {
-                StoredEntry::Named { name, template } => {
-                    AnnotationTemplate::from_config(template).is_some_and(|style| imported.add(&name, style))
-                }
+                StoredEntry::Named { name, template, pinned, last_used } => AnnotationTemplate::from_config(template)
+                    .is_some_and(|style| imported.add_stored(&name, style, pinned, last_used)),
                 StoredEntry::Invalid(_) => false,
             };
             if accepted {
@@ -1216,6 +1310,57 @@ mod tests {
         assert_eq!(TemplateLibrary::load(&existing_path, "Legacy").unwrap(), current);
         fs::remove_file(import_path).unwrap();
         fs::remove_file(existing_path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn pinned_and_recent_templates_sort_stably_and_round_trip_metadata() {
+        let dir = std::env::temp_dir().join(format!("template-recency-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("export.json");
+        let mut library = TemplateLibrary::default();
+        assert!(library.add("Original", AnnotationTemplate::red_arrow()));
+        assert!(library.add("Recent", AnnotationTemplate::blue_box()));
+        assert!(library.add("Pinned", AnnotationTemplate::yellow_highlighter()));
+        assert!(library.mark_used_at(0, 10));
+        assert!(library.mark_used_at(1, 30));
+        assert!(library.mark_used_at(2, 20));
+        assert!(library.toggle_pinned(0));
+        assert!(library.toggle_pinned(2));
+        assert_eq!(library.menu_indices(), vec![2, 0, 1]);
+
+        library.export_json(&path).unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["entries"][0]["pinned"], true);
+        assert_eq!(raw["entries"][0]["last_used"], 10);
+        let loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(loaded, library);
+        assert_eq!(loaded.menu_indices(), vec![2, 0, 1]);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn old_json_without_pin_or_usage_fields_loads_and_imports() {
+        use serde_json::json;
+
+        let dir = std::env::temp_dir().join(format!("template-old-json-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("old.json");
+        let old = json!({
+            "entries": [
+                {"name": "First", "template": AnnotationTemplate::red_arrow()},
+                {"name": "Second", "template": AnnotationTemplate::blue_box()}
+            ]
+        });
+        fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(loaded.menu_indices(), vec![0, 1]);
+        assert!(!loaded.is_pinned(0));
+        let (imported, report) = TemplateLibrary::default().import_json(&path).unwrap();
+        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 0 });
+        assert_eq!(imported, loaded);
+        fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }
 }
