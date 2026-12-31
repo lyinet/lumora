@@ -244,6 +244,7 @@ pub enum HistoryAction {
     /// open in the default player.
     Reopen(std::path::PathBuf),
     Copy(std::path::PathBuf),
+    CopyText(std::path::PathBuf),
     Share(std::path::PathBuf),
     Reveal(std::path::PathBuf),
     /// Move to the Trash (the app confirms first).

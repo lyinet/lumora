@@ -6,6 +6,10 @@
 
 Open Capture History with **⌥⇧H**. The first thumbnail gets a thicker focus border when the first results arrive, unless you have already focused another control. **⌘F** selects the search text. **⌘⇧F** moves to the first result. While composing text, finish the composition first.
 
+Separate keywords with spaces. Each keyword can match a file name or text recognized on this Mac. Select **Text only** to match every keyword in the recognized text. Leave the field blank to list images with text. Changing this option clears the selection. New matches appear as background recognition finishes.
+
+Click **Copy Text** below a screenshot or a standalone document to copy plain text with line breaks. If the text is missing or may be truncated, Lumora recognizes the saved image again. History keeps up to 20,000 characters per item in the local `history.json` index. Recordings have no Copy Text action.
+
 | With a thumbnail focused | Action |
 | --- | --- |
 | ← / → | Move in reading order, including across rows |
@@ -15,6 +19,7 @@ Open Capture History with **⌥⇧H**. The first thumbnail gets a thicker focus 
 | Return / keypad Enter | Open in the editor or play a recording |
 | ⌘A / ⌘⇧A | Select / deselect all matches, including unloaded pages |
 | ⌘C / ⌘R | Copy the focused capture / show it in Finder |
+| ⌘⇧C | Copy text from the focused image |
 | ⌘E | Export the selection when it contains items |
 
 Moving past a loaded page with → or ↓ brings in the next page. Changing search terms or the type filter clears selection. Refreshing keeps selections by path while they still match. In search, ⌘A and ⌘C edit text. Esc ends editing, then Esc closes the window. ⌘W closes it directly.
@@ -25,6 +30,10 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 按 **⌥⇧H** 打开截图历史。首批结果到达时，第一张缩略图的焦点边框会加粗。若你已聚焦其他控件，焦点会留在原处。按 **⌘F** 选中搜索文字，按 **⌘⇧F** 转到首个结果。输入法正在组字时，请先完成输入。
 
+用空格分隔关键词，每个词都可以匹配文件名或本机识别出的文字。勾选**只搜文字**后，所有关键词都须在识别文字中出现。搜索框留空可列出有文字的图像。切换此选项会清空选择，后台识别完成后会自动显示新匹配项。
+
+点按截图或独立文档下方的**复制文字**，可复制保留换行的纯文本。若缺少识别结果或文字可能被截断，Lumora 会重新识别已保存的图像。本地 `history.json` 索引每项最多保存 20,000 个字符。录屏不提供复制文字操作。
+
 | 聚焦缩略图时 | 操作 |
 | --- | --- |
 | ← / → | 按阅读顺序移动，可跨行 |
@@ -34,6 +43,7 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 | 回车键 / 小键盘 Enter | 在编辑器中打开或播放录屏 |
 | ⌘A / ⌘⇧A | 全选或取消全选所有匹配项，包含未加载页面 |
 | ⌘C / ⌘R | 复制焦点所在的项目或在访达中显示 |
+| ⌘⇧C | 复制焦点所在图像的文字 |
 | ⌘E | 有勾选项时导出所选项目 |
 
 按 → 或 ↓ 越过已加载页面时会加载下一页。更改搜索词或类型筛选会清空选择。刷新时，仍匹配的项目按路径保留勾选状态。在搜索框内，⌘A 和 ⌘C 用于编辑文字。Esc 结束编辑，再按 Esc 关闭窗口。⌘W 可直接关闭窗口。
@@ -44,6 +54,10 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 
 按 **⌥⇧H** 開啟截圖歷史。第一批結果載入時，第一張縮圖的焦點框會加粗。若已聚焦其他控制項，焦點會留在原處。按 **⌘F** 選取搜尋文字，按 **⌘⇧F** 移至第一個結果。輸入法正在組字時，請先完成輸入。
 
+以空格分隔關鍵字，每個詞都可符合檔案名稱或本機辨識出的文字。勾選**僅搜尋文字**後，所有關鍵字都須在辨識文字中出現。搜尋欄留空可列出有文字的影像。切換此選項會清除選取，背景辨識完成後會自動顯示新符合的項目。
+
+按一下截圖或獨立文件下方的**複製文字**，即可複製保留換行的純文字。若缺少辨識結果或文字可能遭到截斷，Lumora 會重新辨識已儲存的影像。本機 `history.json` 索引每個項目最多儲存 20,000 個字元。錄影不提供複製文字操作。
+
 | 聚焦縮圖時 | 操作 |
 | --- | --- |
 | ← / → | 依閱讀順序移動，可跨列 |
@@ -53,6 +67,7 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 | Return / 數字鍵盤 Enter | 在編輯器中開啟或播放錄影 |
 | ⌘A / ⌘⇧A | 全選或取消全選所有符合項目，包含未載入頁面 |
 | ⌘C / ⌘R | 複製焦點所在的項目或在 Finder 中顯示 |
+| ⌘⇧C | 複製焦點所在影像的文字 |
 | ⌘E | 有勾選項目時匯出所選項目 |
 
 按 → 或 ↓ 越過已載入頁面時會載入下一頁。變更搜尋詞或類型篩選會清除選取。重新整理時，仍符合條件的項目會依路徑保留勾選狀態。在搜尋欄內，⌘A 和 ⌘C 用於編輯文字。Esc 結束編輯，再按 Esc 關閉視窗。⌘W 可直接關閉視窗。

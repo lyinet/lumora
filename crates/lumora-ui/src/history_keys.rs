@@ -9,6 +9,7 @@ pub(crate) enum Command {
     Results,
     SelectAll(bool),
     Copy,
+    CopyText,
     Reveal,
     Export,
 }
@@ -28,11 +29,13 @@ pub(crate) fn command(letter: &str, shift: bool, on_tile: bool, composing: bool)
     if letter.eq_ignore_ascii_case("a") {
         return Some(Command::SelectAll(!shift));
     }
+    if letter.eq_ignore_ascii_case("c") {
+        return Some(if shift { Command::CopyText } else { Command::Copy });
+    }
     if shift {
         return None;
     }
     match letter {
-        "c" | "C" => Some(Command::Copy),
         "r" | "R" => Some(Command::Reveal),
         "e" | "E" => Some(Command::Export),
         _ => None,
@@ -100,7 +103,11 @@ mod tests {
             assert_eq!(command("a", shift, true, true), None);
             assert_eq!(command("a", shift, true, false), Some(Command::SelectAll(!shift)));
         }
-        for (letter, action) in [("C", Command::Copy), ("e", Command::Export), ("r", Command::Reveal)] {
+        assert_eq!(command("C", false, true, false), Some(Command::Copy));
+        assert_eq!(command("c", true, true, false), Some(Command::CopyText));
+        assert_eq!(command("C", true, false, false), None);
+        assert_eq!(command("C", true, true, true), None);
+        for (letter, action) in [("e", Command::Export), ("r", Command::Reveal)] {
             assert_eq!(command(letter, false, true, false), Some(action));
             assert_eq!(command(letter, true, true, false), None);
         }

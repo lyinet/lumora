@@ -171,6 +171,13 @@ impl State {
             Command::Results => self.focus_tile(0),
             Command::SelectAll(selected) => self.select_all(selected),
             Command::Export => self.export_selection(),
+            Command::CopyText => {
+                let Some(index) = focus else { return false };
+                if !self.search.borrow().get(index).is_some_and(|item| item.kind != ItemKind::Recording) {
+                    return false;
+                }
+                self.item_action(index, HistoryAction::CopyText);
+            }
             Command::Copy | Command::Reveal => {
                 let Some(index) = focus else { return false };
                 self.item_action(index, if cmd == Command::Copy { HistoryAction::Copy } else { HistoryAction::Reveal });

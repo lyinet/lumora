@@ -61,6 +61,8 @@ pub struct HistoryState {
     generation: Arc<AtomicU64>,
     thumbs: HistoryThumbnails,
     ocr_running: bool,
+    /// Shared by image and text copies, which can finish in either order.
+    copy_request: u64,
     refresh_running: bool,
     refresh_again: bool,
 }
@@ -310,7 +312,17 @@ impl App {
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
         utility().exec_async(move || {
-            with_index(&shared, &index_path, |idx, _| ((), idx.set_ocr_text(&path, &text)));
+            let (items, revision) = with_index(&shared, &index_path, |idx, _| {
+                let changed = idx.set_ocr_text(&path, &text);
+                (changed.then(|| idx.items.clone()), changed)
+            });
+            if let Some(items) = items {
+                on_main(move |app| {
+                    if app.history_open() {
+                        app.history_loaded((items, revision));
+                    }
+                });
+            }
         });
     }
 
@@ -419,6 +431,7 @@ impl App {
         match action {
             HistoryAction::Closed => {
                 let mut h = self.history.borrow_mut();
+                h.copy_request += 1;
                 h.generation.fetch_add(1, Ordering::SeqCst);
                 let w = h.window.take();
                 drop(h);
@@ -427,6 +440,7 @@ impl App {
             HistoryAction::NeedThumbnails(reqs) => self.history_thumbnails(reqs),
             HistoryAction::Reopen(path) => self.history_reopen(&path),
             HistoryAction::Copy(path) => self.history_copy(&path),
+            HistoryAction::CopyText(path) => self.history_copy_text(&path),
             HistoryAction::Share(path) => {
                 if self.history_item(&path).is_some_and(|item| item.kind != ItemKind::Document) {
                     self.share_capture(path);
@@ -565,7 +579,100 @@ impl App {
         });
     }
 
+    /// Check on the main thread just before writing. A newer request can
+    /// still be in flight even if the pasteboard hasn't changed yet.
+    fn history_copy_guard(&self) -> impl Fn(&App) -> bool + Send + 'static {
+        let request = {
+            let mut h = self.history.borrow_mut();
+            h.copy_request += 1;
+            h.copy_request
+        };
+        let clipboard = lumora_capture::clipboard::change_count();
+        move |app| {
+            app.history.borrow().copy_request == request && lumora_capture::clipboard::change_count() == clipboard
+        }
+    }
+
+    fn history_copy_text(self: &Rc<Self>, path: &Path) {
+        fn deliver(
+            app: &Rc<App>,
+            item: HistoryItem,
+            result: Result<String, Msg>,
+            can_copy: impl Fn(&App) -> bool + Send + 'static,
+        ) {
+            if !can_copy(app) {
+                return;
+            }
+            // An editor write may have committed before its window callback.
+            // Check the index itself, never waiting for a save on the main thread.
+            let shared = app.history.borrow().index.clone();
+            let current = {
+                let guard = match shared.try_lock() {
+                    Ok(guard) => guard,
+                    Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        let shared = shared.clone();
+                        user_initiated().exec_async(move || {
+                            drop(shared.lock().unwrap_or_else(|p| p.into_inner()));
+                            on_main(move |app| deliver(app, item, result, can_copy));
+                        });
+                        return;
+                    }
+                };
+                guard.index.as_ref().is_some_and(|idx| idx.matches_text_copy(&item, result.as_deref().ok()))
+            };
+            // A removed row may have no pending window update. Refresh it
+            // through the same error path as a changed file on disk.
+            let result = if current { result } else { Err(Msg::HistoryTextChanged) };
+            match result {
+                Ok(text) if lumora_capture::clipboard::copy_text(&text) => {
+                    app.notify(Notice::Success(Msg::ToastTextCopied), None);
+                }
+                Ok(_) => app.notify(Notice::Warning(Msg::TextCopyFailed), None),
+                Err(msg) => {
+                    app.notify(Notice::Warning(msg), None);
+                    if matches!(msg, Msg::HistoryMissingFile | Msg::HistoryTextChanged) {
+                        app.refresh_history();
+                    }
+                }
+            }
+        }
+
+        let Some(item) = self.history_item(path) else { return };
+        if item.kind == ItemKind::Recording {
+            return;
+        }
+        let can_copy = self.history_copy_guard();
+        let shared = self.history.borrow().index.clone();
+        let index_path = self.history_index_path();
+        user_initiated().exec_async(move || {
+            let result = item.text_for_copy(|| {
+                objc2::rc::autoreleasepool(|_| {
+                    let image = full_image(&item.path, item.kind)?;
+                    lumora_capture::ocr::recognize_sync(&image).ok()
+                })
+            });
+            let snapshot = result.as_ref().ok().and_then(|text| {
+                if item.ocr_text.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                    return None;
+                }
+                let (items, revision) = with_index(&shared, &index_path, |idx, _| {
+                    let changed = idx.cache_copy_text(&item, text);
+                    (changed.then(|| idx.items.clone()), changed)
+                });
+                items.map(|items| (items, revision))
+            });
+            on_main(move |app| {
+                if let Some(snapshot) = snapshot.filter(|_| app.history_open()) {
+                    app.history_loaded(snapshot);
+                }
+                deliver(app, item, result, can_copy);
+            });
+        });
+    }
+
     fn history_copy(self: &Rc<Self>, path: &Path) {
+        let can_copy = self.history_copy_guard();
         if !self.history_check_exists(path) {
             return;
         }
@@ -583,12 +690,17 @@ impl App {
                 ItemKind::Document => lumora_doc::read(&path).ok().map(|d| (d.png, None)),
                 _ => std::fs::read(&path).ok().map(|b| (b, Some(path.clone()))),
             };
-            on_main(move |app| match png {
-                Some((bytes, file)) => {
-                    lumora_capture::clipboard::copy_png(&bytes, file.as_deref());
-                    app.notify(Notice::Success(Msg::ToastCopied), None);
+            on_main(move |app| {
+                if !can_copy(app) {
+                    return;
                 }
-                None => app.notify(Notice::Warning(Msg::HistoryMissingFile), None),
+                match png {
+                    Some((bytes, file)) => {
+                        lumora_capture::clipboard::copy_png(&bytes, file.as_deref());
+                        app.notify(Notice::Success(Msg::ToastCopied), None);
+                    }
+                    None => app.notify(Notice::Warning(Msg::HistoryMissingFile), None),
+                }
             });
         });
     }

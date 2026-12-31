@@ -660,6 +660,9 @@ messages! {
     HistoryFilterRecordings => "Recordings", "录屏", "錄影";
     HistoryFilterDocuments => "Editable", "可编辑", "可編輯";
     HistorySearchPlaceholder => "Search names and text", "搜索文件名和文字", "搜尋檔案名稱和文字";
+    HistoryTextOnly => "Text only", "只搜文字", "僅搜尋文字";
+    HistoryTextPlaceholder => "Search recognized text", "搜索识别出的文字", "搜尋辨識出的文字";
+    HistoryTextOnlyHelp => "Match every keyword in recognized text. Leave the search blank to see all captures with text.", "所有关键词都须出现在识别文字中。留空可查看所有识别出文字的项目。", "所有關鍵字都須出現在辨識文字中。留空可查看所有辨識出文字的項目。";
     HistoryFilterLabel => "Filter captures by type", "按类型筛选历史项目", "依類型篩選歷史項目";
     HistorySearchHelp => "Press Command-Shift-F to focus the first result.", "按 Command-Shift-F 聚焦首个结果。", "按 Command-Shift-F 聚焦第一個結果。";
     HistoryKeyboardHelp => "Use the arrow keys to browse, Space to select and Return to open. Command-F searches.", "方向键浏览，空格键选择，回车键打开，Command-F 搜索。", "方向鍵瀏覽，空白鍵選取，Return 鍵開啟，Command-F 搜尋。";
@@ -694,6 +697,8 @@ messages! {
     HistoryNoFilterMatches => "No captures in this view", "当前视图中没有项目", "目前檢視中沒有項目";
     HistoryLoading => "Loading history", "正在载入历史记录", "正在載入歷史記錄";
     HistoryReopen => "Open in Editor", "在编辑器中打开", "在編輯器中開啟";
+    HistoryCopyText => "Copy Text (⌘⇧C)", "复制文字 (⌘⇧C)", "複製文字 (⌘⇧C)";
+    HistoryTextChanged => "The capture changed. Try copying again after history refreshes.", "截图已更改，请在历史刷新后重新复制。", "截圖已變更，請在歷史重新整理後再複製。";
     HistoryPlay => "Play", "播放", "播放";
     HistoryShowInFinder => "Show in Finder", "在访达中显示", "在訪達中顯示";
     HistoryMoveToTrash => "Move to Trash", "移到废纸篓", "移到垃圾桶";

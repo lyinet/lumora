@@ -2,7 +2,7 @@
 //! screenshots, recordings and `.lumora` documents, with a type filter and
 //! a search field (file name and recognised text) along the top.
 //!
-//! Each cell has Reopen in editor (recordings: Play), Copy, Show in Finder
+//! Each cell has Reopen in editor (recordings: Play), Copy, Copy Text (images), Show in Finder
 //! and Move to Trash; clicking the thumbnail reopens too. The app owns the
 //! index and the files: the window shows what [`HistoryWindow::set_items`]
 //! gives it, asks for thumbnails it hasn't got
@@ -575,7 +575,7 @@ impl State {
             meta.setFrame(cg_rect(Rect::new(0.0, thumb_h + 25.0, cw, 16.0)));
             cell.addSubview(&meta);
 
-            // Buttons: reopen / play, copy, show in Finder, [trim / GIF], trash.
+            // Image and recording rows have at most six actions.
             let reopen_symbol = if item.is_editable() { "square.and.pencil" } else { "play.circle" };
             type Make = fn(PathBuf) -> HistoryAction;
             // None reuses the open action and its cached plain label, regardless of button order.
@@ -591,7 +591,10 @@ impl State {
             if item.kind != ItemKind::Document {
                 buttons.insert(2, ("link", Some(&mut tips.share), HistoryAction::Share));
             }
-            // Six recording actions must fit even at the minimum cell width.
+            if item.kind != ItemKind::Recording {
+                buttons.insert(2, ("text.viewfinder", Some(&mut tips.copy_text), HistoryAction::CopyText));
+            }
+            // Six actions must fit even at the minimum cell width.
             let step = ((cw - BUTTON - 4.0) / (buttons.len() - 1) as f64).min(BUTTON + 10.0);
             let mut bx = 0.0;
             for (symbol, tip, make) in buttons {
@@ -669,30 +672,7 @@ impl HistoryWindow {
 
     /// Open using the same decoded-image cache as previous windows.
     pub fn show_with_cache(mtm: MainThreadMarker, sink: EventSink, cache: HistoryThumbnails) -> Self {
-        let visible = screen_under_mouse(mtm).map(|s| s.visibleFrame()).map(crate::util::rect);
-        let (w, h) = match visible {
-            Some(v) => (WIDTH.min(v.width() * 0.9), HEIGHT.min(v.height() * 0.9)),
-            None => (WIDTH, HEIGHT),
-        };
-        let (w, h) = (w.max(MIN_W), h.max(MIN_H));
-        let origin =
-            visible.map_or(CGPoint::new(200.0, 200.0), |v| CGPoint::new(v.mid().x - w / 2.0, v.mid().y - h / 2.0));
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
-        // Esc closes (after ending a search edit); ⌘W via the main menu.
-        let window = crate::esc_window::create(mtm, CGRect::new(origin, CGSize::new(w, h)), style);
-        // SAFETY: we own the window through `Retained`.
-        unsafe { window.setReleasedWhenClosed(false) };
-        window.setTitle(&NSString::from_str(tr(Msg::CaptureHistory)));
-        window.setContentMinSize(CGSize::new(MIN_W, MIN_H));
-        window.setFrameAutosaveName(&NSString::from_str("LumoraHistoryWindow"));
-
-        let content = keyboard::Content::new(mtm, CGRect::new(CGPoint::ZERO, CGSize::new(w, h)));
-        let top_pin = NSAutoresizingMaskOptions::ViewMinYMargin;
-
-        // Top bar: filter · count … search.
+        // Top bar: filter · count … text only · search.
         let filter_target_slot: Rc<RefCell<Weak<State>>> = Rc::new(RefCell::new(Weak::new()));
         let slot = filter_target_slot.clone();
         let filter_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
@@ -720,20 +700,76 @@ impl HistoryWindow {
         seg.setSelectedSegment(0);
         seg.sizeToFit();
         let seg_w = seg.frame().size.width;
+        let slot = filter_target_slot.clone();
+        let text_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+            let Some(s) = slot.borrow().upgrade() else { return };
+            let Some(button) = sender.downcast_ref::<NSButton>() else { return };
+            let enabled = button.state() == NSControlStateValueOn;
+            s.search.borrow_mut().set_text_only(enabled);
+            let hint = if enabled { Msg::HistoryTextPlaceholder } else { Msg::HistorySearchPlaceholder };
+            let hint = NSString::from_str(tr(hint));
+            s.search_field.setPlaceholderString(Some(&hint));
+            s.search_field.setAccessibilityLabel(Some(&hint));
+            s.limit.set(PAGE);
+            s.rebuild();
+        });
+        // SAFETY: the target is retained in _bar_targets.
+        let text_only = unsafe {
+            NSButton::checkboxWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryTextOnly)),
+                Some(&text_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        text_only.sizeToFit();
+        let text_w = text_only.frame().size.width;
+
+        // Measure translated controls before creating or restoring the window.
+        // Reserve at least 60 points for the result count.
+        let count_x = PAD + seg_w + 12.0;
+        let right_width = text_w + 10.0 + SEARCH_W + PAD;
+        let min_w = MIN_W.max(count_x + 60.0 + 10.0 + right_width);
+        let visible = screen_under_mouse(mtm).map(|s| s.visibleFrame()).map(crate::util::rect);
+        let (w, h) = match visible {
+            Some(v) => (WIDTH.min(v.width() * 0.9), HEIGHT.min(v.height() * 0.9)),
+            None => (WIDTH, HEIGHT),
+        };
+        let (w, h) = (w.max(min_w), h.max(MIN_H));
+        let origin =
+            visible.map_or(CGPoint::new(200.0, 200.0), |v| CGPoint::new(v.mid().x - w / 2.0, v.mid().y - h / 2.0));
+        let style = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Miniaturizable
+            | NSWindowStyleMask::Resizable;
+        // Esc closes (after ending a search edit); ⌘W via the main menu.
+        let window = crate::esc_window::create(mtm, CGRect::new(origin, CGSize::new(w, h)), style);
+        // SAFETY: we own the window through `Retained`.
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(&NSString::from_str(tr(Msg::CaptureHistory)));
+        window.setContentMinSize(CGSize::new(min_w, MIN_H));
+        window.setFrameAutosaveName(&NSString::from_str("LumoraHistoryWindow"));
+
+        let content = keyboard::Content::new(mtm, CGRect::new(CGPoint::ZERO, CGSize::new(w, h)));
+        let top_pin = NSAutoresizingMaskOptions::ViewMinYMargin;
+
         seg.setFrame(cg_rect(Rect::new(PAD, h - BAR + 13.0, seg_w, 26.0)));
         seg.setAutoresizingMask(top_pin);
         content.addSubview(&seg);
 
+        let text_x = w - right_width;
+        text_only.setFrame(cg_rect(Rect::new(text_x, h - BAR + 13.0, text_w, 26.0)));
+        text_only.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
+        let text_help = NSString::from_str(tr(Msg::HistoryTextOnlyHelp));
+        text_only.setToolTip(Some(&text_help));
+        text_only.setAccessibilityHelp(Some(&text_help));
+        content.addSubview(&text_only);
+
         let count = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         count.setFont(Some(&NSFont::systemFontOfSize_weight(typography::CAPTION, weight::MEDIUM)));
         count.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        let count_x = PAD + seg_w + 12.0;
-        count.setFrame(cg_rect(Rect::new(
-            count_x,
-            h - BAR + 17.0,
-            (w - count_x - SEARCH_W - 2.0 * PAD).max(40.0),
-            18.0,
-        )));
+        let count_w = text_x - count_x - 10.0;
+        count.setFrame(cg_rect(Rect::new(count_x, h - BAR + 17.0, count_w, 18.0)));
         count.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
         content.addSubview(&count);
 
@@ -962,6 +998,7 @@ impl HistoryWindow {
             cell_targets: RefCell::new(Vec::new()),
             _bar_targets: RefCell::new(vec![
                 filter_target,
+                text_target,
                 search_target,
                 select_all_target,
                 export_target,

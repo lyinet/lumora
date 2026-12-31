@@ -5,7 +5,19 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use super::{query_terms, Filter, HistoryItem, OcrPatch};
+use super::{ocr_contains, query_terms, Filter, HistoryItem, ItemKind, OcrPatch};
+
+fn matches_terms(item: &HistoryItem, terms: &[String], text_only: bool) -> bool {
+    if !text_only {
+        return item.contains_terms(terms);
+    }
+    let Some(text) = item.ocr_text.as_deref() else { return false };
+    if item.kind == ItemKind::Recording || text.trim().is_empty() {
+        return false;
+    }
+    let mut lowered = None;
+    terms.iter().rev().all(|term| ocr_contains(text, term, &mut lowered))
+}
 
 type ThumbnailSlot = Option<(usize, Rc<str>)>;
 
@@ -13,6 +25,7 @@ type ThumbnailSlot = Option<(usize, Rc<str>)>;
 pub struct HistorySearch {
     items: Rc<Vec<HistoryItem>>,
     filter: Filter,
+    text_only: bool,
     terms: Vec<String>,
     hits: Vec<usize>,
     // Insertion slots in application order, until the window publishes the
@@ -36,16 +49,13 @@ impl HistorySearch {
     fn rescan(&mut self) {
         self.ocr_insertions.clear();
         self.hits.clear();
-        if self.filter == Filter::All && self.terms.is_empty() {
+        if self.filter == Filter::All && !self.text_only && self.terms.is_empty() {
             self.hits.extend(0..self.items.len());
             return;
         }
-        self.hits.extend(
-            self.items
-                .iter()
-                .enumerate()
-                .filter_map(|(i, item)| (self.filter.accepts(item) && item.contains_terms(&self.terms)).then_some(i)),
-        );
+        self.hits.extend(self.items.iter().enumerate().filter_map(|(i, item)| {
+            (self.filter.accepts(item) && matches_terms(item, &self.terms, self.text_only)).then_some(i)
+        }));
     }
 
     pub fn len(&self) -> usize {
@@ -164,7 +174,7 @@ impl HistorySearch {
     }
 
     pub fn has_query(&self) -> bool {
-        !self.terms.is_empty()
+        self.text_only || !self.terms.is_empty()
     }
 
     /// Only the app and window may own the snapshot. A modal dialog can pin it.
@@ -189,11 +199,11 @@ impl HistorySearch {
             item.ocr_text = Some(text);
             // Backfill only populates missing text. It cannot remove a name
             // match or affect any other row. Use the query at delivery time.
-            if self.terms.is_empty() || !self.filter.accepts(item) {
+            if (!self.text_only && self.terms.is_empty()) || !self.filter.accepts(item) {
                 continue;
             }
             let Err(slot) = self.hits.binary_search(&position) else { continue };
-            if item.contains_terms(&self.terms) {
+            if matches_terms(item, &self.terms, self.text_only) {
                 self.hits.insert(slot, position);
                 self.ocr_insertions.push(slot);
             }
@@ -206,6 +216,16 @@ impl HistorySearch {
         if self.filter != filter {
             self.selected.clear();
             self.filter = filter;
+            self.rescan();
+        }
+    }
+
+    /// Limit all terms to recognised text. With no terms, show every
+    /// capture with non-blank text, including newly backfilled rows.
+    pub fn set_text_only(&mut self, enabled: bool) {
+        if self.text_only != enabled {
+            self.text_only = enabled;
+            self.selected.clear();
             self.rescan();
         }
     }
@@ -233,7 +253,7 @@ impl HistorySearch {
 
         let count = self.len();
         let remaining = &self.terms[common..];
-        self.hits.retain(|&i| self.items[i].contains_terms(remaining));
+        self.hits.retain(|&i| matches_terms(&self.items[i], remaining, self.text_only));
         // Retain preserves order. An unchanged count proves no row moved.
         empty_message_changed || self.len() != count
     }
@@ -247,7 +267,13 @@ impl HistorySearch {
             // Even an unchanged empty grid may need to leave the loading state.
             return inserted || self.is_empty();
         }
-        let mut next = Self { items, filter: self.filter, terms: std::mem::take(&mut self.terms), ..Self::default() };
+        let mut next = Self {
+            items,
+            filter: self.filter,
+            text_only: self.text_only,
+            terms: std::mem::take(&mut self.terms),
+            ..Self::default()
+        };
         next.rescan();
         let changed = inserted
             || self.hits.is_empty()

@@ -12,12 +12,13 @@ pub(crate) struct HistoryTip {
     label: String,
 }
 
-/// Resolve the eight button tips once per grid, in the same language as its templates.
+/// Resolve button tips once per grid, in the same language as its templates.
 pub(crate) struct HistoryTips {
     pub(crate) select: HistoryTip,
     pub(crate) reopen: HistoryTip,
     pub(crate) play: HistoryTip,
     pub(crate) copy: HistoryTip,
+    pub(crate) copy_text: HistoryTip,
     pub(crate) share: HistoryTip,
     pub(crate) show: HistoryTip,
     pub(crate) trim: HistoryTip,
@@ -45,6 +46,7 @@ impl HistoryTips {
             reopen: tip(Msg::HistoryReopen),
             play: tip(Msg::HistoryPlay),
             copy: tip(Msg::Copy),
+            copy_text: tip(Msg::HistoryCopyText),
             share: tip(Msg::ShareLocal),
             show: tip(Msg::HistoryShowInFinder),
             trim: tip(Msg::HistoryTrim),
@@ -148,6 +150,7 @@ mod tests {
                 (tips.reopen, Msg::HistoryReopen),
                 (tips.play, Msg::HistoryPlay),
                 (tips.copy, Msg::Copy),
+                (tips.copy_text, Msg::HistoryCopyText),
                 (tips.share, Msg::ShareLocal),
                 (tips.show, Msg::HistoryShowInFinder),
                 (tips.trim, Msg::HistoryTrim),

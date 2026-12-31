@@ -29,6 +29,7 @@ use thiserror::Error;
 use crate::i18n::Msg;
 
 mod browse;
+mod text;
 mod thumbnails;
 pub use browse::{HistorySearch, ThumbnailCache};
 pub use thumbnails::{visit_thumbnails, write_thumbnail};
@@ -1602,11 +1603,7 @@ impl HistoryIndex {
                 None => return false,
             },
         };
-        if !item.wants_ocr()
-            || item.kind != source.kind
-            || item.modified_at != source.modified_at
-            || item.size_bytes != source.size_bytes
-        {
+        if !item.wants_ocr() || !item.same_source(source) {
             return false;
         }
         let excerpt = ocr_excerpt(&text);
