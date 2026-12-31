@@ -16,7 +16,7 @@ use std::rc::Rc;
 use lumora_core::annotate::editor::{Tool, ToolOptions};
 use lumora_core::annotate::shape::RedactMode;
 use lumora_core::annotate::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style, OPACITY_MAX, OPACITY_MIN, PALETTE};
-use lumora_core::annotate::template::{AnnotationTemplate, TemplateLibrary};
+use lumora_core::annotate::template::{AnnotationTemplate, TemplateLibrary, TemplateMenuGroups};
 use lumora_core::color::Rgb8;
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{tr, Msg};
@@ -25,10 +25,11 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSButton, NSColor, NSControlSize,
-    NSControlStateValueOff, NSControlStateValueOn, NSImage, NSImageSymbolConfiguration, NSMenu, NSMenuItem,
-    NSProgressIndicator, NSProgressIndicatorStyle, NSSegmentSwitchTracking, NSSegmentedControl, NSSlider, NSView,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSButton, NSColor,
+    NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSImageSymbolConfiguration, NSMenu,
+    NSMenuItem, NSProgressIndicator, NSProgressIndicatorStyle, NSSearchField, NSSegmentSwitchTracking,
+    NSSegmentedControl, NSSlider, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+    NSVisualEffectView,
 };
 use objc2_foundation::{NSArray, NSString};
 use objc2_quartz_core::CALayer;
@@ -173,6 +174,8 @@ pub struct Toolbar {
     /// What the style bar styles: the selection's kind, else the tool.
     last_target: Cell<Tool>,
     templates: RefCell<TemplateLibrary>,
+    /// Source slots shown in the current menu, shared with its search field.
+    template_groups: Rc<RefCell<TemplateMenuGroups>>,
     menu_targets: RefCell<Vec<Retained<ActionTarget>>>,
 }
 
@@ -595,6 +598,7 @@ impl Toolbar {
             last_has_selection: Cell::new(false),
             last_target: Cell::new(Tool::default()),
             templates: RefCell::default(),
+            template_groups: Rc::default(),
             menu_targets: RefCell::new(Vec::new()),
         };
         toolbar.fit(width);
@@ -650,6 +654,118 @@ impl Toolbar {
         self.templates.borrow().clone()
     }
 
+    pub(super) fn template_groups(&self) -> TemplateMenuGroups {
+        self.template_groups.borrow().clone()
+    }
+
+    fn menu_item(
+        &self,
+        mtm: MainThreadMarker,
+        title: &str,
+        image: Option<Retained<NSImage>>,
+        checked: bool,
+        action: ToolbarAction,
+    ) -> Retained<NSMenuItem> {
+        let on = self.on.clone();
+        let target = ActionTarget::new(mtm, move |_| on(action));
+        // SAFETY: menu_targets keeps the target alive throughout menu tracking.
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(ActionTarget::action()),
+                &NSString::new(),
+            )
+        };
+        unsafe { item.setTarget(Some(&target)) };
+        if let Some(image) = image {
+            item.setImage(Some(&image));
+        }
+        item.setState(if checked { NSControlStateValueOn } else { NSControlStateValueOff });
+        self.menu_targets.borrow_mut().push(target);
+        item
+    }
+
+    /// Both toolbar layouts use the same search field and source-bound actions.
+    fn style_items(
+        &self,
+        mtm: MainThreadMarker,
+        (title, entries): StyleSection,
+        indent: isize,
+    ) -> Vec<Retained<NSMenuItem>> {
+        let rows = entries.into_iter().map(|(name, checked, action)| {
+            let item = self.menu_item(mtm, &name, template_swatch(action), checked, action);
+            item.setIndentationLevel(indent);
+            (action, item)
+        });
+        if title != Msg::TemplatePersonal {
+            return rows.map(|(_, item)| item).collect();
+        }
+
+        let field = NSSearchField::initWithFrame(NSSearchField::alloc(mtm), cg_rect(Rect::new(10.0, 4.0, 260.0, 24.0)));
+        let label = NSString::from_str(tr(Msg::TemplateSearch));
+        field.setPlaceholderString(Some(&label));
+        field.setAccessibilityLabel(Some(&label));
+        field.setSendsWholeSearchString(false);
+        field.setSendsSearchStringImmediately(true);
+        field.setMaximumRecents(0);
+        field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        let view = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, 0.0, 280.0, 32.0)));
+        view.addSubview(&field);
+        let search = NSMenuItem::new(mtm);
+        search.setView(Some(&view));
+
+        let saved = self.annotation_templates();
+        let all = saved.menu_groups("");
+        let pinned = menu_label(mtm, Msg::TemplatePinned, indent);
+        let unpinned = menu_label(mtm, Msg::TemplateUnpinned, indent);
+        let empty = menu_label(mtm, Msg::TemplateNoMatches, indent);
+        let mut items = vec![search, empty.clone()];
+        let rows: Vec<_> = rows.collect();
+        let mut in_results = true;
+        for (action, item) in &rows {
+            if let ToolbarAction::UsePersonalTemplate { index, .. } = action {
+                if all.pinned.first() == Some(index) {
+                    items.push(pinned.clone());
+                }
+                if all.unpinned.first() == Some(index) {
+                    items.push(unpinned.clone());
+                }
+                item.setIndentationLevel(indent + 1);
+            } else if in_results {
+                items.push(NSMenuItem::separatorItem(mtm));
+                in_results = false;
+            }
+            items.push(item.clone());
+        }
+
+        // Hide rows in place so typing never replaces the active field or
+        // rebinds an action to a position in the filtered list.
+        let visible = self.template_groups.clone();
+        let filter = move |groups: TemplateMenuGroups, saved: &TemplateLibrary| {
+            pinned.setHidden(groups.pinned.is_empty());
+            unpinned.setHidden(groups.unpinned.is_empty());
+            empty.setHidden(!groups.is_empty());
+            for (action, item) in &rows {
+                item.setHidden(!template_action_visible(*action, &groups, saved));
+            }
+            visible.replace(groups);
+        };
+        filter(all, &saved);
+        let target = ActionTarget::new(mtm, move |sender| {
+            if let Some(field) = sender.downcast_ref::<NSSearchField>() {
+                filter(saved.menu_groups(&field.stringValue().to_string()), &saved);
+            }
+        });
+        // SAFETY: the search target lives as long as the other menu targets.
+        unsafe {
+            field.setTarget(Some(&target));
+            field.setAction(Some(ActionTarget::action()));
+        }
+        self.menu_targets.borrow_mut().push(target);
+        items
+    }
+
     /// Pop up the overflow menu under "…" with the hidden items.
     pub fn show_overflow_menu(&self, current: Option<AnnotationTemplate>) {
         let Some(mtm) = MainThreadMarker::new() else { return };
@@ -661,28 +777,8 @@ impl Toolbar {
         if n >= self.slots.len() {
             return;
         }
-        let mut targets = Vec::new();
-        let on = self.on.clone();
-        let mut item = |title: &str, image: Option<Retained<NSImage>>, checked: bool, action: ToolbarAction| {
-            let h = on.clone();
-            let target = ActionTarget::new(mtm, move |_| h(action));
-            // SAFETY: the target is kept alive in `menu_targets`.
-            let it = unsafe {
-                NSMenuItem::initWithTitle_action_keyEquivalent(
-                    NSMenuItem::alloc(mtm),
-                    &NSString::from_str(title),
-                    Some(ActionTarget::action()),
-                    &NSString::new(),
-                )
-            };
-            unsafe { it.setTarget(Some(&target)) };
-            if let Some(img) = image {
-                it.setImage(Some(&img));
-            }
-            it.setState(if checked { NSControlStateValueOn } else { NSControlStateValueOff });
-            targets.push(target);
-            it
-        };
+        self.menu_targets.borrow_mut().clear();
+        let item = |title: &str, image, checked, action| self.menu_item(mtm, title, image, checked, action);
         let submenu = |title: &str, items: Vec<Retained<NSMenuItem>>| {
             let parent = unsafe {
                 NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -693,6 +789,7 @@ impl Toolbar {
                 )
             };
             let sub = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
+            sub.setAutoenablesItems(false);
             for i in &items {
                 sub.addItem(i);
             }
@@ -753,10 +850,7 @@ impl Toolbar {
                     for (title, entries) in
                         style_sections(self.last_target.get(), style, current, &self.templates.borrow())
                     {
-                        let items = entries
-                            .into_iter()
-                            .map(|(m, checked, a)| item(&m, template_swatch(a), checked, a))
-                            .collect();
+                        let items = self.style_items(mtm, (title, entries), 0);
                         menu.addItem(&submenu(tr(title), items));
                     }
                 }
@@ -810,7 +904,6 @@ impl Toolbar {
         if count > 0 && menu.itemAtIndex(count - 1).is_some_and(|i| i.isSeparatorItem()) {
             menu.removeItemAtIndex(count - 1);
         }
-        *self.menu_targets.borrow_mut() = targets;
         let b = self.more.bounds();
         let at = if self.more.isFlipped() {
             objc2_core_foundation::CGPoint::new(0.0, b.size.height + 4.0)
@@ -831,45 +924,16 @@ impl Toolbar {
         }
         let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(tr(Msg::ShapeStyle)));
         menu.setAutoenablesItems(false);
-        let mut targets = Vec::new();
-        for (i, (title, entries)) in sections.into_iter().enumerate() {
+        self.menu_targets.borrow_mut().clear();
+        for (i, section) in sections.into_iter().enumerate() {
             if i > 0 {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
-            // SAFETY: plain menu item without an action.
-            let header = unsafe {
-                NSMenuItem::initWithTitle_action_keyEquivalent(
-                    NSMenuItem::alloc(mtm),
-                    &NSString::from_str(tr(title)),
-                    None,
-                    &NSString::new(),
-                )
-            };
-            header.setEnabled(false);
-            menu.addItem(&header);
-            for (m, checked, action) in entries {
-                let h = self.on.clone();
-                let target = ActionTarget::new(mtm, move |_| h(action));
-                // SAFETY: the target is kept alive in `menu_targets`.
-                let it = unsafe {
-                    NSMenuItem::initWithTitle_action_keyEquivalent(
-                        NSMenuItem::alloc(mtm),
-                        &NSString::from_str(&m),
-                        Some(ActionTarget::action()),
-                        &NSString::new(),
-                    )
-                };
-                unsafe { it.setTarget(Some(&target)) };
-                if let Some(image) = template_swatch(action) {
-                    it.setImage(Some(&image));
-                }
-                it.setIndentationLevel(1);
-                it.setState(if checked { NSControlStateValueOn } else { NSControlStateValueOff });
-                targets.push(target);
-                menu.addItem(&it);
+            menu.addItem(&menu_label(mtm, section.0, 0));
+            for item in self.style_items(mtm, section, 1) {
+                menu.addItem(&item);
             }
         }
-        *self.menu_targets.borrow_mut() = targets;
         let b = self.shape_style.bounds();
         let at = if self.shape_style.isFlipped() {
             objc2_core_foundation::CGPoint::new(0.0, b.size.height + 4.0)
@@ -988,6 +1052,36 @@ impl Toolbar {
 /// action) entries.
 type StyleSection = (Msg, Vec<(String, bool, ToolbarAction)>);
 
+fn menu_label(mtm: MainThreadMarker, title: Msg, indent: isize) -> Retained<NSMenuItem> {
+    // SAFETY: a disabled label has no selector or target.
+    let label = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(tr(title)),
+            None,
+            &NSString::new(),
+        )
+    };
+    label.setEnabled(false);
+    label.setIndentationLevel(indent);
+    label
+}
+
+fn template_action_visible(action: ToolbarAction, groups: &TemplateMenuGroups, saved: &TemplateLibrary) -> bool {
+    match action {
+        ToolbarAction::UsePersonalTemplate { index, .. }
+        | ToolbarAction::EditTemplate(TemplateAction::Duplicate(index) | TemplateAction::TogglePinned(index)) => {
+            groups.indices().any(|i| i == index)
+        }
+        ToolbarAction::EditTemplate(TemplateAction::Rename | TemplateAction::Remove) => !groups.is_empty(),
+        ToolbarAction::EditTemplate(TemplateAction::Replace(template)) => {
+            groups.indices().any(|i| saved.entries()[i].template != template)
+        }
+        // Saving, importing and exporting operate on the entire library.
+        _ => true,
+    }
+}
+
 fn template_swatch(action: ToolbarAction) -> Option<Retained<NSImage>> {
     match action {
         ToolbarAction::UseTemplate(template) => Some(crate::icon::swatch_image(template.color(), 14.0)),
@@ -1043,7 +1137,8 @@ fn style_sections(
             ],
         ));
         let mut personal = Vec::new();
-        for index in saved.menu_indices() {
+        let indices = saved.menu_indices();
+        for &index in &indices {
             let named = &saved.entries()[index];
             let template = named.template;
             let size =
@@ -1065,7 +1160,7 @@ fn style_sections(
             edit(Msg::TemplateRename, TemplateAction::Rename);
             edit(Msg::TemplateRemove, TemplateAction::Remove);
             // Bind each command to the saved style, even with no active drawing tool.
-            for index in saved.menu_indices() {
+            for index in indices {
                 let named = &saved.entries()[index];
                 let title = lumora_core::i18n::trf(Msg::TemplateDuplicate, &[&named.name]);
                 personal.push((title, false, ToolbarAction::EditTemplate(TemplateAction::Duplicate(index))));
@@ -1076,9 +1171,7 @@ fn style_sections(
             personal.push((tr(Msg::TemplateExport).to_owned(), false, ToolbarAction::ExportTemplates));
         }
         personal.push((tr(Msg::TemplateImport).to_owned(), false, ToolbarAction::ImportTemplates));
-        if !personal.is_empty() {
-            out.push((Msg::TemplatePersonal, personal));
-        }
+        out.push((Msg::TemplatePersonal, personal));
     }
     out
 }
@@ -1161,6 +1254,53 @@ mod tests {
     }
 
     #[test]
+    fn personal_search_keeps_actions_in_sync_with_visible_source_slots() {
+        let mut saved = TemplateLibrary::default();
+        let one = AnnotationTemplate::red_arrow();
+        let two = AnnotationTemplate::blue_box();
+        assert!(saved.add("Hidden", one));
+        assert!(saved.add("QA A", two));
+        assert!(saved.add("QA B", one));
+        assert!(saved.toggle_pinned(2));
+        let (_, items) = style_sections(Tool::Arrow, Style::default(), Some(one), &saved)
+            .into_iter()
+            .find(|(title, _)| *title == Msg::TemplatePersonal)
+            .unwrap();
+        let visible = |query| {
+            let groups = saved.menu_groups(query);
+            items.iter().map(|row| row.2).filter(|&a| template_action_visible(a, &groups, &saved)).collect::<Vec<_>>()
+        };
+        let edit = ToolbarAction::EditTemplate;
+        assert_eq!(
+            visible("qa"),
+            vec![
+                ToolbarAction::UsePersonalTemplate { index: 2, template: one },
+                ToolbarAction::UsePersonalTemplate { index: 1, template: two },
+                edit(TemplateAction::Save(one)),
+                edit(TemplateAction::Replace(one)),
+                edit(TemplateAction::Rename),
+                edit(TemplateAction::Remove),
+                edit(TemplateAction::Duplicate(2)),
+                edit(TemplateAction::TogglePinned(2)),
+                edit(TemplateAction::Duplicate(1)),
+                edit(TemplateAction::TogglePinned(1)),
+                ToolbarAction::ExportTemplates,
+                ToolbarAction::ImportTemplates,
+            ]
+        );
+        assert_eq!(
+            items.iter().find(|r| r.2 == edit(TemplateAction::TogglePinned(2))).unwrap().0,
+            lumora_core::i18n::trf(Msg::TemplateUnpin, &[&"QA B"])
+        );
+        assert!(!visible("QA B").contains(&edit(TemplateAction::Replace(one))));
+        assert_eq!(
+            visible("no match"),
+            vec![edit(TemplateAction::Save(one)), ToolbarAction::ExportTemplates, ToolbarAction::ImportTemplates]
+        );
+        assert_eq!(visible(""), items.iter().map(|row| row.2).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn template_menu_follows_selection_and_slot_state() {
         let one = AnnotationTemplate::blue_box();
         let two = AnnotationTemplate::red_arrow();
@@ -1176,7 +1316,9 @@ mod tests {
             let entries = menu(tool, None, &saved, Msg::AnnotationTemplates);
             assert_eq!(entries.len(), 3);
             assert!(entries.iter().all(|(_, _, a)| matches!(a, ToolbarAction::UseTemplate(_))));
-            assert!(menu(tool, None, &saved, Msg::TemplatePersonal).is_empty());
+            let personal = menu(tool, None, &saved, Msg::TemplatePersonal);
+            assert_eq!(personal.len(), 1);
+            assert_eq!(personal[0].2, ToolbarAction::ImportTemplates);
         }
         let edit = ToolbarAction::EditTemplate;
         assert_eq!(menu(Tool::Rect, Some(one), &saved, Msg::TemplatePersonal)[0].2, edit(TemplateAction::Save(one)));
@@ -1191,14 +1333,17 @@ mod tests {
         assert_eq!(items[2].2, edit(TemplateAction::Save(two)));
         assert_eq!(items[3].2, edit(TemplateAction::Replace(two)));
         let manage = menu(Tool::Select, None, &saved, Msg::TemplatePersonal);
-        assert_eq!(manage.len(), 6);
+        assert_eq!(manage.len(), 10);
         assert_eq!(manage[2].2, edit(TemplateAction::Rename));
         assert_eq!(manage[3].2, edit(TemplateAction::Remove));
         for (i, named) in saved.entries().iter().enumerate() {
             let title = lumora_core::i18n::trf(Msg::TemplateDuplicate, &[&named.name]);
             assert!(title.contains(&named.name));
-            assert_eq!(manage[4 + i], (title, false, edit(TemplateAction::Duplicate(i))));
+            assert_eq!(manage[4 + 2 * i], (title, false, edit(TemplateAction::Duplicate(i))));
+            assert_eq!(manage[5 + 2 * i].2, edit(TemplateAction::TogglePinned(i)));
         }
+        assert_eq!(manage[8].2, ToolbarAction::ExportTemplates);
+        assert_eq!(manage[9].2, ToolbarAction::ImportTemplates);
         for i in 2..lumora_core::annotate::template::MAX_TEMPLATES {
             assert!(saved.add(&i.to_string(), two));
         }

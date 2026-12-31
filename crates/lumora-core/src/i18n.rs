@@ -378,6 +378,10 @@ messages! {
     TemplateHighlighter => "Yellow Highlighter", "黄色荧光笔", "黃色螢光筆";
     TemplateMine => "My Template", "我的模板", "我的範本";
     TemplatePersonal => "Personal Templates", "个人模板", "個人範本";
+    TemplateSearch => "Search by name", "按名称搜索", "依名稱搜尋";
+    TemplatePinned => "Pinned", "已置顶", "已置頂";
+    TemplateUnpinned => "Other Templates", "普通模板", "一般範本";
+    TemplateNoMatches => "No matching templates", "没有匹配的模板", "沒有符合的範本";
     TemplateSizeOpacity => "{0} pt · {1}% opacity", "{0} 磅 · 不透明度 {1}%", "{0} 點 · 不透明度 {1}%";
     TemplateSave => "Save New Template…", "保存新模板…", "儲存新範本…";
     TemplateDuplicate => "Duplicate “{0}”", "复制「{0}」", "複製「{0}」";

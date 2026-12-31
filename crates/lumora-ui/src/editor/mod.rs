@@ -842,7 +842,8 @@ impl State {
                     drop(ed);
                     // A modal may run the event loop. Hold no editor or toolbar borrow across it.
                     let previous = this.toolbar.annotation_templates();
-                    if let Some(updated) = templates::edit(this.mtm, action, &previous) {
+                    let groups = this.toolbar.template_groups();
+                    if let Some(updated) = templates::edit(this.mtm, action, &previous, &groups) {
                         (this.sink)(UiEvent::Editor {
                             id: this.id,
                             action: EditorAction::StoreTemplates { previous, updated },

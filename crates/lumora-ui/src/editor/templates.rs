@@ -1,7 +1,9 @@
 //! Native dialogs for editing a snapshot of the personal template list.
 //! The app publishes it to all windows only after the file has been saved.
 
-use lumora_core::annotate::template::{AnnotationTemplate, TemplateLibrary, MAX_NAME_CHARS, MAX_TEMPLATES};
+use lumora_core::annotate::template::{
+    AnnotationTemplate, TemplateLibrary, TemplateMenuGroups, MAX_NAME_CHARS, MAX_TEMPLATES,
+};
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{tr, trf, Msg};
 use objc2::{MainThreadMarker, MainThreadOnly};
@@ -22,7 +24,15 @@ pub enum TemplateAction {
 
 /// Keep Cancel as the default for destructive operations. Only personal
 /// templates can be selected, never one of the built-ins.
-fn choose(mtm: MainThreadMarker, action: TemplateAction, saved: &TemplateLibrary) -> Option<usize> {
+fn choose(
+    mtm: MainThreadMarker,
+    action: TemplateAction,
+    saved: &TemplateLibrary,
+    groups: &TemplateMenuGroups,
+) -> Option<usize> {
+    if groups.is_empty() {
+        return None;
+    }
     let (prompt, confirm) = match action {
         TemplateAction::Rename => (Msg::TemplateRenamePrompt, Msg::TemplateConfirmRename),
         TemplateAction::Remove => (Msg::TemplateDeletePrompt, Msg::Delete),
@@ -36,8 +46,8 @@ fn choose(mtm: MainThreadMarker, action: TemplateAction, saved: &TemplateLibrary
         cg_rect(Rect::new(0.0, 0.0, 300.0, 26.0)),
         false,
     );
-    for entry in saved.entries() {
-        popup.addItemWithTitle(&NSString::from_str(&entry.name));
+    for index in groups.indices() {
+        popup.addItemWithTitle(&NSString::from_str(&saved.entries().get(index)?.name));
     }
     alert.setAccessoryView(Some(&popup));
     alert.window().setInitialFirstResponder(Some(&popup));
@@ -50,7 +60,8 @@ fn choose(mtm: MainThreadMarker, action: TemplateAction, saved: &TemplateLibrary
     if alert.runModal() != NSAlertSecondButtonReturn {
         return None;
     }
-    usize::try_from(popup.indexOfSelectedItem()).ok().filter(|i| *i < saved.entries().len())
+    let position = usize::try_from(popup.indexOfSelectedItem()).ok()?;
+    groups.indices().nth(position)
 }
 
 fn name(mtm: MainThreadMarker, initial: &str, mut apply: impl FnMut(&str) -> bool) -> Option<()> {
@@ -80,7 +91,12 @@ fn show_limit(mtm: MainThreadMarker) {
     alert.runModal();
 }
 
-pub(super) fn edit(mtm: MainThreadMarker, action: TemplateAction, saved: &TemplateLibrary) -> Option<TemplateLibrary> {
+pub(super) fn edit(
+    mtm: MainThreadMarker,
+    action: TemplateAction,
+    saved: &TemplateLibrary,
+    groups: &TemplateMenuGroups,
+) -> Option<TemplateLibrary> {
     if saved.is_full() && matches!(action, TemplateAction::Save(_) | TemplateAction::Duplicate(_)) {
         show_limit(mtm);
         return None;
@@ -97,14 +113,14 @@ pub(super) fn edit(mtm: MainThreadMarker, action: TemplateAction, saved: &Templa
             updated.toggle_pinned(index);
         }
         TemplateAction::Rename => {
-            let index = choose(mtm, action, saved)?;
+            let index = choose(mtm, action, saved, groups)?;
             name(mtm, &saved.entries()[index].name, |s| updated.rename(index, s))?;
         }
         TemplateAction::Replace(template) => {
-            updated.replace(choose(mtm, action, saved)?, template);
+            updated.replace(choose(mtm, action, saved, groups)?, template);
         }
         TemplateAction::Remove => {
-            updated.remove(choose(mtm, action, saved)?);
+            updated.remove(choose(mtm, action, saved, groups)?);
         }
     }
     (updated != *saved).then_some(updated)

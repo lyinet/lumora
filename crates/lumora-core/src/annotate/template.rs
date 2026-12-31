@@ -170,11 +170,28 @@ pub struct NamedTemplate {
     pub template: AnnotationTemplate,
 }
 
-/// Insertion order is also the order in both editor menus.
+/// Entries stay in storage order even when a menu is sorted or filtered.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TemplateLibrary {
     entries: Vec<NamedTemplate>,
     metadata: Vec<TemplateMetadata>,
+}
+
+/// Source indices for the visible groups, in display order within each group.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TemplateMenuGroups {
+    pub pinned: Vec<usize>,
+    pub unpinned: Vec<usize>,
+}
+
+impl TemplateMenuGroups {
+    pub fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.pinned.iter().chain(&self.unpinned).copied()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pinned.is_empty() && self.unpinned.is_empty()
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -354,6 +371,18 @@ impl TemplateLibrary {
             })
         });
         indices
+    }
+
+    /// Match only the saved name, using the same lowercase convention as
+    /// name uniqueness. Filtering never renumbers the slots used by actions.
+    pub fn menu_groups(&self, query: &str) -> TemplateMenuGroups {
+        let query = query.trim().to_lowercase();
+        let (pinned, unpinned) = self
+            .menu_indices()
+            .into_iter()
+            .filter(|&i| query.is_empty() || self.entries[i].name.to_lowercase().contains(&query))
+            .partition(|&i| self.is_pinned(i));
+        TemplateMenuGroups { pinned, unpinned }
     }
 
     pub fn is_pinned(&self, index: usize) -> bool {
@@ -867,6 +896,8 @@ mod tests {
         let mut library = TemplateLibrary::load(&path, "我的範本").unwrap();
         assert_eq!(library.entries()[0].name, "我的範本");
         assert_eq!(library.entries()[0].template, AnnotationTemplate::red_arrow());
+        assert_eq!(library.menu_groups("範本"), TemplateMenuGroups { pinned: vec![], unpinned: vec![0] });
+        assert!(library.menu_groups("arrow").is_empty());
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(library.add("Review", AnnotationTemplate::blue_box()));
         let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
@@ -1314,6 +1345,55 @@ mod tests {
     }
 
     #[test]
+    fn menu_search_keeps_recency_ties_and_group_boundaries_in_source_indices() {
+        let mut library = TemplateLibrary::default();
+        assert!(library.menu_groups("").is_empty());
+        for name in ["Review A", "Other", "REVIEW B", "Préview", "ReView C", "review D", "Review E", "审阅 Review F"]
+        {
+            assert!(library.add(name, AnnotationTemplate::red_arrow()));
+        }
+        for index in [1, 2, 4] {
+            assert!(library.toggle_pinned(index));
+        }
+        for (index, time) in [(1, 100), (2, 10), (4, 20), (5, 90), (6, 90)] {
+            assert!(library.mark_used_at(index, time));
+        }
+        let before = library.clone();
+        assert_eq!(
+            library.menu_groups("  rEvIeW  "),
+            TemplateMenuGroups { pinned: vec![4, 2], unpinned: vec![5, 6, 0, 7] }
+        );
+        assert_eq!(library.menu_groups(" \t ").indices().collect::<Vec<_>>(), library.menu_indices());
+        assert_eq!(library.menu_groups("THE"), TemplateMenuGroups { pinned: vec![1], unpinned: vec![] });
+        assert_eq!(library.menu_groups("RÉV"), TemplateMenuGroups { pinned: vec![], unpinned: vec![3] });
+        assert_eq!(library.menu_groups("审阅").indices().collect::<Vec<_>>(), vec![7]);
+        assert!(library.menu_groups("red arrow").is_empty());
+        assert_eq!(library, before);
+    }
+
+    #[test]
+    fn filtered_actions_target_original_slots_after_pinning_and_deletion() {
+        let mut library = TemplateLibrary::default();
+        assert!(library.add("Keep", AnnotationTemplate::yellow_highlighter()));
+        assert!(library.add("QA A", AnnotationTemplate::red_arrow()));
+        assert!(library.add("QA B", AnnotationTemplate::blue_box()));
+        assert!(library.toggle_pinned(2));
+        let visible = library.menu_groups("qa");
+        let first = visible.indices().next().unwrap();
+        assert_eq!(library.entries()[first].template, AnnotationTemplate::blue_box());
+        assert!(library.mark_used_at(first, 42));
+        assert!(library.toggle_pinned(first));
+        assert_eq!(library.menu_groups("qa").unpinned, vec![2, 1]);
+        assert!(library.rename(first, "QA renamed"));
+        assert!(library.duplicate(first));
+        assert_eq!(library.entries()[3].name, "QA renamed (2)");
+        assert!(library.remove(visible.indices().nth(1).unwrap()));
+        assert_eq!(library.entries()[0].name, "Keep");
+        assert_eq!(library.entries()[1].name, "QA renamed");
+        assert_eq!(library.menu_groups("qa").unpinned, vec![1, 2]);
+    }
+
+    #[test]
     fn pinned_and_recent_templates_sort_stably_and_round_trip_metadata() {
         let dir = std::env::temp_dir().join(format!("template-recency-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
@@ -1357,9 +1437,13 @@ mod tests {
         let loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
         assert_eq!(loaded.menu_indices(), vec![0, 1]);
         assert!(!loaded.is_pinned(0));
+        assert_eq!(loaded.menu_groups(""), TemplateMenuGroups { pinned: vec![], unpinned: vec![0, 1] });
+        assert_eq!(loaded.menu_groups("ECON").unpinned, vec![1]);
         let (imported, report) = TemplateLibrary::default().import_json(&path).unwrap();
         assert_eq!(report, TemplateImportReport { imported: 2, skipped: 0 });
         assert_eq!(imported, loaded);
+        assert_eq!(imported.menu_groups("second"), loaded.menu_groups("second"));
+        assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(&old).unwrap());
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }
