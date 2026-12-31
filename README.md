@@ -61,7 +61,11 @@ These interface illustrations use sample content. The editor and subtitle views 
 
 ### Annotation styles
 
-In the current source, select an annotation or choose a drawing tool. Open **Shape Style** with the sliders button. The menu changes with the shape.
+In the current source, select an annotation or choose a drawing tool. Click the sliders button for **Styles and Templates**. The menu changes with the shape.
+
+Under **Annotation Templates**, choose a red arrow, blue rounded box or yellow highlighter. On narrow windows, look under **…**. Choosing a template clears the selection and sets up your next annotation. Existing marks and undo history stay intact.
+
+To reuse a look across screenshots, select a colored annotation or configure a drawing tool with nothing selected. Choose **Save as My Template**. The single custom slot supports **Replace My Template** and **Delete My Template**. Lumora stores the tool and its appearance in `annotation-template.json` beside the local settings. It saves no image, text or coordinates. Finish cropping before choosing a template.
 
 | Control | Effect |
 |---|---|

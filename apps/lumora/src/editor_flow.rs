@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
+use lumora_core::annotate::template::{AnnotationTemplate, TEMPLATE_FILE};
 use lumora_core::geometry::{Rect, Size};
 use lumora_core::i18n::Msg;
 use lumora_ui::editor::EditorWindow;
@@ -38,11 +39,29 @@ impl App {
         let beautify = beautify.unwrap_or_else(|| self.settings.borrow().beautify.clone());
         let editor = EditorWindow::show(self.mtm, id, image, scale, &name, beautify, document, self.sink.clone());
         editor.set_ai_enabled(self.settings.borrow().ai.enabled);
+        if let Some(path) = &self.settings_path {
+            editor.set_annotation_template(AnnotationTemplate::load(&path.with_file_name(TEMPLATE_FILE)));
+        }
         self.editors.borrow_mut().insert(id, editor);
     }
 
     pub fn on_editor(self: &Rc<Self>, id: u64, action: EditorAction) {
         match action {
+            EditorAction::StoreTemplate(saved) => {
+                let stored = self
+                    .settings_path
+                    .as_ref()
+                    .is_some_and(|path| AnnotationTemplate::store(&path.with_file_name(TEMPLATE_FILE), saved).is_ok());
+                if !stored {
+                    self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
+                    return;
+                }
+                for editor in self.editors.borrow().values() {
+                    editor.set_annotation_template(saved);
+                }
+                let message = if saved.is_some() { Msg::TemplateSaved } else { Msg::TemplateRemoved };
+                self.notify(Notice::Success(message), None);
+            }
             EditorAction::Copied(_) => self.notify(Notice::Success(Msg::ToastCopied), None),
             EditorAction::Save(img) => self.write_annotated(id, img, true),
             EditorAction::AiWrite(req) => self.on_ai_write(id, *req),

@@ -16,6 +16,7 @@ use std::rc::Rc;
 use lumora_core::annotate::editor::{Tool, ToolOptions};
 use lumora_core::annotate::shape::RedactMode;
 use lumora_core::annotate::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style, OPACITY_MAX, OPACITY_MIN, PALETTE};
+use lumora_core::annotate::AnnotationTemplate;
 use lumora_core::color::Rgb8;
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{tr, Msg};
@@ -45,7 +46,9 @@ pub enum ToolbarAction {
     Width(StrokeWidth),
     /// Opacity in percent (10–100), from the slider on mouse-up.
     Opacity(u8),
-    /// Pop up the shape-style menu (fill, …).
+    UseTemplate(AnnotationTemplate),
+    StoreTemplate(Option<AnnotationTemplate>),
+    /// Pop up the styles and templates menu.
     ShapeStyleMenu,
     Fill(Fill),
     Heads(ArrowHeads),
@@ -77,7 +80,7 @@ enum SlotKind {
     Custom,
     Widths,
     Opacity,
-    /// The shape-style menu button (fill, …).
+    /// The styles and templates menu button.
     ShapeStyle,
     /// The active tool's options (checkbox, redaction mode, crop buttons).
     Options,
@@ -162,6 +165,7 @@ pub struct Toolbar {
     last_has_selection: Cell<bool>,
     /// What the style bar styles: the selection's kind, else the tool.
     last_target: Cell<Tool>,
+    saved_template: Cell<Option<AnnotationTemplate>>,
     menu_targets: RefCell<Vec<Retained<ActionTarget>>>,
 }
 
@@ -583,6 +587,7 @@ impl Toolbar {
             last: Cell::new(None),
             last_has_selection: Cell::new(false),
             last_target: Cell::new(Tool::default()),
+            saved_template: Cell::new(None),
             menu_targets: RefCell::new(Vec::new()),
         };
         toolbar.fit(width);
@@ -630,8 +635,12 @@ impl Toolbar {
         without_actions(|| self.pill.setHidden(!pill_shown));
     }
 
+    pub fn set_annotation_template(&self, saved: Option<AnnotationTemplate>) {
+        self.saved_template.set(saved);
+    }
+
     /// Pop up the overflow menu under "…" with the hidden items.
-    pub fn show_overflow_menu(&self) {
+    pub fn show_overflow_menu(&self, current: Option<AnnotationTemplate>) {
         let Some(mtm) = MainThreadMarker::new() else { return };
         let (tool, style, options) = match self.last.get() {
             Some(l) => l,
@@ -730,8 +739,13 @@ impl Toolbar {
                     menu.addItem(&w);
                 }
                 SlotKind::ShapeStyle => {
-                    for (title, entries) in style_sections(self.last_target.get(), style) {
-                        let items = entries.into_iter().map(|(m, checked, a)| item(tr(m), None, checked, a)).collect();
+                    for (title, entries) in
+                        style_sections(self.last_target.get(), style, current, self.saved_template.get())
+                    {
+                        let items = entries
+                            .into_iter()
+                            .map(|(m, checked, a)| item(&style_title(m, a), template_swatch(a), checked, a))
+                            .collect();
                         menu.addItem(&submenu(tr(title), items));
                     }
                 }
@@ -795,12 +809,12 @@ impl Toolbar {
         menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(&self.more));
     }
 
-    /// Pop up the shape-style menu under its button: a disabled header per
+    /// Pop up styles and templates under the button with a disabled header per
     /// section, then its choices with a check mark on the current one.
-    pub fn show_style_menu(&self) {
+    pub fn show_style_menu(&self, current: Option<AnnotationTemplate>) {
         let Some(mtm) = MainThreadMarker::new() else { return };
         let Some((_, style, _)) = self.last.get() else { return };
-        let sections = style_sections(self.last_target.get(), style);
+        let sections = style_sections(self.last_target.get(), style, current, self.saved_template.get());
         if sections.is_empty() {
             return;
         }
@@ -829,12 +843,15 @@ impl Toolbar {
                 let it = unsafe {
                     NSMenuItem::initWithTitle_action_keyEquivalent(
                         NSMenuItem::alloc(mtm),
-                        &NSString::from_str(tr(m)),
+                        &NSString::from_str(&style_title(m, action)),
                         Some(ActionTarget::action()),
                         &NSString::new(),
                     )
                 };
                 unsafe { it.setTarget(Some(&target)) };
+                if let Some(image) = template_swatch(action) {
+                    it.setImage(Some(&image));
+                }
                 it.setIndentationLevel(1);
                 it.setState(if checked { NSControlStateValueOn } else { NSControlStateValueOff });
                 targets.push(target);
@@ -948,7 +965,9 @@ impl Toolbar {
         self.custom.setEnabled(colorful && !crop);
         self.widths.setEnabled(!crop && tool != Tool::Redact && tool != Tool::Spotlight);
         self.opacity.setEnabled(colorful && !crop);
-        self.shape_style.setEnabled(!style_sections(target, style).is_empty());
+        // Templates can arm a drawing tool even when this tool has no style
+        // controls. Never discard a pending crop by switching via a template.
+        self.shape_style.setEnabled(!crop);
         self.undo.setEnabled(can_undo);
         self.redo.setEnabled(can_redo);
     }
@@ -958,10 +977,28 @@ impl Toolbar {
 /// action) entries.
 type StyleSection = (Msg, Vec<(Msg, bool, ToolbarAction)>);
 
-/// The shape-style options for annotations of kind `target` (the selection's
-/// kind, else the tool). Empty when the kind has none (the button is
-/// disabled). Shared by the pop-up menu and the "…" overflow menu.
-fn style_sections(target: Tool, style: Style) -> Vec<StyleSection> {
+fn template_swatch(action: ToolbarAction) -> Option<Retained<NSImage>> {
+    match action {
+        ToolbarAction::UseTemplate(template) => Some(crate::icon::swatch_image(template.color(), 14.0)),
+        _ => None,
+    }
+}
+
+fn style_title(msg: Msg, action: ToolbarAction) -> String {
+    if let (Msg::TemplateMine, ToolbarAction::UseTemplate(template)) = (msg, action) {
+        return lumora_core::i18n::trf(msg, &[&tr(tool_tip(template.tool())), &template.color().hex()]);
+    }
+    tr(msg).to_owned()
+}
+
+/// Shared by the pop-up menu and the "…" overflow menu. Build only on
+/// opening, so selection changes and edits in other windows are reflected.
+fn style_sections(
+    target: Tool,
+    style: Style,
+    current: Option<AnnotationTemplate>,
+    saved: Option<AnnotationTemplate>,
+) -> Vec<StyleSection> {
     let mut out = Vec::new();
     if target.uses_fill() {
         let msgs = [Msg::FillNone, Msg::FillSolid, Msg::FillTranslucent];
@@ -978,6 +1015,25 @@ fn style_sections(target: Tool, style: Style) -> Vec<StyleSection> {
         let msgs = [Msg::DashSolid, Msg::DashDashed, Msg::DashDotted];
         let entries = Dash::ALL.iter().zip(msgs).map(|(d, m)| (m, style.dash == *d, ToolbarAction::Dash(*d))).collect();
         out.push((Msg::SectionLine, entries));
+    }
+    if target != Tool::Crop {
+        let entry = |msg, template| (msg, current == Some(template), ToolbarAction::UseTemplate(template));
+        let mut entries = vec![
+            entry(Msg::TemplateArrow, AnnotationTemplate::red_arrow()),
+            entry(Msg::TemplateBox, AnnotationTemplate::blue_box()),
+            entry(Msg::TemplateHighlighter, AnnotationTemplate::yellow_highlighter()),
+        ];
+        if let Some(template) = saved {
+            entries.push(entry(Msg::TemplateMine, template));
+        }
+        if let Some(template) = current.filter(|t| Some(*t) != saved) {
+            let msg = if saved.is_some() { Msg::TemplateReplace } else { Msg::TemplateSave };
+            entries.push((msg, false, ToolbarAction::StoreTemplate(Some(template))));
+        }
+        if saved.is_some() {
+            entries.push((Msg::TemplateRemove, false, ToolbarAction::StoreTemplate(None)));
+        }
+        out.push((Msg::AnnotationTemplates, entries));
     }
     out
 }
@@ -1035,4 +1091,36 @@ fn fade(view: &NSView, visible: bool) {
     NSAnimationContext::currentContext().setDuration(motion::HOVER_FADE);
     view.animator().setAlphaValue(1.0);
     NSAnimationContext::endGrouping();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn template_menu_follows_selection_and_slot_state() {
+        let saved = AnnotationTemplate::blue_box();
+        let current = AnnotationTemplate::red_arrow();
+        let actions = |target, current, saved| {
+            style_sections(target, Style::default(), current, saved)
+                .into_iter()
+                .find(|(title, _)| *title == Msg::AnnotationTemplates)
+                .map(|(_, entries)| entries)
+                .unwrap_or_default()
+        };
+        assert!(actions(Tool::Crop, None, Some(saved)).is_empty());
+        for tool in Tool::ALL.into_iter().filter(|t| *t != Tool::Crop) {
+            let entries = actions(tool, None, None);
+            assert_eq!(entries.len(), 3);
+            assert!(entries.iter().all(|(_, _, a)| matches!(a, ToolbarAction::UseTemplate(_))));
+        }
+        let fresh = actions(Tool::Arrow, Some(current), None);
+        assert!(fresh.contains(&(Msg::TemplateSave, false, ToolbarAction::StoreTemplate(Some(current)))));
+        let occupied = actions(Tool::Arrow, Some(current), Some(saved));
+        assert!(occupied.contains(&(Msg::TemplateReplace, false, ToolbarAction::StoreTemplate(Some(current)))));
+        assert!(occupied.contains(&(Msg::TemplateRemove, false, ToolbarAction::StoreTemplate(None))));
+        let same = actions(Tool::Rect, Some(saved), Some(saved));
+        assert!(same.contains(&(Msg::TemplateMine, true, ToolbarAction::UseTemplate(saved))));
+        assert!(!same.iter().any(|(msg, _, _)| *msg == Msg::TemplateReplace));
+    }
 }

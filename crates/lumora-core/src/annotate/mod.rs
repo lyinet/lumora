@@ -1,6 +1,7 @@
 //! The annotation editor's model, independent of AppKit.
 //!
 //! * [`style`] — the curated palette, three stroke widths and opacity.
+//! * [`template`] — reusable drawing tools and their appearance.
 //! * [`path`] — vector paths, Bézier sampling, freehand smoothing and the
 //!   tapered arrow outline.
 //! * [`shape`] — what each annotation kind stores; bounds, hit-testing,
@@ -20,9 +21,11 @@ pub mod path;
 pub mod render;
 pub mod shape;
 pub mod style;
+pub mod template;
 
 pub use document::{Annotation, AnnotationId, Command, Document};
 pub use editor::{Editor, Effect, Input, Key, Tool, ToolOptions};
 pub use render::RenderOp;
 pub use shape::{EditHandle, RedactMode, Shape};
 pub use style::{ArrowHeads, Dash, Fill, StrokeWidth, Style, OPACITY_MAX, OPACITY_MIN, PALETTE};
+pub use template::AnnotationTemplate;

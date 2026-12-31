@@ -48,6 +48,7 @@ use lumora_core::annotate::document::{Annotation, AnnotationId};
 use lumora_core::annotate::editor::{Editor, Effect, Input, Key, Tool};
 use lumora_core::annotate::render::{ops_bounds, render as render_ops};
 use lumora_core::annotate::shape::{RedactMode, Shape};
+use lumora_core::annotate::AnnotationTemplate;
 use lumora_core::beautify::{preview_geometry, Adjust, Background, BeautifyStyle, Preset, Rgba};
 use lumora_core::geometry::{Point, Rect, Size};
 use lumora_core::i18n::{tr, trf, Msg};
@@ -205,6 +206,11 @@ pub fn flatten_document(
 }
 
 impl EditorWindow {
+    /// Refresh the menu in this window without changing its drawing defaults.
+    pub fn set_annotation_template(&self, saved: Option<AnnotationTemplate>) {
+        self.state.toolbar.set_annotation_template(saved);
+    }
+
     /// Adopt a beautify style changed elsewhere (Settings, another
     /// editor): updates the panel, the live preview and later exports.
     /// Emits nothing.
@@ -806,9 +812,16 @@ impl State {
                 ToolbarAction::Fill(f) => ed.set_fill(f),
                 ToolbarAction::Heads(h) => ed.set_heads(h),
                 ToolbarAction::Dash(d) => ed.set_dash(d),
-                ToolbarAction::ShapeStyleMenu => {
+                ToolbarAction::UseTemplate(template) => ed.use_template(template),
+                ToolbarAction::StoreTemplate(saved) => {
                     drop(ed);
-                    this.toolbar.show_style_menu();
+                    (this.sink)(UiEvent::Editor { id: this.id, action: EditorAction::StoreTemplate(saved) });
+                    Effect::None
+                }
+                ToolbarAction::ShapeStyleMenu => {
+                    let current = ed.annotation_template();
+                    drop(ed);
+                    this.toolbar.show_style_menu(current);
                     Effect::None
                 }
                 ToolbarAction::Toggle(on) => {
@@ -861,8 +874,9 @@ impl State {
                     Effect::None
                 }
                 ToolbarAction::More => {
+                    let current = ed.annotation_template();
                     drop(ed);
-                    this.toolbar.show_overflow_menu();
+                    this.toolbar.show_overflow_menu(current);
                     Effect::None
                 }
             }

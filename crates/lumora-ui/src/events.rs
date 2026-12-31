@@ -130,6 +130,8 @@ impl std::fmt::Debug for EditorImage {
 /// What the annotation editor tells the app.
 #[derive(Debug)]
 pub enum EditorAction {
+    /// Save, replace or remove the local annotation template.
+    StoreTemplate(Option<lumora_core::annotate::AnnotationTemplate>),
     /// ⌘C: the flattened image is already on the clipboard.
     Copied(EditorImage),
     /// ⌘S: write this over the capture's file.

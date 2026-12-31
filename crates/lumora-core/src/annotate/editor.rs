@@ -20,6 +20,7 @@ use super::path::{append_smoothed, simplify, snap_angle, within_gap};
 use super::render::{render, RenderOp};
 use super::shape::{resize_rect, EditHandle, RedactMode, Shape};
 use super::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style};
+use super::template::AnnotationTemplate;
 use crate::color::Rgb8;
 use crate::selection::constrain_aspect;
 
@@ -328,6 +329,38 @@ impl Editor {
         if tool == Tool::Crop {
             self.selected = None;
         }
+        Effect::Redraw
+    }
+
+    /// Capture the actual selection (including after undo), or the active
+    /// drawing tool. A selection's options can differ from toolbar defaults.
+    pub fn annotation_template(&self) -> Option<AnnotationTemplate> {
+        if self.is_interacting() {
+            return None;
+        }
+        if let Some(a) = self.selected.and_then(|id| self.doc.get(id)) {
+            let mut options = self.options;
+            match &a.shape {
+                Shape::Arrow { control, .. } => options.curved_arrow = control.is_some(),
+                Shape::Rect { rounded, .. } => options.rounded_rect = *rounded,
+                Shape::Text { background, .. } => options.text_background = *background,
+                _ => {}
+            }
+            AnnotationTemplate::capture(Tool::for_shape(&a.shape), a.style, options)
+        } else {
+            AnnotationTemplate::capture(self.tool, self.style, self.options)
+        }
+    }
+
+    /// Arm the next drawing without restyling the last annotation, losing
+    /// an unapplied crop or interrupting a gesture. No document history entry.
+    pub fn use_template(&mut self, template: AnnotationTemplate) -> Effect {
+        if self.tool == Tool::Crop || self.is_interacting() {
+            return Effect::None;
+        }
+        self.selected = None;
+        self.set_tool(template.tool());
+        template.apply(&mut self.style, &mut self.options);
         Effect::Redraw
     }
 
