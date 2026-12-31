@@ -693,6 +693,8 @@ mod tests {
         let mut s = Settings::default();
         s.general.save_folder = Some(PathBuf::from("/tmp/caps"));
         s.recording.microphone = true;
+        s.history.retention = crate::history::Retention::Days180;
+        s.history.protect_tagged = false;
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), s);
         // Corrupt file is backed up and defaults returned.
@@ -708,9 +710,9 @@ mod tests {
         let s = Settings::from_toml("[general]\nplay_sounds = false\n[shortcuts]\ncapture_area = \"⌥⇧4\"\n").unwrap();
         assert_eq!(s.shortcuts.capture_text, "⌥⇧2".parse().ok());
         assert!(!s.general.open_editor_after_capture);
-        assert_eq!(s.general.language, LanguagePref::System);
+        assert_eq!(s.general.language, LanguagePref::English);
         let t = Settings::default().to_toml().unwrap();
-        assert!(t.contains("language = \"system\""));
+        assert!(t.contains("language = \"en\""));
         assert!(t.contains("capture_text = \"⌥⇧2\""));
     }
 
@@ -770,6 +772,7 @@ mod tests {
         use crate::history::Retention;
         let s = Settings::from_toml("[shortcuts]\nopen_folder = \"⌥⇧O\"\n[recording]\nfps = 30\n").unwrap();
         assert_eq!(s.history.retention, Retention::KeepAll);
+        assert!(s.history.protect_favorites && s.history.protect_tagged);
         assert_eq!(s.shortcuts.history, "⌥⇧H".parse().ok());
         assert_eq!(s.shortcuts.scrolling_capture, "⌥⇧S".parse().ok());
         let mut t = Settings::default();

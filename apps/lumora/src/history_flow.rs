@@ -29,6 +29,7 @@ use objc2_core_graphics::CGImage;
 use crate::app::{on_main, App, CaptureRecord, Editable, Notice};
 use crate::system;
 
+mod retention;
 mod trash;
 
 /// Images OCR'd per backfill batch before the window is updated.
@@ -81,6 +82,8 @@ pub struct HistoryState {
     copy_request: u64,
     refresh_running: bool,
     refresh_again: bool,
+    cleanup_running: bool,
+    pending_preferences: usize,
 }
 
 fn utility() -> dispatch2::DispatchRetained<DispatchQueue> {
@@ -273,12 +276,12 @@ impl App {
     }
 
     fn show_history_snapshot(self: &Rc<Self>) {
-        let retention = self.settings.borrow().history.retention;
+        let policy = self.settings.borrow().history;
         {
             let h = self.history.borrow();
             if let Some(w) = h.window.as_ref() {
-                let expired = history::expired_count_sorted(&h.snapshot, system::unix_now(), retention);
-                w.set_snapshot(h.snapshot.clone(), expired, retention.days().unwrap_or(0));
+                let expired = policy.cleanup_count_sorted(&h.snapshot, system::unix_now());
+                w.set_snapshot(h.snapshot.clone(), expired, policy.retention.days().unwrap_or(0));
             }
         }
         self.continue_history_ocr();
@@ -500,15 +503,19 @@ impl App {
         failure: Msg,
         update: impl FnOnce(&mut HistoryIndex, &Path) -> std::io::Result<bool> + Send + 'static,
     ) {
+        self.history.borrow_mut().pending_preferences += 1;
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
         user_initiated().exec_async(move || {
             let result =
                 shared.lock().unwrap_or_else(|p| p.into_inner()).save_preferences(|index| update(index, &index_path));
-            on_main(move |app| match result {
-                Ok(snapshot) if app.history_open() => app.history_loaded(snapshot),
-                Ok(_) => {}
-                Err(_) => app.notify(Notice::Error(failure), None),
+            on_main(move |app| {
+                app.history.borrow_mut().pending_preferences -= 1;
+                match result {
+                    Ok(snapshot) if app.history_open() => app.history_loaded(snapshot),
+                    Ok(_) => {}
+                    Err(_) => app.notify(Notice::Error(failure), None),
+                }
             });
         });
     }
@@ -816,27 +823,6 @@ impl App {
         }
     }
 
-    fn history_trash_expired(self: &Rc<Self>) {
-        let retention = self.settings.borrow().history.retention;
-        let Some(days) = retention.days() else { return };
-        let snapshot = self.history.borrow().snapshot.clone();
-        let items = history::expired(&snapshot, system::unix_now(), retention);
-        if items.is_empty() {
-            return;
-        }
-        let n = items.len();
-        let confirmed = lumora_ui::util::confirm_alert(
-            self.mtm,
-            &trf(Msg::HistoryRetentionConfirmTitle, &[&n, &days]),
-            tr(Msg::HistoryRetentionConfirmDetail),
-            tr(Msg::HistoryMoveToTrash),
-            tr(Msg::HistoryCancel),
-        );
-        if confirmed {
-            self.history_trash(items);
-        }
-    }
-
     /// Trash each item's files (on main: `NSFileManager` is quick for local
     /// files), forget them, and refresh.
     fn history_trash<'a>(self: &Rc<Self>, items: impl IntoIterator<Item = &'a HistoryItem>) {
@@ -850,19 +836,23 @@ impl App {
                 FileMove::Failed
             }
         });
-        if let Some(name) = batch.first_failure {
-            let detail = if batch.moved_any {
-                trf(Msg::HistoryTrashPartialDetail, &[&name])
-            } else {
-                trf(Msg::HistoryTrashFailedDetail, &[&name])
-            };
-            self.notify(Notice::Error(Msg::HistoryTrashFailed), Some(detail));
-        }
+        self.history_trash_feedback(&batch);
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
         utility().exec_async(move || {
             with_index(&shared, &index_path, |idx, _| ((), idx.remove_many(&batch.gone)));
             on_main(|app| app.refresh_history());
         });
+    }
+
+    fn history_trash_feedback(&self, batch: &trash::Batch) {
+        if let Some(name) = &batch.first_failure {
+            let detail = if batch.moved_any {
+                trf(Msg::HistoryTrashPartialDetail, &[name])
+            } else {
+                trf(Msg::HistoryTrashFailedDetail, &[name])
+            };
+            self.notify(Notice::Error(Msg::HistoryTrashFailed), Some(detail));
+        }
     }
 }

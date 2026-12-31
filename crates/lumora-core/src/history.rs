@@ -15,7 +15,7 @@
 //!
 //! Deleting from history only ever moves files to the Trash; this module
 //! just says which files belong to an item ([`HistoryItem::files`]) and which
-//! items a retention setting would remove ([`expired`]).
+//! items and files a cleanup would move ([`HistorySettings::cleanup_preview`]).
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -28,9 +28,11 @@ use thiserror::Error;
 use crate::i18n::{Language, Msg};
 
 mod browse;
+mod cleanup;
 mod text;
 mod thumbnails;
 pub use browse::{HistorySearch, ThumbnailCache};
+pub use cleanup::CleanupPreview;
 pub use thumbnails::{visit_thumbnails, write_thumbnail};
 
 /// Current `history.json` schema.
@@ -557,16 +559,19 @@ pub enum Retention {
     Days30,
     #[serde(rename = "90d")]
     Days90,
+    #[serde(rename = "180d")]
+    Days180,
 }
 
 impl Retention {
-    pub const ALL: [Retention; 3] = [Retention::KeepAll, Retention::Days30, Retention::Days90];
+    pub const ALL: [Retention; 4] = [Self::KeepAll, Self::Days30, Self::Days90, Self::Days180];
 
     pub fn days(self) -> Option<u64> {
         match self {
             Retention::KeepAll => None,
             Retention::Days30 => Some(30),
             Retention::Days90 => Some(90),
+            Retention::Days180 => Some(180),
         }
     }
 
@@ -580,19 +585,28 @@ impl Retention {
             Retention::KeepAll => Msg::HistoryKeepAll,
             Retention::Days30 => Msg::HistoryKeep30,
             Retention::Days90 => Msg::HistoryKeep90,
+            Retention::Days180 => Msg::HistoryKeep180,
         }
     }
 }
 
 /// `[history]` in `settings.toml`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistorySettings {
     pub retention: Retention,
+    pub protect_favorites: bool,
+    pub protect_tagged: bool,
 }
 
-/// Banner count for a newest-first snapshot (see [`HistoryIndex::sort`]).
-/// Use [`expired`] to select actual files, even if a snapshot is out of order.
+impl Default for HistorySettings {
+    fn default() -> Self {
+        Self { retention: Retention::KeepAll, protect_favorites: true, protect_tagged: true }
+    }
+}
+
+/// Age-only count for a newest-first snapshot (see [`HistoryIndex::sort`]).
+/// For cleanup, use [`HistorySettings::cleanup_count_sorted`] to honor protections.
 pub fn expired_count_sorted(items: &[HistoryItem], now: u64, retention: Retention) -> usize {
     let Some(cutoff) = retention.cutoff(now) else { return 0 };
     items.len() - items.partition_point(|i| i.created_at >= cutoff)
@@ -1911,7 +1925,10 @@ pub struct FileMeta {
 impl FileMeta {
     /// Stat a regular file (`None` for folders and missing paths).
     pub fn of(path: &Path) -> Option<FileMeta> {
-        let m = std::fs::metadata(path).ok()?;
+        Self::from_metadata(&std::fs::metadata(path).ok()?)
+    }
+
+    fn from_metadata(m: &std::fs::Metadata) -> Option<FileMeta> {
         if !m.is_file() {
             return None;
         }
@@ -3612,17 +3629,147 @@ mod tests {
         }
     }
 
+    fn synthetic_capture(path: &Path, kind: ItemKind, created_at: u64) -> HistoryItem {
+        let mut row = HistoryItem::new(path.to_owned(), kind, FileMeta::of(path).unwrap());
+        row.created_at = created_at;
+        row
+    }
+
+    #[test]
+    fn cleanup_protections_and_age_boundary_agree_for_banner_and_preview() {
+        let dir = temp_dir("cleanup-age");
+        let now = 200 * DAY;
+        let mut rows = Vec::new();
+        for (i, age) in
+            [0, 30 * DAY, 90 * DAY, 180 * DAY, 181 * DAY, 182 * DAY, 183 * DAY, 184 * DAY].into_iter().enumerate()
+        {
+            let path = dir.join(format!("{i}.png"));
+            std::fs::write(&path, [0; 7]).unwrap();
+            let mut row = synthetic_capture(&path, ItemKind::Screenshot, now - age);
+            row.favorite = i == 5 || i == 7;
+            if i >= 6 {
+                row.tags.insert("test".into());
+            }
+            rows.push(row);
+        }
+        let defaults: HistorySettings = serde_json::from_str(r#"{"retention":"180d"}"#).unwrap();
+        assert!(defaults.protect_favorites && defaults.protect_tagged);
+        assert_eq!(defaults.cleanup_count_sorted(&rows, now), 1);
+        assert_eq!(HistorySettings::default().cleanup_preview(&rows, now).unwrap().count(), 0);
+        for retention in Retention::ALL {
+            for protect_favorites in [false, true] {
+                for protect_tagged in [false, true] {
+                    let policy = HistorySettings { retention, protect_favorites, protect_tagged };
+                    let json = serde_json::to_string(&policy).unwrap();
+                    assert_eq!(serde_json::from_str::<HistorySettings>(&json).unwrap(), policy);
+                    let count = policy.cleanup_count_sorted(&rows, now);
+                    let mut unsorted = rows.clone();
+                    unsorted.reverse();
+                    let expected: Vec<_> = unsorted
+                        .iter()
+                        .filter(|i| {
+                            retention.days().is_some_and(|d| now - i.created_at > d * DAY)
+                                && !(protect_favorites && i.favorite)
+                                && !(protect_tagged && !i.tags.is_empty())
+                        })
+                        .map(|i| vec![i.path.clone()])
+                        .collect();
+                    let plan = policy.cleanup_preview(&unsorted, now).unwrap();
+                    assert_eq!(plan.count(), count);
+                    assert_eq!(plan.bytes(), count as u64 * 7);
+                    assert_eq!(plan.into_file_groups(), expected);
+                }
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cleanup_previews_only_owned_files_including_nested_tutorial_images() {
+        let dir = temp_dir("cleanup-sidecars");
+        let policy = HistorySettings { retention: Retention::Days30, ..Default::default() };
+        let doc = dir.join("x.lumora");
+        for (name, bytes) in [("x.png", 3), ("x.lumora", 2), ("a.mp4", 4), ("a.mov", 5), ("a.events.json", 6)] {
+            std::fs::write(dir.join(name), vec![0; bytes]).unwrap();
+        }
+        let mut shot = synthetic_capture(&dir.join("x.png"), ItemKind::Screenshot, 1);
+        shot.document = Some(doc.clone());
+        let movie = synthetic_capture(&dir.join("a.mp4"), ItemKind::Recording, 1);
+        let other = synthetic_capture(&dir.join("a.mov"), ItemKind::Recording, 1);
+        let tutorial = crate::tutorial::image_dir(&movie.path);
+        std::fs::create_dir_all(tutorial.join("steps")).unwrap();
+        let nested = tutorial.join("steps/1.png");
+        std::fs::write(&nested, [0; 11]).unwrap();
+        let mut rows = [shot, movie, other];
+        let preview = |items: &[HistoryItem]| policy.cleanup_preview(items, 40 * DAY).unwrap();
+        let plan = preview(&rows);
+        assert_eq!((plan.count(), plan.bytes()), (3, 31));
+        assert!(nested.exists() && doc.exists());
+        rows[2].favorite = true;
+        let protected = preview(&rows);
+        assert_eq!((protected.count(), protected.bytes()), (2, 9));
+        assert_eq!(protected.into_file_groups(), [vec![rows[0].path.clone(), doc.clone()], vec![rows[1].path.clone()]]);
+        rows[2].favorite = false;
+        std::fs::rename(&nested, tutorial.join("steps/2.png")).unwrap();
+        assert_ne!(plan, preview(&rows), "same bytes but different tutorial files");
+        std::fs::remove_file(&doc).unwrap();
+        assert_eq!(preview(&rows).bytes(), 29);
+        std::fs::create_dir(&doc).unwrap();
+        assert!(policy.cleanup_preview(&rows, 40 * DAY).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cleanup_respects_separately_indexed_tutorial_captures_and_detects_stale_primary() {
+        let dir = temp_dir("cleanup-indexed");
+        let movie = dir.join("a.mov");
+        let folder = crate::tutorial::image_dir(&movie);
+        let nested = folder.join("capture.png");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&movie, [0; 5]).unwrap();
+        std::fs::write(&nested, [0; 3]).unwrap();
+        let mut rows =
+            [synthetic_capture(&movie, ItemKind::Recording, 1), synthetic_capture(&nested, ItemKind::Screenshot, 1)];
+        let policy = HistorySettings { retention: Retention::Days30, ..Default::default() };
+        let plan = policy.cleanup_preview(&rows, 40 * DAY).unwrap();
+        assert_eq!((plan.count(), plan.bytes()), (2, 8));
+        assert_eq!(plan.into_file_groups(), [vec![movie.clone()], vec![nested]]);
+        rows[1].favorite = true;
+        let plan = policy.cleanup_preview(&rows, 40 * DAY).unwrap();
+        assert_eq!(plan.into_file_groups(), [vec![movie.clone()]]);
+        std::fs::write(&movie, [1; 12]).unwrap();
+        assert!(policy.cleanup_preview(&rows, 40 * DAY).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_does_not_follow_links_or_offer_a_missing_primary() {
+        let dir = temp_dir("cleanup-links");
+        let policy = HistorySettings { retention: Retention::Days30, ..Default::default() };
+        let rows = [HistoryItem::new(dir.join("link.png"), ItemKind::Screenshot, meta(1, 0))];
+        assert!(policy.cleanup_preview(&rows, 31 * DAY).is_err());
+        std::os::unix::fs::symlink(&dir, &rows[0].path).unwrap();
+        assert!(policy.cleanup_preview(&rows, 31 * DAY).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn retention_settings_serde() {
         #[derive(Serialize, Deserialize, PartialEq, Debug)]
         struct W {
             history: HistorySettings,
         }
-        let w = W { history: HistorySettings { retention: Retention::Days90 } };
+        let w = W { history: HistorySettings { retention: Retention::Days90, ..Default::default() } };
         let t = toml::to_string(&w).unwrap();
         assert!(t.contains("retention = \"90d\""), "{t}");
         assert_eq!(toml::from_str::<W>(&t).unwrap(), w);
-        assert_eq!(toml::from_str::<HistorySettings>("").unwrap().retention, Retention::KeepAll);
+        assert_eq!(toml::from_str::<HistorySettings>("").unwrap(), HistorySettings::default());
+        assert_eq!(toml::from_str::<HistorySettings>("retention = \"90d\"").unwrap(), w.history);
+        let custom = HistorySettings { retention: Retention::Days180, protect_favorites: false, protect_tagged: true };
+        let t = toml::to_string(&custom).unwrap();
+        assert!(t.contains("retention = \"180d\""));
+        assert_eq!(toml::from_str::<HistorySettings>(&t).unwrap(), custom);
         assert!(toml::from_str::<HistorySettings>("retention = \"7d\"").is_err());
     }
 

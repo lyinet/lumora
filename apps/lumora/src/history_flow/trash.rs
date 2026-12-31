@@ -19,12 +19,21 @@ pub(super) struct Batch {
 
 pub(super) fn run<'a>(
     items: impl IntoIterator<Item = &'a HistoryItem>,
+    move_file: impl FnMut(&Path) -> FileMove,
+) -> Batch {
+    run_groups(items.into_iter().map(HistoryItem::files), move_file)
+}
+
+/// Retention supplies the precise file groups from its confirmed preview.
+/// Never rediscover or append sidecars while moving them.
+pub(super) fn run_groups(
+    groups: impl IntoIterator<Item = Vec<PathBuf>>,
     mut move_file: impl FnMut(&Path) -> FileMove,
 ) -> Batch {
     let mut batch = Batch::default();
-    'items: for item in items {
-        for file in item.files() {
-            match move_file(&file) {
+    'items: for files in groups {
+        for file in &files {
+            match move_file(file) {
                 FileMove::Missing => {}
                 FileMove::Moved => batch.moved_any = true,
                 FileMove::Failed => {
@@ -35,7 +44,9 @@ pub(super) fn run<'a>(
                 }
             }
         }
-        batch.gone.push(item.path.clone());
+        if let Some(primary) = files.into_iter().next() {
+            batch.gone.push(primary);
+        }
     }
     batch
 }

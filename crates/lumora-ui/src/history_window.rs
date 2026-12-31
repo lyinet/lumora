@@ -188,7 +188,7 @@ struct State {
     /// Cells shown (a multiple of [`PAGE`]).
     limit: Cell<usize>,
     loading: Cell<bool>,
-    /// Items older than the retention setting, and its days.
+    /// Eligible items after retention protections, and the age threshold in days.
     expired: Cell<(usize, u64)>,
     /// Last layout's width and content height, before filling the viewport.
     grid_content: Cell<CGSize>,
@@ -1160,8 +1160,8 @@ impl HistoryWindow {
         self.state.window.makeKeyAndOrderFront(None);
     }
 
-    /// Show `items` (newest first). `expired` = how many are older than the
-    /// retention setting's `days` (0 hides the banner).
+    /// Show `items` (newest first). `expired` counts eligible captures older
+    /// than `days` after applying protections (0 hides the banner).
     pub fn set_items(&self, items: Vec<HistoryItem>, expired: usize, days: u64) {
         self.set_snapshot(Rc::new(items), expired, days);
     }

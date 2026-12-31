@@ -42,6 +42,8 @@ pub(super) struct Detector {
 }
 
 impl Detector {
+    /// Only hits require a character index. Lines with no enabled candidates
+    /// skip decoding and return two empty slices, even after a previous hit.
     pub(super) fn scan(&mut self, text: &str, settings: &RedactSettings) -> (&[char], &[Hit]) {
         self.candidates(text, |c| settings.enabled(c));
         if self.hits.is_empty() {
@@ -747,13 +749,22 @@ mod tests {
         for (text, category) in
             [("0.0.0.0", Category::IpAddress), ("+00000000", Category::Phone), ("a@b.co", Category::Email)]
         {
-            let (chars, hits) = detector.scan(text, &settings);
-            assert_eq!(hits, [Hit::new(category, 0..chars.len())]);
-            for short in ["", "文🙂", "0.0.0", "+0000000", "a@b.c", "a@b..co"] {
+            for short in ["", "文🙂", "0.0.0", "+0000000"] {
+                let (chars, hits) = detector.scan(text, &settings);
+                assert!(chars.iter().copied().eq(text.chars()));
+                assert_eq!(hits, [Hit::new(category, 0..chars.len())]);
+
+                // No candidates: both buffers must be clear after a hit.
                 let (chars, hits) = detector.scan(short, &settings);
+                assert!(chars.is_empty());
                 assert!(hits.is_empty());
-                assert!(chars.iter().copied().eq(short.chars()));
             }
+        }
+        // An @ triggers decoding even when the email scanner rejects it.
+        for invalid in ["a@b.c", "a@b..co"] {
+            let (chars, hits) = detector.scan(invalid, &settings);
+            assert!(hits.is_empty());
+            assert!(chars.iter().copied().eq(invalid.chars()));
         }
     }
 

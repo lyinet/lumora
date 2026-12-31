@@ -799,6 +799,24 @@ fn build_general(
             |s| Retention::ALL.iter().position(|r| *r == s.history.retention).unwrap_or(0),
             |s, i| s.history.retention = Retention::ALL[i.min(Retention::ALL.len() - 1)],
         );
+        checkbox(
+            form,
+            targets,
+            state,
+            "",
+            tr(Msg::HistoryProtectFavorites),
+            |s| s.history.protect_favorites,
+            |s, v| s.history.protect_favorites = v,
+        );
+        checkbox(
+            form,
+            targets,
+            state,
+            "",
+            tr(Msg::HistoryProtectTagged),
+            |s| s.history.protect_tagged,
+            |s, v| s.history.protect_tagged = v,
+        );
         form.note(tr(Msg::HistoryRetentionNote));
     }
     let labels: Vec<&str> = LanguagePref::ALL.iter().map(|l| l.label()).collect();
