@@ -123,7 +123,9 @@ notarize() {
   rm -f "$out"
   echo "   submission ${id:-?}: $status"
   if [[ "$status" != "Accepted" ]]; then
-    [[ -n "$id" ]] && xcrun notarytool log "$id" "${args[@]}" || true
+    if [[ -n "$id" ]]; then
+      xcrun notarytool log "$id" "${args[@]}" || true
+    fi
     echo "error: notarization of $(basename "$file") was not accepted ($status)" >&2
     return 1
   fi

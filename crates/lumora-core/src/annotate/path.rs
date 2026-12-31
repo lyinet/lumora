@@ -290,7 +290,7 @@ pub fn point_in_polygon(p: Point, poly: &[Point]) -> bool {
 pub fn direction(a: Point, b: Point) -> Option<(f64, f64)> {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let len = dx.hypot(dy);
-    (len > 1e-9).then(|| (dx / len, dy / len))
+    (len > 1e-9).then_some((dx / len, dy / len))
 }
 
 /// Snap the vector `from → to` to the nearest multiple of 45°, keeping its

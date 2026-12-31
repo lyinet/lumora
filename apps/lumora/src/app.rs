@@ -737,7 +737,7 @@ impl App {
                     self.captures.borrow_mut().remove(&id);
                 }
             }
-            UiEvent::Editor { id, action } => self.on_editor(id, action),
+            UiEvent::Editor { id, action } => self.on_editor(id, *action),
             UiEvent::PinClosed(id) => {
                 self.pins.borrow_mut().remove(&id);
             }

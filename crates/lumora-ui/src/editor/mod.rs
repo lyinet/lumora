@@ -911,7 +911,7 @@ impl State {
         *this.redact_job.borrow_mut() = Some(RedactJob { cancel: cancel.clone(), revision });
         this.toolbar.set_smart_redact_busy(true);
         let req = SmartRedactRequest { cancel, scope, base: this.base.clone(), scale: this.scale };
-        (this.sink)(UiEvent::Editor { id: this.id, action: EditorAction::SmartRedact(Box::new(req)) });
+        (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(EditorAction::SmartRedact(Box::new(req))) });
     }
 
     // -- AI writing -------------------------------------------------------------
@@ -990,7 +990,7 @@ impl State {
         State::end_text_edit(this);
         let previous = this.ai_request.replace(0);
         if previous != 0 {
-            (this.sink)(UiEvent::Editor { id: this.id, action: EditorAction::AiCancel(previous) });
+            (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(EditorAction::AiCancel(previous)) });
         }
         let (source, document) = {
             let ed = this.editor.borrow();
@@ -1013,7 +1013,7 @@ impl State {
             base: this.base.clone(),
             scale: this.scale,
         };
-        (this.sink)(UiEvent::Editor { id: this.id, action: EditorAction::AiWrite(Box::new(req)) });
+        (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(EditorAction::AiWrite(Box::new(req))) });
     }
 
     fn sheet_event(this: &Rc<State>, event: SheetEvent) {
@@ -1024,7 +1024,7 @@ impl State {
             SheetEvent::Stop => {
                 let id = this.ai_request.replace(0);
                 if id != 0 {
-                    (this.sink)(UiEvent::Editor { id: this.id, action: EditorAction::AiCancel(id) });
+                    (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(EditorAction::AiCancel(id)) });
                 }
                 this.ai_sheet.stopped(&clean_output(&this.ai_sheet.text()));
             }
@@ -1049,12 +1049,12 @@ impl State {
             }
             SheetEvent::Insert => State::ai_insert(this),
             SheetEvent::OpenSettings => {
-                (this.sink)(UiEvent::Editor { id: this.id, action: EditorAction::OpenAiSettings });
+                (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(EditorAction::OpenAiSettings) });
             }
             SheetEvent::Close => {
                 let id = this.ai_request.replace(0);
                 if id != 0 {
-                    (this.sink)(UiEvent::Editor { id: this.id, action: EditorAction::AiCancel(id) });
+                    (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(EditorAction::AiCancel(id)) });
                 }
                 this.ai_sheet.hide();
                 *this.ai_job.borrow_mut() = None;
@@ -1426,13 +1426,13 @@ impl State {
         let Some(img) = self.editor_image() else { return };
         let out = lumora_capture::beautify_render::beautify_for_export(img.image.clone(), &img.beautify, self.scale);
         lumora_capture::clipboard::copy_image(&out, self.scale, None);
-        (self.sink)(UiEvent::Editor { id: self.id, action: EditorAction::Copied(img) });
+        (self.sink)(UiEvent::Editor { id: self.id, action: Box::new(EditorAction::Copied(Box::new(img))) });
     }
 
     fn save(&self) {
         let Some(img) = self.editor_image() else { return };
         self.saved_revision.set(self.editor.borrow().document().revision());
-        (self.sink)(UiEvent::Editor { id: self.id, action: EditorAction::Save(img) });
+        (self.sink)(UiEvent::Editor { id: self.id, action: Box::new(EditorAction::Save(Box::new(img))) });
     }
 
     /// Flatten to a temp PNG for drag-and-drop.
@@ -1473,7 +1473,7 @@ impl State {
         State::end_text_edit(self);
         let ai = self.ai_request.replace(0);
         if ai != 0 {
-            (self.sink)(UiEvent::Editor { id: self.id, action: EditorAction::AiCancel(ai) });
+            (self.sink)(UiEvent::Editor { id: self.id, action: Box::new(EditorAction::AiCancel(ai)) });
         }
         self.panel.deactivate_well();
         if NSColorPanel::sharedColorPanelExists(self.mtm) {
@@ -1483,7 +1483,7 @@ impl State {
         }
         let dirty = self.editor.borrow().document().revision() != self.saved_revision.get();
         let image = if dirty { self.editor_image() } else { None };
-        (self.sink)(UiEvent::Editor { id: self.id, action: EditorAction::Closed(image) });
+        (self.sink)(UiEvent::Editor { id: self.id, action: Box::new(EditorAction::Closed(image.map(Box::new))) });
     }
 }
 

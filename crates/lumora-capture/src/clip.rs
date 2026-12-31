@@ -16,7 +16,10 @@ use objc2_av_foundation::{
     AVAssetImageGenerator, AVFileTypeMPEG4, AVFileTypeQuickTimeMovie, AVMediaTypeVideo,
 };
 use objc2_core_foundation::{CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType, CGSize, CFURL};
-use objc2_core_graphics::CGImage;
+use objc2_core_graphics::{
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
+    CGImageByteOrderInfo,
+};
 use objc2_core_media::{CMTime, CMTimeRange};
 use objc2_image_io::{
     kCGImagePropertyGIFDelayTime, kCGImagePropertyGIFDictionary, kCGImagePropertyGIFLoopCount,
@@ -321,6 +324,27 @@ fn write_gif(
     }
 }
 
+/// Drop the alpha channel before ImageIO compresses a still. Screen frames
+/// that reach this path are already opaque, but a CGImage with an alpha
+/// channel makes ImageIO write a transparent GIF index, which the delta
+/// encoder then rejects.
+fn opaque_still(image: &CGImage) -> Option<CFRetained<CGImage>> {
+    let (w, h) = image::pixel_size(image);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let space = CGImage::color_space(Some(image)).or_else(|| {
+        CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))
+            .or_else(CGColorSpace::new_device_rgb)
+    })?;
+    let info = CGImageAlphaInfo::NoneSkipFirst.0 | CGImageByteOrderInfo::Order32Little.0;
+    // SAFETY: null data lets CG allocate; CG computes the row bytes.
+    let ctx = unsafe { CGBitmapContextCreate(std::ptr::null_mut(), w, h, 8, 0, Some(&space), info) }?;
+    let rect = crate::content::rect_to_cg(lumora_core::Rect::new(0.0, 0.0, w as f64, h as f64));
+    CGContext::draw_image(Some(&ctx), rect, Some(image));
+    CGBitmapContextCreateImage(Some(&ctx))
+}
+
 /// Let ImageIO choose the palette and compress this opaque region. A still
 /// with an unsupported layout triggers the native animation fallback.
 fn gif_still(image: &CGImage, area: gif_delta::Rect) -> Option<Vec<u8>> {
@@ -334,11 +358,12 @@ fn gif_still(image: &CGImage, area: gif_delta::Rect) -> Option<Vec<u8>> {
         cropped = image::crop(image, frame, region).ok()?;
         &cropped
     };
+    let opaque = opaque_still(input)?;
     let data = CFMutableData::new(None, 0)?;
     let gif = CFString::from_static_str("com.compuserve.gif");
     // SAFETY: valid data and UTI. Exactly one image is added before finalising.
     let dest = unsafe { CGImageDestination::with_data(&data, &gif, 1, None) }?;
-    unsafe { dest.add_image(input, None) };
+    unsafe { dest.add_image(&opaque, None) };
     if !unsafe { dest.finalize() } {
         return None;
     }

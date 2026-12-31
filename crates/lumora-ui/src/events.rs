@@ -136,12 +136,12 @@ pub enum EditorAction {
         updated: lumora_core::annotate::template::TemplateLibrary,
     },
     /// ⌘C: the flattened image is already on the clipboard.
-    Copied(EditorImage),
+    Copied(Box<EditorImage>),
     /// ⌘S: write this over the capture's file.
-    Save(EditorImage),
+    Save(Box<EditorImage>),
     /// The window closed. Carries the flattened image if there were
     /// unsaved edits (so the card thumbnail can follow).
-    Closed(Option<EditorImage>),
+    Closed(Option<Box<EditorImage>>),
     /// Run an AI writing task; stream the answer back with
     /// `EditorWindow::ai_delta` / `ai_finished` under `request.request`.
     AiWrite(Box<AiWriteRequest>),
@@ -315,7 +315,7 @@ pub enum UiEvent {
     PinClosed(u64),
     Editor {
         id: u64,
-        action: EditorAction,
+        action: Box<EditorAction>,
     },
     CountdownFinished,
     CountdownCancelled,
