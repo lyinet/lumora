@@ -5,7 +5,7 @@
 //! `~/Library/Application Support/Lumora/history.json` ([`HistoryIndex`]),
 //! which remembers what a scan can't cheaply recompute: dimensions, captures
 //! saved under an older file-name template or another folder, and OCR text
-//! recognised on this Mac (for search). Favorites live only in this index.
+//! recognised on this Mac (for search). Favorites and tags live only in this index.
 //! A corrupt or newer-schema file is moved aside before rebuilding.
 //!
 //! Which files count as Lumora's: every `.lumora` document; a PNG with a
@@ -18,7 +18,7 @@
 //! items a retention setting would remove ([`expired`]).
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -109,6 +109,9 @@ pub struct HistoryItem {
     /// Explicit user preference, independent of edits, OCR and retention.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favorite: bool,
+    /// Literal tag names, kept unique and in a stable display order.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub tags: BTreeSet<String>,
     /// Text recognised on this Mac; `Some("")` = looked, found none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ocr_text: Option<String>,
@@ -131,7 +134,21 @@ impl HistoryItem {
             width_px: None,
             height_px: None,
             favorite: false,
+            tags: BTreeSet::new(),
             ocr_text: None,
+        }
+    }
+
+    fn inherit_preferences(&mut self, previous: &Self) {
+        self.favorite |= previous.favorite;
+        self.tags.extend(previous.tags.iter().cloned());
+    }
+
+    fn set_tag(&mut self, name: &str, present: bool) -> bool {
+        if present {
+            self.tags.insert(name.to_owned())
+        } else {
+            self.tags.remove(name)
         }
     }
 
@@ -1613,6 +1630,38 @@ impl HistoryIndex {
         Ok(true)
     }
 
+    /// Add or remove one tag across a selection in one atomic write. Only
+    /// changed rows need undoing, including when the selection was mixed.
+    pub fn save_tag(
+        &mut self,
+        index_path: &Path,
+        paths: &[PathBuf],
+        name: &str,
+        present: bool,
+    ) -> std::io::Result<bool> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let selected: HashSet<_> = paths.iter().map(PathBuf::as_path).collect();
+        let mut changed = Vec::new();
+        for (row, item) in self.items.iter_mut().enumerate() {
+            if selected.contains(item.path.as_path()) && item.set_tag(name, present) {
+                changed.push(row);
+            }
+        }
+        if changed.is_empty() {
+            return Ok(false);
+        }
+        if let Err(error) = self.save(index_path) {
+            for row in changed {
+                self.items[row].set_tag(name, !present);
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+
     /// Newest first; ties by path, so the order is stable.
     pub fn sort(&mut self) {
         self.items.sort_by(HistoryItem::cmp_newest_first);
@@ -1630,14 +1679,14 @@ impl HistoryIndex {
     /// and dimensions when the file is unchanged.
     pub fn upsert(&mut self, mut item: HistoryItem) {
         // Saving a document after its PNG disappears and exporting it again
-        // both change the primary path. Only the star follows across files.
+        // both change the primary path. Only user preferences follow across files.
         let counterpart = if item.kind == ItemKind::Document {
             self.items.iter().position(|i| i.document.as_ref() == Some(&item.path))
         } else {
             item.document.as_ref().and_then(|doc| self.items.iter().position(|i| &i.path == doc))
         };
         if let Some(row) = counterpart {
-            item.favorite |= self.items.remove(row).favorite;
+            item.inherit_preferences(&self.items.remove(row));
         }
         if let Some(old) = self.get_mut(&item.path) {
             carry_cache(old, &mut item);
@@ -1752,22 +1801,28 @@ impl HistoryIndex {
     ///
     /// * Scanned items replace their old entries; OCR text and dimensions
     ///   carry over while the file is unchanged (same size and mtime), and
-    ///   favorites and the first-seen creation time survive edits.
+    ///   favorites, tags and the first-seen creation time survive edits.
     /// * Old entries the scan didn't produce (another folder, an older file
     ///   name template) stay while their file exists (`stat`), refreshed;
     ///   missing ones are dropped.
     /// * An old entry whose file a scanned item now owns (an orphaned
     ///   document whose PNG reappeared) is dropped as a duplicate.
-    pub fn refresh(&mut self, scanned: Vec<HistoryItem>, stat: impl Fn(&Path) -> Option<FileMeta>) {
-        // Keep stars when a document gains or loses its PNG and changes
-        // primary path. Collect only the starred editable documents.
-        let starred_docs: HashSet<_> = self
+    pub fn refresh(&mut self, mut scanned: Vec<HistoryItem>, stat: impl Fn(&Path) -> Option<FileMeta>) {
+        // Transfer preferences before draining the index when a document
+        // gains or loses its PNG. Same-path edits are covered by carry_cache.
+        let documents: HashMap<_, _> = self
             .items
             .iter()
-            .filter(|i| i.favorite)
-            .filter_map(HistoryItem::editable_document)
-            .map(Path::to_path_buf)
+            .filter(|i| i.favorite || !i.tags.is_empty())
+            .filter_map(|i| Some((i.editable_document()?, i)))
             .collect();
+        for item in &mut scanned {
+            if let Some(prev) = item.editable_document().and_then(|doc| documents.get(doc)) {
+                if item.path != prev.path {
+                    item.inherit_preferences(prev);
+                }
+            }
+        }
         let mut old: HashMap<PathBuf, HistoryItem> = self.items.drain(..).map(|i| (i.path.clone(), i)).collect();
         let mut claimed: HashSet<PathBuf> = HashSet::new();
         let mut items = Vec::with_capacity(scanned.len() + old.len());
@@ -1775,7 +1830,6 @@ impl HistoryIndex {
             if let Some(prev) = old.remove(&item.path) {
                 carry_cache(&prev, &mut item);
             }
-            item.favorite |= item.editable_document().is_some_and(|doc| starred_docs.contains(doc));
             claimed.insert(item.path.clone());
             claimed.extend(item.document.iter().cloned());
             items.push(item);
@@ -1825,9 +1879,9 @@ impl HistoryIndex {
 }
 
 /// Keep `prev`'s cached values on `item` when it describes the same file
-/// contents. Always keep the first-seen creation time and user star.
+/// contents. Always keep the first-seen creation time and user preferences.
 fn carry_cache(prev: &HistoryItem, item: &mut HistoryItem) {
-    item.favorite |= prev.favorite;
+    item.inherit_preferences(prev);
     if prev.created_at > 0 {
         item.created_at = prev.created_at;
     }
@@ -3626,6 +3680,121 @@ mod tests {
         assert!(index.items[0].favorite);
         assert!(HistoryIndex::load(&file).unwrap().items[..3].iter().all(|item| item.favorite));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn batch_tags_round_trip_legacy_rows_and_roll_back_mixed_selections() {
+        let dir = temp_dir("batch-tags");
+        let file = dir.join(INDEX_FILE_NAME);
+        let legacy = r#"{"schema_version":1,"items":[{"path":"A.png","kind":"screenshot","created_at":3,"favorite":true,"ocr_text":"sample"}]}"#;
+        let mut index = HistoryIndex::parse(legacy).unwrap();
+        assert!(index.items[0].tags.is_empty());
+        index.upsert(item("B.mov", ItemKind::Recording, 2));
+        index.upsert(item("C.png", ItemKind::Screenshot, 1));
+        let paths = ["A.png", "B.mov", "missing.png", "A.png"].map(PathBuf::from);
+        for invalid in ["  ", "a\nb", "tag\0name"] {
+            assert_eq!(
+                index.save_tag(&file, &paths, invalid, true).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+        }
+        assert!(!index.save_tag(&file, &[], "unused", true).unwrap());
+        assert!(!index.save_tag(&file, &paths[2..3], "unused", true).unwrap());
+        assert!(!file.exists());
+        assert!(index.save_tag(&file, &paths[..1], "  产品 Review  ", true).unwrap());
+        let before = index.clone();
+        // A directory cannot be replaced by the atomic index file.
+        for present in [true, false] {
+            assert!(index.save_tag(&dir, &paths, "产品 Review", present).is_err());
+            assert_eq!(index, before);
+            assert_eq!(HistoryIndex::load(&file).unwrap(), before);
+        }
+        assert!(index.save_tag(&file, &paths, "产品 Review", true).unwrap());
+        assert!(!index.save_tag(&dir, &paths, "产品 Review", true).unwrap());
+        assert!(index.save_tag(&file, &paths[..1], "Release", true).unwrap());
+        let mut restarted = HistoryIndex::load(&file).unwrap();
+        assert_eq!(restarted, index);
+        assert_eq!(restarted.items.len(), 3);
+        assert_eq!(restarted.items[0].tags, BTreeSet::from(["Release".into(), "产品 Review".into()]));
+        assert_eq!(restarted.items[1].tags, BTreeSet::from(["产品 Review".into()]));
+        assert!(restarted.items[2].tags.is_empty());
+        assert!(restarted.save_tag(&file, &paths, "产品 Review", false).unwrap());
+        assert!(!restarted.save_tag(&dir, &paths, "产品 Review", false).unwrap());
+        let mut index = HistoryIndex::load(&file).unwrap();
+        assert_eq!(index.items[0].tags, BTreeSet::from(["Release".into()]));
+        assert!(index.items[0].favorite);
+        assert_eq!(index.items[0].ocr_text.as_deref(), Some("sample"));
+        assert!(index.items[1].tags.is_empty());
+        assert!(index.save_tag(&file, &paths, "Release", false).unwrap());
+        assert!(!index.to_json().contains("\"tags\""));
+        assert_eq!(HistoryIndex::load(&file).unwrap(), index);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn filtered_tag_edits_cover_every_page_and_survive_reload() {
+        use std::rc::Rc;
+
+        let dir = temp_dir("paged-tags");
+        let file = dir.join(INDEX_FILE_NAME);
+        let mut index = HistoryIndex::default();
+        for i in 0..247 {
+            let mut shot = item(&format!("virtual/{i:03}.png"), ItemKind::Screenshot, 1);
+            shot.favorite = i % 3 != 0;
+            shot.ocr_text = Some(if i % 5 == 0 { "draft" } else { "审核 ready" }.into());
+            index.items.push(shot);
+        }
+        let mut view = HistorySearch::new(Rc::new(index.items.clone()), Filter::All, "");
+        let selected = |view: &HistorySearch| view.selected().iter().cloned().collect::<Vec<_>>();
+        view.set_all_selected(true);
+        assert!(index.save_tag(&file, &selected(&view), "Review", true).unwrap());
+        let mut index = HistoryIndex::load(&file).unwrap();
+        assert!(index.items.iter().all(|row| row.tags.contains("Review")));
+        let mut view = HistorySearch::new(Rc::new(index.items.clone()), Filter::Screenshots, "ready 审核");
+        view.set_tag_filter(Some("Review"));
+        view.set_favorites_only(true);
+        view.set_text_only(true);
+        view.set_all_selected(true);
+        let matches = selected(&view);
+        assert!(matches.len() > 120);
+        assert!(index.save_tag(&file, &matches, "Review", false).unwrap());
+        let rows = HistoryIndex::load(&file).unwrap().items;
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row.tags.contains("Review"), i % 3 == 0 || i % 5 == 0);
+        }
+        assert!(view.replace_items(Rc::new(rows), 120));
+        assert!(view.is_empty());
+        assert!(view.selected().is_empty());
+        view.set_tag_filter(None);
+        assert_eq!(view.len(), matches.len());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tags_follow_edits_rescans_and_document_primary_path_changes() {
+        let mut shot = item("A.png", ItemKind::Screenshot, 1);
+        shot.document = Some("A.lumora".into());
+        let doc = item("A.lumora", ItemKind::Document, 2);
+        let tags = BTreeSet::from(["Design".into(), "草稿".into()]);
+        let mut index = HistoryIndex::default();
+        index.upsert(HistoryItem { tags: tags.clone(), ..shot.clone() });
+        shot.modified_at += 1;
+        index.upsert(shot.clone());
+        assert_eq!(index.items[0].tags, tags);
+        index.refresh(vec![shot.clone()], |_| None);
+        assert_eq!(index.items[0].tags, tags);
+        index.refresh(vec![], |_| Some(meta(234, 4)));
+        assert_eq!(index.items[0].tags, tags);
+        for row in [doc.clone(), shot.clone()] {
+            index.refresh(vec![row.clone()], |_| None);
+            assert_eq!(index.items.len(), 1);
+            assert_eq!(index.get(&row.path).unwrap().tags, tags);
+        }
+        for row in [doc, shot] {
+            index.upsert(row.clone());
+            assert_eq!(index.items.len(), 1);
+            assert_eq!(index.get(&row.path).unwrap().tags, tags);
+        }
     }
 
     #[test]

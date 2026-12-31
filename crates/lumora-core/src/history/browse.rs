@@ -1,11 +1,15 @@
 //! Main-thread history state. The window and the app share one snapshot.
 //! Search results store positions, never copies of OCR text.
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::{ocr_contains, query_terms, Filter, HistoryItem, ItemKind, OcrPatch};
+
+fn matches_filters(item: &HistoryItem, filter: Filter, favorites_only: bool, tag: Option<&str>) -> bool {
+    (!favorites_only || item.favorite) && filter.accepts(item) && tag.map_or(true, |name| item.tags.contains(name))
+}
 
 fn matches_terms(item: &HistoryItem, terms: &[String], text_only: bool) -> bool {
     if !text_only {
@@ -26,6 +30,7 @@ pub struct HistorySearch {
     items: Rc<Vec<HistoryItem>>,
     filter: Filter,
     favorites_only: bool,
+    tag_filter: Option<String>,
     text_only: bool,
     terms: Vec<String>,
     hits: Vec<usize>,
@@ -50,13 +55,12 @@ impl HistorySearch {
     fn rescan(&mut self) {
         self.ocr_insertions.clear();
         self.hits.clear();
-        if self.filter == Filter::All && !self.favorites_only && !self.text_only && self.terms.is_empty() {
+        if self.filter == Filter::All && !self.favorites_only && self.tag_filter.is_none() && !self.has_query() {
             self.hits.extend(0..self.items.len());
             return;
         }
         self.hits.extend(self.items.iter().enumerate().filter_map(|(i, item)| {
-            ((!self.favorites_only || item.favorite)
-                && self.filter.accepts(item)
+            (matches_filters(item, self.filter, self.favorites_only, self.tag_filter.as_deref())
                 && matches_terms(item, &self.terms, self.text_only))
             .then_some(i)
         }));
@@ -211,8 +215,7 @@ impl HistorySearch {
             // Backfill only populates missing text. It cannot remove a name
             // match or affect any other row. Use the query at delivery time.
             if (!self.text_only && self.terms.is_empty())
-                || (self.favorites_only && !item.favorite)
-                || !self.filter.accepts(item)
+                || !matches_filters(item, self.filter, self.favorites_only, self.tag_filter.as_deref())
             {
                 continue;
             }
@@ -238,6 +241,33 @@ impl HistorySearch {
     pub fn set_favorites_only(&mut self, enabled: bool) {
         if self.favorites_only != enabled {
             self.favorites_only = enabled;
+            self.selected.clear();
+            self.rescan();
+        }
+    }
+
+    pub fn tag_filter(&self) -> Option<&str> {
+        self.tag_filter.as_deref()
+    }
+
+    /// Offer tags from every page, independent of other filters. Keep an
+    /// active tag visible even after its last match is removed so the view
+    /// stays empty until the user explicitly switches filters.
+    pub fn tag_options(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .flat_map(|item| item.tags.iter().map(String::as_str))
+            .chain(self.tag_filter())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn set_tag_filter(&mut self, tag: Option<&str>) {
+        let tag = tag.map(str::trim).filter(|name| !name.is_empty());
+        if self.tag_filter() != tag {
+            self.tag_filter = tag.map(str::to_owned);
             self.selected.clear();
             self.rescan();
         }
@@ -294,6 +324,7 @@ impl HistorySearch {
             items,
             filter: self.filter,
             favorites_only: self.favorites_only,
+            tag_filter: self.tag_filter.take(),
             text_only: self.text_only,
             terms: std::mem::take(&mut self.terms),
             ..Self::default()
@@ -522,6 +553,7 @@ fn same_cell(a: &HistoryItem, b: &HistoryItem) -> bool {
     a.path.as_os_str() == b.path.as_os_str()
         && a.kind == b.kind
         && a.favorite == b.favorite
+        && a.tags == b.tags
         && a.document == b.document
         && a.created_at == b.created_at
         && a.modified_at == b.modified_at
@@ -763,6 +795,91 @@ mod tests {
 
     fn results(index: &HistoryIndex) -> Vec<(usize, HistoryItem, String)> {
         vec![(0, index.items[0].clone(), "  已完成 ready  ".into()), (1, index.items[1].clone(), "   ".into())]
+    }
+
+    #[test]
+    fn tag_filter_combines_with_favorites_type_name_ocr_and_selection() {
+        let mut items = sample();
+        items[0].tags = BTreeSet::from(["计划".into(), "Review".into()]);
+        items[1].tags.insert("review".into());
+        items[2].tags.insert("Review".into());
+        items[0].favorite = true;
+        items[1].favorite = true;
+        let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
+        search.set_all_selected(true);
+        search.set_tag_filter(Some("Review"));
+        assert!(search.selected().is_empty());
+        assert!(search.iter().eq([&items[0], &items[2]]));
+        search.set_all_selected(true);
+        search.set_tag_filter(Some(" Review "));
+        assert_eq!(search.selected().len(), 2);
+        search.set_filter(Filter::Recordings);
+        assert!(search.iter().eq([&items[2]]));
+        search.set_filter(Filter::All);
+        search.set_favorites_only(true);
+        assert!(search.iter().eq([&items[0]]));
+        search.set_filter(Filter::Screenshots);
+        search.set_query("example need");
+        assert!(search.iter().eq([&items[0]]));
+        search.set_text_only(true);
+        assert!(search.is_empty());
+        assert_eq!(search.tag_options(), ["Review", "review", "计划"]);
+        search.set_query("need");
+        assert!(search.iter().eq([&items[0]]));
+        search.set_tag_filter(Some("Rev"));
+        assert!(search.is_empty());
+        search.set_tag_filter(None);
+        assert!(search.iter().eq([&items[0]]));
+        search.set_filter(Filter::All);
+        assert!(search.iter().eq(&items[..2]));
+    }
+
+    #[test]
+    fn tag_refresh_updates_visible_labels_and_reconciles_paged_out_selection() {
+        let mut items = sample();
+        let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
+        let thumbnail = search.thumbnail_rows(1).next().unwrap().1;
+        search.set_all_selected(true);
+        for item in &mut items {
+            item.tags.insert("All Tags".into());
+        }
+        assert!(search.replace_items(Rc::new(items.clone()), 1));
+        assert!(search.all_selected());
+        assert_eq!(search.thumbnail_rows(1).next().unwrap().1, thumbnail);
+        search.set_tag_filter(Some("All Tags"));
+        search.set_all_selected(true);
+        items[1].tags.clear();
+        assert!(search.replace_items(Rc::new(items.clone()), 1));
+        assert!(search.all_selected());
+        assert_eq!(search.selected().len(), 2);
+        assert!(!search.selected().contains(&items[1].path));
+        items[0].tags.clear();
+        items[2].tags.clear();
+        assert!(search.replace_items(Rc::new(items), 1));
+        assert!(search.selected().is_empty());
+        assert!(search.is_empty());
+        assert_eq!(search.tag_options(), ["All Tags"]);
+        search.set_tag_filter(None);
+        assert!(search.tag_options().is_empty());
+        assert_eq!(search.len(), 3);
+    }
+
+    #[test]
+    fn live_ocr_uses_the_current_tag_filter() {
+        let mut idx = pending();
+        idx.items[1].tags.insert("待审".into());
+        let mut snapshot = Rc::new(idx.items.clone());
+        let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "ready");
+        let mut batch = results(&idx);
+        batch[1].2 = "ready".into();
+        let (_, patch) = idx.backfill_ocr_batch(batch, search.can_patch_ocr(&snapshot));
+        search.set_text_only(true);
+        search.set_tag_filter(Some("待审"));
+        assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+        assert!(search.replace_items(snapshot.clone(), 2));
+        assert!(search.iter().eq([&idx.items[1]]));
+        search.set_tag_filter(None);
+        assert!(search.iter().eq(&idx.items[..2]));
     }
 
     #[test]

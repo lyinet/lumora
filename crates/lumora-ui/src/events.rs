@@ -260,6 +260,12 @@ pub enum HistoryAction {
         paths: Vec<std::path::PathBuf>,
         favorite: bool,
     },
+    /// Set membership of one tag without replacing the rows' other tags.
+    SetTag {
+        paths: Vec<std::path::PathBuf>,
+        name: String,
+        present: bool,
+    },
     Share(std::path::PathBuf),
     Reveal(std::path::PathBuf),
     /// Move to the Trash (the app confirms first).

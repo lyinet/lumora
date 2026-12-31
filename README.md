@@ -92,6 +92,7 @@ Each style adjustment is one undo step. By default Lumora saves an editable `.lu
 - **Capture History** searches saved captures by file name and screenshot text. Reopen the editable document when available. The optional 30- or 90-day retention setting asks before moving files to the Trash. Choose **Text only** to search OCR results. Click **Copy Text** or press **⌘⇧C** on a focused image to copy its text.
 - **Favorites** in Capture History. Click the star next to a file name to **Add to Favorites** or **Remove from Favorites**. Choose **Favorites only** to narrow the current type, file name or OCR search. It also works with **Text only**. Stars survive restarts and edits. Retention and Trash actions still apply to favorites.
 - Select several history rows to **Favorite Selected** or **Unfavorite Selected** in one step. **Export OCR Markdown…** writes their OCR text to one Markdown file and marks captures without OCR text, while the existing **Export…** action still copies image and recording files to a folder.
+- **Tags** in Capture History. Select one or more captures, type a tag name or pick an existing one, then choose **Add Tag** or **Remove Tag**. Each action changes just that tag on the selection. Names are case-sensitive and can include spaces. Choose a tag in **All Tags** to combine it with the type, **Favorites only**, file name or OCR search, including **Text only**. Choose **All Tags** again to clear just the tag filter.
 - **[Keyboard and VoiceOver](docs/history-keyboard.md#english)** in Capture History. Press **⌘F** to search and **⌘⇧F** to focus the first result. Use the arrow keys to browse, Space to select and Return to open.
 - **[Batch export](docs/export-queue.md#english)** copies selected screenshots and recordings to a folder. Track progress, cancel remaining work or retry failures from the Export Queue menu.
 
@@ -223,7 +224,7 @@ cargo clippy --workspace --all-targets --target x86_64-apple-darwin -- -D warnin
 
 Settings are stored as TOML at `~/Library/Application Support/Lumora/settings.toml`. Missing keys fall back to defaults, unknown keys are ignored, and a corrupt file is moved aside to `settings.toml.bak`. A cleared shortcut is saved as `""` and stays cleared.
 
-The capture history index (`history.json`) stores file names, dimensions, OCR text and favorites. It sits beside the settings file, along with a `Thumbnails/` cache. A scan can rebuild the file list and thumbnails, but deleting the index removes your stars. For log locations and debugging, see [Troubleshooting](#troubleshooting).
+The capture history index (`history.json`) stores file names, dimensions, OCR text, favorites and tags. It sits beside the settings file, along with a `Thumbnails/` cache. Tags survive edits, rescans and restarts. A scan can rebuild the file list and thumbnails, but deleting the index removes your stars and tags. For log locations and debugging, see [Troubleshooting](#troubleshooting).
 
 </details>
 

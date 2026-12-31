@@ -686,6 +686,13 @@ messages! {
     HistoryFavoritesOnly => "Favorites only", "只看收藏", "只看最愛";
     HistoryFavoritesHelp => "Show only starred captures that match the current type and search.", "只显示符合当前类型和搜索条件的收藏项目。", "只顯示符合目前類型和搜尋條件的最愛項目。";
     HistoryFavoriteFailed => "Couldn’t save the change to Favorites", "无法保存收藏状态", "無法儲存最愛狀態";
+    HistoryAllTags => "All Tags", "全部标签", "全部標籤";
+    HistoryTagFilter => "Filter captures by tag", "按标签筛选历史项目", "依標籤篩選歷史項目";
+    HistoryTagName => "Type or choose a tag", "输入或选择标签", "輸入或選擇標籤";
+    HistoryTagHelp => "Select one or more captures, then enter a new tag or choose an existing one. Tag names are case-sensitive.", "勾选一个或多个项目后，输入新标签或选择已有标签。标签名区分大小写。", "勾選一個或多個項目後，輸入新標籤或選擇現有標籤。標籤名稱區分大小寫。";
+    HistoryAddTag => "Add Tag", "添加标签", "加入標籤";
+    HistoryRemoveTag => "Remove Tag", "移除标签", "移除標籤";
+    HistoryTagFailed => "Couldn’t save the tag change", "无法保存标签更改", "無法儲存標籤變更";
     HistoryTextOnly => "Text only", "只搜文字", "僅搜尋文字";
     HistoryTextPlaceholder => "Search recognized text", "搜索识别出的文字", "搜尋辨識出的文字";
     HistoryTextOnlyHelp => "Match every keyword in recognized text. Leave the search blank to see all captures with text.", "所有关键词都须出现在识别文字中。留空可查看所有识别出文字的项目。", "所有關鍵字都須出現在辨識文字中。留空可查看所有辨識出文字的項目。";

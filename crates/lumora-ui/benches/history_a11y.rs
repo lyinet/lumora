@@ -3,7 +3,8 @@
 //! The built-in A is the uncached third pass. See docs/performance.md for BC4 vs BC5.
 //! Include initial copies and the first selection in the two page cases.
 //! The warm cases measure preparing text for the accessibility setter.
-#[allow(unused_imports)]
+// This benchmark uses a subset of thumbnail and action labels, excluding tile metadata.
+#[allow(dead_code, unused_imports)]
 #[path = "../src/history_labels.rs"]
 mod history_labels;
 

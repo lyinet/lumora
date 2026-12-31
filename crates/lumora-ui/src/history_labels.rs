@@ -2,8 +2,21 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 
+use lumora_core::format;
 use lumora_core::history::HistoryItem;
 use lumora_core::i18n::{format_args_into, Language, Msg};
+
+/// Lead with tags so the first one remains visible on a narrow tile.
+/// The tooltip exposes the same line without truncation.
+pub(crate) fn metadata(item: &HistoryItem, date: String) -> String {
+    let mut parts: Vec<_> = item.tags.iter().map(|name| format!("#{name}")).collect();
+    parts.push(date);
+    parts.push(format::file_size(item.size_bytes));
+    if let Some((w, h)) = item.dimensions() {
+        parts.push(format::dimensions(w, h));
+    }
+    parts.join(" · ")
+}
 
 pub(crate) struct HistoryTip {
     pub(crate) text: &'static str,
@@ -143,6 +156,18 @@ impl HistoryLabels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_shows_literal_tags_and_keeps_the_original_details() {
+        use lumora_core::history::{FileMeta, ItemKind};
+        let mut item = HistoryItem::new("mock.png".into(), ItemKind::Screenshot, FileMeta::default());
+        item.width_px = Some(200);
+        item.height_px = Some(100);
+        let original = metadata(&item, "Today".into());
+        assert_eq!(original, format!("Today · {} · {}", format::file_size(0), format::dimensions(200, 100)));
+        item.tags.extend(["示例 {0}".to_owned(), "All Tags".to_owned()]);
+        assert_eq!(metadata(&item, "Today".into()), format!("#All Tags · #示例 {{0}} · {original}"));
+    }
 
     #[test]
     fn all_history_actions_match_the_translations_and_preserve_literal_names() {

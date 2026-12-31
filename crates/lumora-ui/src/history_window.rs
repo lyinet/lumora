@@ -1,6 +1,6 @@
 //! The capture history window (⌥⇧H): a grid of thumbnails of past
-//! screenshots, recordings and `.lumora` documents, with a type filter and
-//! a search field (file name and recognised text) along the top.
+//! screenshots, recordings and `.lumora` documents, with type, favorites,
+//! tag and search filters along the top.
 //!
 //! Each cell has Reopen in editor (recordings: Play), Copy, Copy Text (images), Show in Finder
 //! and Move to Trash; clicking the thumbnail reopens too. The app owns the
@@ -13,13 +13,13 @@
 //! with thousands of captures still opens at once.
 
 mod keyboard;
+mod tags;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
-use lumora_core::format;
 use lumora_core::geometry::Rect;
 use lumora_core::history::{Filter, Grid, HistoryItem, HistorySearch, ItemKind, OcrPatch, ThumbnailCache};
 use lumora_core::i18n::{language, tr, trf, Language, Msg};
@@ -40,13 +40,14 @@ use objc2_foundation::{
 };
 
 use crate::events::{EventSink, HistoryAction, ThumbRequest, UiEvent};
-use crate::history_labels::{HistoryLabels, HistoryTip, HistoryTips, ThumbnailLabels};
+use crate::history_labels::{metadata, HistoryLabels, HistoryTip, HistoryTips, ThumbnailLabels};
 use crate::tokens::typography;
 use crate::util::{cg_rect, screen_under_mouse, weight, ActionTarget};
 
 const WIDTH: f64 = 900.0;
 const HEIGHT: f64 = 640.0;
 const BAR: f64 = 52.0;
+const TOOLBAR: f64 = BAR + 36.0;
 const BANNER: f64 = 40.0;
 const SELECT_BAR: f64 = 40.0;
 const PAD: f64 = 20.0;
@@ -181,6 +182,7 @@ struct State {
     banner_label: Retained<NSTextField>,
     search: RefCell<HistorySearch>,
     search_field: Retained<NSSearchField>,
+    tags: tags::TagControls,
     /// In result order, only for the loaded pages.
     tiles: RefCell<Vec<Tile>>,
     /// Cells shown (a multiple of [`PAGE`]).
@@ -259,7 +261,7 @@ impl State {
         let content = self.window.contentView().map(|v| v.frame().size).unwrap_or(CGSize::new(WIDTH, HEIGHT));
         let show_selection = !self.selection_bar.isHidden();
         let show_expired = self.expired.get().0 > 0;
-        let mut top = BAR;
+        let mut top = TOOLBAR;
         if show_expired {
             top += BANNER;
         }
@@ -268,14 +270,14 @@ impl State {
         }
         self.selection_bar.setFrame(cg_rect(Rect::new(
             0.0,
-            content.height - BAR - SELECT_BAR,
+            content.height - TOOLBAR - SELECT_BAR,
             content.width,
             SELECT_BAR,
         )));
         self.banner.setHidden(!show_expired);
         self.banner.setFrame(cg_rect(Rect::new(
             0.0,
-            content.height - BAR - if show_selection { SELECT_BAR } else { 0.0 } - BANNER,
+            content.height - TOOLBAR - if show_selection { SELECT_BAR } else { 0.0 } - BANNER,
             content.width,
             BANNER,
         )));
@@ -313,6 +315,7 @@ impl State {
             Msg::HistoryFavoriteSelected
         })));
         self.favorite_selected.setEnabled(selected_count > 0);
+        self.tags.set_editable(selected_count > 0);
         self.ocr_export_selected.setEnabled(selected_count > 0);
         self.export_selected.setEnabled(selected_count > 0);
         self.trash_selected.setEnabled(selected_count > 0);
@@ -393,15 +396,6 @@ impl State {
         if !paths.is_empty() {
             self.emit(HistoryAction::ExportOcrMarkdown(paths));
         }
-    }
-
-    fn meta_line(&self, item: &HistoryItem) -> String {
-        let date = NSDate::dateWithTimeIntervalSince1970(item.created_at as f64);
-        let mut parts = vec![self.dates.stringFromDate(&date).to_string(), format::file_size(item.size_bytes)];
-        if let Some((w, h)) = item.dimensions() {
-            parts.push(format::dimensions(w, h));
-        }
-        parts.join(" · ")
     }
 
     fn update_banner(&self) {
@@ -614,7 +608,10 @@ impl State {
             name.setFrame(cg_rect(Rect::new(0.0, thumb_h + 6.0, cw - BUTTON - 4.0, 18.0)));
             cell.addSubview(&name);
 
-            let meta = NSTextField::labelWithString(&NSString::from_str(&self.meta_line(item)), mtm);
+            let date = NSDate::dateWithTimeIntervalSince1970(item.created_at as f64);
+            let line = NSString::from_str(&metadata(item, self.dates.stringFromDate(&date).to_string()));
+            let meta = NSTextField::labelWithString(&line, mtm);
+            meta.setToolTip(Some(&line));
             meta.setFont(Some(&NSFont::systemFontOfSize_weight(typography::CAPTION, weight::REGULAR)));
             meta.setTextColor(Some(&NSColor::secondaryLabelColor()));
             meta.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -875,10 +872,12 @@ impl HistoryWindow {
         }
         content.addSubview(&search);
 
-        // Batch actions live in a second bar so the filter, count and search
-        // field remain readable at the window's minimum width.
+        // The tag filter stays reachable even if a search returns no rows.
+        let tags = tags::TagControls::new(mtm, &filter_target_slot, &content, w, h - TOOLBAR);
+
+        // Batch actions live below the filters and tag editor.
         let selection_bar =
-            NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, h - BAR - SELECT_BAR, w, SELECT_BAR)));
+            NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, h - TOOLBAR - SELECT_BAR, w, SELECT_BAR)));
         selection_bar.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
         selection_bar.setWantsLayer(true);
         if let Some(l) = selection_bar.layer() {
@@ -1016,7 +1015,8 @@ impl HistoryWindow {
         content.addSubview(&selection_bar);
 
         // Retention banner under the bar (hidden unless something is old).
-        let banner = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, h - BAR - BANNER, w, BANNER)));
+        let banner =
+            NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, h - TOOLBAR - BANNER, w, BANNER)));
         banner.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
         banner.setWantsLayer(true);
         if let Some(l) = banner.layer() {
@@ -1053,7 +1053,8 @@ impl HistoryWindow {
         content.addSubview(&banner);
 
         // The grid.
-        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), cg_rect(Rect::new(0.0, 0.0, w, h - BAR)));
+        let scroll =
+            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), cg_rect(Rect::new(0.0, 0.0, w, h - TOOLBAR)));
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
         scroll.setBorderType(NSBorderType::NoBorder);
@@ -1061,7 +1062,7 @@ impl HistoryWindow {
         scroll.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        let grid = FlippedView::new(mtm, CGRect::new(CGPoint::ZERO, CGSize::new(w, h - BAR)));
+        let grid = FlippedView::new(mtm, CGRect::new(CGPoint::ZERO, CGSize::new(w, h - TOOLBAR)));
         grid.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         scroll.setDocumentView(Some(&grid));
         content.addSubview(&scroll);
@@ -1081,7 +1082,7 @@ impl HistoryWindow {
             content.addSubview(&l);
             l
         };
-        let mid = (h - BAR) / 2.0;
+        let mid = (h - TOOLBAR) / 2.0;
         let empty_title = centred(tr(Msg::HistoryLoading), typography::BODY + 5.0, weight::SEMIBOLD, mid + 4.0);
         let empty_detail = centred("", typography::BODY, weight::REGULAR, mid - 22.0);
         empty_detail.setHidden(true);
@@ -1111,6 +1112,7 @@ impl HistoryWindow {
             banner_label,
             search: RefCell::new(HistorySearch::default()),
             search_field: search,
+            tags,
             tiles: RefCell::new(Vec::new()),
             limit: Cell::new(PAGE),
             loading: Cell::new(true),
@@ -1182,6 +1184,8 @@ impl HistoryWindow {
             .focused_index()
             .and_then(|index| s.search.borrow().get_before_ocr(index).map(|item| (index, item.path.clone())));
         let changed = s.search.borrow_mut().replace_items(items, s.limit.get());
+        // Tags can change outside the visible page even when it is reusable.
+        s.tags.sync(&s.search.borrow());
         s.expired.set((expired, days));
         s.update_banner();
         if changed {
