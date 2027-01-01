@@ -96,21 +96,52 @@ pub(super) fn search(mtm: MainThreadMarker, initial: &str) -> Option<String> {
     }
 }
 
-fn name(mtm: MainThreadMarker, initial: &str, mut apply: impl FnMut(&str) -> bool) -> Option<()> {
+fn name(
+    mtm: MainThreadMarker,
+    saved: &TemplateLibrary,
+    rename_index: Option<usize>,
+    mut apply: impl FnMut(&str) -> bool,
+) -> Option<()> {
+    let (initial, title, hint, confirm) = if let Some(index) = rename_index {
+        let old = &saved.entries().get(index)?.name;
+        (
+            old.as_str(),
+            trf(Msg::TemplateRenameTitle, &[old]),
+            trf(Msg::TemplateRenameHint, &[&MAX_NAME_CHARS]),
+            Msg::TemplateConfirmRename,
+        )
+    } else {
+        (
+            "",
+            tr(Msg::TemplateName).to_owned(),
+            trf(Msg::TemplateNameHint, &[&MAX_NAME_CHARS, &MAX_TEMPLATES]),
+            Msg::Save,
+        )
+    };
     let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(tr(Msg::TemplateName)));
-    alert.setInformativeText(&NSString::from_str(&trf(Msg::TemplateNameHint, &[&MAX_NAME_CHARS, &MAX_TEMPLATES])));
+    alert.setMessageText(&NSString::from_str(&title));
+    alert.setInformativeText(&NSString::from_str(&hint));
     let field = NSTextField::textFieldWithString(&NSString::from_str(initial), mtm);
     field.setFrame(cg_rect(Rect::new(0.0, 0.0, 300.0, 24.0)));
+    field.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::TemplateName))));
+    field.setAccessibilityHelp(Some(&NSString::from_str(&hint)));
     alert.setAccessoryView(Some(&field));
     alert.window().setInitialFirstResponder(Some(&field));
-    let _ = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::Save)));
-    let _ = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
+    let _ = alert.addButtonWithTitle(&NSString::from_str(tr(confirm)));
+    alert
+        .addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)))
+        .setKeyEquivalent(&NSString::from_str("\u{1b}"));
     while alert.runModal() == NSAlertFirstButtonReturn {
-        if apply(&field.stringValue().to_string()) {
+        let input = field.stringValue().to_string();
+        if apply(&input) {
             return Some(());
         }
-        alert.setInformativeText(&NSString::from_str(&trf(Msg::TemplateNameInvalid, &[&MAX_NAME_CHARS])));
+        let error = match saved.conflicting_name(&input, rename_index) {
+            Some(existing) => trf(Msg::TemplateNameTaken, &[&existing]),
+            None => trf(Msg::TemplateNameInvalid, &[&MAX_NAME_CHARS]),
+        };
+        alert.setInformativeText(&NSString::from_str(&error));
+        field.setAccessibilityHelp(Some(&NSString::from_str(&error)));
     }
     None
 }
@@ -136,7 +167,7 @@ pub(super) fn edit(
     let mut updated = saved.clone();
     match action {
         TemplateAction::Save(template) => {
-            name(mtm, "", |s| updated.add(s, template))?;
+            name(mtm, saved, None, |s| updated.add(s, template))?;
         }
         TemplateAction::Duplicate(index) => {
             updated.duplicate(index);
@@ -145,8 +176,8 @@ pub(super) fn edit(
             updated.toggle_pinned(index);
         }
         TemplateAction::Rename => {
-            let index = choose(mtm, action, saved, groups)?;
-            name(mtm, &saved.entries()[index].name, |s| updated.rename(index, s))?;
+            let index = groups.only_index().or_else(|| choose(mtm, action, saved, groups))?;
+            name(mtm, saved, Some(index), |s| updated.rename(index, s))?;
         }
         TemplateAction::Replace(template) => {
             updated.replace(choose(mtm, action, saved, groups)?, template);

@@ -754,6 +754,9 @@ impl Toolbar {
             unpinned.setHidden(groups.unpinned.is_empty());
             empty.setHidden(!groups.is_empty());
             for (action, item) in &rows {
+                if *action == ToolbarAction::EditTemplate(TemplateAction::Rename) {
+                    item.setTitle(&NSString::from_str(&template_rename_title(&groups, &saved)));
+                }
                 item.setHidden(!template_action_visible(*action, &groups, &saved));
             }
         });
@@ -1112,6 +1115,13 @@ impl Toolbar {
 /// action) entries.
 type StyleSection = (Msg, Vec<(String, bool, ToolbarAction)>);
 
+fn template_rename_title(groups: &TemplateMenuGroups, saved: &TemplateLibrary) -> String {
+    match groups.only_index() {
+        Some(index) => lumora_core::i18n::trf(Msg::TemplateRenameNamed, &[&saved.entries()[index].name]),
+        None => tr(Msg::TemplateRename).to_owned(),
+    }
+}
+
 fn menu_label(mtm: MainThreadMarker, title: Msg, indent: isize) -> Retained<NSMenuItem> {
     // SAFETY: a disabled label has no selector or target.
     let label = unsafe {
@@ -1311,6 +1321,45 @@ mod tests {
         let details = lumora_core::i18n::trf(Msg::TemplateSizeOpacity, &[&34, &65]);
         assert_eq!(items[0].0, format!("标题 {{0}} · {} · {details} · {}", tr(Msg::ToolText), template.color().hex()));
         assert_eq!(items[0].2, ToolbarAction::UsePersonalTemplate { index: 0, template });
+    }
+
+    #[test]
+    fn rename_targets_the_only_match_and_tracks_the_new_name_and_check_mark() {
+        let mut saved = TemplateLibrary::default();
+        let current = AnnotationTemplate::blue_box();
+        assert!(saved.add("Other", AnnotationTemplate::red_arrow()));
+        assert!(saved.add("Beta QA", AnnotationTemplate::yellow_highlighter()));
+        assert!(saved.add("Zulu QA {0}", current));
+        assert!(saved.toggle_pinned(1));
+        assert!(saved.toggle_pinned(2));
+        assert!(saved.mark_used_at(1, 10));
+        let action = ToolbarAction::EditTemplate(TemplateAction::Rename);
+        for order in [TemplateSort::Recent, TemplateSort::Name] {
+            let mut library = saved.clone();
+            library.set_sort_order(order);
+            assert_eq!(template_rename_title(&library.menu_groups("QA"), &library), tr(Msg::TemplateRename));
+            let groups = library.menu_groups(" zULu ");
+            assert_eq!(
+                template_rename_title(&groups, &library),
+                lumora_core::i18n::trf(Msg::TemplateRenameNamed, &[&"Zulu QA {0}"])
+            );
+            assert!(library.rename(groups.only_index().unwrap(), "Alpha QA"));
+            assert!(!template_action_visible(action, &library.menu_groups("zulu"), &library));
+            let renamed = library.menu_groups("alpha");
+            assert!(template_action_visible(action, &renamed, &library));
+            assert_eq!(
+                template_rename_title(&renamed, &library),
+                lumora_core::i18n::trf(Msg::TemplateRenameNamed, &[&"Alpha QA"])
+            );
+            let (_, rows) = style_sections(Tool::Rect, Style::default(), Some(current), &library)
+                .into_iter()
+                .find(|(title, _)| *title == Msg::TemplatePersonal)
+                .unwrap();
+            let checked = if order == TemplateSort::Name { 0 } else { 1 };
+            assert!(rows[checked].0.starts_with("Alpha QA · "));
+            assert!(rows[checked].1);
+            assert_eq!(rows[checked].2, ToolbarAction::UsePersonalTemplate { index: 2, template: current });
+        }
     }
 
     #[test]

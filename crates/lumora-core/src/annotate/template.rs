@@ -208,6 +208,14 @@ impl TemplateMenuGroups {
     pub fn is_empty(&self) -> bool {
         self.pinned.is_empty() && self.unpinned.is_empty()
     }
+
+    /// The source slot when the menu offers exactly one personal template.
+    pub fn only_index(&self) -> Option<usize> {
+        match (self.pinned.as_slice(), self.unpinned.as_slice()) {
+            ([index], []) | ([], [index]) => Some(*index),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -438,6 +446,17 @@ impl TemplateLibrary {
         self.mark_used_at(index, timestamp)
     }
 
+    /// Return the stored spelling of a conflicting name, including entries
+    /// hidden by search. A rename may change its own capitalization.
+    pub fn conflicting_name(&self, name: &str, except: Option<usize>) -> Option<&str> {
+        let key = name.trim().to_lowercase();
+        self.entries
+            .iter()
+            .enumerate()
+            .find(|(i, entry)| Some(*i) != except && entry.name.to_lowercase() == key)
+            .map(|(_, entry)| entry.name.as_str())
+    }
+
     fn name_available(&self, name: &str, except: Option<usize>) -> bool {
         if !name.chars().any(is_visible_name_char)
             || name.chars().count() > MAX_NAME_CHARS
@@ -445,8 +464,7 @@ impl TemplateLibrary {
         {
             return false;
         }
-        let key = name.to_lowercase();
-        !self.entries.iter().enumerate().any(|(i, e)| Some(i) != except && e.name.to_lowercase() == key)
+        self.conflicting_name(name, except).is_none()
     }
 
     fn add_stored(&mut self, name: &str, template: AnnotationTemplate, pinned: bool, last_used: Option<u64>) -> bool {
@@ -464,6 +482,26 @@ impl TemplateLibrary {
         self.add_stored(name, template, false, None)
     }
 
+    fn has_copy_base(&self, index: usize, stem: &str, suffix_len: usize) -> bool {
+        let key = stem.to_lowercase();
+        self.entries.iter().enumerate().any(|(i, entry)| {
+            if i == index {
+                return false;
+            }
+            if copy_prefix(&entry.name, suffix_len).to_lowercase() == key {
+                return true;
+            }
+            // A case-only rename can move the cutoff (e.g. İ lowercases to
+            // two characters). Retry with the spelling preserved by the copy.
+            // The remaining text must still disappear under the usual trim.
+            entry
+                .name
+                .to_lowercase()
+                .strip_prefix(&key)
+                .is_some_and(|tail| copy_prefix(&format!("{stem}{tail}"), suffix_len) == stem)
+        })
+    }
+
     /// Append a copy without changing the original or the active editor style.
     pub fn duplicate(&mut self, index: usize) -> bool {
         if self.is_full() {
@@ -475,9 +513,8 @@ impl TemplateLibrary {
         // Leave unrelated names such as "Review (2026)" alone.
         let mut base = source.name.as_str();
         if let Some((stem, suffix)) = base.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
-            let suffix_len = base.len() - stem.len();
             if (2..=MAX_TEMPLATES + 1).any(|n| suffix == n.to_string())
-                && self.entries.iter().enumerate().any(|(i, e)| i != index && copy_prefix(&e.name, suffix_len) == stem)
+                && self.has_copy_base(index, stem, base.len() - stem.len())
             {
                 base = stem;
             }
@@ -1015,6 +1052,68 @@ mod tests {
     }
 
     #[test]
+    fn duplicating_after_changing_the_base_case_keeps_the_copy_spelling() {
+        let mut library = TemplateLibrary::default();
+        assert!(library.add("Review", AnnotationTemplate::red_arrow()));
+        assert!(library.duplicate(0));
+        assert!(library.rename(0, "REVIEW"));
+        assert!(library.duplicate(1));
+        assert_eq!(library.entries()[2].name, "Review (3)");
+    }
+
+    #[test]
+    fn duplicating_after_changing_the_copy_case_uses_its_new_spelling() {
+        let cases = [("Review", "review (2)", "review (3)"), ("RÉSUMÉ", "résumé (2)", "résumé (3)")];
+        for (base, renamed, expected) in cases {
+            let mut library = TemplateLibrary::default();
+            assert!(library.add(base, AnnotationTemplate::red_arrow()));
+            assert!(library.duplicate(0));
+            assert!(library.rename(1, renamed));
+            assert!(library.duplicate(1));
+            assert_eq!(library.entries()[2].name, expected);
+        }
+    }
+
+    #[test]
+    fn duplicating_after_a_case_change_that_expands_the_base_keeps_the_series() {
+        // Each dotted capital I lowercases to two characters, moving the
+        // original past the 28-character cutoff for a numbered copy.
+        let stem = format!("İİİ{}", "A".repeat(23));
+        for tail in ["", "  x"] {
+            let base = format!("{stem}{tail}");
+            let mut library = TemplateLibrary::default();
+            assert!(library.add(&base, AnnotationTemplate::red_arrow()));
+            assert!(library.duplicate(0));
+            assert_eq!(library.entries()[1].name, format!("{stem} (2)"));
+            assert!(library.rename(0, &base.to_lowercase()));
+            assert!(library.duplicate(1));
+            assert_eq!(library.entries()[2].name, format!("{stem} (3)"));
+        }
+    }
+
+    #[test]
+    fn trimmed_copy_keeps_its_series_when_a_case_change_shortens_the_base() {
+        let letters = "A".repeat(24);
+        let stem = format!("i\u{307}{letters}");
+        let mut library = TemplateLibrary::default();
+        assert!(library.add(&format!("{stem}  zz"), AnnotationTemplate::blue_box()));
+        assert!(library.duplicate(0));
+        assert_eq!(library.entries()[1].name, format!("{stem} (2)"));
+        assert!(library.rename(0, &format!("İ{letters}  zz")));
+        assert!(library.duplicate(1));
+        assert_eq!(library.entries()[2].name, format!("{stem} (3)"));
+    }
+
+    #[test]
+    fn a_longer_name_with_the_same_prefix_is_not_a_copy_base() {
+        let mut library = TemplateLibrary::default();
+        assert!(library.add("REVIEW notes", AnnotationTemplate::red_arrow()));
+        assert!(library.add("Review (2)", AnnotationTemplate::blue_box()));
+        assert!(library.duplicate(1));
+        assert_eq!(library.entries()[2].name, "Review (2) (2)");
+    }
+
+    #[test]
     fn duplicating_a_trimmed_copy_continues_the_numbering_after_reload() {
         let path = std::env::temp_dir().join(format!("template-trimmed-copy-{}.json", std::process::id()));
         let original = AnnotationTemplate::red_arrow();
@@ -1375,6 +1474,68 @@ mod tests {
         fs::remove_file(import_path).unwrap();
         fs::remove_file(existing_path).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn rename_checks_hidden_names_and_allows_case_changes_at_capacity() {
+        let mut library = TemplateLibrary::default();
+        for name in ["Résumé {1}", "Other", "Review", "四", "五", "六", "七", "八"] {
+            assert!(library.add(name, AnnotationTemplate::red_arrow()));
+        }
+        assert!(library.is_full());
+        let index = library.menu_groups("  VIEW ").only_index().unwrap();
+        assert_eq!(index, 2);
+        let before = library.clone();
+        let conflict = "  RÉSUMÉ {1}\u{3000}";
+        assert_eq!(library.conflicting_name(conflict, Some(index)), Some("Résumé {1}"));
+        assert!(!library.rename(index, conflict));
+        for invalid in ["\u{200b}", "a\nb", &"🖊".repeat(MAX_NAME_CHARS + 1)] {
+            assert!(!library.rename(index, invalid));
+        }
+        assert_eq!(library, before);
+        assert_eq!(library.conflicting_name(" review ", None), Some("Review"));
+        assert_eq!(library.conflicting_name(" review ", Some(index)), None);
+        assert!(library.rename(index, " review "));
+        assert_eq!(library.entries()[index].name, "review");
+        assert!(library.rename(index, &"🖊".repeat(MAX_NAME_CHARS)));
+        assert_eq!(library.menu_groups("🖊").only_index(), Some(index));
+    }
+
+    #[test]
+    fn rename_reorders_only_by_name_and_preserves_the_source_slot_on_reload() {
+        let path = std::env::temp_dir().join(format!("template-rename-{}.json", std::process::id()));
+        let mut library = TemplateLibrary::default();
+        assert!(library.add("Beta", AnnotationTemplate::red_arrow()));
+        assert!(library.add("Alpha", AnnotationTemplate::yellow_highlighter()));
+        assert!(library.add("Zulu", AnnotationTemplate::blue_box()));
+        for (index, time) in [(0, 10), (2, 20)] {
+            assert!(library.toggle_pinned(index));
+            assert!(library.mark_used_at(index, time));
+        }
+        for order in [TemplateSort::Recent, TemplateSort::Name] {
+            let mut renamed = library.clone();
+            renamed.set_sort_order(order);
+            let before = renamed.clone();
+            assert_eq!(renamed.menu_groups("a").only_index(), None);
+            assert_eq!(renamed.menu_groups("missing").only_index(), None);
+            let index = renamed.menu_groups(" LU ").only_index().unwrap();
+            assert_eq!(index, 2);
+            assert!(renamed.rename(index, "  A 审阅  "));
+            assert!(renamed.menu_groups("LU").is_empty());
+            assert_eq!(renamed.menu_groups("审阅"), TemplateMenuGroups { pinned: vec![2], unpinned: vec![] });
+            assert_eq!(renamed.menu_groups("a").indices().collect::<Vec<_>>(), [2, 0, 1]);
+            if order == TemplateSort::Name {
+                assert_eq!(before.menu_indices(), [0, 2, 1]);
+            } else {
+                assert_eq!(before.menu_indices(), renamed.menu_indices());
+            }
+            let mut expected = before;
+            expected.entries[index].name = "A 审阅".to_owned();
+            assert_eq!(renamed, expected);
+            renamed.store(&path).unwrap();
+            assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), expected);
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -397,10 +397,14 @@ messages! {
     TemplateLimitOK => "OK", "好", "好";
     TemplateReplace => "Replace Template…", "替换模板…", "取代範本…";
     TemplateRename => "Rename Template…", "重命名模板…", "重新命名範本…";
+    TemplateRenameNamed => "Rename “{0}”…", "重命名「{0}」…", "重新命名「{0}」…";
+    TemplateRenameTitle => "Rename “{0}”", "重命名「{0}」", "重新命名「{0}」";
+    TemplateRenameHint => "Enter a unique name of up to {0} characters. You can change just the capitalization.", "请输入不重复的名称，最多 {0} 个字符。可以只改大小写。", "請輸入不重複的名稱，最多 {0} 個字元。可以只改大小寫。";
     TemplateRemove => "Delete Template…", "删除模板…", "刪除範本…";
     TemplateName => "Template Name", "模板名称", "範本名稱";
     TemplateNameHint => "Choose a unique name (up to {0} characters). You can save up to {1} personal templates.", "请使用不重复的名称，最多 {0} 个字符。个人模板上限为 {1} 个。", "請使用不重複的名稱，最多 {0} 個字元。個人範本上限為 {1} 個。";
-    TemplateNameInvalid => "Choose a unique name on one line with at least one visible character and up to {0} characters in total.", "名称不能重复或换行，须含可见字符，最多 {0} 个字符。", "名稱不能重複或換行，須含可見字元，最多 {0} 個字元。";
+    TemplateNameTaken => "A template named “{0}” already exists. Names must be unique regardless of case.", "已有模板「{0}」。请换一个名称，大小写不同也算重名。", "已有範本「{0}」。請改用其他名稱，大小寫不同也視為同名。";
+    TemplateNameInvalid => "Use one line with at least one visible character and up to {0} characters in total.", "名称不能换行，须含可见字符，最多 {0} 个字符。", "名稱不能換行，須含可見字元，最多 {0} 個字元。";
     TemplateReplacePrompt => "Which template should use the current tool and style?", "要用当前工具和样式替换哪个模板？", "要用目前工具和樣式取代哪個範本？";
     TemplateRenamePrompt => "Which template do you want to rename?", "要重命名哪个模板？", "要重新命名哪個範本？";
     TemplateDeletePrompt => "Which template do you want to delete?", "要删除哪个模板？", "要刪除哪個範本？";

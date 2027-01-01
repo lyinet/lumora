@@ -75,11 +75,17 @@ Click **Clear Search** to show all templates, even after **No matching templates
 
 For keyboard access, press <kbd>⌘</kbd> <kbd>F</kbd> in the editor after finishing text entry or cropping. Enter part of a name, then press <kbd>Return</kbd> or choose **Show Templates** to open the filtered menu. Use the arrow keys to navigate. **Clear Search** opens the full list, and <kbd>Esc</kbd> cancels the dialog without changing the filter.
 
-**Replace Template…**, **Rename Template…** and **Delete Template…** list only matching names in the same order. **Export Templates…** always includes the full library.
+**Replace Template…**, **Rename Template…** and **Delete Template…** use the matching names in menu order. **Export Templates…** always includes the full library.
 
 Each entry shows the tool, size, opacity and color. The size is the font size for text (15, 22 or 34 pt), the badge diameter for numbered steps, and the stroke width for other tools. Templates also remember the options for that tool, such as text background, arrowheads, fill, rounded corners and line pattern.
 
-You can keep **8 personal templates** in addition to the three built-ins. **Replace Template…** updates a saved style with the current one. **Rename Template…** and **Delete Template…** let you pick an entry by name. At the limit, replace a style in place or delete a template to free a slot.
+To rename a template, open **Personal Templates**. If only `Review` is visible, choose **Rename “Review”…** to edit its name directly. With multiple matches, choose **Rename Template…** and pick a name. Edit the prefilled name and click **Rename**, or press <kbd>Esc</kbd> to cancel.
+
+Use a single line with at least one visible character and up to 32 characters after trimming. You can change just the capitalization of the current name. Lumora checks for duplicates across all personal templates, including those hidden by search. If another name matches regardless of case, Lumora shows that name so you can try again.
+
+After saving, all open editors use the new name. With **Name A-Z**, the template moves to its new position within the same group. Its style, pinned status and last-used time stay the same. Each window keeps its search, so choose **Clear Search** if the new name no longer matches.
+
+You can keep **8 personal templates** in addition to the three built-ins. You can rename personal templates even when all eight slots are full. Built-in templates have fixed names. **Replace Template…** updates a saved style with the current one. **Delete Template…** frees a slot.
 
 Under **Personal Templates**, choose **Duplicate “Review”** to copy a template named Review in one click. Lumora names the copy **Review (2)**. Duplicating either entry gives you **Review (3)** if that name is free. Lumora skips numbers already in use. It shortens the copy’s name as needed to fit the 32-character limit. A shortened copy keeps visible text before the number. Duplicating it continues the same numbering while the original exists. The original stays unchanged. Once saved, the copy appears in all open editors and is available after restart. If all eight slots are full, Lumora asks you to delete a template first.
 
