@@ -196,6 +196,9 @@ impl TemplateSort {
 pub struct TemplateLibrary {
     entries: Vec<NamedTemplate>,
     metadata: Vec<TemplateMetadata>,
+    // A source slot in memory, its unique name on disk. Invalid or skipped
+    // rows must never shift a saved preference onto another drawing tool.
+    default_index: Option<usize>,
     sort_order: TemplateSort,
 }
 
@@ -283,6 +286,8 @@ enum ImportedTemplates {
         entries: Vec<StoredEntry>,
         #[serde(default, rename = "sort_order")]
         _order: TemplateSort,
+        #[serde(default, rename = "default_template")]
+        _default_template: Option<String>,
     },
 }
 
@@ -293,6 +298,8 @@ enum StoredTemplates {
         entries: Vec<StoredEntry>,
         #[serde(default)]
         sort_order: TemplateSort,
+        #[serde(default)]
+        default_template: Option<String>,
     },
     Legacy(StyleValue),
 }
@@ -333,6 +340,8 @@ fn is_zero(count: &u64) -> bool {
 #[derive(Serialize)]
 struct StoredLibrary<'a> {
     entries: Vec<StoredEntryExport<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_template: Option<&'a str>,
     // Keep the default order implicit, as in libraries without sort preferences.
     #[serde(skip_serializing_if = "TemplateSort::is_default")]
     sort_order: TemplateSort,
@@ -355,7 +364,8 @@ impl Serialize for TemplateLibrary {
                 }
             })
             .collect();
-        StoredLibrary { entries, sort_order: self.sort_order }.serialize(serializer)
+        let default_template = self.default_template().map(|entry| entry.name.as_str());
+        StoredLibrary { entries, default_template, sort_order: self.sort_order }.serialize(serializer)
     }
 }
 
@@ -448,6 +458,24 @@ impl TemplateLibrary {
 
     pub fn is_full(&self) -> bool {
         self.entries.len() >= MAX_TEMPLATES
+    }
+
+    pub fn default_index(&self) -> Option<usize> {
+        self.default_index
+    }
+
+    pub fn default_template(&self) -> Option<&NamedTemplate> {
+        self.entries.get(self.default_index?)
+    }
+
+    /// Select a personal template for new editor windows, or restore the
+    /// standard tool. An invalid slot leaves the current choice intact.
+    pub fn set_default_index(&mut self, index: Option<usize>) -> bool {
+        if index.is_some_and(|i| i >= self.entries.len()) || self.default_index == index {
+            return false;
+        }
+        self.default_index = index;
+        true
     }
 
     pub fn sort_order(&self) -> TemplateSort {
@@ -640,6 +668,11 @@ impl TemplateLibrary {
         }
         self.entries.remove(index);
         self.metadata.remove(index);
+        self.default_index = match self.default_index {
+            Some(i) if i == index => None,
+            Some(i) if i > index => Some(i - 1),
+            other => other,
+        };
         true
     }
 
@@ -654,13 +687,16 @@ impl TemplateLibrary {
         };
         let mut library = Self::default();
         match serde_json::from_slice(&bytes).map_err(|_| invalid())? {
-            StoredTemplates::Library { entries, sort_order } => {
+            StoredTemplates::Library { entries, sort_order, default_template } => {
                 library.sort_order = sort_order;
                 for entry in entries {
                     library.add_stored(entry);
                     if library.is_full() {
                         break;
                     }
+                }
+                if let Some(name) = default_template {
+                    library.default_index = library.entries.iter().position(|entry| entry.name == name);
                 }
             }
             StoredTemplates::Legacy(value) => {
@@ -2119,6 +2155,105 @@ mod tests {
         assert!(library.mark_used_at(2, 1));
         library.set_sort_order(TemplateSort::Name);
         assert_eq!(library.menu_indices(), [1, 0, 2]);
+    }
+
+    #[test]
+    fn default_follows_the_source_through_edits_and_only_arms_new_drawings() {
+        let path = std::env::temp_dir().join(format!("default-template-{}.json", std::process::id()));
+        let mut library = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        let mut text = editor();
+        text.set_tool(Tool::Text);
+        text.set_color(Rgb8::new(29, 71, 193));
+        text.set_width(StrokeWidth::Thick);
+        text.set_opacity(55);
+        text.set_options(ToolOptions { text_background: true, ..Default::default() });
+        let caption = text.annotation_template().unwrap();
+
+        assert_eq!(library.default_template(), None);
+        assert!(library.add("First", arrow));
+        assert!(library.add("Box", AnnotationTemplate::blue_box()));
+        assert!(library.set_default_index(Some(0)));
+        assert!(library.set_default_index(Some(1)));
+        assert!(!library.set_default_index(Some(usize::MAX)));
+        assert!(!library.set_default_index(Some(1)));
+        assert!(library.toggle_pinned(1));
+        assert!(library.rename(1, "标题 {0}"));
+        assert!(library.replace(1, caption));
+        assert!(library.duplicate(1));
+        library.set_sort_order(TemplateSort::Name);
+        library.store(&path).unwrap();
+        let mut saved = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(saved, library);
+        assert_eq!(saved.default_index(), Some(1));
+        assert_eq!(saved.default_template().unwrap().name, "标题 {0}");
+        assert!(saved.remove(0));
+        assert_eq!(saved.default_index(), Some(0));
+
+        let mut existing = editor();
+        existing.use_template(arrow);
+        draw(&mut existing);
+        let revision = existing.document().revision();
+        let mut reopened = Editor::with_document(existing.document().clone());
+        reopened.use_template(saved.default_template().unwrap().template);
+        assert_eq!(reopened.annotation_template(), Some(caption));
+        assert_eq!(reopened.document().revision(), revision);
+        assert_eq!(reopened.document().items(), existing.document().items());
+        assert_eq!(saved.use_count(0), 0);
+        assert!(saved.is_pinned(0));
+        assert!(saved.remove(0));
+        assert_eq!(saved.entries()[0].template, caption);
+        assert_eq!(saved.default_template(), None);
+        saved.store(&path).unwrap();
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), saved);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn default_is_local_and_clearing_it_restores_the_original_format() {
+        let path = std::env::temp_dir().join(format!("default-local-{}.json", std::process::id()));
+        let mut source = TemplateLibrary::default();
+        assert!(source.add("Box", AnnotationTemplate::blue_box()));
+        let original = serde_json::to_vec(&source).unwrap();
+        assert!(source.set_default_index(Some(0)));
+        source.store(&path).unwrap();
+        assert_eq!(TemplateLibrary::default().import_json(&path).unwrap().0.default_index(), None);
+        source.export_json(&path).unwrap();
+        let export: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(export.get("default_template").is_none());
+        let mut local = TemplateLibrary::default();
+        assert!(local.add("Box", AnnotationTemplate::red_arrow()));
+        assert!(local.set_default_index(Some(0)));
+        let (merged, report) = local.import_json(&path).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(merged.default_template(), local.default_template());
+        assert_eq!(merged.entries()[1].name, "Box (2)");
+        assert!(source.set_default_index(None));
+        assert!(!source.set_default_index(None));
+        source.store(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), source);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn missing_or_rejected_default_never_selects_an_adjacent_slot() {
+        let path = std::env::temp_dir().join(format!("default-invalid-{}.json", std::process::id()));
+        for (name, expected) in [("Missing", None), ("Broken", None), ("Ink", Some(0)), ("ink", None)] {
+            let value = serde_json::json!({
+                "entries": [
+                    {"name": "Broken", "template": {}},
+                    {"name": "Ink", "template": AnnotationTemplate::blue_box()},
+                    {"name": "ink", "template": AnnotationTemplate::red_arrow()}
+                ],
+                "default_template": name
+            });
+            fs::write(&path, value.to_string()).unwrap();
+            let saved = TemplateLibrary::load(&path, "Legacy").unwrap();
+            assert_eq!(saved.default_index(), expected);
+            assert_eq!(saved.entries().len(), 1);
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

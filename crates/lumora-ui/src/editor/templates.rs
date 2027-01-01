@@ -23,13 +23,21 @@ pub enum TemplateAction {
     Replace(AnnotationTemplate),
     Rename,
     Remove,
+    SetDefault,
+    ClearDefault,
 }
 
-fn choice_indices(saved: &TemplateLibrary, groups: &TemplateMenuGroups) -> Option<Vec<usize>> {
-    let indices: Vec<_> = groups.indices_by_tool(saved).collect();
+fn choice_indices(action: TemplateAction, saved: &TemplateLibrary, groups: &TemplateMenuGroups) -> Option<Vec<usize>> {
+    let mut indices: Vec<_> = groups.indices_by_tool(saved).collect();
     // Grouping skips missing slots. Cancel the whole choice before a surviving
     // template can take the position of a stale one.
-    (!indices.is_empty() && indices.len() == groups.indices().count()).then_some(indices)
+    if indices.len() != groups.indices().count() {
+        return None;
+    }
+    if action == TemplateAction::SetDefault {
+        indices.retain(|&i| Some(i) != saved.default_index());
+    }
+    (!indices.is_empty()).then_some(indices)
 }
 
 /// Keep Cancel as the default for destructive operations. Only personal
@@ -40,15 +48,25 @@ fn choose(
     saved: &TemplateLibrary,
     groups: &TemplateMenuGroups,
 ) -> Option<usize> {
-    let indices = choice_indices(saved, groups)?;
+    let indices = choice_indices(action, saved, groups)?;
     let (prompt, confirm) = match action {
         TemplateAction::Rename => (Msg::TemplateRenamePrompt, Msg::TemplateConfirmRename),
         TemplateAction::Remove => (Msg::TemplateDeletePrompt, Msg::Delete),
         TemplateAction::Replace(_) => (Msg::TemplateReplacePrompt, Msg::TemplateConfirmReplace),
-        TemplateAction::Save(_) | TemplateAction::Duplicate(_) | TemplateAction::TogglePinned(_) => return None,
+        TemplateAction::SetDefault => (Msg::TemplateDefaultPrompt, Msg::TemplateConfirmDefault),
+        TemplateAction::Save(_)
+        | TemplateAction::Duplicate(_)
+        | TemplateAction::TogglePinned(_)
+        | TemplateAction::ClearDefault => return None,
     };
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(tr(prompt)));
+    if action == TemplateAction::SetDefault {
+        // The previous default might be outside the current search results.
+        if let Some(entry) = saved.default_template() {
+            alert.setInformativeText(&NSString::from_str(&trf(Msg::TemplateCurrentDefault, &[&entry.name])));
+        }
+    }
     let popup = NSPopUpButton::initWithFrame_pullsDown(
         NSPopUpButton::alloc(mtm),
         cg_rect(Rect::new(0.0, 0.0, 300.0, 26.0)),
@@ -61,7 +79,7 @@ fn choose(
     alert.window().setInitialFirstResponder(Some(&popup));
     let _ = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
     let accept = alert.addButtonWithTitle(&NSString::from_str(tr(confirm)));
-    if action != TemplateAction::Rename {
+    if matches!(action, TemplateAction::Replace(_) | TemplateAction::Remove) {
         accept.setHasDestructiveAction(true);
         accept.setKeyEquivalent(&NSString::new());
     }
@@ -201,6 +219,12 @@ pub(super) fn edit(
         TemplateAction::Replace(template) => {
             updated.replace(choose(mtm, action, saved, groups)?, template);
         }
+        TemplateAction::SetDefault => {
+            updated.set_default_index(Some(choose(mtm, action, saved, groups)?));
+        }
+        TemplateAction::ClearDefault => {
+            updated.set_default_index(None);
+        }
         TemplateAction::Remove => {
             updated.remove(choose(mtm, action, saved, groups)?);
         }
@@ -213,15 +237,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_choices_keep_filtered_tool_order_and_exclude_the_current_default() {
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.add("QA box", AnnotationTemplate::blue_box()));
+        assert!(saved.add("QA arrow", AnnotationTemplate::red_arrow()));
+        assert!(saved.add("Hidden", AnnotationTemplate::yellow_highlighter()));
+        assert!(saved.add("QA arrow 2", AnnotationTemplate::red_arrow()));
+        assert!(saved.toggle_pinned(3));
+        assert!(saved.set_default_index(Some(1)));
+        let shown = saved.menu_groups("QA");
+        let action = TemplateAction::SetDefault;
+        assert_eq!(choice_indices(action, &saved, &shown), Some(vec![3, 0]));
+        assert_eq!(choice_indices(TemplateAction::Rename, &saved, &shown), Some(vec![3, 1, 0]));
+        assert_eq!(choice_indices(action, &saved, &saved.menu_groups("box")), Some(vec![0]));
+        assert!(saved.set_default_index(Some(0)));
+        assert_eq!(choice_indices(action, &saved, &saved.menu_groups("box")), None);
+        assert!(saved.remove(3));
+        assert_eq!(choice_indices(action, &saved, &shown), None);
+    }
+
+    #[test]
     fn edit_choices_reject_a_partially_stale_tool_group_list() {
         let mut saved = TemplateLibrary::default();
         assert!(saved.add("QA box", AnnotationTemplate::blue_box()));
         assert!(saved.add("QA arrow", AnnotationTemplate::red_arrow()));
         let shown = saved.menu_groups("QA");
-        assert_eq!(choice_indices(&saved, &shown), Some(vec![1, 0]));
+        assert_eq!(choice_indices(TemplateAction::Remove, &saved, &shown), Some(vec![1, 0]));
         assert!(saved.remove(1));
-        assert_eq!(choice_indices(&saved, &shown), None);
-        assert_eq!(choice_indices(&saved, &saved.menu_groups("QA")), Some(vec![0]));
-        assert_eq!(choice_indices(&saved, &saved.menu_groups("missing")), None);
+        assert_eq!(choice_indices(TemplateAction::Remove, &saved, &shown), None);
+        assert_eq!(choice_indices(TemplateAction::Remove, &saved, &saved.menu_groups("QA")), Some(vec![0]));
+        assert_eq!(choice_indices(TemplateAction::Remove, &saved, &saved.menu_groups("missing")), None);
     }
 }

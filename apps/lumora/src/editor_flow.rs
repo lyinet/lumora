@@ -39,13 +39,14 @@ impl App {
         });
         let Some((image, scale, document, beautify, name)) = info else { return };
         let beautify = beautify.unwrap_or_else(|| self.settings.borrow().beautify.clone());
-        let editor = EditorWindow::show(self.mtm, id, image, scale, &name, beautify, document, self.sink.clone());
+        let templates = self
+            .settings_path
+            .as_ref()
+            .and_then(|path| TemplateLibrary::load(&path.with_file_name(TEMPLATE_FILE), tr(Msg::TemplateMine)).ok())
+            .unwrap_or_default();
+        let editor =
+            EditorWindow::show(self.mtm, id, image, scale, &name, beautify, document, templates, self.sink.clone());
         editor.set_ai_enabled(self.settings.borrow().ai.enabled);
-        if let Some(path) = &self.settings_path {
-            if let Ok(saved) = TemplateLibrary::load(&path.with_file_name(TEMPLATE_FILE), tr(Msg::TemplateMine)) {
-                editor.set_annotation_templates(saved);
-            }
-        }
         self.editors.borrow_mut().insert(id, editor);
     }
 
@@ -103,8 +104,17 @@ impl App {
             }
         } else if stored {
             if source_window.is_some() {
-                let removed = updated.entries().len() < previous.entries().len();
-                self.notify(Notice::Success(if removed { Msg::TemplateRemoved } else { Msg::TemplateSaved }), None);
+                let message = if updated.entries().len() < previous.entries().len() {
+                    Msg::TemplateRemoved
+                } else if updated.default_index() != previous.default_index() {
+                    match updated.default_index() {
+                        Some(_) => Msg::TemplateDefaultSet,
+                        None => Msg::TemplateDefaultCleared,
+                    }
+                } else {
+                    Msg::TemplateSaved
+                };
+                self.notify(Notice::Success(message), None);
             }
         } else {
             self.notify(Notice::Error(Msg::TemplateStoreFailed), None);

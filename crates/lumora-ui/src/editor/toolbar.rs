@@ -784,7 +784,9 @@ impl Toolbar {
             for (kind, header) in &headers {
                 header.setHidden(groups.indices_for_tool(&saved, *kind).next().is_none());
             }
-            let message = if pinned_only {
+            let message = if saved.entries().is_empty() {
+                Msg::TemplateEmpty
+            } else if pinned_only {
                 Msg::TemplateNoPinnedMatches
             } else if tool.is_some() {
                 Msg::TemplateNoToolMatches
@@ -1369,7 +1371,9 @@ impl TemplateMenuSession {
                 on(action);
             } else if matches!(
                 action,
-                ToolbarAction::EditTemplate(TemplateAction::Duplicate(_)) | ToolbarAction::ImportTemplates
+                ToolbarAction::EditTemplate(
+                    TemplateAction::Duplicate(_) | TemplateAction::SetDefault | TemplateAction::ClearDefault
+                ) | ToolbarAction::ImportTemplates
             ) {
                 stale();
             }
@@ -1384,9 +1388,14 @@ impl TemplateMenuSession {
         let query = self.query.clone();
         let tool = self.tool.clone();
         let pinned_only = self.pinned_only.clone();
-        // Import merges against the whole library, including hidden entries
-        // and local metadata that another window may have changed.
-        let import = matches!(action, ToolbarAction::ImportTemplates).then(|| saved.clone());
+        // Imports and changes to the single default affect the whole library,
+        // including a previous default that may be hidden by the filters.
+        let snapshot = matches!(
+            action,
+            ToolbarAction::ImportTemplates
+                | ToolbarAction::EditTemplate(TemplateAction::SetDefault | TemplateAction::ClearDefault)
+        )
+        .then(|| saved.clone());
         // Only sort commands depend on which order this menu showed as checked.
         let shown_order = matches!(action, ToolbarAction::SortTemplates(_)).then_some(saved.sort_order());
         // Pinned Only can be enabled *after* another window changes the pins.
@@ -1413,7 +1422,7 @@ impl TemplateMenuSession {
         move |current| {
             if active.upgrade().is_none()
                 || (pinned_only.get() && shown_pins.is_some_and(|pins| template_pin_states(current) != pins))
-                || import.as_ref().is_some_and(|snapshot| snapshot != current)
+                || snapshot.as_ref().is_some_and(|saved| saved != current)
                 || shown_order.is_some_and(|order| current.sort_order() != order)
                 || slot.as_ref().is_some_and(|valid| !valid(current))
                 || pin.is_some_and(|(index, pinned)| current.is_pinned(index) != pinned)
@@ -1498,6 +1507,12 @@ fn template_action_visible(action: ToolbarAction, groups: &TemplateMenuGroups, s
             groups.indices().any(|i| i == index)
         }
         ToolbarAction::EditTemplate(TemplateAction::Rename | TemplateAction::Remove) => !groups.is_empty(),
+        ToolbarAction::EditTemplate(TemplateAction::SetDefault) => {
+            groups.indices().any(|i| Some(i) != saved.default_index())
+        }
+        ToolbarAction::EditTemplate(TemplateAction::ClearDefault) => {
+            groups.indices().any(|i| Some(i) == saved.default_index())
+        }
         ToolbarAction::EditTemplate(TemplateAction::Replace(template)) => {
             groups.indices().any(|i| saved.entries()[i].template != template)
         }
@@ -1573,6 +1588,10 @@ fn style_sections(
                 title.push_str(" · ");
                 title.push_str(tr(Msg::TemplatePinned));
             }
+            if saved.default_index() == Some(index) {
+                title.push_str(" · ");
+                title.push_str(tr(Msg::TemplateDefault));
+            }
             let count = saved.use_count(index);
             if count > 0 {
                 title.push_str(" · ");
@@ -1590,6 +1609,10 @@ fn style_sections(
             }
         }
         if !saved.entries().is_empty() {
+            edit(Msg::TemplateSetDefault, TemplateAction::SetDefault);
+            if saved.default_index().is_some() {
+                edit(Msg::TemplateClearDefault, TemplateAction::ClearDefault);
+            }
             edit(Msg::TemplateRename, TemplateAction::Rename);
             edit(Msg::TemplateRemove, TemplateAction::Remove);
             // Bind each command to the saved style, even with no active drawing tool.
@@ -1821,6 +1844,7 @@ mod tests {
                 [
                     ToolbarAction::UsePersonalTemplate { index: 2, template: arrow },
                     edit(TemplateAction::Save(arrow)),
+                    edit(TemplateAction::SetDefault),
                     edit(TemplateAction::Rename),
                     edit(TemplateAction::Remove),
                     edit(TemplateAction::Duplicate(2)),
@@ -2663,6 +2687,7 @@ mod tests {
                 ToolbarAction::UsePersonalTemplate { index: 3, template },
                 ToolbarAction::UsePersonalTemplate { index: 2, template },
                 ToolbarAction::UsePersonalTemplate { index: 0, template },
+                edit(TemplateAction::SetDefault),
                 edit(TemplateAction::Rename),
                 edit(TemplateAction::Remove),
                 edit(TemplateAction::Duplicate(3)),
@@ -2702,6 +2727,7 @@ mod tests {
                 ToolbarAction::UsePersonalTemplate { index: 1, template: two },
                 edit(TemplateAction::Save(one)),
                 edit(TemplateAction::Replace(one)),
+                edit(TemplateAction::SetDefault),
                 edit(TemplateAction::Rename),
                 edit(TemplateAction::Remove),
                 edit(TemplateAction::Duplicate(2)),
@@ -2722,6 +2748,59 @@ mod tests {
             vec![edit(TemplateAction::Save(one)), ToolbarAction::ExportTemplates, ToolbarAction::ImportTemplates]
         );
         assert_eq!(visible(""), items.iter().map(|row| row.2).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn default_badge_and_commands_follow_visible_slots_independently_of_the_active_style() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        let rect = AnnotationTemplate::blue_box();
+        assert!(saved.add("Ink", arrow));
+        assert!(saved.add("Frame", rect));
+        assert!(saved.duplicate(1));
+        assert!(saved.set_default_index(Some(1)));
+        assert!(saved.toggle_pinned(1));
+        saved.set_sort_order(TemplateSort::Name);
+        let set = ToolbarAction::EditTemplate(TemplateAction::SetDefault);
+        let clear = ToolbarAction::EditTemplate(TemplateAction::ClearDefault);
+        let (_, items) = style_sections(Tool::Arrow, Style::default(), Some(arrow), &saved)
+            .into_iter()
+            .find(|(section, _)| *section == Msg::TemplatePersonal)
+            .unwrap();
+        for (title, checked, action) in &items {
+            if let ToolbarAction::UsePersonalTemplate { index, .. } = *action {
+                assert_eq!(title.contains(tr(Msg::TemplateDefault)), index == 1);
+                assert_eq!(*checked, index == 0);
+            }
+        }
+        assert!(items.contains(&(tr(Msg::TemplateSetDefault).to_owned(), false, set)));
+        assert!(items.contains(&(tr(Msg::TemplateClearDefault).to_owned(), false, clear)));
+        for (query, pinned, can_set, can_clear) in [
+            ("", false, true, true),
+            ("Ink", false, true, false),
+            ("Frame", true, false, true),
+            ("Missing", false, false, false),
+        ] {
+            let groups = filtered_template_groups(&saved, query, None, pinned);
+            assert_eq!(template_action_visible(set, &groups, &saved), can_set);
+            assert_eq!(template_action_visible(clear, &groups, &saved), can_clear);
+        }
+    }
+
+    #[test]
+    fn changing_the_default_in_another_window_expires_both_default_commands() {
+        let session = TemplateMenuSession::default();
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.add("First", AnnotationTemplate::red_arrow()));
+        assert!(saved.add("Second", AnnotationTemplate::blue_box()));
+        assert!(saved.set_default_index(Some(0)));
+        let set = session.action_guard(&saved, ToolbarAction::EditTemplate(TemplateAction::SetDefault));
+        let clear = session.action_guard(&saved, ToolbarAction::EditTemplate(TemplateAction::ClearDefault));
+        assert!(set(&saved) && clear(&saved));
+        let mut changed = saved.clone();
+        assert!(changed.set_default_index(Some(1)));
+        session.refresh(&saved, &changed);
+        assert!(!set(&changed) && !clear(&changed));
     }
 
     #[test]
@@ -2757,18 +2836,19 @@ mod tests {
         assert_eq!(items[2].2, edit(TemplateAction::Save(two)));
         assert_eq!(items[3].2, edit(TemplateAction::Replace(two)));
         let manage = menu(Tool::Select, None, &saved, Msg::TemplatePersonal);
-        assert_eq!(manage.len(), 10);
-        assert_eq!(manage[2].2, edit(TemplateAction::Rename));
-        assert_eq!(manage[3].2, edit(TemplateAction::Remove));
+        assert_eq!(manage.len(), 11);
+        assert_eq!(manage[2].2, edit(TemplateAction::SetDefault));
+        assert_eq!(manage[3].2, edit(TemplateAction::Rename));
+        assert_eq!(manage[4].2, edit(TemplateAction::Remove));
         for (position, i) in [1, 0].into_iter().enumerate() {
             let named = &saved.entries()[i];
             let title = lumora_core::i18n::trf(Msg::TemplateDuplicate, &[&named.name]);
             assert!(title.contains(&named.name));
-            assert_eq!(manage[4 + 2 * position], (title, false, edit(TemplateAction::Duplicate(i))));
-            assert_eq!(manage[5 + 2 * position].2, edit(TemplateAction::TogglePinned(i)));
+            assert_eq!(manage[5 + 2 * position], (title, false, edit(TemplateAction::Duplicate(i))));
+            assert_eq!(manage[6 + 2 * position].2, edit(TemplateAction::TogglePinned(i)));
         }
-        assert_eq!(manage[8].2, ToolbarAction::ExportTemplates);
-        assert_eq!(manage[9].2, ToolbarAction::ImportTemplates);
+        assert_eq!(manage[9].2, ToolbarAction::ExportTemplates);
+        assert_eq!(manage[10].2, ToolbarAction::ImportTemplates);
         for i in 2..lumora_core::annotate::template::MAX_TEMPLATES {
             assert!(saved.add(&i.to_string(), two));
         }

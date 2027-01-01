@@ -401,6 +401,13 @@ messages! {
     TemplateUseCount => "Used {0}×", "已使用 {0} 次", "已使用 {0} 次";
     TemplatePinned => "Pinned", "已置顶", "已置頂";
     TemplateUnpinned => "Other Templates", "普通模板", "一般範本";
+    TemplateEmpty => "No personal templates yet", "尚未保存个人模板", "尚未儲存個人範本";
+    TemplateDefault => "Default", "默认", "預設";
+    TemplateSetDefault => "Set Default Template…", "设置默认模板…", "設定預設範本…";
+    TemplateDefaultPrompt => "Which template should new editor windows start with?", "新打开的编辑器窗口默认使用哪个模板？", "新開啟的編輯器視窗要使用哪個預設範本？";
+    TemplateCurrentDefault => "The current default is “{0}”.", "当前默认模板是「{0}」。", "目前的預設範本是「{0}」。";
+    TemplateConfirmDefault => "Set as Default", "设为默认", "設為預設";
+    TemplateClearDefault => "Clear Default Template", "取消默认模板", "取消預設範本";
     TemplateNoMatches => "No matching templates", "没有匹配的模板", "沒有符合的範本";
     TemplateSizeOpacity => "{0} pt · {1}% opacity", "{0} 磅 · 不透明度 {1}%", "{0} 點 · 不透明度 {1}%";
     TemplateSave => "Save New Template…", "保存新模板…", "儲存新範本…";
@@ -426,6 +433,8 @@ messages! {
     TemplateDeletePrompt => "Which template do you want to delete?", "要删除哪个模板？", "要刪除哪個範本？";
     TemplateConfirmReplace => "Replace", "替换", "取代";
     TemplateConfirmRename => "Rename", "重命名", "重新命名";
+    TemplateDefaultSet => "Default template set for new editor windows", "已为新编辑器窗口设置默认模板", "已為新編輯器視窗設定預設範本";
+    TemplateDefaultCleared => "Default template cleared", "已取消默认模板", "已取消預設範本";
     TemplateSaved => "Annotation template saved", "已保存标注模板", "已儲存標註範本";
     TemplateRemoved => "Annotation template deleted", "已删除标注模板", "已刪除標註範本";
     TemplateStoreFailed => "Couldn’t update the annotation template", "无法更新标注模板", "無法更新標註範本";
@@ -435,7 +444,7 @@ messages! {
     TemplateImportSkipped => "{0} invalid · {1} over the limit of {2}", "无效 {0} 个 · 超出 {2} 个上限的有 {1} 个", "無效 {0} 個 · 超過 {2} 個上限的有 {1} 個";
     TemplateImportFailedHint => "No changes were saved. Choose an exported JSON file and check its version and your write permissions.", "未保存更改。请选择已导出的 JSON 文件，并检查文件版本和写入权限。", "未儲存變更。請選擇已匯出的 JSON 檔案，並檢查檔案版本和寫入權限。";
     TemplateExportLocalFile => "Choose a different file to keep your local template history.", "请选择其他文件，以保留本机模板使用记录。", "請選擇其他檔案，以保留本機範本使用記錄。";
-    TemplateExportHelp => "Save all personal templates as JSON without pins, usage history or sort order.", "将所有个人模板导出为 JSON，不含置顶状态、使用记录和排序偏好。", "將所有個人範本匯出為 JSON，不含置頂狀態、使用記錄和排序偏好。";
+    TemplateExportHelp => "Save all personal templates as JSON without the default choice, pins, usage history or sort order.", "将所有个人模板导出为 JSON，不含默认选择、置顶状态、使用记录和排序偏好。", "將所有個人範本匯出為 JSON，不含預設選擇、置頂狀態、使用記錄和排序偏好。";
     TemplateImportHelp => "Add templates from JSON. Matching names get a number. Copies start unpinned with zero uses.", "从 JSON 导入模板，重名时自动编号。副本未置顶，使用次数从 0 开始。", "從 JSON 匯入範本，重名時自動編號。副本未置頂，使用次數從 0 開始。";
     TemplateImportFailed => "Couldn’t import annotation templates", "无法导入标注模板", "無法匯入標註範本";
     TemplateExport => "Export Templates…", "导出模板…", "匯出範本…";
@@ -1250,6 +1259,21 @@ mod tests {
             (Language::ZhHant, "顯示 3 個，共 8 個"),
         ] {
             assert_eq!(format_args_into(Msg::TemplateResultCount.text(lang), &[&3, &8]), expected);
+        }
+    }
+
+    #[test]
+    fn template_default_and_empty_library_labels_are_distinct_in_all_languages() {
+        for (lang, label, hint) in [
+            (Language::En, "Default", "The current default is “Ink {0}”."),
+            (Language::ZhHans, "默认", "当前默认模板是「Ink {0}」。"),
+            (Language::ZhHant, "預設", "目前的預設範本是「Ink {0}」。"),
+        ] {
+            assert_eq!(Msg::TemplateDefault.text(lang), label);
+            assert_eq!(format_args_into(Msg::TemplateCurrentDefault.text(lang), &[&"Ink {0}"]), hint);
+            assert_ne!(Msg::TemplateEmpty.text(lang), Msg::TemplateNoMatches.text(lang));
+            assert_ne!(Msg::TemplateSetDefault.text(lang), Msg::TemplateClearDefault.text(lang));
+            assert_ne!(Msg::TemplateDefaultSet.text(lang), Msg::TemplateDefaultCleared.text(lang));
         }
     }
 

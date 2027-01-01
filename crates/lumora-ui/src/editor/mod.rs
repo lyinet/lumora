@@ -269,6 +269,7 @@ impl EditorWindow {
         file_name: &str,
         beautify: BeautifyStyle,
         document: Option<lumora_core::annotate::Document>,
+        templates: TemplateLibrary,
         sink: EventSink,
     ) -> Self {
         let scale = scale.max(1.0);
@@ -406,6 +407,16 @@ impl EditorWindow {
             let ai_sheet = AiSheet::new(mtm, content_rect.width(), sheet_handler);
             container.addSubview(&ai_sheet.view);
             let toolbar = Toolbar::new(mtm, content_rect.width(), content_rect.height(), handler, drag.clone());
+            // Arm the first drawing before the first toolbar sync. Refreshes from
+            // other windows only update the menu and never change the active tool.
+            let mut editor = match document {
+                Some(d) => Editor::with_document(d),
+                None => Editor::new(doc_size),
+            };
+            if let Some(entry) = templates.default_template() {
+                editor.use_template(entry.template);
+            }
+            toolbar.set_annotation_templates(templates);
             toolbar.set_beautify_state(false, beautify.enabled);
             container.addSubview(&toolbar.view);
             let w = weak.clone();
@@ -425,10 +436,7 @@ impl EditorWindow {
                 mtm,
                 id,
                 sink,
-                editor: RefCell::new(match document {
-                    Some(d) => Editor::with_document(d),
-                    None => Editor::new(doc_size),
-                }),
+                editor: RefCell::new(editor),
                 base: image,
                 scale,
                 file_name: file_name.to_string(),
