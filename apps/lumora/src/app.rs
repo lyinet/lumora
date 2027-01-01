@@ -729,6 +729,7 @@ impl App {
                         | HistoryAction::CopyOverview(..)
                         | HistoryAction::CopyFilteredOcr(..)
                         | HistoryAction::CopySelectedOcr(..)
+                        | HistoryAction::CopySelectedJson(..)
                         | HistoryAction::CopyFavoriteList(..)
                         | HistoryAction::CopyOcrMarkdown(_)
                         | HistoryAction::Closed

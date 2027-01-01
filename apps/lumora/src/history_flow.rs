@@ -643,6 +643,7 @@ impl App {
             HistoryAction::CopyOverview(overview, lang) => self.history_copy_overview(overview, lang),
             HistoryAction::CopyFilteredOcr(list, lang) => self.history_copy_filtered_ocr(list, lang),
             HistoryAction::CopySelectedOcr(list, lang) => self.history_copy_selected_ocr(list, lang),
+            HistoryAction::CopySelectedJson(list, clipboard) => self.history_copy_selected_json(list, clipboard),
             HistoryAction::CopyOcrMarkdown(paths) => self.history_copy_ocr_markdown(paths),
             HistoryAction::ExportOcrMarkdown(paths) => self.history_export_ocr_markdown(paths),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
@@ -819,28 +820,49 @@ impl App {
     }
 
     fn history_copy_filtered_ocr(&self, list: history::FilteredOcrList, lang: Language) {
-        self.history_copy_ocr_list(Msg::HistoryFilteredOcrCopied, move || list.markdown(lang, local_capture_dates()));
+        Self::history_copy_ocr_list(Msg::HistoryFilteredOcrCopied, None, self.history_copy_guard(), move || {
+            list.markdown(lang, local_capture_dates())
+        });
     }
 
     fn history_copy_selected_ocr(&self, list: history::SelectedOcrList, lang: Language) {
-        self.history_copy_ocr_list(Msg::HistorySelectedOcrCopied, move || list.markdown(lang));
+        Self::history_copy_ocr_list(Msg::HistorySelectedOcrCopied, None, self.history_copy_guard(), move || {
+            list.markdown(lang)
+        });
     }
 
-    fn history_copy_ocr_list(&self, copied: Msg, render: impl FnOnce() -> Result<String, Msg> + Send + 'static) {
-        // Even an empty selection or empty filter supersedes a pending copy.
-        let can_copy = self.history_copy_guard();
+    fn history_copy_selected_json(&self, list: history::SelectedOcrList, clipboard: isize) {
+        Self::history_copy_ocr_list(
+            Msg::HistorySelectedJsonCopied,
+            Some(list.item_count()),
+            self.history_copy_guard_at(clipboard),
+            move || list.json(),
+        );
+    }
+
+    fn history_copy_ocr_list(
+        copied: Msg,
+        count: Option<usize>,
+        can_copy: impl FnOnce(&App) -> bool + Send + 'static,
+        render: impl FnOnce() -> Result<String, Msg> + Send + 'static,
+    ) {
         user_initiated().exec_async(move || {
             let result = render();
             on_main(move |app| {
                 if !can_copy(app) {
                     return;
                 }
-                let notice = match result {
-                    Err(reason) => Notice::Warning(reason),
-                    Ok(markdown) if lumora_capture::clipboard::copy_text(&markdown) => Notice::Success(copied),
-                    Ok(_) => Notice::Warning(Msg::TextCopyFailed),
-                };
-                app.notify(notice, None);
+                match result {
+                    Err(reason) => app.notify(Notice::Warning(reason), None),
+                    Ok(text) if lumora_capture::clipboard::copy_text(&text) => {
+                        let detail = count.map(|n| {
+                            let msg = if n == 1 { Msg::HistoryCountOne } else { Msg::HistoryCount };
+                            trf(msg, &[&n])
+                        });
+                        app.notify(Notice::Success(copied), detail);
+                    }
+                    Ok(_) => app.notify(Notice::Warning(Msg::TextCopyFailed), None),
+                }
             });
         });
     }
@@ -1042,12 +1064,16 @@ impl App {
     /// Check on the main thread just before writing. A newer request can
     /// still be in flight even if the pasteboard hasn't changed yet.
     fn history_copy_guard(&self) -> impl Fn(&App) -> bool + Send + 'static {
+        self.history_copy_guard_at(lumora_capture::clipboard::change_count())
+    }
+
+    fn history_copy_guard_at(&self, clipboard: isize) -> impl Fn(&App) -> bool + Send + 'static {
+        // Even an empty selection or empty filter supersedes a pending copy.
         let request = {
             let mut h = self.history.borrow_mut();
             h.copy_request += 1;
             h.copy_request
         };
-        let clipboard = lumora_capture::clipboard::change_count();
         move |app| {
             app.history.borrow().copy_request == request
                 && !app.pending_history_copy_or_close()

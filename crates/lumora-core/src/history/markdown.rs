@@ -1,4 +1,4 @@
-//! Markdown from the history selection, filtered results or overview.
+//! History clipboard lists (Markdown and JSON) and Markdown exports.
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -133,6 +133,39 @@ impl FilteredOcrList {
 }
 
 impl SelectedOcrList {
+    /// Count the distinct checked paths in this snapshot, including rows without text.
+    pub fn item_count(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Keep the clipboard schema independent of the UI language and the index schema.
+    pub fn json(&self) -> Result<String, Msg> {
+        #[derive(serde::Serialize)]
+        struct Entry<'a> {
+            file_name: std::borrow::Cow<'a, str>,
+            created_at_utc: String,
+            tags: &'a [String],
+            favorite: bool,
+            ocr_summary: Option<String>,
+        }
+
+        if self.0.is_empty() {
+            return Err(Msg::HistorySelectedJsonNone);
+        }
+        let entries: Vec<_> = self
+            .0
+            .iter()
+            .map(|row| Entry {
+                file_name: row.capture.path.file_name().unwrap_or_default().to_string_lossy(),
+                created_at_utc: format_utc(row.capture.created_at).replacen(' ', "T", 1),
+                tags: &row.tags,
+                favorite: row.favorite,
+                ocr_summary: row.capture.current_text().map(ocr_summary),
+            })
+            .collect();
+        serde_json::to_string_pretty(&entries).map_err(|_| Msg::TextCopyFailed)
+    }
+
     /// Render every checked row on the worker queue, even if all need placeholders.
     pub fn markdown(&self, lang: Language) -> Result<String, Msg> {
         if self.0.is_empty() {
@@ -162,6 +195,28 @@ impl SelectedOcrList {
         }
         Ok(out)
     }
+}
+
+/// A single line of at most 160 Unicode scalar values, including the ellipsis.
+fn ocr_summary(text: &str) -> String {
+    const LIMIT: usize = 160;
+    let mut space = false;
+    let mut chars = text.trim().chars().filter_map(|ch| {
+        if ch.is_whitespace() {
+            let repeated = space;
+            space = true;
+            (!repeated).then_some(' ')
+        } else {
+            space = false;
+            Some(ch)
+        }
+    });
+    let mut summary: String = chars.by_ref().take(LIMIT).collect();
+    if chars.next().is_some() {
+        summary.pop();
+        summary.push('…');
+    }
+    summary
 }
 
 impl FavoriteList {
@@ -573,6 +628,66 @@ mod tests {
     }
 
     #[test]
+    fn selected_json_contains_only_checked_metadata_and_summaries_in_display_order() {
+        let mut first = shot("one/图\"\\片.png", Some(" \n一\t  🐈　a\"b\\c\u{0} "));
+        first.tags.extend(["z\n\"".into(), "a\\".into()]);
+        first.source = CaptureSource::from_window("hidden app".into(), "hidden window".into());
+        let mut doc = shot("two/图\"\\片.png", Some("document"));
+        doc.kind = ItemKind::Document;
+        doc.favorite = true;
+        doc.created_at = 0;
+        let rows = Rc::new(vec![first, shot("omit.png", Some("unchecked")), doc]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        assert_eq!(search.selected_ocr_list().json(), Err(Msg::HistorySelectedJsonNone));
+        search.set_selected(2, true);
+        search.set_selected(0, true);
+        let list = search.selected_ocr_list();
+        search.set_query("omit");
+        assert_eq!(search.selected_ocr_list().item_count(), 0);
+        assert_eq!(list.item_count(), 2);
+        let actual: serde_json::Value = serde_json::from_str(&list.json().unwrap()).unwrap();
+        assert_eq!(
+            actual,
+            serde_json::json!([
+                {"file_name": "图\"\\片.png", "created_at_utc": "2000-02-29T00:00:00Z", "tags": ["a\\", "z\n\""],
+                 "favorite": false, "ocr_summary": "一 🐈 a\"b\\c\u{0}"},
+                {"file_name": "图\"\\片.png", "created_at_utc": "1970-01-01T00:00:00Z", "tags": [],
+                 "favorite": true, "ocr_summary": "document"}
+            ])
+        );
+    }
+
+    #[test]
+    fn selected_json_keeps_null_summaries_and_counts_each_path_once() {
+        let mut movie = shot("clip.mov", Some("not image text"));
+        movie.kind = ItemKind::Recording;
+        let rows = Rc::new(vec![
+            shot("blank.png", Some("\t　\n")),
+            shot("blank.png", Some("duplicate")),
+            movie,
+            shot("missing.png", None),
+        ]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        search.set_all_selected(true);
+        let list = search.selected_ocr_list();
+        let json: serde_json::Value = serde_json::from_str(&list.json().unwrap()).unwrap();
+        let entries = json.as_array().unwrap();
+        assert_eq!(list.item_count(), 3);
+        assert_eq!(entries.len(), list.item_count());
+        assert!(entries.iter().all(|row| row.get("ocr_summary") == Some(&serde_json::Value::Null)));
+    }
+
+    #[test]
+    fn selected_json_bounds_unicode_after_collapsing_whitespace() {
+        let prefix = "字".repeat(159);
+        let exact = format!("{prefix}🐈");
+        assert_eq!(ocr_summary(&format!("  {exact}\n")), exact);
+        assert_eq!(ocr_summary(&format!("{exact}尾")), format!("{prefix}…"));
+        let text = format!("first{}last", "\n\t　".repeat(200));
+        assert_eq!(ocr_summary(&text), "first last");
+    }
+
+    #[test]
     fn selected_ocr_rechecks_file_identity_after_the_click() {
         let dir = std::env::temp_dir().join(format!("lumora-checked-ocr-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -584,11 +699,16 @@ mod tests {
         search.set_selected(0, true);
         let list = search.selected_ocr_list();
         assert!(list.markdown(Language::En).unwrap().contains("old text"));
+        let summary =
+            || serde_json::from_str::<serde_json::Value>(&list.json().unwrap()).unwrap()[0]["ocr_summary"].clone();
+        assert_eq!(summary(), "old text");
         std::fs::write(&path, b"replacement").unwrap();
         let replaced = list.markdown(Language::En).unwrap();
+        assert!(summary().is_null());
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
         let removed = list.markdown(Language::En).unwrap();
+        assert!(summary().is_null());
         for md in [replaced, removed] {
             assert!(md.contains("synthetic.png") && md.contains(Msg::HistoryFilteredOcrMissing.text(Language::En)));
             assert!(!md.contains("old text"));

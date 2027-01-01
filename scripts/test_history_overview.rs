@@ -200,6 +200,7 @@ struct State {
     copy_list: Control,
     ocr_copy_selected: Control,
     selected_ocr_list_copy: Control,
+    selected_json_copy: Control,
     ocr_export_selected: Control,
     ocr_export_busy: Cell<bool>,
     export_selected: Control,
@@ -209,6 +210,7 @@ struct State {
     list: RefCell<Option<history::FavoriteList>>,
     filtered_ocr: RefCell<Option<history::FilteredOcrList>>,
     selected_ocr: RefCell<Option<history::SelectedOcrList>>,
+    json_event: RefCell<Option<HistoryAction>>,
     ocr: RefCell<Option<HashSet<PathBuf>>>,
     focus: Cell<Option<usize>>,
     redraws: Cell<usize>,
@@ -240,6 +242,7 @@ impl State {
                 self.clicked.set(lang);
                 self.selected_ocr.replace(Some(list));
             }
+            HistoryAction::CopySelectedJson(..) => *self.json_event.borrow_mut() = Some(action),
             HistoryAction::CopyFavoriteList(list, lang) => {
                 self.clicked.set(lang);
                 *self.list.borrow_mut() = Some(list);
@@ -1350,8 +1353,8 @@ impl App {
 mod lumora_capture {
     pub mod clipboard {
         use super::super::{FAIL_WRITE, WRITES};
-        pub fn change_count() -> usize {
-            WRITES.with(|w| w.borrow().len())
+        pub fn change_count() -> isize {
+            WRITES.with(|w| w.borrow().len() as isize)
         }
         pub fn copy_text(text: &str) -> bool {
             if FAIL_WRITE.with(|f| f.get()) {
@@ -2116,6 +2119,12 @@ fn relabel_open_window_before_next_scan_including_no_results() {
                     Msg::HistoryCopySelectedOcrHelp,
                     Msg::HistorySelectedOcrNone,
                 ),
+                (
+                    &state.selected_json_copy,
+                    Msg::HistoryCopySelectedJson,
+                    Msg::HistoryCopySelectedJsonHelp,
+                    Msg::HistorySelectedJsonNone,
+                ),
                 (&state.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
             ] {
                 let expected = tr(if query.is_empty() { help } else { empty });
@@ -2177,7 +2186,7 @@ fn latest_request_wins_in_either_completion_order_and_localizes_feedback_at_deli
                 assert_eq!(app.notices.take(), vec![(title.text(delivered), detail)]);
                 assert!(app.warnings.borrow().is_empty());
                 assert_eq!(lumora_capture::clipboard::change_count(), before + 1);
-                WRITES.with(|w| assert_eq!(w.borrow()[before], text));
+                WRITES.with(|w| assert_eq!(w.borrow().last(), Some(&text)));
             }
         }
     }
@@ -2236,6 +2245,236 @@ fn failed_latest_write_cannot_be_replaced_by_an_older_success() {
     assert_eq!(app.warnings.take(), vec![Msg::TextCopyFailed.text(Language::ZhHant)]);
     assert_eq!(lumora_capture::clipboard::change_count(), 0);
     assert!(app.notices.borrow().is_empty());
+}
+
+fn click_json(app: &App, state: &Rc<State>) {
+    state.copy_selected_json();
+    app.dispatch_json(state.json_event.take().unwrap());
+}
+
+#[test]
+fn checked_json_freezes_distinct_paths_across_pages_and_counts_at_delivery() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let times: Vec<_> = (0..PAGE * 2 + 2).map(|i| MIDNIGHT - 1 - i as u64).collect();
+    let mut data = rows(&times);
+    data[1].path = "virtual/first.png".into();
+    data[1].ocr_text = Some("  a\nb ".into());
+    data[1].tags.insert("review".into());
+    data[PAGE].path = data[1].path.clone();
+    data[PAGE].ocr_text = Some("duplicate".into());
+    data[PAGE * 2].path = "virtual/last.mov".into();
+    data[PAGE * 2].kind = ItemKind::Recording;
+    data[PAGE * 2].favorite = true;
+    w.set_snapshot(Rc::new(data), 0, 0);
+    for (click, delivery) in
+        [(Language::En, Language::ZhHans), (Language::ZhHans, Language::ZhHant), (Language::ZhHant, Language::En)]
+    {
+        set_language(click);
+        s.update_query("");
+        s.toggle_selection(PAGE * 2, true);
+        s.toggle_selection(PAGE, true);
+        assert_eq!(s.limit.get(), PAGE);
+        assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&2]));
+        assert!(s.selected_json_copy.enabled.get());
+        s.copy_selected_json();
+        assert_eq!(s.search.borrow().selected().len(), 2);
+        s.update_query("absent");
+        app.dispatch_json(s.json_event.take().unwrap());
+        finish_work();
+        set_language(delivery);
+        deliver(&app, 0);
+        let writes = WRITES.with(|w| w.take());
+        assert_eq!(writes.len(), 1);
+        let json = &writes[0];
+        assert_eq!(json.matches("\"file_name\"").count(), 2);
+        assert!(json.find("first.png").unwrap() < json.find("last.mov").unwrap());
+        assert!(json.contains("review") && json.contains("a b") && json.contains("null"));
+        assert!(!json.contains("duplicate") && !json.contains("virtual"));
+        assert_eq!(app.notices.take(), [(tr(Msg::HistorySelectedJsonCopied), trf(Msg::HistoryCount, &[&2]))]);
+        assert!(app.warnings.borrow().is_empty());
+        assert!(s.search.borrow().is_empty());
+    }
+}
+
+#[test]
+fn checked_json_empty_library_zero_checked_and_expired_selection_never_write() {
+    let app = Rc::new(App::default());
+    assert!(lumora_capture::clipboard::copy_text("unchanged"));
+    for lang in Language::ALL {
+        set_language(lang);
+        for case in ["empty", "unchecked", "expired"] {
+            NOW.with(|now| now.set(MIDNIGHT - 1));
+            let s = window(HistoryTimeRange::Today, if case == "empty" { &[] } else { &[MIDNIGHT - 1] });
+            s.loading.set(true);
+            s.update_selection_controls(&s.search.borrow());
+            assert!(!s.selected_json_copy.enabled.get());
+            s.copy_selected_json();
+            assert!(s.json_event.borrow().is_none());
+            s.loading.set(false);
+            s.update_selection_controls(&s.search.borrow());
+            if case == "empty" {
+                assert!(s.selection_bar.hidden.get());
+            } else {
+                click_json(&app, &s);
+                finish_work();
+                if case == "expired" {
+                    NOW.with(|now| now.set(MIDNIGHT));
+                } else {
+                    s.select_all(false);
+                    assert!(s.selected_json_copy.enabled.get());
+                }
+            }
+            click_json(&app, &s);
+            assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&0]));
+            assert_eq!(*s.selected_json_copy.help.borrow(), tr(Msg::HistorySelectedJsonNone));
+            finish_work();
+            if case != "empty" {
+                deliver(&app, 0);
+            }
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedJsonNone)]);
+            assert!(app.notices.borrow().is_empty());
+            WRITES.with(|w| assert_eq!(w.borrow().as_slice(), ["unchanged"]));
+        }
+    }
+}
+
+#[test]
+fn checked_json_repeated_clicks_only_deliver_the_latest_result_or_failure() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[3, 2, 1]);
+    for lang in Language::ALL {
+        set_language(lang);
+        // The worker stack finishes the last pair in reverse order. Deliver the
+        // winning callback (#2) either first or last, removing each as it runs.
+        for order in [[2, 0, 0, 0], [0, 0, 1, 0]] {
+            for fail in [false, true] {
+                s.select_all(true);
+                click_json(&app, &s);
+                finish_work();
+                s.select_all(false);
+                click_json(&app, &s);
+                finish_work();
+                s.toggle_selection(1, true);
+                click_json(&app, &s);
+                click_json(&app, &s);
+                finish_work();
+                finish_work();
+                FAIL_WRITE.with(|f| f.set(fail));
+                for index in order {
+                    deliver(&app, index);
+                }
+                FAIL_WRITE.with(|f| f.set(false));
+                let writes = WRITES.with(|w| w.take());
+                if fail {
+                    assert!(writes.is_empty() && app.notices.borrow().is_empty());
+                    assert_eq!(app.warnings.take(), [tr(Msg::TextCopyFailed)]);
+                } else {
+                    assert_eq!(writes.len(), 1);
+                    assert!(writes[0].contains("2.png") && writes[0].contains("null"));
+                    assert!(!writes[0].contains("3.png") && !writes[0].contains("1.png"));
+                    assert_eq!(
+                        app.notices.take(),
+                        [(tr(Msg::HistorySelectedJsonCopied), trf(Msg::HistoryCountOne, &[&1]))]
+                    );
+                    assert!(app.warnings.borrow().is_empty());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn checked_json_respects_clipboard_changes_while_the_click_is_queued() {
+    for checked in [true, false] {
+        let app = Rc::new(App::default());
+        let s = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
+        s.select_all(checked);
+        s.copy_selected_json();
+        // The event sink queues the click. Another app can copy before drain_events.
+        assert!(lumora_capture::clipboard::copy_text("external"));
+        app.dispatch_json(s.json_event.take().unwrap());
+        finish_work();
+        deliver(&app, 0);
+        assert_eq!(WRITES.with(|w| w.take()), ["external"]);
+        assert!(app.notices.borrow().is_empty() && app.warnings.borrow().is_empty());
+    }
+}
+
+#[test]
+fn checked_json_drops_late_success_and_warnings_after_close_or_new_copy() {
+    for checked in [false, true] {
+        for cause in ["clipboard", "reopen", "queued close", "queued copy", "other copy"] {
+            let app = Rc::new(App::default());
+            let s = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
+            app.history.borrow_mut().window = Some(HistoryWindow { state: s.clone() });
+            s.select_all(checked);
+            click_json(&app, &s);
+            finish_work();
+            match cause {
+                "clipboard" => assert!(lumora_capture::clipboard::copy_text("external")),
+                "reopen" => {
+                    app.history.borrow_mut().close_window();
+                    app.history.borrow_mut().window = Some(HistoryWindow { state: window(HistoryTimeRange::All, &[]) });
+                }
+                "queued close" => app.events.borrow_mut().push(UiEvent::History(HistoryAction::Closed)),
+                "queued copy" => {
+                    app.events.borrow_mut().push(UiEvent::History(HistoryAction::CopyText("virtual/a.png".into())))
+                }
+                _ => app.history_copy_overview(s.refresh_overview(), language()),
+            }
+            deliver(&app, 0);
+            assert!(app.notices.borrow().is_empty() && app.warnings.borrow().is_empty());
+            let writes = WRITES.with(|w| w.take());
+            if cause == "clipboard" {
+                assert_eq!(writes, ["external"]);
+            } else {
+                assert!(writes.is_empty());
+            }
+            if cause == "other copy" {
+                finish_work();
+                deliver(&app, 0);
+                assert_eq!(app.notices.take()[0].0, tr(Msg::HistoryOverviewCopied));
+                assert_eq!(WRITES.with(|w| w.take()).len(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn checked_json_help_and_readmes_describe_the_same_button_and_fields() {
+    for lang in Language::ALL {
+        let help = Msg::HistoryCopySelectedJsonHelp.text(lang);
+        assert!(help.contains("160") && help.contains("UTC") && help.contains("OCR"));
+        for msg in [Msg::HistoryCopySelectedJson, Msg::HistorySelectedJsonCopied, Msg::HistorySelectedJsonNone] {
+            assert!(msg.text(lang).contains("JSON"));
+        }
+    }
+    for (path, lang, count, empty, newer) in [
+        ("README.md", Language::En, "number copied", "clipboard unchanged", "newer clipboard contents"),
+        ("README.zh-CN.md", Language::ZhHans, "复制条数", "剪贴板内容不变", "较新的剪贴板内容"),
+    ] {
+        let readme = std::fs::read_to_string(path).unwrap();
+        let title = format!("**{}**", Msg::HistoryCopySelectedJson.text(lang));
+        let row = readme.lines().find(|line| line.contains(&title)).unwrap();
+        for term in [
+            "file_name",
+            "created_at_utc",
+            "tags",
+            "favorite",
+            "ocr_summary",
+            "160",
+            "null",
+            "ISO 8601",
+            count,
+            empty,
+            newer,
+        ] {
+            assert!(row.contains(term), "{path} missing {term}");
+        }
+    }
 }
 
 #[test]
@@ -2538,7 +2777,7 @@ fn filtered_ocr_guard_rejects_stale_success_and_warning_and_reports_write_failur
             }
             deliver(&app, 0);
             assert!(app.notices.borrow().is_empty() && app.warnings.borrow().is_empty());
-            assert_eq!(lumora_capture::clipboard::change_count(), usize::from(!close));
+            assert_eq!(lumora_capture::clipboard::change_count(), if close { 0 } else { 1 });
             WRITES.with(|w| w.take());
         }
     }
@@ -2597,6 +2836,10 @@ fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
         HistoryAction::CopyOverview(overview, language()),
         HistoryAction::CopyFilteredOcr(state.search.borrow().filtered_ocr_list(), language()),
         HistoryAction::CopySelectedOcr(state.search.borrow().selected_ocr_list(), language()),
+        HistoryAction::CopySelectedJson(
+            state.search.borrow().selected_ocr_list(),
+            lumora_capture::clipboard::change_count(),
+        ),
         HistoryAction::CopyFavoriteList(list, language()),
         HistoryAction::CopyOcrMarkdown(state.search.borrow().selected().clone()),
         HistoryAction::CopyText("virtual/text.png".into()),

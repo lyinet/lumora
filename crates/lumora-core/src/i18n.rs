@@ -864,6 +864,10 @@ messages! {
     HistoryCopySelectedOcrHelp => "Copy only checked items in display order as Markdown with file names, UTC times, tags, favorites and OCR text. Recordings and items without text get placeholders.", "仅按显示顺序将勾选项复制为 Markdown，包含文件名、UTC 时间、标签、收藏状态和 OCR 文字。录屏和无文字项会保留并标明原因。", "僅依顯示順序將勾選項目複製為 Markdown，包含檔名、UTC 時間、標籤、最愛狀態和 OCR 文字。錄影和無文字項目會保留並標明原因。";
     HistorySelectedOcrNone => "Check at least one item to copy an OCR list.", "请至少勾选一项以复制 OCR 清单。", "請至少勾選一個項目以複製 OCR 清單。";
     HistorySelectedOcrCopied => "OCR list copied for checked items", "已复制勾选项的 OCR 清单", "已複製勾選項目的 OCR 清單";
+    HistoryCopySelectedJson => "Copy Checked Items as JSON", "将勾选项复制为 JSON", "將勾選項目複製為 JSON";
+    HistoryCopySelectedJsonHelp => "Copy checked items across all pages in display order as JSON with file names, UTC times, tags, favorite status and OCR summaries of up to 160 characters.", "按显示顺序将所有页面的勾选项复制为 JSON，包含文件名、UTC 时间、标签、收藏状态和最多 160 个字符的 OCR 摘要。", "依顯示順序將所有頁面勾選的項目複製為 JSON，包含檔名、UTC 時間、標籤、最愛狀態和最多 160 個字元的 OCR 摘要。";
+    HistorySelectedJsonNone => "Check at least one item to copy a JSON list.", "请至少勾选一项以复制 JSON 清单。", "請至少勾選一個項目以複製 JSON 清單。";
+    HistorySelectedJsonCopied => "JSON list copied", "已复制 JSON 清单", "已複製 JSON 清單";
     HistoryOcrFavorite => "★ Favorite", "★ 已收藏", "★ 已加入最愛";
     HistoryOcrNotFavorite => "☆ Not in Favorites", "☆ 未收藏", "☆ 未加入最愛";
     HistoryOcrTags => "Tags", "标签", "標籤";

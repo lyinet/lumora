@@ -305,6 +305,8 @@ pub enum HistoryAction {
     CopyFilteredOcr(lumora_core::history::FilteredOcrList, lumora_core::i18n::Language),
     /// Checked rows in display order, including recordings and rows without text.
     CopySelectedOcr(lumora_core::history::SelectedOcrList, lumora_core::i18n::Language),
+    /// Checked rows and the pasteboard change count at click time.
+    CopySelectedJson(lumora_core::history::SelectedOcrList, isize),
     /// Copy indexed screenshot text in display order, skipping empty entries.
     CopyOcrMarkdown(std::collections::HashSet<std::path::PathBuf>),
     /// Export OCR text from selected rows into one Markdown file.
