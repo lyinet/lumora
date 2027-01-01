@@ -47,6 +47,8 @@ pub struct Settings {
     pub transcribe: Transcribe,
     /// Capture history (v0.6). Missing in older files.
     pub history: crate::history::HistorySettings,
+    /// Explicitly saved searches, independent of the cleanup policy.
+    pub history_filters: crate::history::SavedHistoryFilters,
 }
 
 /// Which recogniser turns a recording's speech into text.
@@ -445,6 +447,20 @@ impl Settings {
         Ok(())
     }
 
+    /// Publish a library edit only after the atomic settings write succeeds.
+    pub fn save_history_filters(
+        &mut self,
+        path: &Path,
+        filters: crate::history::SavedHistoryFilters,
+    ) -> Result<(), SettingsError> {
+        let previous = std::mem::replace(&mut self.history_filters, filters);
+        if let Err(error) = self.save(path) {
+            self.history_filters = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Clamp values into supported ranges.
     pub fn validate(&mut self) {
         let r = &mut self.recording;
@@ -683,6 +699,44 @@ mod tests {
         s.set(Action::OpenFolder, None);
         assert_eq!(s.get(Action::OpenFolder), None);
         assert_eq!(s.bound().len(), 7);
+    }
+
+    #[test]
+    fn saved_history_filters_survive_restart_and_failed_writes() {
+        use crate::history::{Filter, HistoryFilters, HistoryTimeRange, Retention};
+
+        let dir = std::env::temp_dir().join(format!("lumora-filter-test-{}", std::process::id()));
+        let path = Settings::path_in_home(&dir);
+        let mut settings = Settings::from_toml("[history]\nretention = \"90d\"").unwrap();
+        assert!(settings.history_filters.entries().is_empty());
+        let filters = HistoryFilters {
+            filter: Filter::Screenshots,
+            time_range: HistoryTimeRange::Last7Days,
+            favorites_only: true,
+            tag_filter: Some("待办".into()),
+            text_only: true,
+            query: "  Plan  截图 ".into(),
+        };
+        let mut saved = settings.history_filters.clone();
+        saved.save("Review", filters.clone()).unwrap();
+        saved.save("All", HistoryFilters::default()).unwrap();
+        settings.save_history_filters(&path, saved).unwrap();
+        let mut restored = Settings::load(&path).unwrap();
+        assert_eq!(restored.history.retention, Retention::Days90);
+        assert_eq!(restored.history_filters.entries()[0].filters, filters);
+
+        let mut changed = restored.history_filters.clone();
+        changed.rename(0, "本周").unwrap();
+        assert!(changed.delete(1));
+        // A regular file cannot serve as the parent directory.
+        assert!(restored.save_history_filters(&path.join("bad.toml"), changed.clone()).is_err());
+        assert_eq!(restored, settings);
+        restored.save_history_filters(&path, changed.clone()).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().history_filters, changed);
+        assert!(changed.delete(0));
+        restored.save_history_filters(&path, changed).unwrap();
+        assert!(Settings::load(&path).unwrap().history_filters.entries().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

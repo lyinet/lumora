@@ -700,6 +700,17 @@ messages! {
     HistoryFilterScreenshots => "Screenshots", "截图", "截圖";
     HistoryFilterRecordings => "Recordings", "录屏", "錄影";
     HistoryFilterDocuments => "Editable", "可编辑", "可編輯";
+    HistorySavedFilters => "Saved Filters", "常用筛选", "常用篩選";
+    HistorySaveFilter => "Save Current Filters…", "保存当前筛选…", "儲存目前篩選…";
+    HistoryRenameFilter => "Rename Saved Filter…", "重命名常用筛选…", "重新命名常用篩選…";
+    HistoryDeleteFilter => "Delete Saved Filter…", "删除常用筛选…", "刪除常用篩選…";
+    HistoryChooseRenameFilter => "Which filter do you want to rename?", "要重命名哪个筛选组合？", "要重新命名哪個篩選組合？";
+    HistoryChooseDeleteFilter => "Which filter do you want to delete?", "要删除哪个筛选组合？", "要刪除哪個篩選組合？";
+    HistoryFilterName => "Filter name", "筛选组合名称", "篩選組合名稱";
+    HistoryFilterNameEmpty => "Enter a filter name.", "请输入筛选组合名称。", "請輸入篩選組合名稱。";
+    HistoryFilterNameDuplicate => "A filter with this name already exists. Choose another name.", "已有同名筛选组合，请换个名称。", "已有同名篩選組合，請換個名稱。";
+    HistoryFiltersUpdated => "Saved filters updated", "已更新常用筛选", "已更新常用篩選";
+    HistoryFiltersSaveFailed => "Couldn’t update saved filters", "无法更新常用筛选", "無法更新常用篩選";
     HistoryTimeRangeLabel => "Capture time", "截图时间", "截圖時間";
     HistoryTimeRangeAll => "All time", "全部时间", "全部時間";
     HistoryTimeRangeToday => "Today", "今天", "今天";

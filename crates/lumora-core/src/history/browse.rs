@@ -5,12 +5,15 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::i18n::Msg;
 
-use super::{ocr_contains, query_terms, Filter, HistoryItem, ItemKind, OcrPatch};
+use super::{ocr_contains, query_terms, Filter, HistoryFilters, HistoryItem, ItemKind, OcrPatch};
 
 /// Capture History ranges count local calendar dates, including today.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HistoryTimeRange {
     #[default]
     All,
@@ -51,18 +54,12 @@ impl HistoryTimeRange {
     }
 }
 
-fn matches_filters(
-    item: &HistoryItem,
-    filter: Filter,
-    favorites_only: bool,
-    tag: Option<&str>,
-    time_bounds: Option<(u64, u64)>,
-) -> bool {
+fn matches_filters(item: &HistoryItem, filters: &HistoryFilters, time_bounds: Option<(u64, u64)>) -> bool {
     let in_time = time_bounds.map_or(true, |(start, end)| item.created_at >= start && item.created_at <= end);
     in_time
-        && (!favorites_only || item.favorite)
-        && filter.accepts(item)
-        && tag.map_or(true, |name| item.tags.contains(name))
+        && (!filters.favorites_only || item.favorite)
+        && filters.filter.accepts(item)
+        && filters.tag_filter.as_deref().map_or(true, |name| item.tags.contains(name))
 }
 
 fn matches_terms(item: &HistoryItem, terms: &[String], text_only: bool) -> bool {
@@ -82,11 +79,7 @@ type ThumbnailSlot = Option<(usize, Rc<str>)>;
 #[derive(Default)]
 pub struct HistorySearch {
     items: Rc<Vec<HistoryItem>>,
-    filter: Filter,
-    favorites_only: bool,
-    tag_filter: Option<String>,
-    text_only: bool,
-    time_range: HistoryTimeRange,
+    filters: HistoryFilters,
     time_bounds: Option<(u64, u64)>,
     terms: Vec<String>,
     hits: Vec<usize>,
@@ -103,7 +96,8 @@ pub struct HistorySearch {
 
 impl HistorySearch {
     pub fn new(items: Rc<Vec<HistoryItem>>, filter: Filter, query: &str) -> Self {
-        let mut search = Self { items, filter, terms: query_terms(query), ..Self::default() };
+        let filters = HistoryFilters { filter, query: query.to_owned(), ..HistoryFilters::default() };
+        let mut search = Self { items, filters, terms: query_terms(query), ..Self::default() };
         search.rescan();
         search
     }
@@ -111,18 +105,18 @@ impl HistorySearch {
     fn rescan(&mut self) {
         self.ocr_insertions.clear();
         self.hits.clear();
-        if self.filter == Filter::All
-            && !self.favorites_only
-            && self.tag_filter.is_none()
-            && self.time_range == HistoryTimeRange::All
+        if self.filters.filter == Filter::All
+            && !self.filters.favorites_only
+            && self.filters.tag_filter.is_none()
+            && self.filters.time_range == HistoryTimeRange::All
             && !self.has_query()
         {
             self.hits.extend(0..self.items.len());
             return;
         }
         self.hits.extend(self.items.iter().enumerate().filter_map(|(i, item)| {
-            (matches_filters(item, self.filter, self.favorites_only, self.tag_filter.as_deref(), self.time_bounds)
-                && matches_terms(item, &self.terms, self.text_only))
+            (matches_filters(item, &self.filters, self.time_bounds)
+                && matches_terms(item, &self.terms, self.filters.text_only))
             .then_some(i)
         }));
     }
@@ -255,7 +249,7 @@ impl HistorySearch {
     }
 
     pub fn has_query(&self) -> bool {
-        self.text_only || !self.terms.is_empty()
+        self.filters.text_only || !self.terms.is_empty()
     }
 
     /// Only the app and window may own the snapshot. A modal dialog can pin it.
@@ -280,19 +274,13 @@ impl HistorySearch {
             item.ocr_text = Some(text);
             // Backfill only populates missing text. It cannot remove a name
             // match or affect any other row. Use the query at delivery time.
-            if (!self.text_only && self.terms.is_empty())
-                || !matches_filters(
-                    item,
-                    self.filter,
-                    self.favorites_only,
-                    self.tag_filter.as_deref(),
-                    self.time_bounds,
-                )
+            if (!self.filters.text_only && self.terms.is_empty())
+                || !matches_filters(item, &self.filters, self.time_bounds)
             {
                 continue;
             }
             let Err(slot) = self.hits.binary_search(&position) else { continue };
-            if matches_terms(item, &self.terms, self.text_only) {
+            if matches_terms(item, &self.terms, self.filters.text_only) {
                 self.hits.insert(slot, position);
                 self.ocr_insertions.push(slot);
             }
@@ -301,16 +289,42 @@ impl HistorySearch {
         true
     }
 
+    /// The UI needs the original query, including spelling and spacing.
+    pub fn filters(&self) -> &HistoryFilters {
+        &self.filters
+    }
+
+    /// Apply the six controls together. A change to the time range alone
+    /// keeps matching selections, just like the manual range control.
+    pub fn apply_filters(&mut self, filters: &HistoryFilters, now: u64, start_of_day: impl Fn(u64) -> u64) {
+        let terms = query_terms(&filters.query);
+        if self.filters.filter == filters.filter
+            && self.filters.favorites_only == filters.favorites_only
+            && self.filters.tag_filter == filters.tag_filter
+            && self.filters.text_only == filters.text_only
+            && self.terms == terms
+        {
+            self.filters.query.clone_from(&filters.query);
+            self.set_time_range(filters.time_range, now, start_of_day);
+            return;
+        }
+        self.selected.clear();
+        self.filters.clone_from(filters);
+        self.terms = terms;
+        self.time_bounds = filters.time_range.bounds(now, start_of_day);
+        self.rescan();
+    }
+
     pub fn set_filter(&mut self, filter: Filter) {
-        if self.filter != filter {
+        if self.filters.filter != filter {
             self.selected.clear();
-            self.filter = filter;
+            self.filters.filter = filter;
             self.rescan();
         }
     }
 
     pub fn time_range(&self) -> HistoryTimeRange {
-        self.time_range
+        self.filters.time_range
     }
 
     /// Change only the time range. Rows filtered out by the new range are
@@ -318,10 +332,10 @@ impl HistorySearch {
     /// and switching back never silently re-selects rows removed earlier.
     pub fn set_time_range(&mut self, range: HistoryTimeRange, now: u64, start_of_day: impl Fn(u64) -> u64) -> bool {
         let bounds = range.bounds(now, start_of_day);
-        if self.time_range == range && self.time_bounds == bounds {
+        if self.filters.time_range == range && self.time_bounds == bounds {
             return false;
         }
-        self.time_range = range;
+        self.filters.time_range = range;
         self.time_bounds = bounds;
         self.rescan();
         self.selected.retain(|path| self.hits.iter().any(|&i| self.items[i].path == *path));
@@ -330,18 +344,9 @@ impl HistorySearch {
 
     /// Clear every history filter while keeping the loaded snapshot intact.
     pub fn reset_filters(&mut self) -> bool {
-        let changed = self.filter != Filter::All
-            || self.favorites_only
-            || self.tag_filter.is_some()
-            || self.text_only
-            || !self.terms.is_empty()
-            || self.time_range != HistoryTimeRange::All;
+        let changed = self.filters != HistoryFilters::default();
         if changed {
-            self.filter = Filter::All;
-            self.favorites_only = false;
-            self.tag_filter = None;
-            self.text_only = false;
-            self.time_range = HistoryTimeRange::All;
+            self.filters = HistoryFilters::default();
             self.time_bounds = None;
             self.terms.clear();
             self.selected.clear();
@@ -352,15 +357,15 @@ impl HistorySearch {
 
     /// Narrow the current type and search without changing either one.
     pub fn set_favorites_only(&mut self, enabled: bool) {
-        if self.favorites_only != enabled {
-            self.favorites_only = enabled;
+        if self.filters.favorites_only != enabled {
+            self.filters.favorites_only = enabled;
             self.selected.clear();
             self.rescan();
         }
     }
 
     pub fn tag_filter(&self) -> Option<&str> {
-        self.tag_filter.as_deref()
+        self.filters.tag_filter.as_deref()
     }
 
     /// Offer tags from every page, independent of other filters. Keep an
@@ -380,7 +385,7 @@ impl HistorySearch {
     pub fn set_tag_filter(&mut self, tag: Option<&str>) {
         let tag = tag.map(str::trim).filter(|name| !name.is_empty());
         if self.tag_filter() != tag {
-            self.tag_filter = tag.map(str::to_owned);
+            self.filters.tag_filter = tag.map(str::to_owned);
             self.selected.clear();
             self.rescan();
         }
@@ -389,8 +394,8 @@ impl HistorySearch {
     /// Limit all terms to recognised text. With no terms, show every
     /// capture with non-blank text, including newly backfilled rows.
     pub fn set_text_only(&mut self, enabled: bool) {
-        if self.text_only != enabled {
-            self.text_only = enabled;
+        if self.filters.text_only != enabled {
+            self.filters.text_only = enabled;
             self.selected.clear();
             self.rescan();
         }
@@ -398,6 +403,7 @@ impl HistorySearch {
 
     /// Return false if the same cells and empty-state message still apply.
     pub fn set_query(&mut self, query: &str) -> bool {
+        query.clone_into(&mut self.filters.query);
         let next = query_terms(query);
         if self.terms == next {
             return false;
@@ -419,7 +425,7 @@ impl HistorySearch {
 
         let count = self.len();
         let remaining = &self.terms[common..];
-        self.hits.retain(|&i| matches_terms(&self.items[i], remaining, self.text_only));
+        self.hits.retain(|&i| matches_terms(&self.items[i], remaining, self.filters.text_only));
         // Retain preserves order. An unchanged count proves no row moved.
         empty_message_changed || self.len() != count
     }
@@ -435,11 +441,7 @@ impl HistorySearch {
         }
         let mut next = Self {
             items,
-            filter: self.filter,
-            favorites_only: self.favorites_only,
-            tag_filter: self.tag_filter.take(),
-            text_only: self.text_only,
-            time_range: self.time_range,
+            filters: std::mem::take(&mut self.filters),
             time_bounds: self.time_bounds,
             terms: std::mem::take(&mut self.terms),
             ..Self::default()

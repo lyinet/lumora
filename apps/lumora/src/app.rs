@@ -923,7 +923,9 @@ impl App {
         *self.settings_window.borrow_mut() = Some(w);
     }
 
-    fn apply_settings(self: &Rc<Self>, new: Settings) {
+    fn apply_settings(self: &Rc<Self>, mut new: Settings) {
+        // The settings window can predate edits made in Capture History.
+        new.history_filters.clone_from(&self.settings.borrow().history_filters);
         let login_changed = new.general.launch_at_login != self.settings.borrow().general.launch_at_login;
         let language_changed = new.general.language != self.settings.borrow().general.language;
         *self.settings.borrow_mut() = new;

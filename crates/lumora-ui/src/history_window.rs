@@ -14,6 +14,7 @@
 
 pub mod duplicates;
 mod keyboard;
+mod saved_filters;
 mod tags;
 
 use std::cell::{Cell, RefCell};
@@ -64,13 +65,18 @@ const BUTTON: f64 = 24.0;
 
 /// Resolve the boundaries with the same local calendar as the history cards.
 /// Subtracting wall-clock hours from now would be wrong on a DST transition.
-fn apply_time_range(search: &mut HistorySearch, range: HistoryTimeRange) -> bool {
+fn local_clock() -> (u64, impl Fn(u64) -> u64) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let calendar = NSCalendar::currentCalendar();
-    search.set_time_range(range, now, |instant| {
+    (now, move |instant| {
         let date = NSDate::dateWithTimeIntervalSince1970(instant as f64);
         calendar.startOfDayForDate(&date).timeIntervalSince1970() as u64
     })
+}
+
+fn apply_time_range(search: &mut HistorySearch, range: HistoryTimeRange) -> bool {
+    let (now, start_of_day) = local_clock();
+    search.set_time_range(range, now, start_of_day)
 }
 
 define_class!(
@@ -205,6 +211,7 @@ struct State {
     search: RefCell<HistorySearch>,
     search_field: Retained<NSSearchField>,
     tags: tags::TagControls,
+    saved_filters: saved_filters::SavedFilterControls,
     /// In result order, only for the loaded pages.
     tiles: RefCell<Vec<Tile>>,
     /// Cells shown (a multiple of [`PAGE`]).
@@ -379,17 +386,32 @@ impl State {
 
     fn show_all_captures(self: &Rc<Self>) {
         self.search.borrow_mut().reset_filters();
-        self.search_field.setStringValue(&NSString::new());
-        let hint = NSString::from_str(tr(Msg::HistorySearchPlaceholder));
-        self.search_field.setPlaceholderString(Some(&hint));
-        self.search_field.setAccessibilityLabel(Some(&hint));
-        self.type_filter.setSelectedSegment(0);
-        self.time_range.selectItemAtIndex(0);
-        self.favorites_only.setState(NSControlStateValueOff);
-        self.text_only.setState(NSControlStateValueOff);
-        self.tags.sync(&self.search.borrow());
+        self.sync_filters();
+    }
+
+    fn sync_filters(self: &Rc<Self>) {
+        let search = self.search.borrow();
+        let filters = search.filters();
+        self.search_field.setStringValue(&NSString::from_str(&filters.query));
+        self.sync_search_hint(filters.text_only);
+        let kind = Filter::ALL.iter().position(|&f| f == filters.filter).unwrap_or(0);
+        self.type_filter.setSelectedSegment(kind as isize);
+        let range = HistoryTimeRange::ALL.iter().position(|&r| r == filters.time_range).unwrap_or(0);
+        self.time_range.selectItemAtIndex(range as isize);
+        let state = |enabled| if enabled { NSControlStateValueOn } else { NSControlStateValueOff };
+        self.favorites_only.setState(state(filters.favorites_only));
+        self.text_only.setState(state(filters.text_only));
+        self.tags.sync(&search);
+        drop(search);
         self.limit.set(PAGE);
         self.rebuild();
+    }
+
+    fn sync_search_hint(&self, text_only: bool) {
+        let hint = if text_only { Msg::HistoryTextPlaceholder } else { Msg::HistorySearchPlaceholder };
+        let hint = NSString::from_str(tr(hint));
+        self.search_field.setPlaceholderString(Some(&hint));
+        self.search_field.setAccessibilityLabel(Some(&hint));
     }
 
     fn update_time_range(self: &Rc<Self>, range: HistoryTimeRange) {
@@ -785,7 +807,6 @@ impl HistoryWindow {
             if let Some(seg) = sender.downcast_ref::<NSSegmentedControl>() {
                 let i = seg.selectedSegment().max(0) as usize;
                 s.search.borrow_mut().set_filter(Filter::ALL[i.min(Filter::ALL.len() - 1)]);
-                s.search.borrow_mut().set_all_selected(false);
                 s.limit.set(PAGE);
                 s.rebuild();
             }
@@ -854,10 +875,7 @@ impl HistoryWindow {
             let Some(button) = sender.downcast_ref::<NSButton>() else { return };
             let enabled = button.state() == NSControlStateValueOn;
             s.search.borrow_mut().set_text_only(enabled);
-            let hint = if enabled { Msg::HistoryTextPlaceholder } else { Msg::HistorySearchPlaceholder };
-            let hint = NSString::from_str(tr(hint));
-            s.search_field.setPlaceholderString(Some(&hint));
-            s.search_field.setAccessibilityLabel(Some(&hint));
+            s.sync_search_hint(enabled);
             s.limit.set(PAGE);
             s.rebuild();
         });
@@ -991,7 +1009,9 @@ impl HistoryWindow {
         content.addSubview(&search);
 
         // The tag filter stays reachable even if a search returns no rows.
-        let tags = tags::TagControls::new(mtm, &filter_target_slot, &content, w, h - TOOLBAR);
+        let saved_filters = saved_filters::SavedFilterControls::new(mtm, &filter_target_slot, &content, h - TOOLBAR);
+        let tag_x = PAD + saved_filters::MENU_WIDTH + 10.0;
+        let tags = tags::TagControls::new(mtm, &filter_target_slot, &content, tag_x, w, h - TOOLBAR);
 
         // Batch actions live below the filters and tag editor.
         let selection_bar =
@@ -1263,6 +1283,7 @@ impl HistoryWindow {
             search: RefCell::new(HistorySearch::default()),
             search_field: search,
             tags,
+            saved_filters,
             tiles: RefCell::new(Vec::new()),
             limit: Cell::new(PAGE),
             loading: Cell::new(true),

@@ -254,6 +254,11 @@ pub struct ThumbRequest {
 /// its primary file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryAction {
+    /// The app owns the settings file and publishes successful edits.
+    StoreFilters {
+        previous: lumora_core::history::SavedHistoryFilters,
+        updated: lumora_core::history::SavedHistoryFilters,
+    },
     /// Reopen in the editor (its `.lumora` when there is one); recordings
     /// open in the default player.
     Reopen(std::path::PathBuf),

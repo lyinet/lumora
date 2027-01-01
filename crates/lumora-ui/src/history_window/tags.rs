@@ -17,14 +17,15 @@ impl TagControls {
         mtm: MainThreadMarker,
         slot: &Rc<RefCell<Weak<State>>>,
         content: &NSView,
+        left: f64,
         width: f64,
         bottom: f64,
     ) -> Self {
         let pin = NSAutoresizingMaskOptions::ViewMinYMargin;
-        let filter_width = 200.0;
+        let filter_width = 166.0;
         let filter = NSPopUpButton::initWithFrame_pullsDown(
             NSPopUpButton::alloc(mtm),
-            cg_rect(Rect::new(PAD, bottom + 4.0, filter_width, 30.0)),
+            cg_rect(Rect::new(left, bottom + 4.0, filter_width, 30.0)),
             false,
         );
         filter.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryAllTags)));
@@ -85,7 +86,7 @@ impl TagControls {
             right -= 8.0;
         }
 
-        let x = PAD + filter_width + PAD;
+        let x = left + filter_width + 10.0;
         let field =
             NSComboBox::initWithFrame(NSComboBox::alloc(mtm), cg_rect(Rect::new(x, bottom + 6.0, right - x, 26.0)));
         let hint = NSString::from_str(tr(Msg::HistoryTagName));
@@ -115,24 +116,22 @@ impl TagControls {
 
     pub(super) fn sync(&self, search: &HistorySearch) {
         let names = search.tag_options();
+        // Applying a saved filter can switch tags without changing the menu.
+        let selected = search
+            .tag_filter()
+            .and_then(|tag| names.binary_search_by(|s| s.as_str().cmp(tag)).ok())
+            .map_or(0, |i| i as isize + 1);
         if *self.names.borrow() == names {
-            // Resetting the filters can clear the active tag without changing the menu.
-            if search.tag_filter().is_none() {
-                self.filter.selectItemAtIndex(0);
-            }
+            self.filter.selectItemAtIndex(selected);
             return;
         }
         let draft = self.field.stringValue();
         self.field.removeAllItems();
         self.filter.removeAllItems();
         self.filter.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryAllTags)));
-        let mut selected = 0;
-        for (i, name) in names.iter().enumerate() {
+        for name in &names {
             // The prefix distinguishes even a literal tag named "All Tags".
             self.filter.addItemWithTitle(&NSString::from_str(&format!("#{name}")));
-            if Some(name.as_str()) == search.tag_filter() {
-                selected = i as isize + 1;
-            }
             // SAFETY: the editable combo accepts NSString values and retains them.
             unsafe { self.field.addItemWithObjectValue(&NSString::from_str(name)) };
         }

@@ -31,11 +31,13 @@ mod browse;
 mod cleanup;
 pub mod duplicates;
 mod markdown;
+mod saved_filters;
 mod text;
 mod thumbnails;
 pub use browse::{HistorySearch, HistoryTimeRange, ThumbnailCache};
 pub use cleanup::CleanupPreview;
 pub use markdown::{ocr_markdown, ocr_markdown_export, OcrMarkdown};
+pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};
 pub use thumbnails::{visit_thumbnails, write_thumbnail};
 
 /// Current `history.json` schema.
@@ -673,7 +675,8 @@ pub fn prune_thumbnails(dir: &Path, live: &HashSet<String>) -> usize {
 }
 
 /// The type filter above the grid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Filter {
     #[default]
     All,

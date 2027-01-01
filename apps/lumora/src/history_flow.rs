@@ -231,6 +231,7 @@ impl App {
         }
         let cache = self.history.borrow().thumbs.clone();
         let window = HistoryWindow::show_with_cache(self.mtm, self.sink.clone(), cache);
+        window.set_saved_filters(self.settings.borrow().history_filters.clone());
         window.set_ocr_export_busy(self.history.borrow().pending_ocr_export.is_some());
         self.history.borrow_mut().window = Some(window);
         self.refresh_history();
@@ -499,6 +500,25 @@ impl App {
 
     pub fn on_history(self: &Rc<Self>, action: HistoryAction) {
         match action {
+            HistoryAction::StoreFilters { previous, updated } => {
+                let mut settings = self.settings.borrow_mut();
+                let saved = settings.history_filters == previous
+                    && self
+                        .settings_path
+                        .as_deref()
+                        .is_some_and(|path| settings.save_history_filters(path, updated).is_ok());
+                let current = settings.history_filters.clone();
+                drop(settings);
+                if let Some(window) = self.history.borrow().window.as_ref() {
+                    window.set_saved_filters(current);
+                }
+                let notice = if saved {
+                    Notice::Success(Msg::HistoryFiltersUpdated)
+                } else {
+                    Notice::Error(Msg::HistoryFiltersSaveFailed)
+                };
+                self.notify(notice, None);
+            }
             HistoryAction::Closed => {
                 let w = self.history.borrow_mut().close_window();
                 drop(w);
