@@ -381,7 +381,11 @@ messages! {
     TemplateSearch => "Search by name", "按名称搜索", "依名稱搜尋";
     TemplateSearchHelp => "Enter part of a template name. Search ignores case and surrounding whitespace. Press Command-F in the editor to search with the keyboard.", "输入模板名称的一部分，搜索时忽略大小写和首尾空白。在编辑器中按 Command-F 可用键盘搜索。", "輸入範本名稱的一部分，搜尋時忽略大小寫和首尾空白。在編輯器中按 Command-F 可用鍵盤搜尋。";
     TemplateClearSearch => "Clear Search", "清除搜索", "清除搜尋";
-    TemplateClearSearchHelp => "Show all personal templates and keep the current selection.", "显示全部个人模板，保留当前选择。", "顯示所有個人範本，保留目前的選取項目。";
+    TemplateClearSearchHelp => "Clear the name search and keep the tool filter and current selection.", "清除名称搜索，保留工具筛选和当前选择。", "清除名稱搜尋，保留工具篩選和目前的選取項目。";
+    TemplateFilterByTool => "Filter by Tool", "按工具筛选", "依工具篩選";
+    TemplateAllTools => "All Tools", "全部工具", "全部工具";
+    TemplateShowAllTools => "Show All Tools", "显示全部工具", "顯示全部工具";
+    TemplateNoToolMatches => "No matching templates for this tool", "此工具没有匹配的模板", "此工具沒有符合的範本";
     TemplateShowResults => "Show Templates", "显示模板", "顯示範本";
     TemplateSortBy => "Sort By", "排序方式", "排序方式";
     TemplateSortRecent => "Recently Used", "最近使用", "最近使用";

@@ -424,13 +424,22 @@ impl TemplateLibrary {
         indices
     }
 
-    /// Match only the saved name, using the same lowercase convention as
-    /// name uniqueness. Filtering never renumbers the slots used by actions.
+    /// Available tools follow toolbar order, independent of search, pins and sorting.
+    pub fn menu_tools(&self) -> Vec<Tool> {
+        Tool::ALL.into_iter().filter(|&tool| self.entries.iter().any(|entry| entry.template.tool() == tool)).collect()
+    }
+
     pub fn menu_groups(&self, query: &str) -> TemplateMenuGroups {
+        self.menu_groups_for_tool(query, None)
+    }
+
+    /// Match the saved name and optional tool without renumbering source slots.
+    pub fn menu_groups_for_tool(&self, query: &str, tool: Option<Tool>) -> TemplateMenuGroups {
         let query = query.trim().to_lowercase();
         let (pinned, unpinned) = self
             .menu_indices()
             .into_iter()
+            .filter(|&i| tool.map_or(true, |t| self.entries[i].template.tool() == t))
             .filter(|&i| query.is_empty() || self.entries[i].name.to_lowercase().contains(&query))
             .partition(|&i| self.is_pinned(i));
         TemplateMenuGroups { pinned, unpinned }
@@ -1553,6 +1562,72 @@ mod tests {
             assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), expected);
         }
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn menu_tools_follow_toolbar_order_and_only_include_saved_kinds_once() {
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.menu_tools().is_empty());
+        let mut ed = editor();
+        for tool in Tool::ALL.into_iter().rev() {
+            ed.set_tool(tool);
+            if let Some(template) = ed.annotation_template() {
+                assert!(saved.add(&format!("{tool:?}"), template));
+            }
+        }
+        let supported: Vec<_> = Tool::ALL.into_iter().filter(|t| t.uses_color()).collect();
+        assert_eq!(saved.menu_tools(), supported);
+        for &tool in &supported {
+            let index = saved.menu_groups_for_tool("", Some(tool)).only_index().unwrap();
+            assert_eq!(saved.entries()[index].template.tool(), tool);
+        }
+        assert!(saved.replace(0, AnnotationTemplate::red_arrow()));
+        assert_eq!(saved.menu_tools(), supported[..supported.len() - 1]);
+        assert!(saved.remove(0));
+        assert_eq!(saved.menu_tools(), supported[..supported.len() - 1]);
+    }
+
+    #[test]
+    fn tool_and_name_filters_preserve_both_groups_counts_and_source_slots_in_every_order() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        let rect = AnnotationTemplate::blue_box();
+        for (name, style) in [
+            ("QA hidden", rect),
+            ("Zulu QA", arrow),
+            ("alpha QA", arrow),
+            ("Other", arrow),
+            ("Beta QA", arrow),
+            ("delta qa", arrow),
+            ("审阅", rect),
+        ] {
+            assert!(saved.add(name, style));
+        }
+        for i in [0, 1, 2, 3] {
+            assert!(saved.toggle_pinned(i));
+        }
+        for (i, time) in [(0, 99), (1, 6), (2, 1), (2, 3), (4, 2), (4, 4), (5, 7)] {
+            assert!(saved.mark_used_at(i, time));
+        }
+        for (order, pinned, unpinned) in [
+            (TemplateSort::Recent, [1, 2], [5, 4]),
+            (TemplateSort::Name, [2, 1], [4, 5]),
+            (TemplateSort::MostUsed, [2, 1], [4, 5]),
+        ] {
+            saved.set_sort_order(order);
+            let before = serde_json::to_vec(&saved).unwrap();
+            let groups = saved.menu_groups_for_tool(" qA ", Some(Tool::Arrow));
+            assert_eq!(groups.pinned, pinned);
+            assert_eq!(groups.unpinned, unpinned);
+            assert_eq!(saved.use_count(2), 2);
+            assert_eq!(saved.use_count(5), 1);
+            assert!(saved.menu_groups_for_tool("审阅", Some(Tool::Arrow)).is_empty());
+            assert_eq!(saved.menu_groups_for_tool("审阅", None).only_index(), Some(6));
+            assert_eq!(saved.menu_groups_for_tool("  ", Some(Tool::Rect)).indices().collect::<Vec<_>>(), [0, 6]);
+            assert_eq!(saved.menu_groups_for_tool("qa", None), saved.menu_groups("qa"));
+            assert_eq!(saved.menu_tools(), [Tool::Arrow, Tool::Rect]);
+            assert_eq!(serde_json::to_vec(&saved).unwrap(), before);
+        }
     }
 
     #[test]

@@ -27,7 +27,7 @@ use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSButton, NSColor,
     NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSImageSymbolConfiguration, NSMenu,
-    NSMenuItem, NSProgressIndicator, NSProgressIndicatorStyle, NSSearchField, NSSegmentSwitchTracking,
+    NSMenuItem, NSPopUpButton, NSProgressIndicator, NSProgressIndicatorStyle, NSSearchField, NSSegmentSwitchTracking,
     NSSegmentedControl, NSSlider, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
     NSVisualEffectView,
 };
@@ -176,7 +176,7 @@ pub struct Toolbar {
     last_target: Cell<Tool>,
     templates: Rc<RefCell<TemplateLibrary>>,
     /// Survives menu rebuilds in this editor only. Never part of the saved library.
-    template_query: Rc<RefCell<String>>,
+    template_session: TemplateMenuSession,
     menu_targets: RefCell<Vec<Retained<ActionTarget>>>,
 }
 
@@ -599,7 +599,7 @@ impl Toolbar {
             last_has_selection: Cell::new(false),
             last_target: Cell::new(Tool::default()),
             templates: Rc::default(),
-            template_query: Rc::default(),
+            template_session: TemplateMenuSession::default(),
             menu_targets: RefCell::new(Vec::new()),
         };
         toolbar.fit(width);
@@ -648,6 +648,7 @@ impl Toolbar {
     }
 
     pub fn set_annotation_templates(&self, saved: TemplateLibrary) {
+        self.template_session.refresh(&self.templates.borrow(), &saved);
         self.templates.replace(saved);
     }
 
@@ -656,15 +657,20 @@ impl Toolbar {
     }
 
     pub(super) fn template_groups(&self) -> TemplateMenuGroups {
-        self.templates.borrow().menu_groups(&self.template_query.borrow())
+        self.template_session.groups(&self.templates.borrow())
     }
 
     pub(super) fn search_templates(&self, mtm: MainThreadMarker, current: Option<AnnotationTemplate>) {
-        let initial = self.template_query.borrow().clone();
+        let initial = self.template_session.query.borrow().clone();
         if let Some(query) = templates::search(mtm, &initial) {
-            self.template_query.replace(query);
+            self.template_session.query.replace(query);
             self.show_style_menu(current);
         }
+    }
+
+    fn begin_menu(&self) {
+        self.template_session.invalidate();
+        self.menu_targets.borrow_mut().clear();
     }
 
     fn menu_item(
@@ -676,11 +682,20 @@ impl Toolbar {
         action: ToolbarAction,
     ) -> Retained<NSMenuItem> {
         let on = self.on.clone();
-        let target = if let ToolbarAction::UsePersonalTemplate { index, .. } = action {
+        let target = if matches!(
+            action,
+            ToolbarAction::UsePersonalTemplate { .. }
+                | ToolbarAction::EditTemplate(_)
+                | ToolbarAction::SortTemplates(_)
+                | ToolbarAction::ImportTemplates
+                | ToolbarAction::ExportTemplates
+        ) {
             let templates = self.templates.clone();
-            let still_current = template_slot_guard(&templates.borrow(), index);
+            let still_current = self.template_session.action_guard(&templates.borrow(), action);
             ActionTarget::new(mtm, move |_| {
-                if still_current(&templates.borrow()) {
+                // Release the library borrow before dispatch, which can update every editor.
+                let valid = still_current(&templates.borrow());
+                if valid {
                     on(action);
                 }
             })
@@ -760,10 +775,12 @@ impl Toolbar {
 
         // Hide rows in place so typing never replaces the active field or
         // rebinds an action to a position in the filtered list.
-        let search = self.template_search_item(mtm, move |text| {
-            let groups = saved.menu_groups(text);
+        let search = self.template_search_item(mtm, saved.menu_tools(), move |text, tool| {
+            let groups = saved.menu_groups_for_tool(text, tool);
             pinned.setHidden(groups.pinned.is_empty());
             unpinned.setHidden(groups.unpinned.is_empty());
+            let message = if tool.is_some() { Msg::TemplateNoToolMatches } else { Msg::TemplateNoMatches };
+            empty.setTitle(&NSString::from_str(tr(message)));
             empty.setHidden(!groups.is_empty());
             for (action, item) in &rows {
                 if *action == ToolbarAction::EditTemplate(TemplateAction::Rename) {
@@ -776,10 +793,15 @@ impl Toolbar {
         items
     }
 
-    fn template_search_item(&self, mtm: MainThreadMarker, filter: impl Fn(&str) + 'static) -> Retained<NSMenuItem> {
+    fn template_search_item(
+        &self,
+        mtm: MainThreadMarker,
+        tools: Vec<Tool>,
+        filter: impl Fn(&str, Option<Tool>) + 'static,
+    ) -> Retained<NSMenuItem> {
         let margin = 10.0;
         let field_width = 210.0;
-        let frame = Rect::new(margin, 4.0, field_width, 24.0);
+        let frame = Rect::new(margin, 36.0, field_width, 24.0);
         let field = NSSearchField::initWithFrame(NSSearchField::alloc(mtm), cg_rect(frame));
         let label = NSString::from_str(tr(Msg::TemplateSearch));
         let help = NSString::from_str(tr(Msg::TemplateSearchHelp));
@@ -787,7 +809,7 @@ impl Toolbar {
         field.setAccessibilityLabel(Some(&label));
         field.setAccessibilityHelp(Some(&help));
         field.setToolTip(Some(&help));
-        field.setStringValue(&NSString::from_str(&self.template_query.borrow()));
+        field.setStringValue(&NSString::from_str(&self.template_session.query.borrow()));
         field.setSendsWholeSearchString(false);
         field.setSendsSearchStringImmediately(true);
         field.setMaximumRecents(0);
@@ -800,40 +822,87 @@ impl Toolbar {
         clear.setAccessibilityHelp(Some(&clear_help));
         clear.setToolTip(Some(&clear_help));
         clear.sizeToFit();
-        let size = clear.frame().size;
-        let clear_x = margin + field_width + 6.0;
-        clear.setFrame(cg_rect(Rect::new(clear_x, (32.0 - size.height) / 2.0, size.width, size.height)));
-        clear.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        let popup = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(mtm),
+            cg_rect(Rect::new(margin, 3.0, field_width, 26.0)),
+            false,
+        );
+        let label = NSString::from_str(tr(Msg::TemplateFilterByTool));
+        popup.setAccessibilityLabel(Some(&label));
+        popup.setToolTip(Some(&label));
+        popup.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        let choices: Vec<_> = std::iter::once(None).chain(tools.into_iter().map(Some)).collect();
+        for tool in &choices {
+            let title = tool.map_or(Msg::TemplateAllTools, tool_tip);
+            popup.addItemWithTitle(&NSString::from_str(tr(title)));
+        }
+        let tool = self.template_session.tool.clone();
+        let selected = choices.iter().position(|&choice| choice == tool.get()).unwrap_or(0);
+        popup.selectItemAtIndex(selected as isize);
+        popup.setEnabled(choices.len() > 1);
 
-        let frame = Rect::new(0.0, 0.0, clear_x + size.width + margin, 32.0);
+        let reset_title = NSString::from_str(tr(Msg::TemplateShowAllTools));
+        // SAFETY: both buttons receive their shared target below.
+        let reset = unsafe { NSButton::buttonWithTitle_target_action(&reset_title, None, None, mtm) };
+        reset.sizeToFit();
+        let x = margin + field_width + 6.0;
+        let width = clear.frame().size.width.max(reset.frame().size.width);
+        for (button, y) in [(&clear, 32.0), (&reset, 0.0)] {
+            let height = button.frame().size.height;
+            button.setFrame(cg_rect(Rect::new(x, y + (32.0 - height) / 2.0, width, height)));
+            button.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        }
+        let frame = Rect::new(0.0, 0.0, x + width + margin, 64.0);
         let view = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(frame));
         view.addSubview(&field);
         view.addSubview(&clear);
+        view.addSubview(&popup);
+        view.addSubview(&reset);
         let search = NSMenuItem::new(mtm);
         search.setView(Some(&view));
 
-        let query = self.template_query.clone();
-        let button = clear.clone();
-        let update = move |text: &str| {
-            button.setEnabled(!text.is_empty());
-            filter(text);
+        let query = self.template_session.query.clone();
+        let clear_button = clear.clone();
+        let reset_button = reset.clone();
+        let update = move |text: &str, selected: Option<Tool>| {
+            clear_button.setEnabled(!text.is_empty());
+            reset_button.setHidden(selected.is_none());
+            filter(text, selected);
         };
-        update(&query.borrow());
+        update(&query.borrow(), tool.get());
         let input = field.clone();
+        let picker = popup.clone();
+        let clear_name = clear.clone();
+        let clear_tool = reset.clone();
+        let active = self.template_session.guard();
         let target = ActionTarget::new(mtm, move |sender| {
-            if sender.downcast_ref::<NSButton>().is_some() {
-                input.setStringValue(&NSString::new());
+            if !active() {
+                return;
             }
+            // NSPopUpButton is itself an NSButton. Match the reset controls by identity.
+            if let Some(button) = sender.downcast_ref::<NSButton>() {
+                if std::ptr::eq(button, &*clear_name) {
+                    input.setStringValue(&NSString::new());
+                } else if std::ptr::eq(button, &*clear_tool) {
+                    picker.selectItemAtIndex(0);
+                }
+            }
+            let Some(&selected) = choices.get(picker.indexOfSelectedItem() as usize) else { return };
             let text = input.stringValue().to_string();
-            update(&text);
+            update(&text, selected);
+            tool.set(selected);
             query.replace(text);
         });
         // SAFETY: the search target lives as long as the other menu targets.
         unsafe {
             field.setTarget(Some(&target));
             field.setAction(Some(ActionTarget::action()));
-            clear.setTarget(Some(&target));
-            clear.setAction(Some(ActionTarget::action()));
+            popup.setTarget(Some(&target));
+            popup.setAction(Some(ActionTarget::action()));
+            for button in [&clear, &reset] {
+                button.setTarget(Some(&target));
+                button.setAction(Some(ActionTarget::action()));
+            }
         }
         self.menu_targets.borrow_mut().push(target);
         search
@@ -850,7 +919,7 @@ impl Toolbar {
         if n >= self.slots.len() {
             return;
         }
-        self.menu_targets.borrow_mut().clear();
+        self.begin_menu();
         let item = |title: &str, image, checked, action| self.menu_item(mtm, title, image, checked, action);
         let submenu = |title: &str, items: Vec<Retained<NSMenuItem>>| {
             let parent = unsafe {
@@ -983,7 +1052,9 @@ impl Toolbar {
         } else {
             objc2_core_foundation::CGPoint::new(0.0, -4.0)
         };
-        menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(&self.more));
+        self.template_session.track(|| {
+            menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(&self.more));
+        });
     }
 
     /// Pop up styles and templates under the button with a disabled header per
@@ -997,7 +1068,7 @@ impl Toolbar {
         }
         let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(tr(Msg::ShapeStyle)));
         menu.setAutoenablesItems(false);
-        self.menu_targets.borrow_mut().clear();
+        self.begin_menu();
         for (i, section) in sections.into_iter().enumerate() {
             if i > 0 {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -1015,7 +1086,9 @@ impl Toolbar {
         } else {
             objc2_core_foundation::CGPoint::new(0.0, -4.0)
         };
-        menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(anchor));
+        self.template_session.track(|| {
+            menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(anchor));
+        });
     }
 
     /// Beautify button: accent glyph while beautify is on, a soft pill while
@@ -1126,6 +1199,79 @@ impl Toolbar {
 /// One section of the shape-style menu: its title and (title, checked,
 /// action) entries.
 type StyleSection = (Msg, Vec<(String, bool, ToolbarAction)>);
+
+/// A retained AppKit callback must not change the filters or run a command
+/// in a newer menu, even when the same template is still visible.
+#[derive(Default)]
+struct TemplateMenuSession {
+    query: Rc<RefCell<String>>,
+    tool: Rc<Cell<Option<Tool>>>,
+    lifetime: RefCell<Rc<()>>,
+}
+
+impl TemplateMenuSession {
+    fn groups(&self, saved: &TemplateLibrary) -> TemplateMenuGroups {
+        saved.menu_groups_for_tool(&self.query.borrow(), self.tool.get())
+    }
+
+    fn refresh(&self, previous: &TemplateLibrary, saved: &TemplateLibrary) {
+        // Sorting, pinning and recording usage leave the options and source slots intact.
+        if previous.entries() == saved.entries() {
+            return;
+        }
+        self.invalidate();
+        if self.tool.get().is_some_and(|tool| !saved.menu_tools().contains(&tool)) {
+            self.tool.set(None);
+        }
+    }
+
+    /// AppKit can retain targets beyond the menu tracking loop. Expire their
+    /// callbacks on dismissal, even if this window never opens another menu.
+    fn track(&self, show: impl FnOnce()) {
+        show();
+        self.invalidate();
+    }
+
+    fn invalidate(&self) {
+        self.lifetime.replace(Rc::new(()));
+    }
+
+    fn guard(&self) -> impl Fn() -> bool + 'static {
+        let session = Rc::downgrade(&self.lifetime.borrow());
+        move || session.upgrade().is_some()
+    }
+
+    fn action_guard(
+        &self,
+        saved: &TemplateLibrary,
+        action: ToolbarAction,
+    ) -> impl Fn(&TemplateLibrary) -> bool + 'static {
+        let active = self.guard();
+        let query = self.query.clone();
+        let tool = self.tool.clone();
+        let slot = match action {
+            ToolbarAction::UsePersonalTemplate { index, .. }
+            | ToolbarAction::EditTemplate(TemplateAction::Duplicate(index) | TemplateAction::TogglePinned(index)) => {
+                Some(template_slot_guard(saved, index))
+            }
+            _ => None,
+        };
+        let pin = match action {
+            ToolbarAction::EditTemplate(TemplateAction::TogglePinned(index)) => Some((index, saved.is_pinned(index))),
+            _ => None,
+        };
+        move |current| {
+            if !active()
+                || slot.as_ref().is_some_and(|valid| !valid(current))
+                || pin.is_some_and(|(index, pinned)| current.is_pinned(index) != pinned)
+            {
+                return false;
+            }
+            let groups = current.menu_groups_for_tool(&query.borrow(), tool.get());
+            template_action_visible(action, &groups, current)
+        }
+    }
+}
 
 /// Another window can replace or remove a row while this menu is open.
 /// Compare both the name and style since adjacent templates may look identical.
@@ -1365,6 +1511,174 @@ mod tests {
         assert!(saved.remove(0));
         assert!(!first(&saved));
         assert!(!second(&saved));
+    }
+
+    #[test]
+    fn tool_filtered_rows_keep_their_check_count_and_source_bound_commands() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        let rect = AnnotationTemplate::blue_box();
+        assert!(saved.add("QA box", rect));
+        assert!(saved.add("Other", arrow));
+        assert!(saved.add("QA arrow", arrow));
+        assert!(saved.toggle_pinned(0));
+        assert!(saved.mark_used_at(2, 1));
+        let edit = ToolbarAction::EditTemplate;
+        for order in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
+            saved.set_sort_order(order);
+            let groups = saved.menu_groups_for_tool("qa", Some(Tool::Arrow));
+            let (_, rows) = style_sections(Tool::Select, Style::default(), Some(arrow), &saved)
+                .into_iter()
+                .find(|(title, _)| *title == Msg::TemplatePersonal)
+                .unwrap();
+            let visible: Vec<_> = rows.iter().filter(|row| template_action_visible(row.2, &groups, &saved)).collect();
+            assert!(visible[0].0.ends_with(&lumora_core::i18n::trf(Msg::TemplateUseCount, &[&1])));
+            assert!(visible[0].1);
+            assert_eq!(
+                template_rename_title(&groups, &saved),
+                lumora_core::i18n::trf(Msg::TemplateRenameNamed, &[&"QA arrow"])
+            );
+            assert_eq!(
+                visible.iter().map(|row| row.2).collect::<Vec<_>>(),
+                [
+                    ToolbarAction::UsePersonalTemplate { index: 2, template: arrow },
+                    edit(TemplateAction::Save(arrow)),
+                    edit(TemplateAction::Rename),
+                    edit(TemplateAction::Remove),
+                    edit(TemplateAction::Duplicate(2)),
+                    edit(TemplateAction::TogglePinned(2)),
+                    ToolbarAction::ExportTemplates,
+                    ToolbarAction::ImportTemplates,
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn filters_are_local_to_a_window_and_fall_back_only_when_a_tool_disappears() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        let rect = AnnotationTemplate::blue_box();
+        assert!(saved.add("QA box", rect));
+        assert!(saved.add("QA arrow", arrow));
+        assert!(saved.add("Other", arrow));
+        let first = TemplateMenuSession::default();
+        let second = TemplateMenuSession::default();
+        first.query.replace(" QA ".into());
+        first.tool.set(Some(Tool::Arrow));
+        second.tool.set(Some(Tool::Rect));
+        first.invalidate(); // Reopen the menu in the same window.
+        assert_eq!(first.groups(&saved).only_index(), Some(1));
+        assert_eq!(second.groups(&saved).only_index(), Some(0));
+
+        let mut updated = saved.clone();
+        assert!(updated.replace(1, rect));
+        first.refresh(&saved, &updated);
+        assert_eq!(first.tool.get(), Some(Tool::Arrow));
+        assert!(first.groups(&updated).is_empty());
+        let stale = first.guard();
+        assert!(updated.remove(2));
+        first.refresh(&saved, &updated);
+        second.refresh(&saved, &updated);
+        assert!(!stale());
+        assert_eq!(first.tool.get(), None);
+        assert_eq!(&*first.query.borrow(), " QA ");
+        assert_eq!(first.groups(&updated).unpinned, [0, 1]);
+        assert_eq!(second.tool.get(), Some(Tool::Rect));
+        assert!(second.query.borrow().is_empty());
+        assert_eq!(TemplateMenuSession::default().groups(&saved), saved.menu_groups(""));
+    }
+
+    #[test]
+    fn dismissed_menu_rejects_late_commands_before_the_next_open() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(saved.add("QA B", arrow));
+        assert!(saved.add("QA A", arrow));
+        let session = TemplateMenuSession::default();
+        session.tool.set(Some(Tool::Arrow));
+        session.query.replace("qa".into());
+        let control = session.guard();
+        let apply = session.action_guard(&saved, ToolbarAction::UsePersonalTemplate { index: 0, template: arrow });
+        let mut updated = saved.clone();
+        updated.set_sort_order(TemplateSort::MostUsed);
+        assert!(updated.mark_used_at(1, 42));
+        assert!(updated.toggle_pinned(1));
+        session.track(|| {
+            session.refresh(&saved, &updated);
+            assert_eq!(session.groups(&updated).indices().collect::<Vec<_>>(), [1, 0]);
+            assert!(control() && apply(&updated));
+        });
+        assert!(!control());
+        assert!(!apply(&updated));
+        assert_eq!(session.tool.get(), Some(Tool::Arrow));
+        assert_eq!(&*session.query.borrow(), "qa");
+    }
+
+    #[test]
+    fn reopening_one_menu_expires_its_callbacks_only() {
+        let first = TemplateMenuSession::default();
+        let other = TemplateMenuSession::default();
+        let old_control = first.guard();
+        let old_row = first.guard();
+        let other_row = other.guard();
+        assert!(old_control() && old_row() && other_row());
+        first.invalidate();
+        let new_row = first.guard();
+        assert!(!old_control() && !old_row());
+        assert!(new_row() && other_row());
+        drop(first);
+        assert!(!new_row() && other_row());
+    }
+
+    #[test]
+    fn stale_pin_command_cannot_undo_a_pin_change_in_another_window() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(saved.add("Review", arrow));
+        let session = TemplateMenuSession::default();
+        let pin = session.action_guard(&saved, ToolbarAction::EditTemplate(TemplateAction::TogglePinned(0)));
+        let apply = session.action_guard(&saved, ToolbarAction::UsePersonalTemplate { index: 0, template: arrow });
+        assert!(saved.toggle_pinned(0));
+        assert!(!pin(&saved));
+        assert!(apply(&saved));
+    }
+
+    #[test]
+    fn filtered_menu_guards_reject_hidden_or_reassigned_slots_including_identical_styles() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(saved.add("Box", AnnotationTemplate::blue_box()));
+        assert!(saved.add("Chosen", arrow));
+        assert!(saved.add("Neighbour", arrow));
+        for action in [
+            ToolbarAction::UsePersonalTemplate { index: 1, template: arrow },
+            ToolbarAction::EditTemplate(TemplateAction::Duplicate(1)),
+            ToolbarAction::EditTemplate(TemplateAction::TogglePinned(1)),
+            ToolbarAction::EditTemplate(TemplateAction::Rename),
+            ToolbarAction::EditTemplate(TemplateAction::Remove),
+            ToolbarAction::EditTemplate(TemplateAction::Replace(AnnotationTemplate::blue_box())),
+        ] {
+            let session = TemplateMenuSession::default();
+            session.query.replace("Chosen".into());
+            session.tool.set(Some(Tool::Arrow));
+            let valid = session.action_guard(&saved, action);
+            let mut changed = saved.clone();
+            changed.set_sort_order(TemplateSort::MostUsed);
+            assert!(changed.mark_used_at(2, 9));
+            session.refresh(&saved, &changed);
+            assert!(valid(&changed));
+            session.tool.set(Some(Tool::Rect));
+            assert!(!valid(&changed));
+            session.tool.set(Some(Tool::Arrow));
+            session.query.replace(String::new());
+            assert!(changed.remove(1));
+            session.refresh(&saved, &changed);
+            assert!(!valid(&changed));
+            assert!(changed.rename(1, "Chosen"));
+            assert!(changed.replace(1, AnnotationTemplate::yellow_highlighter()));
+            assert!(!valid(&changed));
+        }
     }
 
     #[test]
