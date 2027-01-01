@@ -4619,6 +4619,30 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn no_text_matches_replaced_files_after_index_identity_refresh() {
+        let (dir, mut old, replacement) = replaced_screenshot("no-text");
+        old.ocr_text = Some("obsolete".into());
+        let mut index = HistoryIndex { items: vec![old.clone()], ..Default::default() };
+        let mut search = HistorySearch::new(std::rc::Rc::new(index.items.clone()), Filter::All, "");
+        search.set_no_text(true);
+        assert!(search.is_empty());
+        index.refresh(vec![replacement], FileMeta::of);
+        assert!(!index.backfill_ocr(0, &old, "late".into()));
+        assert!(search.replace_items(std::rc::Rc::new(index.items.clone()), 120));
+        assert_eq!(search.get(0).unwrap().path, old.path);
+        assert!(search.get(0).unwrap().wants_ocr());
+        search.set_text_only(true);
+        assert!(search.is_empty());
+        assert!(index.set_ocr_text(&old.path, "current"));
+        search.replace_items(std::rc::Rc::new(index.items), 120);
+        assert_eq!(search.len(), 1);
+        search.set_no_text(true);
+        assert!(search.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn equal_size_replacement_drops_cached_ocr_and_skips_stale_exports() {
         let (dir, mut a, b) = replaced_screenshot("ocr-replacement");
         a.ocr_text = Some("text from A".into());

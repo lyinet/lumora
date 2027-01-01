@@ -716,21 +716,25 @@ mod tests {
             tag_filter: Some("待办".into()),
             untagged_only: false,
             text_only: true,
+            no_text: false,
             query: "  Plan  截图 ".into(),
         };
         let mut saved = settings.history_filters.clone();
         saved.save("Review", filters.clone()).unwrap();
         saved.save("All", HistoryFilters::default()).unwrap();
         saved.save("Untagged", HistoryFilters { untagged_only: true, ..Default::default() }).unwrap();
+        saved.save("No text", HistoryFilters { no_text: true, ..Default::default() }).unwrap();
         settings.save_history_filters(&path, saved).unwrap();
         let mut restored = Settings::load(&path).unwrap();
         assert_eq!(restored.history.retention, Retention::Days90);
         assert_eq!(restored.history_filters.entries()[0].filters, filters);
         assert_eq!(restored.history_filters.entries()[1].filters, HistoryFilters::default());
         assert!(restored.history_filters.entries()[2].filters.untagged_only);
+        assert!(restored.history_filters.entries()[3].filters.no_text);
 
         let mut changed = restored.history_filters.clone();
         changed.rename(0, "本周").unwrap();
+        assert!(changed.delete(3));
         assert!(changed.delete(2));
         assert!(changed.delete(1));
         // A regular file cannot serve as the parent directory.

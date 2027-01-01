@@ -45,7 +45,7 @@ impl HistoryStats {
         for item in items {
             stats.total += 1;
             stats.favorites += usize::from(item.favorite);
-            stats.ocr_text += usize::from(item.ocr_text.as_deref().is_some_and(|text| !text.trim().is_empty()));
+            stats.ocr_text += usize::from(indexed_text(item).is_some());
             stats.last_7_days += usize::from(item.created_at >= recent_start && item.created_at <= now);
             tags.extend(item.tags.iter().map(String::as_str));
         }
@@ -99,11 +99,21 @@ impl HistoryTimeRange {
     }
 }
 
+// The index invalidates OCR on file identity changes. Never stat files while
+// filtering the shared snapshot on the main thread.
+fn indexed_text(item: &HistoryItem) -> Option<&str> {
+    if item.kind == ItemKind::Recording {
+        return None;
+    }
+    item.ocr_text.as_deref().filter(|text| !text.trim().is_empty())
+}
+
 fn matches_filters(item: &HistoryItem, filters: &HistoryFilters, time_bounds: Option<(u64, u64)>) -> bool {
     let in_time = time_bounds.map_or(true, |(start, end)| item.created_at >= start && item.created_at <= end);
     in_time
         && (!filters.favorites_only || item.favorite)
         && filters.filter.accepts(item)
+        && (!filters.no_text || (item.kind != ItemKind::Recording && indexed_text(item).is_none()))
         && (!filters.untagged_only || item.tags.is_empty())
         && filters.tag_filter.as_deref().map_or(true, |name| item.tags.contains(name))
 }
@@ -112,15 +122,19 @@ fn matches_terms(item: &HistoryItem, terms: &[String], text_only: bool) -> bool 
     if !text_only {
         return item.contains_terms(terms);
     }
-    let Some(text) = item.ocr_text.as_deref() else { return false };
-    if item.kind == ItemKind::Recording || text.trim().is_empty() {
-        return false;
-    }
+    let Some(text) = indexed_text(item) else { return false };
     let mut lowered = None;
     terms.iter().rev().all(|term| ocr_contains(text, term, &mut lowered))
 }
 
 type ThumbnailSlot = Option<(usize, Rc<str>)>;
+
+// Slots refer to the result order at each step of the batch. Keep the
+// snapshot position of a removed tile so its old focus can still be resolved.
+enum OcrChange {
+    Insert(usize),
+    Remove { slot: usize, position: usize },
+}
 
 #[derive(Default)]
 pub struct HistorySearch {
@@ -129,9 +143,7 @@ pub struct HistorySearch {
     time_bounds: Option<(u64, u64)>,
     terms: Vec<String>,
     hits: Vec<usize>,
-    // Insertion slots in application order, until the window publishes the
-    // patched snapshot. Its focused tile still uses the previous grid order.
-    ocr_insertions: Vec<usize>,
+    ocr_changes: Vec<OcrChange>,
     // A primary path identifies one capture in HistoryIndex. Only hits can
     // enter this set, including hits beyond the last materialised page.
     selected: HashSet<PathBuf>,
@@ -149,10 +161,11 @@ impl HistorySearch {
     }
 
     fn rescan(&mut self) {
-        self.ocr_insertions.clear();
+        self.ocr_changes.clear();
         self.hits.clear();
         if self.filters.filter == Filter::All
             && !self.filters.favorites_only
+            && !self.filters.no_text
             && !self.filters.untagged_only
             && self.filters.tag_filter.is_none()
             && self.filters.time_range == HistoryTimeRange::All
@@ -232,11 +245,14 @@ impl HistorySearch {
         self.hits.get(index).map(|&i| &self.items[i])
     }
 
-    /// Resolve the tile that had focus before the latest OCR insertions.
+    /// Resolve the tile that had focus before the latest OCR batch.
     pub fn get_before_ocr(&self, mut index: usize) -> Option<&HistoryItem> {
-        for &slot in &self.ocr_insertions {
-            if slot <= index {
-                index = index.checked_add(1)?;
+        for change in &self.ocr_changes {
+            match *change {
+                OcrChange::Insert(slot) if slot <= index => index = index.checked_add(1)?,
+                OcrChange::Remove { slot, position } if slot == index => return self.items.get(position),
+                OcrChange::Remove { slot, .. } if slot < index => index -= 1,
+                _ => {}
             }
         }
         self.get(index)
@@ -366,8 +382,18 @@ impl HistorySearch {
         for (position, _, text) in patch.0 {
             let item = &mut items[position];
             item.ocr_text = Some(text);
-            // Backfill only populates missing text. It cannot remove a name
-            // match or affect any other row. Use the query at delivery time.
+            // Use the filters at delivery time. Backfill can only remove
+            // matches in No text, and a blank result still belongs there.
+            if self.filters.no_text {
+                if indexed_text(item).is_some() {
+                    if let Ok(slot) = self.hits.binary_search(&position) {
+                        self.hits.remove(slot);
+                        self.selected.remove(&item.path);
+                        self.ocr_changes.push(OcrChange::Remove { slot, position });
+                    }
+                }
+                continue;
+            }
             if (!self.filters.text_only && self.terms.is_empty())
                 || !matches_filters(item, &self.filters, self.time_bounds)
             {
@@ -376,7 +402,7 @@ impl HistorySearch {
             let Err(slot) = self.hits.binary_search(&position) else { continue };
             if matches_terms(item, &self.terms, self.filters.text_only) {
                 self.hits.insert(slot, position);
-                self.ocr_insertions.push(slot);
+                self.ocr_changes.push(OcrChange::Insert(slot));
             }
         }
         *snapshot = self.items.clone();
@@ -388,7 +414,7 @@ impl HistorySearch {
         &self.filters
     }
 
-    /// Apply all controls together. Changes to only time and Untagged keep
+    /// Apply all controls together. Changes to only time, Untagged and No text keep
     /// matching selections, just like the manual controls.
     pub fn apply_filters(&mut self, filters: &HistoryFilters, now: u64, start_of_day: impl Fn(u64) -> u64) {
         let filters = filters.clone().normalized();
@@ -398,7 +424,10 @@ impl HistorySearch {
             && self.filters.tag_filter == filters.tag_filter
             && self.filters.text_only == filters.text_only
             && self.terms == terms;
-        if keep_selection && self.filters.untagged_only == filters.untagged_only {
+        if keep_selection
+            && self.filters.untagged_only == filters.untagged_only
+            && self.filters.no_text == filters.no_text
+        {
             self.filters.query = filters.query;
             self.set_time_range(filters.time_range, now, start_of_day);
             return;
@@ -553,9 +582,20 @@ impl HistorySearch {
     /// capture with non-blank text, including newly backfilled rows.
     pub fn set_text_only(&mut self, enabled: bool) {
         if self.filters.text_only != enabled {
+            self.filters.no_text = false;
             self.filters.text_only = enabled;
             self.selected.clear();
             self.rescan();
+        }
+    }
+
+    /// Keep checked paths that still match on any page. Leaving this
+    /// shortcut never restores a previous text scope or hidden selections.
+    pub fn set_no_text(&mut self, enabled: bool) {
+        if self.filters.no_text != enabled {
+            self.filters.text_only = false;
+            self.filters.no_text = enabled;
+            self.rescan_with_selection();
         }
     }
 
@@ -566,7 +606,7 @@ impl HistorySearch {
         if self.terms == next {
             return false;
         }
-        self.ocr_insertions.clear();
+        self.ocr_changes.clear();
         self.selected.clear();
         let empty_message_changed = self.is_empty() && self.terms.is_empty() != next.is_empty();
 
@@ -606,12 +646,12 @@ impl HistorySearch {
             // set_tag_filter would clear the selection before we can reconcile it.
             self.filters.tag_filter.clone_from(&edit.to);
         }
-        let inserted = !self.ocr_insertions.is_empty();
-        self.ocr_insertions.clear();
+        let ocr_changed = !self.ocr_changes.is_empty();
+        self.ocr_changes.clear();
         if follow.is_none() && Rc::ptr_eq(&self.items, &items) {
             // Even an unchanged empty grid may need to leave the loading state.
             let hits_changed = self.rescan_time_bounds(time_bounds);
-            return inserted || hits_changed || self.is_empty();
+            return ocr_changed || hits_changed || self.is_empty();
         }
         let mut next = Self {
             items,
@@ -621,7 +661,7 @@ impl HistorySearch {
             ..Self::default()
         };
         next.rescan();
-        let changed = inserted
+        let changed = ocr_changed
             || self.hits.is_empty()
             || self.hits.len() != next.hits.len()
             || !self.same_visible_cells(&next, limit);
@@ -1462,6 +1502,120 @@ mod tests {
         assert!(!empty.has_items());
         assert!(empty.reset_filters());
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn no_text_includes_missing_empty_and_whitespace_ocr_but_never_recordings() {
+        let mut rows = sample();
+        rows[2].ocr_text = Some("irrelevant transcript".into());
+        rows.push(timed_item("pending.png", ItemKind::Screenshot, 123));
+        rows[3].document = Some("linked.lumora".into());
+        let mut empty = timed_item("empty.png", ItemKind::Screenshot, 123);
+        empty.ocr_text = Some(String::new());
+        let mut blank = timed_item("blank.lumora", ItemKind::Document, 123);
+        blank.ocr_text = Some("\t\n　 ".into());
+        rows.extend([empty, blank]);
+        rows.push(timed_item("pending.mov", ItemKind::Recording, 123));
+        let mut search = HistorySearch::new(Rc::new(rows.clone()), Filter::All, "");
+        search.set_all_selected(true);
+        search.set_no_text(true);
+        assert!(search.iter().eq(&rows[3..6]));
+        let overview = search.overview(200, local_midnight);
+        assert_eq!((overview.library.ocr_text, overview.filtered.ocr_text), (2, 0));
+        assert!(search.all_selected());
+        search.set_no_text(false);
+        assert!(search.iter().eq(&rows));
+        assert_eq!(search.selected().len(), 3);
+        search.set_text_only(true);
+        assert!(search.iter().eq(&rows[..2]));
+        search.set_no_text(true);
+        assert!(search.filters().no_text && !search.filters().text_only);
+        search.set_query("PEND");
+        search.set_query("pending LINKED");
+        assert!(search.iter().eq([&rows[3]]));
+        search.set_query("");
+        search.set_filter(Filter::Documents);
+        assert!(search.iter().eq([&rows[3], &rows[5]]));
+        search.set_filter(Filter::Recordings);
+        assert!(search.is_empty());
+        search.set_filter(Filter::Screenshots);
+        assert!(search.iter().eq(&rows[3..5]));
+        search.set_text_only(true);
+        assert!(search.filters().text_only && !search.filters().no_text);
+        assert!(search.iter().eq([&rows[0]]));
+        search.set_text_only(false);
+        assert_eq!(search.len(), 3);
+    }
+
+    #[test]
+    fn no_text_intersects_name_type_time_favorites_and_both_tag_modes() {
+        let now = 1_800_000_000;
+        let mut hit = timed_item("plan.png", ItemKind::Screenshot, local_midnight(now));
+        hit.favorite = true;
+        hit.tags.insert("review".into());
+        let mut rows = vec![hit.clone()];
+        for name in ["plan-old.png", "plan-unstarred.png", "plan.lumora", "plan-read.png", "other.png", "plan-new.png"]
+        {
+            let mut row = hit.clone();
+            row.path = name.into();
+            match name {
+                "plan-old.png" => row.created_at -= 1,
+                "plan-unstarred.png" => row.favorite = false,
+                "plan.lumora" => row.kind = ItemKind::Document,
+                "plan-read.png" => row.ocr_text = Some("plan".into()),
+                "plan-new.png" => row.tags.clear(),
+                _ => {}
+            }
+            rows.push(row);
+        }
+        let mut search = HistorySearch::new(Rc::new(rows.clone()), Filter::Screenshots, "PLAN");
+        search.set_favorites_only(true);
+        search.set_tag_filter(Some("review"));
+        search.set_time_range(HistoryTimeRange::Today, now, local_midnight);
+        search.set_no_text(true);
+        assert!(search.iter().eq([&hit]));
+        let stats = search.overview(now, local_midnight);
+        assert_eq!((stats.library.total, stats.library.ocr_text), (7, 1));
+        assert_eq!(stats.filtered, HistoryStats { total: 1, favorites: 1, tag_kinds: 1, last_7_days: 1, ocr_text: 0 });
+        search.set_untagged_only(true);
+        assert!(search.iter().eq([&rows[6]]));
+        search.set_query("missing");
+        assert!(search.is_empty());
+        assert!(search.reset_filters());
+        assert_eq!(search.filters(), &HistoryFilters::default());
+        assert!(search.iter().eq(&rows));
+    }
+
+    #[test]
+    fn no_text_live_ocr_removes_only_new_text_and_preserves_pre_patch_positions() {
+        let mut idx = pending();
+        idx.items.extend(["extra.png", "kept.png", "hidden.png"].map(|n| timed_item(n, ItemKind::Screenshot, 123)));
+        idx.items[5].tags.insert("hidden".into());
+        let mut snapshot = Rc::new(idx.items.clone());
+        let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "");
+        let batch = [(3, "read"), (1, "　 \n"), (5, "hidden"), (0, "also read")]
+            .into_iter()
+            .map(|(i, text)| (i, snapshot[i].clone(), text.into()))
+            .collect();
+        let (_, patch) = idx.backfill_ocr_batch(batch, search.can_patch_ocr(&snapshot));
+        // The user changed filters while recognition was running.
+        search.set_untagged_only(true);
+        search.set_no_text(true);
+        search.set_all_selected(true);
+        assert_eq!(search.len(), 4);
+        assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+        for (old, position) in [0, 1, 3, 4].into_iter().enumerate() {
+            assert_eq!(search.get_before_ocr(old), Some(&snapshot[position]));
+        }
+        assert!(search.iter().eq([&snapshot[1], &snapshot[4]]));
+        assert!(search.all_selected());
+        let (stats, changed) = search.replace_and_refresh_overview(snapshot.clone(), 120, 200, local_midnight);
+        assert!(changed);
+        assert_eq!((stats.filtered.total, stats.filtered.ocr_text, stats.library.ocr_text), (2, 0, 3));
+        assert!(!search.replace_items(snapshot.clone(), 120));
+        assert_eq!(search.get_before_ocr(0), Some(&snapshot[1]));
+        search.set_no_text(false);
+        assert_eq!(search.selected(), &HashSet::from([snapshot[1].path.clone(), snapshot[4].path.clone()]));
     }
 
     #[test]

@@ -34,6 +34,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo 'include!("tags.rs");'
     echo '#[derive(Default)]'
     sed -n '/^struct VersionedIndex {/,/^}/p; /^type SharedIndex = /p; /^impl VersionedIndex {/,/^}/p' "$flow"
+    sed -n '/^enum OcrUpdate {/,/^}/p' "$flow"
     sed -n '/^fn tag_commands(/,/^}/p; /^fn rename_action(/,/^}/p' "$tags"
     echo 'impl TagControls {'
     methods "$tags" set_editable sync relabel set_labels update_menu follow_change | sed 's/pub(super) fn/fn/'
@@ -41,14 +42,14 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo 'impl State {'
     methods "$tags" choose_tag update_untagged delete_tag apply_tag
     methods "$saved" saved_filter_action
-    methods "$window" show_all_captures sync_filters sync_search_hint update_query
+    methods "$window" update_result_status show_all_captures sync_filters sync_text_controls update_text_filter update_query
     methods "$window" selected_paths
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
         copy_overview copy_favorite_list ocr_selection_action update_selection_summary update_selection_controls
     echo '}'
     echo 'impl HistoryWindow {'
-    methods "$window" relabel set_snapshot set_snapshot_with_tag_change
+    methods "$window" relabel set_snapshot set_snapshot_with_tag_change try_patch_ocr
     echo '}'
     echo 'impl History {'
     methods "$flow" close_window selected_ocr_items
@@ -58,7 +59,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo 'fn dispatch_tag(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::SetTag {/,/^            HistoryAction::DeleteTag /p' "$flow"
     echo '_ => panic!("unexpected tag action"), } }'
-    methods "$flow" history_open history_edit_tag history_save_preferences history_loaded publish_history show_history_snapshot
+    methods "$flow" history_open history_edit_tag history_save_preferences history_loaded publish_history show_history_snapshot finish_history_ocr
     methods "$flow" relabel_history history_copy_guard history_copy_overview history_copy_favorite_list history_copy_ocr_markdown
     echo '}'
 } >> "$out/tests.rs"

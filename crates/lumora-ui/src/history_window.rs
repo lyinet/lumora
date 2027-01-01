@@ -24,8 +24,8 @@ use std::rc::{Rc, Weak};
 
 use lumora_core::geometry::Rect;
 use lumora_core::history::{
-    Filter, Grid, HistoryItem, HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, ItemKind, OcrPatch,
-    TagChange, ThumbnailCache,
+    Filter, Grid, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange,
+    ItemKind, OcrPatch, TagChange, ThumbnailCache,
 };
 use lumora_core::i18n::{language, tr, trf, Language, Msg};
 use objc2::rc::Retained;
@@ -191,6 +191,7 @@ struct State {
     time_range: Retained<NSPopUpButton>,
     favorites_only: Retained<NSButton>,
     text_only: Retained<NSButton>,
+    no_text: Retained<NSButton>,
     duplicates: Retained<NSButton>,
     selection_bar: Retained<NSView>,
     selection_label: Retained<NSTextField>,
@@ -424,15 +425,22 @@ impl State {
         } else {
             Self::overview_line(Msg::HistoryOverviewLibrary, overview.library)
         };
+        let search = self.search.borrow();
+        let filters = search.filters();
         let filtered = if overview.library.total == 0 {
             String::new()
-        } else if self.search.borrow().filters().untagged_only {
+        } else if filters.no_text && filters.untagged_only {
+            Self::overview_line(Msg::HistoryOverviewUntaggedNoText, overview.filtered)
+        } else if filters.no_text {
+            Self::overview_line(Msg::HistoryOverviewNoText, overview.filtered)
+        } else if filters.untagged_only {
             Self::overview_line(Msg::HistoryOverviewUntagged, overview.filtered)
         } else if overview.filtered.total == 0 {
             tr(Msg::HistoryOverviewNoResults).to_owned()
         } else {
             Self::overview_line(Msg::HistoryOverviewFiltered, overview.filtered)
         };
+        drop(search);
         for (label, line) in [(&self.overview_library, library), (&self.overview_filtered, filtered)] {
             let text = NSString::from_str(&line);
             label.setStringValue(&text);
@@ -507,6 +515,34 @@ impl State {
         }
     }
 
+    fn update_result_status(&self, visible: &HistorySearch) {
+        let total = visible.len();
+        let count = if total == 1 { Msg::HistoryCountOne } else { Msg::HistoryCount };
+        self.count.setStringValue(&NSString::from_str(&trf(count, &[&total])));
+        self.empty_title.setHidden(total != 0);
+        let filters = visible.filters();
+        let loading = self.loading.get();
+        let can_reset = visible.is_empty() && !loading && filters != &HistoryFilters::default();
+        self.empty_reset.setHidden(!can_reset);
+        if !visible.is_empty() {
+            self.empty_detail.setHidden(true);
+            return;
+        }
+        let (title, detail) = if loading {
+            (Msg::HistoryLoading, "")
+        } else if !visible.has_items() {
+            (Msg::HistoryEmptyTitle, tr(Msg::HistoryEmptyDetail))
+        } else if filters.filter == Filter::Recordings && (filters.text_only || filters.no_text) {
+            (Msg::HistoryNoFilterMatches, tr(Msg::HistoryRecordingTextHelp))
+        } else {
+            let title = if visible.has_query() { Msg::HistoryNoMatches } else { Msg::HistoryNoFilterMatches };
+            (title, tr(Msg::HistoryNoFilterMatchesDetail))
+        };
+        self.empty_title.setStringValue(&NSString::from_str(tr(title)));
+        self.empty_detail.setStringValue(&NSString::from_str(detail));
+        self.empty_detail.setHidden(detail.is_empty());
+    }
+
     fn show_all_captures(self: &Rc<Self>) {
         self.search.borrow_mut().reset_filters();
         let (now, start_of_day) = local_clock();
@@ -517,21 +553,48 @@ impl State {
         let search = self.search.borrow();
         let filters = search.filters();
         self.search_field.setStringValue(&NSString::from_str(&filters.query));
-        self.sync_search_hint(filters.text_only);
+        self.sync_text_controls();
         let kind = Filter::ALL.iter().position(|&f| f == filters.filter).unwrap_or(0);
         self.type_filter.setSelectedSegment(kind as isize);
         let range = HistoryTimeRange::ALL.iter().position(|&r| r == filters.time_range).unwrap_or(0);
         self.time_range.selectItemAtIndex(range as isize);
-        let state = |enabled| if enabled { NSControlStateValueOn } else { NSControlStateValueOff };
-        self.favorites_only.setState(state(filters.favorites_only));
-        self.text_only.setState(state(filters.text_only));
+        self.favorites_only.setState(if filters.favorites_only {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
         self.tags.sync(&search);
         drop(search);
         self.rebuild_filtered(now, start_of_day);
     }
 
-    fn sync_search_hint(&self, text_only: bool) {
-        let hint = if text_only { Msg::HistoryTextPlaceholder } else { Msg::HistorySearchPlaceholder };
+    fn update_text_filter(self: &Rc<Self>, set: fn(&mut HistorySearch, bool), enabled: bool) {
+        set(&mut self.search.borrow_mut(), enabled);
+        self.sync_text_controls();
+        self.limit.set(PAGE);
+        self.rebuild();
+    }
+
+    fn sync_text_controls(&self) {
+        let search = self.search.borrow();
+        let filters = search.filters();
+        for (button, title, help, enabled) in [
+            (&self.text_only, Msg::HistoryTextOnly, Msg::HistoryTextOnlyHelp, filters.text_only),
+            (&self.no_text, Msg::HistoryNoText, Msg::HistoryNoTextHelp, filters.no_text),
+        ] {
+            button.setTitle(&NSString::from_str(tr(title)));
+            button.setState(if enabled { NSControlStateValueOn } else { NSControlStateValueOff });
+            let help = NSString::from_str(tr(help));
+            button.setToolTip(Some(&help));
+            button.setAccessibilityHelp(Some(&help));
+        }
+        let hint = if filters.text_only {
+            Msg::HistoryTextPlaceholder
+        } else if filters.no_text {
+            Msg::HistoryNoTextPlaceholder
+        } else {
+            Msg::HistorySearchPlaceholder
+        };
         let hint = NSString::from_str(tr(hint));
         self.search_field.setPlaceholderString(Some(&hint));
         self.search_field.setAccessibilityLabel(Some(&hint));
@@ -689,27 +752,7 @@ impl State {
         self.grid_content.set(CGSize::new(width, height));
         self.fit_grid();
 
-        // Count and empty state.
-        let count = if total == 1 { Msg::HistoryCountOne } else { Msg::HistoryCount };
-        self.count.setStringValue(&NSString::from_str(&trf(count, &[&total])));
-        let empty = total == 0;
-        self.empty_title.setHidden(!empty);
-        self.empty_reset.setHidden(!empty || self.loading.get() || !visible.has_items());
-        if empty {
-            let (title, detail) = if self.loading.get() {
-                (tr(Msg::HistoryLoading), "")
-            } else if !visible.has_items() {
-                (tr(Msg::HistoryEmptyTitle), tr(Msg::HistoryEmptyDetail))
-            } else {
-                let title = if visible.has_query() { Msg::HistoryNoMatches } else { Msg::HistoryNoFilterMatches };
-                (tr(title), tr(Msg::HistoryNoFilterMatchesDetail))
-            };
-            self.empty_title.setStringValue(&NSString::from_str(title));
-            self.empty_detail.setStringValue(&NSString::from_str(detail));
-            self.empty_detail.setHidden(detail.is_empty());
-        } else {
-            self.empty_detail.setHidden(true);
-        }
+        self.update_result_status(&visible);
 
         let previous = self.displayed.take();
         let mut displayed = HashMap::with_capacity(shown);
@@ -1024,27 +1067,27 @@ impl HistoryWindow {
         };
         favorites_only.sizeToFit();
         let favorites_w = favorites_only.frame().size.width;
-        let slot = filter_target_slot.clone();
-        let text_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
-            let Some(s) = slot.borrow().upgrade() else { return };
-            let Some(button) = sender.downcast_ref::<NSButton>() else { return };
-            let enabled = button.state() == NSControlStateValueOn;
-            s.search.borrow_mut().set_text_only(enabled);
-            s.sync_search_hint(enabled);
-            s.limit.set(PAGE);
-            s.rebuild();
-        });
-        // SAFETY: the target is retained in _bar_targets.
-        let text_only = unsafe {
-            NSButton::checkboxWithTitle_target_action(
-                &NSString::from_str(tr(Msg::HistoryTextOnly)),
-                Some(&text_target),
-                Some(ActionTarget::action()),
-                mtm,
-            )
+        let text_checkbox = |title: Msg, set: fn(&mut HistorySearch, bool)| {
+            let slot = filter_target_slot.clone();
+            let target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+                let Some(s) = slot.borrow().upgrade() else { return };
+                let Some(button) = sender.downcast_ref::<NSButton>() else { return };
+                s.update_text_filter(set, button.state() == NSControlStateValueOn);
+            });
+            // SAFETY: both targets are retained in _bar_targets.
+            let button = unsafe {
+                NSButton::checkboxWithTitle_target_action(
+                    &NSString::from_str(tr(title)),
+                    Some(&target),
+                    Some(ActionTarget::action()),
+                    mtm,
+                )
+            };
+            let width = localized_button_width(&button, title);
+            (button, target, width)
         };
-        text_only.sizeToFit();
-        let text_w = text_only.frame().size.width;
+        let (text_only, text_target, text_w) = text_checkbox(Msg::HistoryTextOnly, HistorySearch::set_text_only);
+        let (no_text, no_text_target, no_text_w) = text_checkbox(Msg::HistoryNoText, HistorySearch::set_no_text);
 
         let slot = filter_target_slot.clone();
         let duplicates_target = ActionTarget::new(mtm, move |_| {
@@ -1074,7 +1117,7 @@ impl HistoryWindow {
         let range_w = time_range.frame().size.width.max(120.0);
         let range_x = PAD + seg_w + 12.0;
         let count_x = range_x + range_w + 12.0;
-        let controls_w = duplicates_w + 10.0 + favorites_w + 10.0 + text_w + 10.0 + PAD;
+        let controls_w = duplicates_w + 10.0 + favorites_w + 10.0 + text_w + 10.0 + no_text_w + 10.0 + PAD;
         let search_w = SEARCH_W.min((WIDTH - count_x - 70.0 - controls_w).max(160.0));
         let right_width = controls_w + search_w;
         let min_w = MIN_W.max(count_x + 60.0 + 10.0 + right_width);
@@ -1123,10 +1166,12 @@ impl HistoryWindow {
         let text_x = favorites_x + favorites_w + 10.0;
         text_only.setFrame(cg_rect(Rect::new(text_x, h - BAR + 13.0, text_w, 26.0)));
         text_only.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
-        let text_help = NSString::from_str(tr(Msg::HistoryTextOnlyHelp));
-        text_only.setToolTip(Some(&text_help));
-        text_only.setAccessibilityHelp(Some(&text_help));
         content.addSubview(&text_only);
+
+        let no_text_x = text_x + text_w + 10.0;
+        no_text.setFrame(cg_rect(Rect::new(no_text_x, h - BAR + 13.0, no_text_w, 26.0)));
+        no_text.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
+        content.addSubview(&no_text);
 
         let count = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         count.setFont(Some(&NSFont::systemFontOfSize_weight(typography::CAPTION, weight::MEDIUM)));
@@ -1484,6 +1529,7 @@ impl HistoryWindow {
             time_range,
             favorites_only,
             text_only,
+            no_text,
             duplicates,
             selection_bar,
             selection_label,
@@ -1523,6 +1569,7 @@ impl HistoryWindow {
                 time_range_target,
                 favorites_target,
                 text_target,
+                no_text_target,
                 duplicates_target,
                 search_target,
                 overview_copy_target,
@@ -1539,6 +1586,7 @@ impl HistoryWindow {
             _delegate: RefCell::new(None),
             dates,
         });
+        state.sync_text_controls();
         *content.ivars().borrow_mut() = Rc::downgrade(&state);
         *filter_target_slot.borrow_mut() = Rc::downgrade(&state);
         *delegate.ivars().state.borrow_mut() = Rc::downgrade(&state);
@@ -1565,6 +1613,9 @@ impl HistoryWindow {
     /// background scan started before the language changed.
     pub fn relabel(&self) {
         self.state.tags.relabel(&self.state.search.borrow());
+        self.state.sync_text_controls();
+        self.state.empty_reset.setTitle(&NSString::from_str(tr(Msg::HistoryShowAllCaptures)));
+        self.state.empty_reset.sizeToFit();
         // Tile copy actions also have localized tooltips and accessibility labels.
         self.state.rebuild();
     }

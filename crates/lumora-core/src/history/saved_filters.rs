@@ -15,6 +15,8 @@ pub struct HistoryFilters {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub untagged_only: bool,
     pub text_only: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_text: bool,
     pub query: String,
 }
 
@@ -25,6 +27,10 @@ impl HistoryFilters {
         self.tag_filter = self.tag_filter.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
         if self.tag_filter.is_some() {
             self.untagged_only = false;
+        }
+        // Preserve the original search scope in conflicting hand-edited presets.
+        if self.text_only {
+            self.no_text = false;
         }
         self
     }
@@ -154,6 +160,7 @@ mod tests {
         search.set_favorites_only(filters.favorites_only);
         search.set_tag_filter(filters.tag_filter.as_deref());
         search.set_untagged_only(filters.untagged_only);
+        search.set_no_text(filters.no_text);
         search.set_text_only(filters.text_only);
         search.set_query(&filters.query);
     }
@@ -188,6 +195,7 @@ mod tests {
             tag_filter: Some("review".into()),
             untagged_only: false,
             text_only: true,
+            no_text: false,
             query: "  PlAn   截图 ".into(),
         };
         manual(&mut search, &filters);
@@ -220,6 +228,44 @@ mod tests {
         let remaining: SavedHistoryFilters = serde_json::from_slice(&serde_json::to_vec(&restored).unwrap()).unwrap();
         assert_eq!(remaining.entries(), &saved.entries()[1..]);
         assert_eq!(applied.len(), 125);
+    }
+
+    #[test]
+    fn saved_no_text_defaults_off_and_text_only_wins_conflicts_on_load_save_and_apply() {
+        let mut saved: SavedHistoryFilters = serde_json::from_str(
+            r#"[
+                {"name":"All", "filters":{}},
+                {"name":"Legacy", "filters":{"text_only":true}},
+                {"name":"Both", "filters":{"text_only":true,"no_text":true}}
+            ]"#,
+        )
+        .unwrap();
+        let entries = saved.entries();
+        assert_eq!(entries[0].filters, HistoryFilters::default());
+        assert_eq!(entries[1].filters, HistoryFilters { text_only: true, ..Default::default() });
+        assert_eq!(entries[2].filters, entries[1].filters);
+        assert!(!serde_json::to_string(&saved).unwrap().contains("no_text"));
+        let both = HistoryFilters { text_only: true, no_text: true, ..Default::default() };
+        saved.save("Manual", both.clone()).unwrap();
+        assert_eq!(saved.entries()[3].filters, saved.entries()[1].filters);
+
+        let mut search = HistorySearch::new(captures(), Filter::All, "");
+        search.set_no_text(true);
+        saved.save("Unread", search.filters().clone()).unwrap();
+        let restored: SavedHistoryFilters = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(saved, restored);
+        search.apply_filters(&both, NOW, midnight);
+        assert_eq!(search.filters(), &restored.entries()[1].filters);
+        assert_eq!(search.len(), 130);
+        search.apply_filters(&restored.entries()[4].filters, NOW, midnight);
+        assert_eq!(search.len(), 1);
+        assert!(!search.filters().text_only && search.filters().no_text);
+        search.set_selected(0, true);
+        search.apply_filters(&restored.entries()[0].filters, NOW, midnight);
+        assert_eq!((search.len(), search.selected().len()), (131, 1));
+        search.set_all_selected(true);
+        search.apply_filters(&restored.entries()[4].filters, NOW, midnight);
+        assert_eq!((search.len(), search.selected().len()), (1, 1));
     }
 
     #[test]

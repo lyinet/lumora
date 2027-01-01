@@ -2,7 +2,8 @@
 #![allow(non_snake_case)]
 
 use lumora_core::history::{
-    self, FileMeta, Filter, HistoryItem, HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, ItemKind,
+    self, FileMeta, Filter, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats,
+    HistoryTimeRange, ItemKind, OcrPatch,
 };
 use lumora_core::i18n::{language, set_language, tr, trf, Language, Msg};
 use std::cell::{Cell, RefCell};
@@ -53,6 +54,8 @@ impl NSString {
 #[derive(Default)]
 struct Control {
     title: RefCell<String>,
+    label: RefCell<String>,
+    placeholder: RefCell<String>,
     help: RefCell<String>,
     tip: RefCell<String>,
     enabled: Cell<bool>,
@@ -61,6 +64,7 @@ struct Control {
     selected: Cell<isize>,
 }
 impl Control {
+    fn sizeToFit(&self) {}
     fn setTitle(&self, s: &NSString) {
         self.title.replace(s.0.clone());
     }
@@ -102,11 +106,16 @@ struct State {
     loading: Cell<bool>,
     expired: Cell<(usize, u64)>,
     duplicates: Control,
+    count: Control,
+    empty_title: Control,
+    empty_detail: Control,
+    empty_reset: Control,
     search_field: Control,
     type_filter: Control,
     time_range: Control,
     favorites_only: Control,
     text_only: Control,
+    no_text: Control,
     saved_filters: SavedFilterControls,
     window: Control,
     selection_bar: Control,
@@ -143,6 +152,7 @@ impl State {
         self.redraws.set(self.redraws.get() + 1);
         self.focus.set(focus);
         self.update_selection_controls(&self.search.borrow());
+        self.update_result_status(&self.search.borrow());
     }
     fn emit(&self, action: HistoryAction) {
         match action {
@@ -155,6 +165,10 @@ impl State {
                 *self.list.borrow_mut() = Some(list);
             }
             HistoryAction::CopyOcrMarkdown(paths) => *self.ocr.borrow_mut() = Some(paths),
+            HistoryAction::StoreFilters { previous, updated } => {
+                assert_eq!(*self.saved_filters.saved.borrow(), previous);
+                self.saved_filters.saved.replace(updated);
+            }
             HistoryAction::SetTag { .. } | HistoryAction::DeleteTag { .. } => {
                 *self.tag_event.borrow_mut() = Some(action)
             }
@@ -391,8 +405,19 @@ struct History {
     window: Option<HistoryWindow>,
     copy_request: u64,
     ocr_export_request: u64,
-    generation: AtomicU64,
+    generation: Arc<AtomicU64>,
+    ocr_running: bool,
     snapshot: Rc<Vec<HistoryItem>>,
+}
+type HistoryState = History;
+
+// The fallback in finish_history_ocr can only read the simulated index.
+fn with_index<R>(shared: &SharedIndex, _: &Path, f: impl FnOnce(&mut HistoryIndex, u64) -> (R, bool)) -> (R, u64) {
+    let mut guard = shared.lock().unwrap();
+    let revision = guard.revision;
+    let (result, changed) = f(guard.index.as_mut().unwrap(), revision);
+    assert!(!changed);
+    (result, revision)
 }
 #[derive(Default)]
 struct App {
@@ -409,6 +434,10 @@ enum Notice {
     Error(Msg),
 }
 impl App {
+    fn refresh_history(&self) {
+        panic!("unexpected scan in synthetic OCR test");
+    }
+
     fn notify(&self, notice: Notice, detail: Option<String>) {
         match notice {
             Notice::Success(msg) => self.notices.borrow_mut().push((tr(msg), detail.unwrap_or_default())),
@@ -432,6 +461,9 @@ mod lumora_capture {
     }
 }
 struct Queue;
+fn utility() -> Queue {
+    Queue
+}
 fn user_initiated() -> Queue {
     Queue
 }
@@ -448,6 +480,253 @@ fn finish_work() {
 }
 fn deliver(app: &Rc<App>, index: usize) {
     MAIN.with(|m| m.borrow_mut().remove(index))(app);
+}
+
+#[test]
+fn no_text_syncs_mutually_exclusive_controls_presets_and_empty_reset_in_every_language() {
+    let (app, s) = tag_window(6, false);
+    let mut data = (*app.history.borrow().snapshot).clone();
+    data[0].ocr_text = Some("indexed".into());
+    app.history_loaded((data, 2));
+    s.update_text_filter(HistorySearch::set_text_only, true);
+    assert_eq!(s.search.borrow().len(), 1);
+    assert_eq!(*s.search_field.placeholder.borrow(), tr(Msg::HistoryTextPlaceholder));
+    s.update_text_filter(HistorySearch::set_no_text, true);
+    assert_eq!(s.search.borrow().len(), 5);
+    assert_eq!(s.text_only.selected.get(), NSControlStateValueOff);
+    s.update_text_filter(HistorySearch::set_text_only, true);
+    assert_eq!(s.no_text.selected.get(), NSControlStateValueOff);
+    assert_eq!(s.text_only.selected.get(), NSControlStateValueOn);
+    s.update_text_filter(HistorySearch::set_no_text, true);
+    s.search.borrow_mut().set_filter(Filter::Screenshots);
+    s.search.borrow_mut().set_favorites_only(true);
+    s.update_time_range(HistoryTimeRange::Today);
+    s.update_untagged(true);
+    s.update_query("missing");
+    assert!(s.search.borrow().is_empty());
+    assert!(!s.overview_copy.enabled.get());
+    s.saved_filter_action(1);
+    let saved = s.search.borrow().filters().clone();
+    assert!(saved.no_text && saved.untagged_only);
+    assert_eq!(s.saved_filters.saved.borrow().entries()[0].filters, saved);
+    for lang in Language::ALL {
+        set_language(lang);
+        app.relabel_history();
+        assert!(!s.empty_reset.hidden.get());
+        assert_eq!(s.empty_reset.stringValue(), tr(Msg::HistoryShowAllCaptures));
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&0]));
+        assert_eq!(s.no_text.stringValue(), tr(Msg::HistoryNoText));
+        assert_eq!(*s.no_text.tip.borrow(), tr(Msg::HistoryNoTextHelp));
+        assert_eq!(*s.no_text.help.borrow(), tr(Msg::HistoryNoTextHelp));
+        assert_eq!(*s.search_field.placeholder.borrow(), tr(Msg::HistoryNoTextPlaceholder));
+        assert_eq!(*s.search_field.label.borrow(), tr(Msg::HistoryNoTextPlaceholder));
+        assert_eq!(
+            s.overview_filtered.stringValue(),
+            State::overview_line(Msg::HistoryOverviewUntaggedNoText, HistoryStats::default())
+        );
+        s.show_all_captures();
+        assert_eq!(s.search.borrow().filters(), &history::HistoryFilters::default());
+        assert_eq!(s.search.borrow().len(), 6);
+        assert!(s.empty_reset.hidden.get() && s.empty_title.hidden.get() && s.empty_detail.hidden.get());
+        assert_eq!(s.search_field.stringValue(), "");
+        assert_eq!(*s.search_field.placeholder.borrow(), tr(Msg::HistorySearchPlaceholder));
+        assert_eq!(s.type_filter.selected.get(), 0);
+        assert_eq!(s.time_range.selected.get(), 0);
+        for button in [&s.no_text, &s.text_only, &s.favorites_only, &s.tags.untagged] {
+            assert_eq!(button.selected.get(), NSControlStateValueOff);
+        }
+        s.update_text_filter(HistorySearch::set_text_only, true);
+        s.saved_filter_action(FIRST_FILTER);
+        assert_eq!(s.search.borrow().filters(), &saved);
+        assert_eq!(s.no_text.selected.get(), NSControlStateValueOn);
+        assert_eq!(s.text_only.selected.get(), NSControlStateValueOff);
+        assert_eq!(s.tags.untagged.selected.get(), NSControlStateValueOn);
+        assert_eq!(s.search_field.stringValue(), "missing");
+        assert_eq!(s.favorites_only.selected.get(), NSControlStateValueOn);
+    }
+    finish_tag_test(&app);
+}
+
+#[test]
+fn no_text_explains_recordings_and_allows_reset_when_the_last_item_disappears() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut movie = rows(&[MIDNIGHT - 1]);
+    movie[0].kind = ItemKind::Recording;
+    movie[0].path = "virtual/clip.mov".into();
+    w.set_snapshot(Rc::new(movie), 0, 0);
+    s.search.borrow_mut().set_filter(Filter::Recordings);
+    for lang in Language::ALL {
+        set_language(lang);
+        for setter in [HistorySearch::set_no_text, HistorySearch::set_text_only] {
+            s.update_text_filter(setter, true);
+            assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistoryRecordingTextHelp));
+            assert!(!s.empty_detail.hidden.get() && !s.empty_reset.hidden.get());
+        }
+    }
+    s.update_text_filter(HistorySearch::set_no_text, true);
+    assert_eq!(
+        s.overview_filtered.stringValue(),
+        State::overview_line(Msg::HistoryOverviewNoText, HistoryStats::default())
+    );
+    s.show_all_captures();
+    assert_eq!(s.search.borrow().len(), 1);
+    assert_eq!(s.count.stringValue(), trf(Msg::HistoryCountOne, &[&1]));
+    s.update_text_filter(HistorySearch::set_no_text, true);
+    w.set_snapshot(Rc::new(vec![]), 0, 0);
+    assert!(!s.empty_reset.hidden.get());
+    s.show_all_captures();
+    assert_eq!(s.search.borrow().filters(), &HistoryFilters::default());
+    assert!(s.empty_reset.hidden.get());
+}
+
+#[test]
+fn no_text_counts_all_pages_and_never_rechecks_hidden_paths_after_an_offscreen_swap() {
+    let times: Vec<_> = (1..=PAGE * 2 + 4).map(|i| MIDNIGHT - i as u64).collect();
+    let mut data = rows(&times);
+    let hidden = PAGE * 2 + 1;
+    data[0].ocr_text = Some("first".into());
+    data[hidden].ocr_text = Some("indexed".into());
+    data[PAGE + 1].ocr_text = Some("　 ".into());
+    data[PAGE + 1].favorite = true;
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    w.set_snapshot(Rc::new(data.clone()), 0, 0);
+    s.limit.set(PAGE * 3);
+    s.search.borrow_mut().set_all_selected(true);
+    s.update_text_filter(HistorySearch::set_no_text, true);
+    assert_eq!(s.limit.get(), PAGE);
+    let total = data.len() - 2;
+    let stats = HistoryStats { total, favorites: 1, last_7_days: total, ..Default::default() };
+    assert_eq!(s.search.borrow().len(), total);
+    assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&total]));
+    assert!(s.search.borrow().all_selected());
+    assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewNoText, stats));
+    s.copy_overview();
+    let before = s.copied.get().unwrap();
+    assert_eq!((before.library.total, before.library.ocr_text, before.filtered), (data.len(), 2, stats));
+    let redraws = s.redraws.get();
+    data[PAGE + 1].ocr_text = Some("now read".into());
+    data[hidden].ocr_text = None;
+    w.set_snapshot(Rc::new(data.clone()), 0, 0);
+    assert_eq!(s.redraws.get(), redraws);
+    assert_eq!(s.search.borrow().selected().len(), total - 1);
+    assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&(total - 1)]));
+    let filtered = HistoryStats { favorites: 0, ..stats };
+    assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewNoText, filtered));
+    s.copy_overview();
+    assert_eq!(s.copied.get().unwrap(), HistoryOverview { filtered, ..before });
+    s.update_text_filter(HistorySearch::set_no_text, false);
+    let search = s.search.borrow();
+    assert_eq!(search.len(), data.len());
+    assert!(search.selected().contains(&data[PAGE * 2].path));
+    for i in [0, PAGE + 1, hidden] {
+        assert!(!search.selected().contains(&data[i].path));
+    }
+}
+
+#[test]
+fn no_text_pinned_snapshot_fallback_applies_only_to_the_originating_window() {
+    for reopen in [false, true] {
+        let (app, original) = tag_window(PAGE + 2, false);
+        original.update_text_filter(HistorySearch::set_no_text, true);
+        original.search.borrow_mut().set_all_selected(true);
+        // A dialog holds a third reference, so the patch must take the
+        // asynchronous full-snapshot path even though its revision is current.
+        let pinned = app.history.borrow().snapshot.clone();
+        let generation = app.history.borrow().generation.load(Ordering::SeqCst);
+        let patch = {
+            let history = app.history.borrow();
+            let mut guard = history.index.lock().unwrap();
+            let index = guard.index.as_mut().unwrap();
+            let batch = vec![(PAGE, pinned[PAGE].clone(), "now indexed".into())];
+            let (_, patch) = index.backfill_ocr_batch(batch, true);
+            guard.revision = 2;
+            OcrUpdate::Patch(patch.unwrap())
+        };
+        app.finish_history_ocr(generation, (Some(patch), 2));
+        assert!(app.history.borrow().ocr_running);
+        assert_eq!(original.search.borrow().len(), PAGE + 2);
+        finish_work();
+        let active = if reopen {
+            app.history.borrow_mut().close_window();
+            let next = window(HistoryTimeRange::All, &[]);
+            app.history.borrow_mut().window = Some(HistoryWindow { state: next.clone() });
+            app.history_loaded((pinned.as_ref().clone(), 1));
+            next.update_text_filter(HistorySearch::set_no_text, true);
+            next.choose_tag(3); // alpha, all except the first row
+            next.search.borrow_mut().set_selected(PAGE - 1, true);
+            next
+        } else {
+            original
+        };
+        deliver(&app, 0);
+        assert!(!app.history.borrow().ocr_running);
+        assert!(active.search.borrow().filters().no_text);
+        assert_eq!(active.search.borrow().len(), PAGE + 1);
+        if reopen {
+            assert_eq!(app.history.borrow().snapshot_revision, 1);
+            assert_eq!(active.search.borrow().tag_filter(), Some("alpha"));
+            assert_eq!(active.selected_paths(), vec![pinned[PAGE].path.clone()]);
+        } else {
+            assert_eq!(app.history.borrow().snapshot_revision, 2);
+            assert!(active.search.borrow().all_selected());
+            assert!(!active.search.borrow().selected().contains(&pinned[PAGE].path));
+        }
+        active.copy_overview();
+        let overview = active.copied.get().unwrap();
+        assert_eq!(overview.library.ocr_text, usize::from(!reopen));
+        assert_eq!(overview.filtered.total, PAGE + 1);
+        assert_eq!(
+            active.overview_filtered.stringValue(),
+            State::overview_line(Msg::HistoryOverviewNoText, overview.filtered)
+        );
+        assert!(pinned[PAGE].ocr_text.is_none());
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn no_text_reopened_window_ignores_old_ocr_then_tracks_current_backfill_and_focus() {
+    let (app, previous) = tag_window(PAGE + 2, false);
+    previous.update_text_filter(HistorySearch::set_text_only, true);
+    let old = app.history.borrow().generation.load(Ordering::SeqCst);
+    let data = (*app.history.borrow().snapshot).clone();
+    app.history.borrow_mut().close_window();
+    let s = window(HistoryTimeRange::All, &[]);
+    s.update_text_filter(HistorySearch::set_no_text, true);
+    app.history.borrow_mut().window = Some(HistoryWindow { state: s.clone() });
+    app.history_loaded((data.clone(), 1));
+    s.search.borrow_mut().set_all_selected(true);
+    s.focus.set(Some(1));
+    let current = app.history.borrow().generation.load(Ordering::SeqCst);
+    assert_ne!(current, old);
+    let before = s.overview_filtered.stringValue();
+    let redraws = s.redraws.get();
+    app.finish_history_ocr(old, (Some(OcrUpdate::Full(Vec::new())), 2));
+    let patch = || {
+        let mut index = HistoryIndex::default();
+        index.items = data.clone();
+        let batch = vec![(0, data[0].clone(), "read".into()), (PAGE, data[PAGE].clone(), " ".into())];
+        OcrUpdate::Patch(index.backfill_ocr_batch(batch, true).1.unwrap())
+    };
+    app.finish_history_ocr(old, (Some(patch()), 2));
+    assert_eq!(app.history.borrow().snapshot_revision, 1);
+    assert_eq!(s.redraws.get(), redraws);
+    assert_eq!(s.overview_filtered.stringValue(), before);
+    assert_eq!(s.search.borrow().selected().len(), data.len());
+    assert_eq!(s.no_text.selected.get(), NSControlStateValueOn);
+    app.finish_history_ocr(current, (Some(patch()), 2));
+    assert_eq!(app.history.borrow().snapshot_revision, 2);
+    assert_eq!(s.focus.get(), Some(0));
+    assert_eq!(s.search.borrow().get(0), Some(&data[1]));
+    assert_eq!(s.search.borrow().len(), PAGE + 1);
+    assert!(s.search.borrow().all_selected());
+    s.copy_overview();
+    let after = s.copied.get().unwrap();
+    assert_eq!((after.library.ocr_text, after.filtered.total, after.filtered.ocr_text), (1, PAGE + 1, 0));
+    assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewNoText, after.filtered));
+    finish_tag_test(&app);
 }
 
 #[test]

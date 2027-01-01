@@ -13,9 +13,11 @@ struct SavedFilterControls {
     saved: RefCell<history::SavedHistoryFilters>,
 }
 
-// Applying an existing preset never opens the naming or deletion dialogs.
-fn edit_name(_: (), _: &str, _: impl FnMut(&str) -> Result<(), history::FilterNameError>) -> bool {
-    panic!("unexpected preset name dialog")
+// Only the synthetic Save Current Filters command opens the naming dialog.
+fn edit_name(_: (), initial: &str, mut edit: impl FnMut(&str) -> Result<(), history::FilterNameError>) -> bool {
+    assert!(initial.is_empty());
+    edit("Synthetic filter").unwrap();
+    true
 }
 fn choose(_: (), _: &history::SavedHistoryFilters, _: bool) -> Option<usize> {
     panic!("unexpected preset picker")
@@ -60,8 +62,12 @@ impl Control {
         assert!(index >= 0 && (index as usize) < self.items.borrow().len());
         self.selected.set(index);
     }
-    fn setAccessibilityLabel(&self, _: Option<&NSString>) {}
-    fn setPlaceholderString(&self, _: Option<&NSString>) {}
+    fn setAccessibilityLabel(&self, label: Option<&NSString>) {
+        self.label.replace(label.unwrap().0.clone());
+    }
+    fn setPlaceholderString(&self, placeholder: Option<&NSString>) {
+        self.placeholder.replace(placeholder.unwrap().0.clone());
+    }
     unsafe fn selectText(&self, _: Option<()>) {}
 }
 
@@ -675,6 +681,7 @@ fn tag_delete_reconciles_all_pages_after_commit_and_keeps_saved_conditions() {
         tag_filter: Some("alpha".into()),
         untagged_only: false,
         text_only: true,
+        no_text: false,
         query: "review".into(),
     };
     app.settings.borrow_mut().history_filters.save("Alpha review", filters.clone()).unwrap();

@@ -717,6 +717,7 @@ messages! {
     HistoryTimeRange7Days => "Last 7 days", "近 7 天", "近 7 天";
     HistoryTimeRange30Days => "Last 30 days", "近 30 天", "近 30 天";
     HistoryShowAllCaptures => "Show all captures", "显示全部截图", "顯示全部截圖";
+    HistoryRecordingTextHelp => "Text filters exclude recordings. Change the capture type or turn off the text filter.", "录屏不参与文字筛选。请切换项目类型或关闭文字筛选。", "錄影不適用文字篩選。請切換項目類型或關閉文字篩選。";
     HistoryNoFilterMatchesDetail => "Change a filter or show all captures.", "更改筛选条件，或显示全部截图。", "更改篩選條件，或顯示全部截圖。";
     HistorySearchPlaceholder => "Search names and text", "搜索文件名和文字", "搜尋檔案名稱和文字";
     HistoryAddFavorite => "Add to Favorites", "收藏", "加入最愛";
@@ -753,8 +754,11 @@ messages! {
     HistoryDeleteTagFailed => "Couldn’t delete the tag. Check the current tags and try again.", "无法删除标签，请核对当前标签后重试。", "無法刪除標籤，請核對目前標籤後再試一次。";
     HistoryTagFailed => "Couldn’t save the tag change", "无法保存标签更改", "無法儲存標籤變更";
     HistoryTextOnly => "Text only", "只搜文字", "僅搜尋文字";
+    HistoryNoText => "No text", "无文字", "無文字";
     HistoryTextPlaceholder => "Search recognized text", "搜索识别出的文字", "搜尋辨識出的文字";
-    HistoryTextOnlyHelp => "Match every keyword in recognized text. Leave the search blank to see all captures with text.", "所有关键词都须出现在识别文字中。留空可查看所有识别出文字的项目。", "所有關鍵字都須出現在辨識文字中。留空可查看所有辨識出文字的項目。";
+    HistoryNoTextPlaceholder => "Search file names", "搜索文件名", "搜尋檔案名稱";
+    HistoryTextOnlyHelp => "Match every keyword in recognized text. Leave the search blank to see all captures with text. Turns off No text.", "所有关键词都须出现在识别文字中。留空可查看所有识别出文字的项目。勾选后关闭「无文字」。", "所有關鍵字都須出現在辨識文字中。留空可查看所有辨識出文字的項目。勾選後關閉「無文字」。";
+    HistoryNoTextHelp => "Show screenshots and documents with missing or blank indexed OCR text. Turns off Text only. Search matches file names. The count includes matching items on every page after other filters are applied.", "只显示索引中缺少 OCR 文字或文字全为空白的截图和文档。勾选后关闭「只搜文字」，搜索仅匹配文件名。计数涵盖所有页面中同时满足其他筛选条件的项目。", "只顯示索引中缺少 OCR 文字或文字全為空白的截圖和文件。勾選後關閉「僅搜尋文字」，搜尋僅比對檔案名稱。計數涵蓋所有頁面中同時符合其他篩選條件的項目。";
     HistoryFilterLabel => "Filter captures by type", "按类型筛选历史项目", "依類型篩選歷史項目";
     HistorySearchHelp => "Press Command-Shift-F to focus the first result.", "按 Command-Shift-F 聚焦首个结果。", "按 Command-Shift-F 聚焦第一個結果。";
     HistoryKeyboardHelp => "Use the arrow keys to browse, Space to select and Return to open. Command-F searches.", "方向键浏览，空格键选择，回车键打开，Command-F 搜索。", "方向鍵瀏覽，空白鍵選取，Return 鍵開啟，Command-F 搜尋。";
@@ -781,6 +785,8 @@ messages! {
     HistoryOverviewLibrary => "Entire library", "全库", "全庫";
     HistoryOverviewFiltered => "Current filter", "当前筛选", "目前篩選";
     HistoryOverviewUntagged => "Untagged matches", "当前筛选的无标签项目", "目前篩選的無標籤項目";
+    HistoryOverviewNoText => "Matches without text", "当前筛选的无文字项目", "目前篩選的無文字項目";
+    HistoryOverviewUntaggedNoText => "Untagged matches without text", "当前筛选的无标签且无文字项目", "目前篩選的無標籤且無文字項目";
     HistoryOverviewTotal => "Total", "总数", "總數";
     HistoryOverviewFavorites => "Favorites", "收藏数", "最愛數";
     HistoryOverviewOcr => "OCR text", "有 OCR 文本", "有 OCR 文字";
