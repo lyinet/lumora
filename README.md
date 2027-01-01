@@ -136,7 +136,8 @@ Each style adjustment is one undo step. By default Lumora saves an editable `.lu
 - **Tags** in Capture History. Select one or more captures, type a tag name or pick an existing one, then choose **Add Tag** or **Remove Tag**. Each action changes just that tag on the selection. Names are case-sensitive and can include spaces. Choose a tag in **All Tags** to combine it with the type, **Favorites only**, file name or OCR search, including **Text only**. Choose **All Tags** again to clear just the tag filter.
   - **Select All** includes matches on later pages. With nothing checked, **Add Tag** and **Remove Tag** are disabled. Adding a tag twice or removing an absent tag leaves that capture unchanged.
   - To change a tag throughout Capture History, open the **All Tags** menu and choose **Rename or Merge Tag…**. Choose the source tag, type a new name or pick an existing tag, then click **Save**. For an existing name, confirm **Merge**. Each capture keeps one copy of the destination tag and all unrelated tags.
-  - This works without a selection and includes captures hidden by filters. Lumora saves the whole change in one atomic index update. If saving fails, the original tags remain. The active tag filter follows the new name, checked matches stay checked, and both overview rows refresh. Saved filters keep their original names and search conditions.
+  - To remove a tag from the whole library, choose **All Tags** → **Delete Tag Everywhere…**. Pick an existing tag, click **Choose**, check the name and confirm **Delete Tag**. This cannot be undone. Captures, other tags, favorites and OCR text stay intact. If you were filtering by that tag, Lumora clears only the tag filter.
+  - Rename, merge and delete work without a selection and include later pages and captures hidden by filters. Lumora saves the whole change in one atomic index update. If saving fails, the original tags and filter remain. After a rename or merge, the active tag filter follows the new name. Checked matches stay checked, and the list and both overview rows refresh. Saved filters keep their original names and search conditions.
 - **[Keyboard and VoiceOver](docs/history-keyboard.md#english)** in Capture History. Press **⌘F** to search and **⌘⇧F** to focus the first result. Use the arrow keys to browse, Space to select and Return to open.
 - **[Batch export](docs/export-queue.md#english)**. Select screenshots or recordings in Capture History, or use **Select All** for every filtered match across pages. Choose **Export…** and a folder. Each batch saves the copies and a `Lumora Export.json` manifest with the final file names, capture times, tags and indexed OCR text. Name conflicts get numbered suffixes. Failed items do not stop the batch. Review each error or retry failed files in **Export Queue…**. Cancelling keeps completed copies and discards the unfinished manifest.
 
@@ -253,7 +254,7 @@ cargo test --locked -p lumora-core -p lumora-ui -p lumora-capture -p lumora-ai
 
 Use a freshly built `lumora-core` library to test Capture History offline with a simulated clock, window and clipboard. The test runs without AppKit or real captures.
 
-The same suite exercises tag edits across pages, merge confirmation, rollback on write failure, and the list and overview when scans arrive out of order. It writes only a synthetic index under `target/`.
+The same suite exercises tag edits across pages and outside filters, merge and deletion confirmation, rollback on write failure, filter clearing, selection, localized messages and the list and overview when scans arrive out of order. It writes only a synthetic index under `target/`.
 
 ```sh
 bash scripts/test_history_overview.sh target/debug/liblumora_core.rlib target/debug/deps

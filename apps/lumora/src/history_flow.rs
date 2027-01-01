@@ -91,7 +91,7 @@ pub struct HistoryState {
     refresh_again: bool,
     cleanup_running: bool,
     pending_preferences: usize,
-    renaming_tag: bool,
+    editing_library_tag: bool,
     deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
 }
 
@@ -322,15 +322,19 @@ impl App {
         self.publish_history(snapshot, None);
     }
 
-    fn publish_history(self: &Rc<Self>, (items, revision): (Vec<HistoryItem>, u64), renamed: Option<(&str, &str)>) {
+    fn publish_history(
+        self: &Rc<Self>,
+        (items, revision): (Vec<HistoryItem>, u64),
+        change: Option<&history::TagChange>,
+    ) {
         {
             let mut h = self.history.borrow_mut();
             if revision < h.snapshot_revision {
                 return;
             }
-            // A scan can publish the renamed rows before the write callback.
+            // A scan can publish the edited rows before the write callback.
             // Applying the old filter even once would discard checked paths.
-            if h.renaming_tag {
+            if h.editing_library_tag {
                 if h.deferred_snapshot.as_ref().map_or(true, |(_, rev)| revision >= *rev) {
                     h.deferred_snapshot = Some((items, revision));
                 }
@@ -339,16 +343,21 @@ impl App {
             h.snapshot = Rc::new(items);
             h.snapshot_revision = revision;
         }
-        self.show_history_snapshot(renamed);
+        self.show_history_snapshot(change);
     }
 
-    fn show_history_snapshot(self: &Rc<Self>, renamed: Option<(&str, &str)>) {
+    fn show_history_snapshot(self: &Rc<Self>, change: Option<&history::TagChange>) {
         let policy = self.settings.borrow().history;
         {
             let h = self.history.borrow();
             if let Some(w) = h.window.as_ref() {
                 let expired = policy.cleanup_count_sorted(&h.snapshot, system::unix_now());
-                w.set_snapshot_with_rename(h.snapshot.clone(), expired, policy.retention.days().unwrap_or(0), renamed);
+                w.set_snapshot_with_tag_change(
+                    h.snapshot.clone(),
+                    expired,
+                    policy.retention.days().unwrap_or(0),
+                    change,
+                );
             }
         }
         self.continue_history_ocr();
@@ -567,7 +576,8 @@ impl App {
                     index.save_tag(file, &paths, &name, present)
                 });
             }
-            HistoryAction::RenameTag { from, to, merge } => self.history_rename_tag(from, to, merge),
+            HistoryAction::RenameTag { from, to, merge } => self.history_edit_tag(from, Some((to, merge))),
+            HistoryAction::DeleteTag { name } => self.history_edit_tag(name, None),
             HistoryAction::Share(path) => {
                 if self.history_item(&path).is_some_and(|item| item.kind != ItemKind::Document) {
                     self.share_capture(path);
@@ -599,17 +609,24 @@ impl App {
         }
     }
 
-    fn history_rename_tag(&self, from: String, to: String, merge: bool) {
-        // Only one rename may be awaiting publication. Otherwise two chained
-        // renames could redirect the same filter in reverse callback order.
-        if self.history.borrow().renaming_tag {
-            self.notify(Notice::Error(Msg::HistoryRenameTagFailed), None);
+    fn history_edit_tag(&self, from: String, destination: Option<(String, bool)>) {
+        let (failure, success) = match &destination {
+            Some((_, true)) => (Msg::HistoryRenameTagFailed, Msg::HistoryTagMerged),
+            Some((_, false)) => (Msg::HistoryRenameTagFailed, Msg::HistoryTagRenamed),
+            None => (Msg::HistoryDeleteTagFailed, Msg::HistoryTagDeleted),
+        };
+        // Chained library edits must never redirect the filter in reverse callback order.
+        if self.history.borrow().editing_library_tag {
+            self.notify(Notice::Error(failure), None);
             return;
         }
-        let success = if merge { Msg::HistoryTagMerged } else { Msg::HistoryTagRenamed };
-        let renamed = Some((from.clone(), to.clone(), success));
-        self.history_save_preferences(Msg::HistoryRenameTagFailed, renamed, move |index, file| {
-            if !index.rename_tag(file, &from, &to, merge)? {
+        let change = history::TagChange { from: from.clone(), to: destination.as_ref().map(|(to, _)| to.clone()) };
+        self.history_save_preferences(failure, Some((change, success)), move |index, file| {
+            let changed = match destination {
+                Some((to, merge)) => index.rename_tag(file, &from, &to, merge)?,
+                None => index.delete_tag(file, &from)?,
+            };
+            if !changed {
                 return Err(std::io::ErrorKind::NotFound.into());
             }
             Ok(true)
@@ -619,14 +636,14 @@ impl App {
     fn history_save_preferences(
         &self,
         failure: Msg,
-        renamed: Option<(String, String, Msg)>,
+        tag_edit: Option<(history::TagChange, Msg)>,
         update: impl FnOnce(&mut HistoryIndex, &Path) -> std::io::Result<bool> + Send + 'static,
     ) {
         let (shared, generation) = {
             let mut h = self.history.borrow_mut();
             h.pending_preferences += 1;
-            if renamed.is_some() {
-                h.renaming_tag = true;
+            if tag_edit.is_some() {
+                h.editing_library_tag = true;
             }
             (h.index.clone(), h.generation.load(Ordering::SeqCst))
         };
@@ -638,28 +655,30 @@ impl App {
                 let (same_window, deferred) = {
                     let mut h = app.history.borrow_mut();
                     h.pending_preferences -= 1;
-                    let deferred = if renamed.is_some() {
-                        h.renaming_tag = false;
+                    let deferred = if tag_edit.is_some() {
+                        h.editing_library_tag = false;
                         h.deferred_snapshot.take()
                     } else {
                         None
                     };
                     (h.generation.load(Ordering::SeqCst) == generation, deferred)
                 };
-                let (saved, rename) = match result {
-                    Ok(snapshot) => (Some(snapshot), renamed.filter(|_| same_window)),
+                let (saved, committed) = match result {
+                    Ok(snapshot) => (Some(snapshot), tag_edit.filter(|_| same_window)),
                     Err(_) => {
-                        app.notify(Notice::Error(failure), None);
+                        // Library edit feedback belongs to the window that confirmed it.
+                        if tag_edit.is_none() || same_window {
+                            app.notify(Notice::Error(failure), None);
+                        }
                         (None, None)
                     }
                 };
                 if app.history_open() {
                     // Even on failure release a newer scan, without redirecting its filter.
                     if let Some(snapshot) = saved.into_iter().chain(deferred).max_by_key(|(_, rev)| *rev) {
-                        let follow = rename.as_ref().map(|(from, to, _)| (from.as_str(), to.as_str()));
-                        app.publish_history(snapshot, follow);
+                        app.publish_history(snapshot, committed.as_ref().map(|(change, _)| change));
                     }
-                    if let Some((_, _, success)) = rename {
+                    if let Some((_, success)) = committed {
                         app.notify(Notice::Success(success), None);
                     }
                 }

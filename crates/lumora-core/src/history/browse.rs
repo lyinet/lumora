@@ -11,6 +11,12 @@ use crate::i18n::Msg;
 
 use super::{ocr_contains, query_terms, Filter, HistoryFilters, HistoryItem, ItemKind, OcrPatch};
 
+/// A committed library edit. A deletion has no replacement name.
+pub struct TagChange {
+    pub from: String,
+    pub to: Option<String>,
+}
+
 /// Capture History ranges count local calendar dates, including today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -185,7 +191,7 @@ impl HistorySearch {
         self.publish_snapshot(items, limit, now, start_of_day, None)
     }
 
-    /// Follow a committed rename only if the user is still filtering by its
+    /// Follow a committed tag edit only if the user is still filtering by its
     /// source. Reconcile the selection once against the final set of hits.
     pub fn publish_snapshot(
         &mut self,
@@ -193,10 +199,10 @@ impl HistorySearch {
         limit: usize,
         now: u64,
         start_of_day: impl Fn(u64) -> u64,
-        renamed: Option<(&str, &str)>,
+        change: Option<&TagChange>,
     ) -> (HistoryOverview, bool) {
         let bounds = self.time_range().bounds(now, &start_of_day);
-        let changed = self.replace_items_with_bounds(items, limit, bounds, renamed);
+        let changed = self.replace_items_with_bounds(items, limit, bounds, change);
         (self.overview(now, start_of_day), changed)
     }
 
@@ -472,7 +478,7 @@ impl HistorySearch {
         self.items.iter().flat_map(|item| item.tags.iter().map(String::as_str)).collect()
     }
 
-    /// Only names that can actually be renamed, excluding stale saved filters.
+    /// Only names that can actually be edited, excluding stale saved filters.
     pub fn library_tags(&self) -> Vec<String> {
         self.tag_set().into_iter().map(str::to_owned).collect()
     }
@@ -484,12 +490,12 @@ impl HistorySearch {
         self.tag_menu().0
     }
 
-    /// A stale active filter stays selectable but cannot enable the rename command.
+    /// A stale active filter stays selectable but cannot enable library edits.
     pub fn tag_menu(&self) -> (Vec<String>, bool) {
         let mut names = self.tag_set();
-        let can_rename = !names.is_empty();
+        let can_manage = !names.is_empty();
         names.extend(self.tag_filter());
-        (names.into_iter().map(str::to_owned).collect(), can_rename)
+        (names.into_iter().map(str::to_owned).collect(), can_manage)
     }
 
     pub fn set_tag_filter(&mut self, tag: Option<&str>) {
@@ -551,11 +557,12 @@ impl HistorySearch {
         items: Rc<Vec<HistoryItem>>,
         limit: usize,
         time_bounds: Option<(u64, u64)>,
-        renamed: Option<(&str, &str)>,
+        change: Option<&TagChange>,
     ) -> bool {
-        let follow = renamed.filter(|&(from, _)| self.tag_filter() == Some(from));
-        if let Some((_, to)) = follow {
-            self.filters.tag_filter = Some(to.to_owned());
+        let follow = change.filter(|edit| self.tag_filter() == Some(edit.from.as_str()));
+        if let Some(edit) = follow {
+            // set_tag_filter would clear the selection before we can reconcile it.
+            self.filters.tag_filter.clone_from(&edit.to);
         }
         let inserted = !self.ocr_insertions.is_empty();
         self.ocr_insertions.clear();

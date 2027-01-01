@@ -34,7 +34,7 @@ mod markdown;
 mod saved_filters;
 mod text;
 mod thumbnails;
-pub use browse::{HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, ThumbnailCache};
+pub use browse::{HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, TagChange, ThumbnailCache};
 pub use cleanup::CleanupPreview;
 pub use markdown::{ocr_markdown, ocr_markdown_copy, ocr_markdown_export, FavoriteList, OcrMarkdown};
 pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};
@@ -1672,7 +1672,7 @@ fn migrate_with(json: &mut Value, from: u32, to: u32, steps: &[MigrationStep]) -
     Ok(())
 }
 
-/// The same literal, case-sensitive names are used for membership edits and renames.
+/// The same literal, case-sensitive names are used for all tag edits.
 pub fn tag_name(input: &str) -> std::io::Result<&str> {
     let name = input.trim();
     if name.is_empty() || name.chars().any(char::is_control) {
@@ -1809,13 +1809,32 @@ impl HistoryIndex {
         if from == to {
             return Ok(false);
         }
+        self.rewrite_tag(index_path, from, Some(to), allow_merge)
+    }
+
+    /// Remove only this tag from every indexed capture, independent of the view.
+    pub fn delete_tag(&mut self, index_path: &Path, name: &str) -> std::io::Result<bool> {
+        // Validate the picker value, but never trim it into a different key.
+        // An imported index may contain both spellings, or the chosen one may be gone.
+        tag_name(name)?;
+        self.rewrite_tag(index_path, name, None, false)
+    }
+
+    fn rewrite_tag(
+        &mut self,
+        index_path: &Path,
+        from: &str,
+        to: Option<&str>,
+        allow_merge: bool,
+    ) -> std::io::Result<bool> {
         let mut rows = Vec::new();
         for (i, item) in self.items.iter().enumerate() {
-            if !allow_merge && item.tags.contains(to) {
+            let had_destination = to.is_some_and(|name| item.tags.contains(name));
+            if !allow_merge && had_destination {
                 return Err(std::io::ErrorKind::AlreadyExists.into());
             }
             if item.tags.contains(from) {
-                rows.push((i, item.tags.contains(to)));
+                rows.push((i, had_destination));
             }
         }
         if rows.is_empty() {
@@ -1823,12 +1842,16 @@ impl HistoryIndex {
         }
         for &(i, _) in &rows {
             self.items[i].set_tag(from, false);
-            self.items[i].set_tag(to, true);
+            if let Some(to) = to {
+                self.items[i].set_tag(to, true);
+            }
         }
         if let Err(error) = self.save(index_path) {
             // A row may have carried both tags before the merge.
             for (i, had_destination) in rows {
-                self.items[i].set_tag(to, had_destination);
+                if let Some(to) = to {
+                    self.items[i].set_tag(to, had_destination);
+                }
                 self.items[i].set_tag(from, true);
             }
             return Err(error);
@@ -4174,6 +4197,52 @@ mod tests {
     }
 
     #[test]
+    fn delete_tag_is_atomic_across_pages_and_keeps_every_other_field() {
+        let dir = temp_dir("delete-tag");
+        let file = dir.join(INDEX_FILE_NAME);
+        let mut index = HistoryIndex::default();
+        for i in 0..300 {
+            let kind = if i == 299 { ItemKind::Recording } else { ItemKind::Screenshot };
+            let mut row = item(&format!("virtual/{i:03}.png"), kind, 300 - i);
+            row.favorite = i % 2 == 0;
+            row.ocr_text = Some("产品 Review".into());
+            if i != 0 {
+                row.tags.insert("产品 Review".into());
+            }
+            if i % 3 == 0 {
+                row.tags.extend(["产品 review".into(), "keep".into()]);
+            }
+            index.items.push(row);
+        }
+        index.save(&file).unwrap();
+        let mut expected = index.clone();
+        let original = std::fs::read(&file).unwrap();
+        for invalid in ["", "   ", "a\nb", "a\0b"] {
+            assert_eq!(index.delete_tag(&file, invalid).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        }
+        // Fail at publication, after writing the temporary sibling. Only the
+        // original index and the blocking directory should remain in its parent.
+        let blocked = dir.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(!index.delete_tag(&blocked, "missing").unwrap());
+        assert!(index.delete_tag(&blocked, "产品 Review").is_err());
+        assert_eq!(index, expected);
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        assert!(blocked.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+
+        assert!(!index.delete_tag(&blocked, " 产品 Review ").unwrap());
+        assert!(index.delete_tag(&file, "产品 Review").unwrap());
+        for row in &mut expected.items {
+            row.tags.remove("产品 Review");
+        }
+        assert_eq!(index, expected);
+        assert_eq!(HistoryIndex::load(&file).unwrap(), expected);
+        assert!(!index.delete_tag(&dir, "产品 Review").unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn rename_tag_covers_filtered_out_rows_and_preserves_only_checked_paths_on_merge() {
         use std::rc::Rc;
 
@@ -4204,7 +4273,8 @@ mod tests {
         assert!(index.rename_tag(&file, "source", "target", true).unwrap());
         let rows = Rc::new(HistoryIndex::load(&file).unwrap().items);
         assert!(rows.iter().all(|r| r.tags.len() == 1 && r.tags.contains("target")));
-        let (counts, changed) = view.publish_snapshot(rows.clone(), 120, 300, |_| 0, Some(("source", "target")));
+        let change = TagChange { from: "source".into(), to: Some("target".into()) };
+        let (counts, changed) = view.publish_snapshot(rows.clone(), 120, 300, |_| 0, Some(&change));
         assert!(changed);
         assert_eq!(view.tag_filter(), Some("target"));
         assert_eq!(view.tag_options(), ["target"]);
@@ -4217,12 +4287,12 @@ mod tests {
         // A later filter choice wins. A stale saved filter remains literal,
         // and never becomes a possible source for a new rename.
         view.set_tag_filter(Some("absent"));
-        let (counts, _) = view.publish_snapshot(rows.clone(), 120, 300, |_| 0, Some(("source", "target")));
+        let (counts, _) = view.publish_snapshot(rows.clone(), 120, 300, |_| 0, Some(&change));
         assert_eq!(counts.filtered.total, 0);
         assert_eq!(view.tag_options(), ["absent", "target"]);
         assert_eq!(view.library_tags(), ["target"]);
         view.set_tag_filter(Some("source"));
-        let (counts, changed) = view.publish_snapshot(rows, 120, 300, |_| 0, Some(("source", "target")));
+        let (counts, changed) = view.publish_snapshot(rows, 120, 300, |_| 0, Some(&change));
         assert!(changed);
         assert_eq!(counts.filtered.total, 149);
         std::fs::remove_dir_all(dir).unwrap();

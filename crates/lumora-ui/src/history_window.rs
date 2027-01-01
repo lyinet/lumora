@@ -25,7 +25,7 @@ use std::rc::{Rc, Weak};
 use lumora_core::geometry::Rect;
 use lumora_core::history::{
     Filter, Grid, HistoryItem, HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, ItemKind, OcrPatch,
-    ThumbnailCache,
+    TagChange, ThumbnailCache,
 };
 use lumora_core::i18n::{language, tr, trf, Language, Msg};
 use objc2::rc::Retained;
@@ -1603,16 +1603,16 @@ impl HistoryWindow {
 
     /// Share the main thread's snapshot, including its OCR strings.
     pub fn set_snapshot(&self, items: Rc<Vec<HistoryItem>>, expired: usize, days: u64) {
-        self.set_snapshot_with_rename(items, expired, days, None);
+        self.set_snapshot_with_tag_change(items, expired, days, None);
     }
 
     /// Apply filter and draft changes only after the index write commits.
-    pub fn set_snapshot_with_rename(
+    pub fn set_snapshot_with_tag_change(
         &self,
         items: Rc<Vec<HistoryItem>>,
         expired: usize,
         days: u64,
-        renamed: Option<(&str, &str)>,
+        change: Option<&TagChange>,
     ) {
         let s = &self.state;
         let initial = s.loading.replace(false);
@@ -1622,9 +1622,9 @@ impl HistoryWindow {
         let previous = s.item_at(s.focused_index());
         let (now, start_of_day) = local_clock();
         let (overview, changed) =
-            s.search.borrow_mut().publish_snapshot(items, s.limit.get(), now, start_of_day, renamed);
-        if let Some((from, to)) = renamed {
-            s.tags.follow_rename(from, to);
+            s.search.borrow_mut().publish_snapshot(items, s.limit.get(), now, start_of_day, change);
+        if let Some(edit) = change {
+            s.tags.follow_change(edit);
         }
         s.show_overview(overview);
         // Tags can change outside the visible page even when it is reusable.

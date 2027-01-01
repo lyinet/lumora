@@ -32,19 +32,19 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo 'include!("tags.rs");'
     echo '#[derive(Default)]'
     sed -n '/^struct VersionedIndex {/,/^}/p; /^type SharedIndex = /p; /^impl VersionedIndex {/,/^}/p' "$flow"
-    sed -n '/^fn rename_action(/,/^}/p' "$tags"
+    sed -n '/^fn tag_commands(/,/^}/p; /^fn rename_action(/,/^}/p' "$tags"
     echo 'impl TagControls {'
-    methods "$tags" set_editable sync relabel set_labels update_menu follow_rename | sed 's/pub(super) fn/fn/'
+    methods "$tags" set_editable sync relabel set_labels update_menu follow_change | sed 's/pub(super) fn/fn/'
     echo '}'
     echo 'impl State {'
-    methods "$tags" choose_tag apply_tag
+    methods "$tags" choose_tag delete_tag apply_tag
     methods "$window" selected_paths
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
         copy_overview copy_favorite_list ocr_selection_action update_selection_summary update_selection_controls
     echo '}'
     echo 'impl HistoryWindow {'
-    methods "$window" relabel set_snapshot set_snapshot_with_rename
+    methods "$window" relabel set_snapshot set_snapshot_with_tag_change
     echo '}'
     echo 'impl History {'
     methods "$flow" close_window selected_ocr_items
@@ -52,9 +52,9 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo 'impl App {'
     methods apps/lumora/src/app.rs pending_history_copy_or_close
     echo 'fn dispatch_tag(self: &Rc<Self>, action: HistoryAction) { match action {'
-    sed -n '/^            HistoryAction::SetTag {/,/^            HistoryAction::RenameTag /p' "$flow"
+    sed -n '/^            HistoryAction::SetTag {/,/^            HistoryAction::DeleteTag /p' "$flow"
     echo '_ => panic!("unexpected tag action"), } }'
-    methods "$flow" history_open history_rename_tag history_save_preferences history_loaded publish_history show_history_snapshot
+    methods "$flow" history_open history_edit_tag history_save_preferences history_loaded publish_history show_history_snapshot
     methods "$flow" relabel_history history_copy_guard history_copy_overview history_copy_favorite_list history_copy_ocr_markdown
     echo '}'
 } >> "$out/tests.rs"

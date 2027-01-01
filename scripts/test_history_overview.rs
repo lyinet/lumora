@@ -148,7 +148,9 @@ impl State {
                 *self.list.borrow_mut() = Some(list);
             }
             HistoryAction::CopyOcrMarkdown(paths) => *self.ocr.borrow_mut() = Some(paths),
-            HistoryAction::SetTag { .. } => *self.tag_event.borrow_mut() = Some(action),
+            HistoryAction::SetTag { .. } | HistoryAction::DeleteTag { .. } => {
+                *self.tag_event.borrow_mut() = Some(action)
+            }
             _ => panic!("unexpected history event"),
         }
     }
@@ -374,7 +376,7 @@ struct History {
     index: SharedIndex,
     snapshot_revision: u64,
     pending_preferences: usize,
-    renaming_tag: bool,
+    editing_library_tag: bool,
     deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
     window: Option<HistoryWindow>,
     copy_request: u64,

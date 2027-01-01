@@ -286,6 +286,10 @@ pub enum HistoryAction {
         to: String,
         merge: bool,
     },
+    /// Remove this tag from all captures after explicit confirmation.
+    DeleteTag {
+        name: String,
+    },
     Share(std::path::PathBuf),
     Reveal(std::path::PathBuf),
     /// Move to the Trash (the app confirms first).

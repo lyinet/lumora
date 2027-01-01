@@ -725,7 +725,7 @@ messages! {
     HistoryFavoritesHelp => "Show only starred captures that match the current type and search.", "只显示符合当前类型和搜索条件的收藏项目。", "只顯示符合目前類型和搜尋條件的最愛項目。";
     HistoryFavoriteFailed => "Couldn’t save the change to Favorites", "无法保存收藏状态", "無法儲存最愛狀態";
     HistoryAllTags => "All Tags", "全部标签", "全部標籤";
-    HistoryTagFilter => "Filter by tag, rename a tag or merge tags", "按标签筛选、重命名或合并标签", "依標籤篩選、重新命名或合併標籤";
+    HistoryTagFilter => "Filter by tag, or rename, merge or delete tags across the library", "按标签筛选，或在全库中重命名、合并或删除标签", "依標籤篩選，或在整個資料庫中重新命名、合併或刪除標籤";
     HistoryTagName => "Type or choose a tag", "输入或选择标签", "輸入或選擇標籤";
     HistoryTagHelp => "Select one or more captures, then enter a new tag or choose an existing one. Tag names are case-sensitive.", "勾选一个或多个项目后，输入新标签或选择已有标签。标签名区分大小写。", "勾選一個或多個項目後，輸入新標籤或選擇現有標籤。標籤名稱區分大小寫。";
     HistoryAddTag => "Add Tag", "添加标签", "加入標籤";
@@ -742,6 +742,13 @@ messages! {
     HistoryTagRenamed => "Tag renamed across the library", "已在全库中重命名标签", "已在整個資料庫中重新命名標籤";
     HistoryTagMerged => "Tags merged across the library", "已在全库中合并标签", "已在整個資料庫中合併標籤";
     HistoryRenameTagFailed => "Couldn’t rename the tag. Check the current tags and try again.", "无法重命名标签，请核对当前标签后重试。", "無法重新命名標籤，請核對目前標籤後再試一次。";
+    HistoryDeleteTag => "Delete Tag Everywhere…", "在全库中删除标签…", "在整個資料庫中刪除標籤…";
+    HistoryChooseDeleteTag => "Choose a tag to delete everywhere", "选择要在全库中删除的标签", "選擇要在整個資料庫中刪除的標籤";
+    HistoryDeleteTagTitle => "Delete the tag “{0}” everywhere?", "要在全库中删除标签“{0}”吗？", "要在整個資料庫中刪除標籤「{0}」嗎？";
+    HistoryDeleteTagHelp => "This removes the tag from every capture, including later pages and captures hidden by filters. Captures, other tags, favorites, OCR text and saved filters stay intact. This cannot be undone.", "将从所有项目中移除该标签，包括后续页面和筛选范围外的项目。项目本身、其他标签、收藏、OCR 文字和常用筛选保持不变。此操作无法撤销。", "將從所有項目中移除這個標籤，包括後續頁面和篩選範圍外的項目。項目本身、其他標籤、最愛、OCR 文字和常用篩選保持不變。此操作無法復原。";
+    HistoryConfirmDeleteTag => "Delete Tag", "删除标签", "刪除標籤";
+    HistoryTagDeleted => "Tag deleted from all captures", "已从所有项目中删除标签", "已從所有項目中刪除標籤";
+    HistoryDeleteTagFailed => "Couldn’t delete the tag. Check the current tags and try again.", "无法删除标签，请核对当前标签后重试。", "無法刪除標籤，請核對目前標籤後再試一次。";
     HistoryTagFailed => "Couldn’t save the tag change", "无法保存标签更改", "無法儲存標籤變更";
     HistoryTextOnly => "Text only", "只搜文字", "僅搜尋文字";
     HistoryTextPlaceholder => "Search recognized text", "搜索识别出的文字", "搜尋辨識出的文字";

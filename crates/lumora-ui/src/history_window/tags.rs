@@ -4,10 +4,18 @@ use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn
 
 use super::*;
 
+fn tag_commands(can_manage: bool) -> &'static [Msg] {
+    if can_manage {
+        &[Msg::HistoryRenameTag, Msg::HistoryDeleteTag]
+    } else {
+        &[]
+    }
+}
+
 pub(super) struct TagControls {
     filter: Retained<NSPopUpButton>,
     names: RefCell<Vec<String>>,
-    can_rename: Cell<bool>,
+    can_manage: Cell<bool>,
     field: Retained<NSComboBox>,
     add: Retained<NSButton>,
     remove: Retained<NSButton>,
@@ -86,7 +94,7 @@ impl TagControls {
         let controls = Self {
             filter,
             names: RefCell::new(Vec::new()),
-            can_rename: Cell::new(false),
+            can_manage: Cell::new(false),
             field,
             add,
             remove,
@@ -104,9 +112,10 @@ impl TagControls {
         self.remove.setEnabled(enabled);
     }
 
-    pub(super) fn follow_rename(&self, from: &str, to: &str) {
-        if self.field.stringValue().to_string().trim() == from {
-            self.field.setStringValue(&NSString::from_str(to));
+    pub(super) fn follow_change(&self, change: &TagChange) {
+        let draft = self.field.stringValue().to_string();
+        if draft == change.from || draft.trim() == change.from {
+            self.field.setStringValue(&NSString::from_str(change.to.as_deref().unwrap_or_default()));
         }
     }
 
@@ -137,22 +146,23 @@ impl TagControls {
     }
 
     fn update_menu(&self, search: &HistorySearch, force: bool) {
-        let (names, command) = search.tag_menu();
+        let (names, can_manage) = search.tag_menu();
+        let commands = tag_commands(can_manage);
         let selected = search
             .tag_filter()
             .and_then(|tag| names.binary_search_by(|s| s.as_str().cmp(tag)).ok())
-            .map_or(0, |i| (i + 1 + usize::from(command)) as isize);
-        if !force && self.can_rename.get() == command && *self.names.borrow() == names {
+            .map_or(0, |i| (i + 1 + commands.len()) as isize);
+        if !force && self.can_manage.get() == can_manage && *self.names.borrow() == names {
             self.filter.selectItemAtIndex(selected);
             return;
         }
-        self.can_rename.set(command);
+        self.can_manage.set(can_manage);
         let draft = self.field.stringValue();
         self.field.removeAllItems();
         self.filter.removeAllItems();
         self.filter.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryAllTags)));
-        if command {
-            self.filter.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryRenameTag)));
+        for &command in commands {
+            self.filter.addItemWithTitle(&NSString::from_str(tr(command)));
         }
         for (i, name) in names.iter().enumerate() {
             // AppKit coalesces equivalent titles. Keep distinct literal names addressable.
@@ -169,17 +179,19 @@ impl TagControls {
 
 impl State {
     fn choose_tag(self: &Rc<Self>, index: usize) {
-        let command = self.tags.can_rename.get();
-        if command && index == 1 {
-            // Restore the prior filter before AppKit enters a nested event loop.
-            self.tags.sync(&self.search.borrow());
-            self.rename_tag();
-            return;
-        }
+        let commands = tag_commands(self.tags.can_manage.get());
         let name = if index == 0 {
             None
+        } else if let Some(&command) = commands.get(index - 1) {
+            // Restore the prior filter before AppKit enters a nested event loop.
+            self.tags.sync(&self.search.borrow());
+            return match command {
+                Msg::HistoryRenameTag => self.rename_tag(),
+                Msg::HistoryDeleteTag => self.delete_tag(),
+                _ => unreachable!(),
+            };
         } else {
-            let Some(name) = self.tags.names.borrow().get(index - 1 - usize::from(command)).cloned() else { return };
+            let Some(name) = self.tags.names.borrow().get(index - 1 - commands.len()).cloned() else { return };
             Some(name)
         };
         self.search.borrow_mut().set_tag_filter(name.as_deref());
@@ -189,12 +201,25 @@ impl State {
         self.rebuild();
     }
 
+    fn tag_source(&self, names: &[String], label: Msg, y: f64) -> Retained<NSPopUpButton> {
+        let source = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(self.mtm),
+            cg_rect(Rect::new(0.0, y, 340.0, 28.0)),
+            false,
+        );
+        source.setAccessibilityLabel(Some(&NSString::from_str(tr(label))));
+        for (i, name) in names.iter().enumerate() {
+            source.addItemWithTitle(&NSString::from_str(&format!("{}. #{name}", i + 1)));
+        }
+        let search = self.search.borrow();
+        let selected = search.tag_filter().and_then(|tag| names.binary_search_by(|s| s.as_str().cmp(tag)).ok());
+        source.selectItemAtIndex(selected.unwrap_or(0) as isize);
+        source
+    }
+
     fn rename_tag(&self) {
         // No search or menu borrow may span either modal alert.
-        let (names, active) = {
-            let search = self.search.borrow();
-            (search.library_tags(), search.tag_filter().map(str::to_owned))
-        };
+        let names = self.search.borrow().library_tags();
         if names.is_empty() {
             return;
         }
@@ -203,23 +228,15 @@ impl State {
         alert.setMessageText(&NSString::from_str(tr(Msg::HistoryRenameTagTitle)));
         alert.setInformativeText(&NSString::from_str(tr(Msg::HistoryRenameTagHelp)));
         let form = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, 0.0, 340.0, 68.0)));
-        let source = NSPopUpButton::initWithFrame_pullsDown(
-            NSPopUpButton::alloc(mtm),
-            cg_rect(Rect::new(0.0, 36.0, 340.0, 28.0)),
-            false,
-        );
+        let source = self.tag_source(&names, Msg::HistoryTagSource, 36.0);
         let field = NSComboBox::initWithFrame(NSComboBox::alloc(mtm), cg_rect(Rect::new(0.0, 2.0, 340.0, 26.0)));
-        source.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::HistoryTagSource))));
         let hint = NSString::from_str(tr(Msg::HistoryTagDestination));
         field.setPlaceholderString(Some(&hint));
         field.setAccessibilityLabel(Some(&hint));
-        for (i, name) in names.iter().enumerate() {
-            source.addItemWithTitle(&NSString::from_str(&format!("{}. #{name}", i + 1)));
+        for name in &names {
             // SAFETY: the combo box retains each NSString value.
             unsafe { field.addItemWithObjectValue(&NSString::from_str(name)) };
         }
-        let selected = active.and_then(|name| names.binary_search(&name).ok()).unwrap_or(0);
-        source.selectItemAtIndex(selected as isize);
         form.addSubview(&source);
         form.addSubview(&field);
         alert.setAccessoryView(Some(&form));
@@ -229,12 +246,54 @@ impl State {
         while alert.runModal() == NSAlertFirstButtonReturn {
             let Some(from) = names.get(source.indexOfSelectedItem() as usize) else { return };
             let draft = field.stringValue().to_string();
-            match rename_action(&names, from, &draft, |to| confirm_merge(mtm, from, to)) {
+            match rename_action(&names, from, &draft, |to| {
+                let detail = format!("#{from} → #{to}\n\n{}", tr(Msg::HistoryMergeTagHelp));
+                self.confirm_tag_change(tr(Msg::HistoryMergeTagTitle), &detail, Msg::HistoryMergeTag)
+            }) {
                 Ok(Some(action)) => return self.emit(action),
                 Ok(None) => return,
                 Err(error) => alert.setInformativeText(&NSString::from_str(tr(error))),
             }
         }
+    }
+
+    fn delete_tag(&self) {
+        // Freeze the actual names before opening either dialog. A saved filter
+        // for a missing tag may be in the filter menu, never in this picker.
+        let names = self.search.borrow().library_tags();
+        if names.is_empty() {
+            return;
+        }
+        let Some(name) = self.choose_tag_to_delete(&names).and_then(|i| names.get(i)) else { return };
+        let title = trf(Msg::HistoryDeleteTagTitle, &[name]);
+        if self.confirm_tag_change(&title, tr(Msg::HistoryDeleteTagHelp), Msg::HistoryConfirmDeleteTag) {
+            self.emit(HistoryAction::DeleteTag { name: name.clone() });
+        }
+    }
+
+    fn choose_tag_to_delete(&self, names: &[String]) -> Option<usize> {
+        let alert = NSAlert::new(self.mtm);
+        alert.setMessageText(&NSString::from_str(tr(Msg::HistoryChooseDeleteTag)));
+        let source = self.tag_source(names, Msg::HistoryChooseDeleteTag, 0.0);
+        alert.setAccessoryView(Some(&source));
+        alert.window().setInitialFirstResponder(Some(&source));
+        alert.addButtonWithTitle(&NSString::from_str(tr(Msg::ChoosePrompt)));
+        alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
+        if alert.runModal() != NSAlertFirstButtonReturn {
+            return None;
+        }
+        usize::try_from(source.indexOfSelectedItem()).ok()
+    }
+
+    fn confirm_tag_change(&self, title: &str, detail: &str, action: Msg) -> bool {
+        let alert = NSAlert::new(self.mtm);
+        alert.setMessageText(&NSString::from_str(title));
+        alert.setInformativeText(&NSString::from_str(detail));
+        alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
+        let confirm = alert.addButtonWithTitle(&NSString::from_str(tr(action)));
+        confirm.setHasDestructiveAction(true);
+        confirm.setKeyEquivalent(&NSString::new());
+        alert.runModal() == NSAlertSecondButtonReturn
     }
 
     fn apply_tag(&self, present: bool) {
@@ -264,16 +323,4 @@ fn rename_action(
         return Ok(None);
     }
     Ok(Some(HistoryAction::RenameTag { from: from.to_owned(), to: to.to_owned(), merge }))
-}
-
-fn confirm_merge(mtm: MainThreadMarker, from: &str, to: &str) -> bool {
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(tr(Msg::HistoryMergeTagTitle)));
-    let detail = format!("#{from} → #{to}\n\n{}", tr(Msg::HistoryMergeTagHelp));
-    alert.setInformativeText(&NSString::from_str(&detail));
-    alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
-    let merge = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryMergeTag)));
-    merge.setHasDestructiveAction(true);
-    merge.setKeyEquivalent(&NSString::new());
-    alert.runModal() == NSAlertSecondButtonReturn
 }

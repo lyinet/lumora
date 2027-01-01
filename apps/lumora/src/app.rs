@@ -749,7 +749,9 @@ impl App {
     fn handle_event(self: &Rc<Self>, event: UiEvent) {
         // Tag names are arbitrary user text, including both names in a merge.
         match &event {
-            UiEvent::History(HistoryAction::SetTag { .. } | HistoryAction::RenameTag { .. }) => {
+            UiEvent::History(
+                HistoryAction::SetTag { .. } | HistoryAction::RenameTag { .. } | HistoryAction::DeleteTag { .. },
+            ) => {
                 log::debug!("ui event history tag edit");
             }
             _ => log::debug!("ui event {event:?}"),
