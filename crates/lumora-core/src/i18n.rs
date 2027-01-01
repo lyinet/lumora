@@ -385,6 +385,7 @@ messages! {
     TemplateFilterByTool => "Filter by Tool", "按工具筛选", "依工具篩選";
     TemplateAllTools => "All Tools", "全部工具", "全部工具";
     TemplateShowAllTools => "Show All Tools", "显示全部工具", "顯示全部工具";
+    TemplateResultCount => "Showing {0} of {1}", "显示 {0} 个，共 {1} 个", "顯示 {0} 個，共 {1} 個";
     TemplateNoToolMatches => "No matching templates for this tool", "此工具没有匹配的模板", "此工具沒有符合的範本";
     TemplateShowResults => "Show Templates", "显示模板", "顯示範本";
     TemplateSortBy => "Sort By", "排序方式", "排序方式";
@@ -1118,6 +1119,17 @@ mod tests {
         assert_eq!(s, "“A” and “2”");
         assert_eq!(Msg::CopiedHex.text(Language::ZhHans), "已复制 {0}");
         assert_eq!(Msg::CopiedHex.text(Language::ZhHant), "已複製 {0}");
+    }
+
+    #[test]
+    fn template_result_count_shows_matches_before_the_library_total() {
+        for (lang, expected) in [
+            (Language::En, "Showing 3 of 8"),
+            (Language::ZhHans, "显示 3 个，共 8 个"),
+            (Language::ZhHant, "顯示 3 個，共 8 個"),
+        ] {
+            assert_eq!(format_args_into(Msg::TemplateResultCount.text(lang), &[&3, &8]), expected);
+        }
     }
 
     #[test]

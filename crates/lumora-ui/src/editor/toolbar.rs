@@ -738,11 +738,12 @@ impl Toolbar {
 
         let saved = self.annotation_templates();
         let all = saved.menu_groups("");
+        let count_label = menu_label(mtm, Msg::TemplateResultCount, indent);
         let pinned = menu_label(mtm, Msg::TemplatePinned, indent);
         let unpinned = menu_label(mtm, Msg::TemplateUnpinned, indent);
         let empty = menu_label(mtm, Msg::TemplateNoMatches, indent);
         // Keep sorting available even when the search has no matches.
-        let mut items = vec![menu_label(mtm, Msg::TemplateSortBy, indent)];
+        let mut items = vec![count_label.clone(), menu_label(mtm, Msg::TemplateSortBy, indent)];
         for (order, label) in [
             (TemplateSort::Recent, Msg::TemplateSortRecent),
             (TemplateSort::Name, Msg::TemplateSortName),
@@ -776,7 +777,9 @@ impl Toolbar {
         // Hide rows in place so typing never replaces the active field or
         // rebinds an action to a position in the filtered list.
         let search = self.template_search_item(mtm, saved.menu_tools(), move |text, tool| {
-            let groups = saved.menu_groups_for_tool(text, tool);
+            let (groups, count) = template_results(&saved, text, tool);
+            count_label.setTitle(&NSString::from_str(count.as_deref().unwrap_or_default()));
+            count_label.setHidden(count.is_none());
             pinned.setHidden(groups.pinned.is_empty());
             unpinned.setHidden(groups.unpinned.is_empty());
             let message = if tool.is_some() { Msg::TemplateNoToolMatches } else { Msg::TemplateNoMatches };
@@ -1280,6 +1283,15 @@ fn template_slot_guard(saved: &TemplateLibrary, index: usize) -> impl Fn(&Templa
     move |current| shown.is_some() && current.entries().get(index) == shown.as_ref()
 }
 
+/// Count the same source slots used for the rows, even when every template matches.
+fn template_results(saved: &TemplateLibrary, query: &str, tool: Option<Tool>) -> (TemplateMenuGroups, Option<String>) {
+    let groups = saved.menu_groups_for_tool(query, tool);
+    let count = (tool.is_some() || !query.trim().is_empty()).then(|| {
+        lumora_core::i18n::trf(Msg::TemplateResultCount, &[&groups.indices().count(), &saved.entries().len()])
+    });
+    (groups, count)
+}
+
 fn template_rename_title(groups: &TemplateMenuGroups, saved: &TemplateLibrary) -> String {
     match groups.only_index() {
         Some(index) => lumora_core::i18n::trf(Msg::TemplateRenameNamed, &[&saved.entries()[index].name]),
@@ -1552,6 +1564,70 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn result_count_includes_both_groups_and_only_personal_templates() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(saved.add("QA one", arrow));
+        assert!(saved.add("QA two", arrow));
+        assert!(saved.add("QA box", AnnotationTemplate::blue_box()));
+        assert!(saved.add("Draft", arrow));
+        assert!(saved.toggle_pinned(0));
+        assert!(saved.mark_used_at(1, 42));
+        for sort in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
+            saved.set_sort_order(sort);
+            for (query, tool, expected) in [
+                ("", None, None),
+                (" \t ", None, None),
+                ("a", None, Some(4)),
+                (" QA ", None, Some(3)),
+                (" \t ", Some(Tool::Arrow), Some(3)),
+                (" qA ", Some(Tool::Arrow), Some(2)),
+                ("box", Some(Tool::Arrow), Some(0)),
+                ("missing", None, Some(0)),
+            ] {
+                let (_, title) = template_results(&saved, query, tool);
+                let expected = expected.map(|n| lumora_core::i18n::trf(Msg::TemplateResultCount, &[&n, &4]));
+                assert_eq!(title, expected, "{sort:?}, {query:?}, {tool:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn result_count_tracks_reopening_and_clearing_filters_per_window() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(saved.add("Review", arrow));
+        assert!(saved.add("Draft", arrow));
+        assert!(saved.add("Box", AnnotationTemplate::blue_box()));
+        let first = TemplateMenuSession::default();
+        let second = TemplateMenuSession::default();
+        let count =
+            |session: &TemplateMenuSession| template_results(&saved, &session.query.borrow(), session.tool.get()).1;
+        let of_three = |n| Some(lumora_core::i18n::trf(Msg::TemplateResultCount, &[&n, &3]));
+        first.query.replace("Review".into());
+        first.tool.set(Some(Tool::Arrow));
+        second.query.replace("Box".into());
+        second.tool.set(Some(Tool::Arrow));
+        first.track(|| assert_eq!(count(&first), of_three(1)));
+        assert_eq!(count(&second), of_three(0));
+        assert_eq!(count(&first), of_three(1));
+        first.query.borrow_mut().clear();
+        assert_eq!(count(&first), of_three(2));
+        assert_eq!(count(&second), of_three(0));
+        second.tool.set(None);
+        assert_eq!(count(&second), of_three(1));
+        first.tool.set(None);
+        assert_eq!(count(&first), None);
+        assert_eq!(count(&second), of_three(1));
+
+        let mut updated = saved.clone();
+        assert!(updated.remove(2));
+        second.refresh(&saved, &updated);
+        let (_, title) = template_results(&updated, &second.query.borrow(), second.tool.get());
+        assert_eq!(title, Some(lumora_core::i18n::trf(Msg::TemplateResultCount, &[&0, &2])));
     }
 
     #[test]
