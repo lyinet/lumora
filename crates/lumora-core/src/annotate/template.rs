@@ -2261,9 +2261,20 @@ mod tests {
         let raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(raw["entries"][0]["pinned"], true);
         assert_eq!(raw["entries"][0]["last_used"], 10);
-        let loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
+        let mut loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
         assert_eq!(loaded, library);
         assert_eq!(loaded.menu_indices(), vec![2, 0, 1]);
+
+        // Unpin the first search result, whose stored slot is not the first one.
+        let slot = loaded.menu_groups(" PIN ").only_index().unwrap();
+        assert_eq!(slot, 2);
+        assert!(loaded.toggle_pinned(slot));
+        loaded.store(&path).unwrap();
+        let reopened = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(reopened, loaded);
+        assert_eq!(reopened.menu_groups(""), TemplateMenuGroups { pinned: vec![0], unpinned: vec![1, 2] });
+        assert_eq!(reopened.entries(), library.entries());
+        assert_eq!(reopened.use_count(slot), 1);
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }

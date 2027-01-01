@@ -381,14 +381,17 @@ messages! {
     TemplateSearch => "Search by name", "按名称搜索", "依名稱搜尋";
     TemplateSearchHelp => "Enter part of a template name. Search ignores case and surrounding whitespace. Press Command-F in the editor to search with the keyboard.", "输入模板名称的一部分，搜索时忽略大小写和首尾空白。在编辑器中按 Command-F 可用键盘搜索。", "輸入範本名稱的一部分，搜尋時忽略大小寫和首尾空白。在編輯器中按 Command-F 可用鍵盤搜尋。";
     TemplateClearSearch => "Clear Search", "清除搜索", "清除搜尋";
-    TemplateClearSearchHelp => "Clear the name search and keep the tool filter and current selection.", "清除名称搜索，保留工具筛选和当前选择。", "清除名稱搜尋，保留工具篩選和目前的選取項目。";
+    TemplateClearSearchHelp => "Clear the name search and keep the other filters and current selection.", "清除名称搜索，保留其他筛选条件和当前选择。", "清除名稱搜尋，保留其他篩選條件和目前的選取項目。";
     TemplateFilterByTool => "Filter by Tool", "按工具筛选", "依工具篩選";
     TemplateAllTools => "All Tools", "全部工具", "全部工具";
     TemplateShowAllTools => "Show All Tools", "显示全部工具", "顯示全部工具";
+    TemplatePinnedOnly => "Pinned Only", "仅看置顶", "僅看置頂";
+    TemplatePinnedOnlyHelp => "Show only pinned templates that match the name and tool filters.", "只显示符合名称和工具筛选条件的置顶模板。", "只顯示符合名稱和工具篩選條件的置頂範本。";
     TemplateClearFilters => "Clear Filters", "清除筛选", "清除篩選";
-    TemplateClearFiltersHelp => "Clear the name search and show all tools in this window.", "清空当前窗口的名称搜索，并显示全部工具。", "清空目前視窗的名稱搜尋，並顯示全部工具。";
+    TemplateClearFiltersHelp => "Clear the search, show all tools and turn off Pinned Only in this window.", "清空当前窗口的搜索词，显示全部工具并关闭“仅看置顶”。", "清空目前視窗的搜尋字詞，顯示全部工具並關閉「僅看置頂」。";
     TemplateResultCount => "Showing {0} of {1}", "显示 {0} 个，共 {1} 个", "顯示 {0} 個，共 {1} 個";
     TemplateNoToolMatches => "No matching templates for this tool", "此工具没有匹配的模板", "此工具沒有符合的範本";
+    TemplateNoPinnedMatches => "No matching pinned templates", "没有匹配的置顶模板", "沒有符合的置頂範本";
     TemplateShowResults => "Show Templates", "显示模板", "顯示範本";
     TemplateSortBy => "Sort By", "排序方式", "排序方式";
     TemplateSortOriginal => "Original Order", "原顺序", "原順序";
@@ -1130,6 +1133,20 @@ mod tests {
         assert_eq!(s, "“A” and “2”");
         assert_eq!(Msg::CopiedHex.text(Language::ZhHans), "已复制 {0}");
         assert_eq!(Msg::CopiedHex.text(Language::ZhHant), "已複製 {0}");
+    }
+
+    #[test]
+    fn pinned_only_filter_and_empty_state_are_localized() {
+        for (lang, label, empty) in [
+            (Language::En, "Pinned Only", "No matching pinned templates"),
+            (Language::ZhHans, "仅看置顶", "没有匹配的置顶模板"),
+            (Language::ZhHant, "僅看置頂", "沒有符合的置頂範本"),
+        ] {
+            assert_eq!(Msg::TemplatePinnedOnly.text(lang), label);
+            assert_eq!(Msg::TemplateNoPinnedMatches.text(lang), empty);
+            assert!(Msg::TemplateClearFiltersHelp.text(lang).contains(label));
+            assert_ne!(Msg::TemplatePinnedOnlyHelp.text(lang), Msg::TemplateClearFiltersHelp.text(lang));
+        }
     }
 
     #[test]
