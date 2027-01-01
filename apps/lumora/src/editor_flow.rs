@@ -5,9 +5,9 @@
 use std::rc::Rc;
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
-use lumora_core::annotate::template::{TemplateLibrary, TEMPLATE_FILE};
+use lumora_core::annotate::template::{TemplateImportOutcome, TemplateLibrary, MAX_TEMPLATES, TEMPLATE_FILE};
 use lumora_core::geometry::{Rect, Size};
-use lumora_core::i18n::{tr, Msg};
+use lumora_core::i18n::{tr, trf, Msg};
 use lumora_ui::editor::EditorWindow;
 use lumora_ui::events::{EditorAction, EditorImage};
 use lumora_ui::quick_access::CardContent;
@@ -54,7 +54,7 @@ impl App {
             EditorAction::StoreTemplates { previous, updated } => self.store_templates(previous, updated, Some(id)),
             EditorAction::StoreTemplateUsage { previous, updated } => self.store_templates(previous, updated, None),
             EditorAction::ExportTemplates { library } => self.export_templates(library),
-            EditorAction::ImportTemplates { previous } => self.import_templates(previous),
+            EditorAction::ImportTemplates { previous, origin } => self.import_templates(id, previous, origin),
             EditorAction::Copied(_) => self.notify(Notice::Success(Msg::ToastCopied), None),
             EditorAction::Save(img) => self.write_annotated(id, *img, true),
             EditorAction::AiWrite(req) => self.on_ai_write(id, *req),
@@ -116,6 +116,15 @@ impl App {
         let Some(path) = choose_save_path(self.mtm, directory, "lumora-annotation-templates.json", "json") else {
             return;
         };
+        // A portable file has no usage history and cannot replace local settings.
+        if self
+            .settings_path
+            .as_ref()
+            .is_some_and(|p| Self::is_local_template_file(&path, &p.with_file_name(TEMPLATE_FILE)))
+        {
+            self.notify(Notice::Error(Msg::TemplateExportLocalFile), None);
+            return;
+        }
         match library.export_json(&path) {
             Ok(()) => {
                 self.notify_text(ToastKind::Success, tr(Msg::TemplateExported), Some(&path.display().to_string()))
@@ -124,39 +133,56 @@ impl App {
         }
     }
 
-    fn import_templates(self: &Rc<Self>, previous: TemplateLibrary) {
-        let Some(source) = choose_file_with_extensions(self.mtm, &["json"]) else { return };
-        let Some(path) = self.settings_path.as_ref().map(|p| p.with_file_name(TEMPLATE_FILE)) else {
-            self.notify(Notice::Error(Msg::TemplateImportFailed), None);
-            return;
-        };
-        let Ok(current) = previous.reload_for_edit(&path, tr(Msg::TemplateMine)) else {
-            self.notify(Notice::Error(Msg::TemplateImportFailed), None);
-            return;
-        };
-        if current != previous {
-            for editor in self.editors.borrow().values() {
-                editor.set_annotation_templates(current.clone());
-            }
-            self.notify(Notice::Error(Msg::TemplateImportFailed), None);
+    // A file panel can return a different spelling of the same path on macOS.
+    fn is_local_template_file(selected: &std::path::Path, local: &std::path::Path) -> bool {
+        selected == local || matches!((selected.canonicalize(), local.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    }
+
+    fn import_templates(self: &Rc<Self>, id: u64, previous: TemplateLibrary, origin: std::sync::Arc<()>) {
+        if !self.editors.borrow().get(&id).is_some_and(|e| e.check_template_import(&origin, &previous)) {
             return;
         }
-        let Ok((updated, report)) = current.import_json(&source) else {
-            self.notify(Notice::Error(Msg::TemplateImportFailed), None);
+        // The panel runs a nested event loop. Do not hold the editors borrow across it.
+        let Some(source) = choose_file_with_extensions(self.mtm, &["json"]) else { return };
+        let editors = self.editors.borrow();
+        let Some(sender) = editors.get(&id) else { return };
+        if !sender.check_template_import(&origin, &previous) {
+            return;
+        }
+        let Some(path) = self.settings_path.as_ref().map(|p| p.with_file_name(TEMPLATE_FILE)) else {
+            sender.show_template_import_failure();
             return;
         };
-        if updated != current {
-            if updated.store(&path).is_err() {
-                self.notify(Notice::Error(Msg::TemplateImportFailed), None);
+        if Self::is_local_template_file(&source, &path) {
+            sender.show_template_import_failure();
+            return;
+        }
+        let (library, report) = match previous.import_and_store(&source, &path, tr(Msg::TemplateMine)) {
+            Ok(TemplateImportOutcome::Stale(current)) => {
+                for editor in editors.values() {
+                    editor.set_annotation_templates(current.clone());
+                }
+                sender.show_stale_template_alert();
                 return;
             }
+            Ok(TemplateImportOutcome::Merged { library, report }) => (library, report),
+            Err(_) => {
+                sender.show_template_import_failure();
+                return;
+            }
+        };
+        if report.imported != 0 {
+            for editor in editors.values() {
+                editor.set_annotation_templates(library.clone());
+            }
         }
-        for editor in self.editors.borrow().values() {
-            editor.set_annotation_templates(updated.clone());
+        let title = trf(Msg::TemplateImported, &[&report.imported, &report.skipped]);
+        if report.skipped == 0 {
+            self.notify_text(ToastKind::Success, &title, None);
+        } else {
+            let detail = trf(Msg::TemplateImportSkipped, &[&report.invalid(), &report.over_limit, &MAX_TEMPLATES]);
+            self.notify_text(ToastKind::Warning, &title, Some(&detail));
         }
-        let title = lumora_core::i18n::trf(Msg::TemplateImported, &[&report.imported, &report.skipped]);
-        let kind = if report.skipped == 0 { ToastKind::Success } else { ToastKind::Warning };
-        self.notify_text(kind, &title, None);
     }
 
     /// Replace the capture's image and rewrite its file (and its `.lumora`

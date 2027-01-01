@@ -142,8 +142,8 @@ pub enum EditorAction {
     },
     /// Export the editor's current personal-template snapshot through AppKit.
     ExportTemplates { library: lumora_core::annotate::template::TemplateLibrary },
-    /// Import into the editor's snapshot after the user chooses a JSON file.
-    ImportTemplates { previous: lumora_core::annotate::template::TemplateLibrary },
+    /// The capture ID can be reused if the window closes during the file panel.
+    ImportTemplates { previous: lumora_core::annotate::template::TemplateLibrary, origin: std::sync::Arc<()> },
     /// ⌘C: the flattened image is already on the clipboard.
     Copied(Box<EditorImage>),
     /// ⌘S: write this over the capture's file.

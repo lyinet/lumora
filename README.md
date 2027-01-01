@@ -99,13 +99,21 @@ The first copy is **Review (2)**. Duplicating either entry continues the series 
 
 Once saved, the copy is available in every open editor and after restart. Each window keeps its own filters. If the menu expires or the template is renamed, replaced or deleted before saving, Lumora makes no copy and prompts you in the window where you started. Reopen **Personal Templates** and choose the template again.
 
-Use **Pin “Review”** or **Unpin “Review”** to move a template between groups. Each time you successfully apply a personal template, Lumora adds one to its use count and records the time. The menu shows the count only after the first use. Pin state, use counts and last-used times survive restarts and JSON export/import.
+Use **Pin “Review”** or **Unpin “Review”** to move a template between groups. Each time you successfully apply a personal template, Lumora adds one to its use count and records the time. The menu shows the count only after the first use. Pin state, use counts and last-used times are saved on this Mac and survive restarts.
 
 Your previous single template appears as **My Template**. The first successful change updates the local file `annotation-template.json` beside your settings. It stores names, tools, appearance settings, pin state, use counts, last-used times and your sort preference. Images, annotation text and coordinates stay out of this file. Older files without a sort preference use **Recently Used**. Missing pin and time fields default to unpinned and never used. A missing `use_count` defaults to zero, even if a last-used time is present.
 
 Lumora loads the first eight valid entries in file order. It trims names and keeps the first valid match for each name regardless of case. It skips entries with invisible-only names, invalid styles or duplicate JSON fields, then continues with the next entry. Opening the editor leaves the file untouched. Your next successful edit saves the filtered list.
 
-Use **Export Templates…** in the **Personal Templates** section to save the current list as a portable JSON file. Use **Import Templates…** to merge an exported file into the current list. Each row is checked for a visible name of at most 32 characters, a supported tool and valid style fields. Invalid rows, duplicate names and rows beyond the eight-template limit are skipped and the result reports both counts. If a name matches regardless of case, Lumora keeps the existing template and its use count. A malformed file or failed save leaves the existing `annotation-template.json` unchanged.
+### Share personal templates as JSON
+
+In **Personal Templates**, choose **Export Templates…** to save the whole library, including hidden entries. The indented JSON file has `"version": 1` and an `entries` list in saved order. Each entry contains a name and a template with the tool, style and tool options. Pins, use counts, last-used times and sort order stay on this Mac.
+
+Choose **Import Templates…** to add templates in file order. Lumora also reads older unversioned exports. It checks each name (one line, 1–32 characters after trimming, with visible text), tool, style and options. It skips invalid entries and keeps going. Imported copies start unpinned, with zero uses and no last-used time. Your existing templates and sort order stay intact.
+
+Names are checked across all tools, hidden entries and earlier imports in the same file, ignoring case. If `Review` and `review (2)` exist, importing `Review` adds **Review (3)**. Only the first valid entries that fit the eight slots are saved. The result reports how many were imported and skipped, with separate counts for invalid entries and valid entries over the limit.
+
+If the menu expires or the library changes before saving, Lumora writes nothing and prompts only the window that started the import. Reopen **Personal Templates** and try again. A malformed file, unsupported version or failed save also leaves the local file unchanged.
 
 | Control | Effect |
 |---|---|

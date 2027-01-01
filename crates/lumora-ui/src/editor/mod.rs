@@ -132,6 +132,7 @@ pub(crate) struct State {
     text: RefCell<Option<TextEdit>>,
     saved_revision: Cell<u64>,
     closed: Cell<bool>,
+    window_session: Arc<()>,
     _delegate: Retained<EditorWindowDelegate>,
     color_target: Retained<ActionTarget>,
     ai_sheet: AiSheet,
@@ -216,6 +217,27 @@ impl EditorWindow {
     /// Explain a rejected edit in the window that requested it.
     pub fn show_stale_template_alert(&self) {
         templates::show_stale(self.state.mtm, &self.state.window);
+    }
+
+    /// Check both the queued command and the return from the modal file panel.
+    pub fn check_template_import(&self, origin: &Arc<()>, previous: &TemplateLibrary) -> bool {
+        if self.state.closed.get() || !Arc::ptr_eq(origin, &self.state.window_session) {
+            return false;
+        }
+        if self.state.toolbar.annotation_templates() != *previous {
+            self.show_stale_template_alert();
+            return false;
+        }
+        true
+    }
+
+    pub fn show_template_import_failure(&self) {
+        templates::show_notice(
+            self.state.mtm,
+            &self.state.window,
+            Msg::TemplateImportFailed,
+            Msg::TemplateImportFailedHint,
+        );
     }
 
     /// Adopt a beautify style changed elsewhere (Settings, another
@@ -434,6 +456,7 @@ impl EditorWindow {
                 text: RefCell::new(None),
                 saved_revision: Cell::new(0),
                 closed: Cell::new(false),
+                window_session: Arc::new(()),
                 _delegate: delegate.clone(),
                 color_target,
                 ai_sheet,
@@ -857,7 +880,10 @@ impl State {
                 }
                 ToolbarAction::ImportTemplates => {
                     drop(ed);
-                    send(EditorAction::ImportTemplates { previous: this.toolbar.annotation_templates() });
+                    send(EditorAction::ImportTemplates {
+                        previous: this.toolbar.annotation_templates(),
+                        origin: this.window_session.clone(),
+                    });
                     return;
                 }
                 ToolbarAction::EditTemplate(action) => {

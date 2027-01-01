@@ -428,6 +428,11 @@ messages! {
     TemplateExported => "Annotation templates exported", "已导出标注模板", "已匯出標註範本";
     TemplateExportFailed => "Couldn’t export annotation templates", "无法导出标注模板", "無法匯出標註範本";
     TemplateImported => "Imported {0} templates, skipped {1}", "已导入 {0} 个模板，跳过 {1} 个", "已匯入 {0} 個範本，略過 {1} 個";
+    TemplateImportSkipped => "{0} invalid · {1} over the limit of {2}", "无效 {0} 个 · 超出 {2} 个上限的有 {1} 个", "無效 {0} 個 · 超過 {2} 個上限的有 {1} 個";
+    TemplateImportFailedHint => "No changes were saved. Choose an exported JSON file and check its version and your write permissions.", "未保存更改。请选择已导出的 JSON 文件，并检查文件版本和写入权限。", "未儲存變更。請選擇已匯出的 JSON 檔案，並檢查檔案版本和寫入權限。";
+    TemplateExportLocalFile => "Choose a different file to keep your local template history.", "请选择其他文件，以保留本机模板使用记录。", "請選擇其他檔案，以保留本機範本使用記錄。";
+    TemplateExportHelp => "Save all personal templates as JSON without pins, usage history or sort order.", "将所有个人模板导出为 JSON，不含置顶状态、使用记录和排序偏好。", "將所有個人範本匯出為 JSON，不含置頂狀態、使用記錄和排序偏好。";
+    TemplateImportHelp => "Add templates from JSON. Matching names get a number. Copies start unpinned with zero uses.", "从 JSON 导入模板，重名时自动编号。副本未置顶，使用次数从 0 开始。", "從 JSON 匯入範本，重名時自動編號。副本未置頂，使用次數從 0 開始。";
     TemplateImportFailed => "Couldn’t import annotation templates", "无法导入标注模板", "無法匯入標註範本";
     TemplateExport => "Export Templates…", "导出模板…", "匯出範本…";
     TemplateImport => "Import Templates…", "导入模板…", "匯入範本…";
@@ -1149,6 +1154,21 @@ mod tests {
             assert!(Msg::TemplateMenuStaleHint.text(lang).contains(personal));
             assert_ne!(Msg::TemplateDuplicateHelp.text(lang), Msg::TemplateLimitHint.text(lang));
             assert_ne!(Msg::TemplateMenuStale.text(lang), Msg::TemplateStoreFailed.text(lang));
+        }
+    }
+
+    #[test]
+    fn template_transfer_feedback_distinguishes_invalid_rows_from_the_limit() {
+        for (lang, title, detail) in [
+            (Language::En, "Imported 2 templates, skipped 4", "1 invalid · 3 over the limit of 8"),
+            (Language::ZhHans, "已导入 2 个模板，跳过 4 个", "无效 1 个 · 超出 8 个上限的有 3 个"),
+            (Language::ZhHant, "已匯入 2 個範本，略過 4 個", "無效 1 個 · 超過 8 個上限的有 3 個"),
+        ] {
+            assert_eq!(format_args_into(Msg::TemplateImported.text(lang), &[&2, &4]), title);
+            assert_eq!(format_args_into(Msg::TemplateImportSkipped.text(lang), &[&1, &3, &8]), detail);
+            for key in [Msg::TemplateExportHelp, Msg::TemplateImportHelp, Msg::TemplateImportFailedHint] {
+                assert!(key.text(lang).contains("JSON"));
+            }
         }
     }
 

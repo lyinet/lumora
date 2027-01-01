@@ -710,8 +710,14 @@ impl Toolbar {
             )
         };
         unsafe { item.setTarget(Some(&target)) };
-        if matches!(action, ToolbarAction::EditTemplate(TemplateAction::Duplicate(_))) {
-            item.setToolTip(Some(&NSString::from_str(tr(Msg::TemplateDuplicateHelp))));
+        let help = match action {
+            ToolbarAction::EditTemplate(TemplateAction::Duplicate(_)) => Some(Msg::TemplateDuplicateHelp),
+            ToolbarAction::ExportTemplates => Some(Msg::TemplateExportHelp),
+            ToolbarAction::ImportTemplates => Some(Msg::TemplateImportHelp),
+            _ => None,
+        };
+        if let Some(msg) = help {
+            item.setToolTip(Some(&NSString::from_str(tr(msg))));
         }
         if let Some(image) = image {
             item.setImage(Some(&image));
@@ -1312,7 +1318,10 @@ impl TemplateMenuSession {
             let valid = still_current(&templates.borrow());
             if valid {
                 on(action);
-            } else if matches!(action, ToolbarAction::EditTemplate(TemplateAction::Duplicate(_))) {
+            } else if matches!(
+                action,
+                ToolbarAction::EditTemplate(TemplateAction::Duplicate(_)) | ToolbarAction::ImportTemplates
+            ) {
                 stale();
             }
         }
@@ -1326,6 +1335,9 @@ impl TemplateMenuSession {
         let active = self.guard();
         let query = self.query.clone();
         let tool = self.tool.clone();
+        // Import merges against the whole library, including hidden entries
+        // and local metadata that another window may have changed.
+        let import = matches!(action, ToolbarAction::ImportTemplates).then(|| saved.clone());
         let slot = match action {
             ToolbarAction::UsePersonalTemplate { index, .. }
             | ToolbarAction::EditTemplate(TemplateAction::Duplicate(index) | TemplateAction::TogglePinned(index)) => {
@@ -1339,6 +1351,7 @@ impl TemplateMenuSession {
         };
         move |current| {
             if !active()
+                || import.as_ref().is_some_and(|snapshot| snapshot != current)
                 || slot.as_ref().is_some_and(|valid| !valid(current))
                 || pin.is_some_and(|(index, pinned)| current.is_pinned(index) != pinned)
             {
@@ -1987,6 +2000,43 @@ mod tests {
         second.refresh(&original, &updated);
         assert_eq!(first.groups(&updated).only_index(), Some(0));
         assert_eq!(second.groups(&updated).unpinned, [1, 2]);
+    }
+
+    #[test]
+    fn expired_or_changed_import_only_warns_its_own_window_and_never_dispatches() {
+        let mut original = TemplateLibrary::default();
+        assert!(original.add("Ink", AnnotationTemplate::red_arrow()));
+        let saved = Rc::new(RefCell::new(original.clone()));
+        let first = TemplateMenuSession::default();
+        let other = TemplateMenuSession::default();
+        first.query.replace("missing".into());
+        other.tool.set(Some(Tool::Rect));
+        let warnings = Rc::new(Cell::new(0));
+        let calls = Rc::new(Cell::new(0));
+        let clicks = calls.clone();
+        let on: ToolbarHandler = Rc::new(move |action| {
+            assert_eq!(action, ToolbarAction::ImportTemplates);
+            clicks.set(clicks.get() + 1);
+        });
+        let count = warnings.clone();
+        let import = first.action_handler(saved.clone(), ToolbarAction::ImportTemplates, on.clone(), move || {
+            count.set(count.get() + 1);
+        });
+        let live = other.action_handler(saved.clone(), ToolbarAction::ImportTemplates, on, || panic!("wrong window"));
+        assert!(saved.borrow_mut().mark_used_at(0, 10));
+        import();
+        saved.replace(original.clone());
+        assert!(saved.borrow_mut().rename(0, "Changed"));
+        import();
+        saved.replace(original.clone());
+        first.track(|| {});
+        import();
+        assert_eq!((warnings.get(), calls.get()), (3, 0));
+        live();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(*saved.borrow(), original);
+        assert_eq!(&*first.query.borrow(), "missing");
+        assert_eq!(other.tool.get(), Some(Tool::Rect));
     }
 
     #[test]

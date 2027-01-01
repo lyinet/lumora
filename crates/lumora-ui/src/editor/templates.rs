@@ -149,9 +149,13 @@ fn name(
 /// A delayed menu action belongs to the editor that opened it, even if
 /// another window has since become key.
 pub(super) fn show_stale(mtm: MainThreadMarker, window: &NSWindow) {
+    show_notice(mtm, window, Msg::TemplateMenuStale, Msg::TemplateMenuStaleHint);
+}
+
+pub(super) fn show_notice(mtm: MainThreadMarker, window: &NSWindow, title: Msg, hint: Msg) {
     let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(tr(Msg::TemplateMenuStale)));
-    alert.setInformativeText(&NSString::from_str(tr(Msg::TemplateMenuStaleHint)));
+    alert.setMessageText(&NSString::from_str(tr(title)));
+    alert.setInformativeText(&NSString::from_str(tr(hint)));
     let _ = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::TemplateLimitOK)));
     alert.beginSheetModalForWindow_completionHandler(window, None);
 }

@@ -21,6 +21,9 @@ pub const TEMPLATE_FILE: &str = "annotation-template.json";
 pub const MAX_TEMPLATES: usize = 8;
 pub const MAX_NAME_CHARS: usize = 32;
 const MAX_BYTES: u64 = 4096;
+// Allow indentation and extra rows without increasing the settings limit.
+const MAX_IMPORT_BYTES: u64 = 64 * 1024;
+const EXPORT_VERSION: u32 = 1;
 
 /// Only the options used by this tool travel with it. In particular a
 /// saved pen cannot silently change the next arrow's heads or curve.
@@ -227,12 +230,48 @@ struct TemplateMetadata {
     use_count: u64,
 }
 
-/// Counts the rows accepted from one template export and the rows discarded
-/// because they were invalid, duplicated, or beyond the personal limit.
+/// Every source row counts once. Only valid rows can exceed the limit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TemplateImportReport {
     pub imported: usize,
     pub skipped: usize,
+    /// Subset of skipped rows that would otherwise have been imported.
+    pub over_limit: usize,
+}
+
+impl TemplateImportReport {
+    pub fn invalid(&self) -> usize {
+        self.skipped - self.over_limit
+    }
+}
+
+#[derive(Debug)]
+pub enum TemplateImportOutcome {
+    Stale(TemplateLibrary),
+    Merged { library: TemplateLibrary, report: TemplateImportReport },
+}
+
+// Share only named drawing defaults. Keep the settings serializer independent.
+#[derive(Serialize)]
+struct TemplateExport<'a> {
+    version: u32,
+    entries: &'a [NamedTemplate],
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum ImportedTemplates {
+    Versioned {
+        version: u32,
+        entries: Vec<StoredEntry>,
+    },
+    // Earlier exports were copies of the settings file. Validate the old
+    // fields but never adopt the sender's preferences or usage history.
+    Legacy {
+        entries: Vec<StoredEntry>,
+        #[serde(default, rename = "sort_order")]
+        _order: TemplateSort,
+    },
 }
 
 #[derive(Deserialize)]
@@ -476,22 +515,22 @@ impl TemplateLibrary {
     /// Return the stored spelling of a conflicting name, including entries
     /// hidden by search. A rename may change its own capitalization.
     pub fn conflicting_name(&self, name: &str, except: Option<usize>) -> Option<&str> {
+        self.conflicting_index(name, except).map(|i| self.entries[i].name.as_str())
+    }
+
+    fn conflicting_index(&self, name: &str, except: Option<usize>) -> Option<usize> {
         let key = name.trim().to_lowercase();
-        self.entries
-            .iter()
-            .enumerate()
-            .find(|(i, entry)| Some(*i) != except && entry.name.to_lowercase() == key)
-            .map(|(_, entry)| entry.name.as_str())
+        self.entries.iter().enumerate().position(|(i, entry)| Some(i) != except && entry.name.to_lowercase() == key)
+    }
+
+    fn valid_name(name: &str) -> bool {
+        name.chars().any(is_visible_name_char)
+            && name.chars().count() <= MAX_NAME_CHARS
+            && !name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
     }
 
     fn name_available(&self, name: &str, except: Option<usize>) -> bool {
-        if !name.chars().any(is_visible_name_char)
-            || name.chars().count() > MAX_NAME_CHARS
-            || name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
-        {
-            return false;
-        }
-        self.conflicting_name(name, except).is_none()
+        Self::valid_name(name) && self.conflicting_name(name, except).is_none()
     }
 
     fn add_stored(&mut self, entry: StoredEntry) -> bool {
@@ -540,11 +579,16 @@ impl TemplateLibrary {
         if self.is_full() {
             return false;
         }
-        let Some(source) = self.entries.get(index) else { return false };
-        let template = source.template;
+        let Some(source) = self.entries.get(index).cloned() else { return false };
+        self.add_numbered_copy(index, &source.name, source.template)
+    }
+
+    // Use the incoming spelling and style even when the occupied slot
+    // belongs to a different tool. Duplication and import share this series.
+    fn add_numbered_copy(&mut self, index: usize, name: &str, template: AnnotationTemplate) -> bool {
         // Keep numbered copies in the same series while the base name exists.
         // Leave unrelated names such as "Review (2026)" alone.
-        let mut base = source.name.as_str();
+        let mut base = name;
         if let Some((stem, suffix)) = base.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
             if (2..=MAX_TEMPLATES + 1).any(|n| suffix == n.to_string())
                 && self.has_copy_base(index, stem, base.len() - stem.len())
@@ -552,12 +596,11 @@ impl TemplateLibrary {
                 base = stem;
             }
         }
-        let name = base.to_owned();
         // Try more distinct suffixes than there are occupied slots. A long
         // source name can itself equal one of the truncated candidates.
         for number in 2..=MAX_TEMPLATES + 1 {
             let suffix = format!(" ({number})");
-            let prefix = copy_prefix(&name, suffix.len());
+            let prefix = copy_prefix(base, suffix.len());
             if self.add(&format!("{prefix}{suffix}"), template) {
                 return true;
             }
@@ -598,18 +641,10 @@ impl TemplateLibrary {
     /// Filtering and legacy migration only reach disk on a successful edit.
     pub fn load(path: &Path, legacy_name: &str) -> io::Result<Self> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid annotation templates");
-        let meta = match fs::symlink_metadata(path) {
+        let bytes = match read_template_bytes(path, MAX_BYTES) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             other => other?,
         };
-        if !meta.is_file() || meta.len() > MAX_BYTES {
-            return Err(invalid());
-        }
-        let mut bytes = Vec::new();
-        fs::File::open(path)?.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(invalid());
-        }
         let mut library = Self::default();
         match serde_json::from_slice(&bytes).map_err(|_| invalid())? {
             StoredTemplates::Library { entries, sort_order } => {
@@ -642,32 +677,62 @@ impl TemplateLibrary {
         Self::load(path, legacy_name)
     }
 
-    /// Import an exported library into a snapshot. Existing entries win on a
-    /// case-insensitive name match, and every rejected source row is counted.
-    /// Keep the receiving library's menu preference. Never write the settings file.
+    /// Merge in file order, independently of menu filters and sort order.
+    /// This only constructs a snapshot. Use import_and_store to publish it.
     pub fn import_json(&self, path: &Path) -> io::Result<(Self, TemplateImportReport)> {
-        let bytes = read_template_bytes(path)?;
+        let bytes = read_template_bytes(path, MAX_IMPORT_BYTES)?;
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid annotation template export");
-        let StoredTemplates::Library { entries, .. } = serde_json::from_slice(&bytes).map_err(|_| invalid())? else {
-            return Err(invalid());
+        let entries = match serde_json::from_slice(&bytes).map_err(|_| invalid())? {
+            ImportedTemplates::Versioned { version: EXPORT_VERSION, entries }
+            | ImportedTemplates::Legacy { entries, .. } => entries,
+            ImportedTemplates::Versioned { .. } => return Err(invalid()),
         };
-        let mut imported = self.clone();
+        let mut library = self.clone();
         let mut report = TemplateImportReport::default();
-        for entry in entries {
-            if imported.add_stored(entry) {
+        let total = entries.len();
+        for row in entries {
+            let StoredEntry::Named { name, template, .. } = row else { continue };
+            let name = name.trim();
+            let Some(template) = AnnotationTemplate::from_config(template) else { continue };
+            if !Self::valid_name(name) || !template.is_valid() {
+                continue;
+            }
+            if library.is_full() {
+                report.over_limit += 1;
+                continue;
+            }
+            let added = match library.conflicting_index(name, None) {
+                Some(index) => library.add_numbered_copy(index, name, template),
+                None => library.add(name, template),
+            };
+            if added {
                 report.imported += 1;
-            } else {
-                report.skipped += 1;
             }
         }
-        Ok((imported, report))
+        report.skipped = total - report.imported;
+        Ok((library, report))
     }
 
-    /// Export the complete personal library to a user-selected JSON file.
+    /// Recheck the receiving snapshot after reading the shared file, just
+    /// before saving. A conflict or zero accepted rows must not touch disk.
+    pub fn import_and_store(&self, source: &Path, path: &Path, fallback: &str) -> io::Result<TemplateImportOutcome> {
+        let pending = self.import_json(source);
+        let current = self.reload_for_edit(path, fallback)?;
+        if &current != self {
+            return Ok(TemplateImportOutcome::Stale(current));
+        }
+        let (library, report) = pending?;
+        if report.imported != 0 {
+            library.store(path)?;
+        }
+        Ok(TemplateImportOutcome::Merged { library, report })
+    }
+
     /// Unlike settings storage, an empty library is still a valid export.
     pub fn export_json(&self, path: &Path) -> io::Result<()> {
-        let bytes = serde_json::to_vec(self)?;
-        write_template_bytes(path, &bytes)
+        let export = TemplateExport { version: EXPORT_VERSION, entries: &self.entries };
+        let bytes = serde_json::to_vec_pretty(&export)?;
+        write_template_bytes(path, &bytes, MAX_IMPORT_BYTES)
     }
 
     /// An empty library still needs a file for a non-default sort preference.
@@ -678,36 +743,26 @@ impl TemplateLibrary {
                 result => result,
             };
         }
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let bytes = serde_json::to_vec(self)?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "annotation templates too large"));
-        }
-        write_template_bytes(path, &bytes)
+        write_template_bytes(path, &serde_json::to_vec(self)?, MAX_BYTES)
     }
 }
 
-fn read_template_bytes(path: &Path) -> io::Result<Vec<u8>> {
+fn read_template_bytes(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid annotation templates");
-    let meta = match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(invalid()),
-        other => other?,
-    };
-    if !meta.is_file() || meta.len() > MAX_BYTES {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.len() > limit {
         return Err(invalid());
     }
     let mut bytes = Vec::new();
-    fs::File::open(path)?.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BYTES {
+    fs::File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
         return Err(invalid());
     }
     Ok(bytes)
 }
 
-fn write_template_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if bytes.len() as u64 > MAX_BYTES {
+fn write_template_bytes(path: &Path, bytes: &[u8], limit: u64) -> io::Result<()> {
+    if bytes.len() as u64 > limit {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "annotation templates too large"));
     }
     if let Some(parent) = path.parent() {
@@ -1482,7 +1537,7 @@ mod tests {
         assert!(original.add("框", AnnotationTemplate::blue_box()));
         original.export_json(&path).unwrap();
         let (imported, report) = TemplateLibrary::default().import_json(&path).unwrap();
-        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 0 });
+        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 0, over_limit: 0 });
         assert_eq!(imported, original);
         let exported: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(exported["entries"].as_array().unwrap().len(), 2);
@@ -1491,7 +1546,7 @@ mod tests {
     }
 
     #[test]
-    fn import_skips_bad_rows_duplicates_and_entries_beyond_eight() {
+    fn import_numbers_duplicates_and_separates_invalid_from_over_limit_even_after_filling() {
         use serde_json::json;
 
         let path = std::env::temp_dir().join(format!("template-import-rows-{}.json", std::process::id()));
@@ -1507,14 +1562,283 @@ mod tests {
         for i in 0..8 {
             entries.push(json!({"name":format!("Extra {i}"), "template":style}));
         }
-        fs::write(&path, serde_json::to_vec(&json!({"entries":entries})).unwrap()).unwrap();
+        entries.push(json!({"name":"Bad after full", "template":null}));
+        fs::write(&path, serde_json::to_vec(&json!({"version":1,"entries":entries})).unwrap()).unwrap();
         let (merged, report) = current.import_json(&path).unwrap();
-        assert_eq!(report, TemplateImportReport { imported: 7, skipped: 5 });
+        assert_eq!(report, TemplateImportReport { imported: 7, skipped: 6, over_limit: 3 });
+        assert_eq!(report.invalid(), 3);
         assert_eq!(merged.entries().len(), MAX_TEMPLATES);
         assert_eq!(merged.entries()[0].name, "Keep");
-        assert_eq!(merged.entries()[1].name, "New");
-        assert_eq!(merged.entries()[7].name, "Extra 5");
+        assert_eq!(merged.entries()[1].name, "Keep (2)");
+        assert_eq!(merged.entries()[2].name, "New");
+        assert_eq!(merged.entries()[7].name, "Extra 4");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn portable_json_round_trips_all_tools_and_only_drawing_fields() {
+        let path = std::env::temp_dir().join(format!("templates-all-{}.json", std::process::id()));
+        let mut saved = TemplateLibrary::default();
+        let mut ed = editor();
+        ed.set_options(ToolOptions {
+            curved_arrow: true,
+            rounded_rect: true,
+            text_background: true,
+            ..Default::default()
+        });
+        ed.set_heads(ArrowHeads::Both);
+        ed.set_dash(Dash::Dotted);
+        ed.set_fill(Fill::Solid);
+        ed.set_color(Rgb8::new(123, 211, 147));
+        ed.set_width(StrokeWidth::Thick);
+        ed.set_opacity(57);
+        for (i, tool) in Tool::ALL.into_iter().filter(|t| t.uses_color()).enumerate() {
+            ed.set_tool(tool);
+            let name = format!("{}{}", "🖍".repeat(MAX_NAME_CHARS - 1), i);
+            assert!(saved.add(&name, ed.annotation_template().unwrap()));
+            assert!(saved.toggle_pinned(i));
+            assert!(saved.mark_used_at(i, 100));
+        }
+        assert_eq!(saved.entries().len(), 8);
+        saved.set_sort_order(TemplateSort::MostUsed);
+        saved.export_json(&path).unwrap();
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("\n  \"version\": 1,"));
+        assert!(raw.contains("\n      \"template\": {"));
+        let json: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(json, serde_json::json!({"version":1,"entries":saved.entries()}));
+        for field in ["sort_order", "pinned", "last_used", "use_count"] {
+            assert!(!raw.contains(field), "{field}");
+        }
+        let (imported, report) = TemplateLibrary::default().import_json(&path).unwrap();
+        assert_eq!(report, TemplateImportReport { imported: 8, skipped: 0, over_limit: 0 });
+        assert_eq!(imported.entries(), saved.entries());
+        assert_eq!(imported.metadata, [TemplateMetadata::default(); 8]);
+        assert_eq!(imported.sort_order(), TemplateSort::Recent);
+        imported.export_json(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn import_numbers_across_tools_gaps_batch_and_existing_copy_series() {
+        let path = std::env::temp_dir().join(format!("template-series-{}.json", std::process::id()));
+        let mut local = TemplateLibrary::default();
+        for name in ["Review", "REVIEW (2)", "Review (4)"] {
+            assert!(local.add(name, AnnotationTemplate::blue_box()));
+        }
+        assert!(local.toggle_pinned(1));
+        assert!(local.mark_used_at(1, 99));
+        local.set_sort_order(TemplateSort::MostUsed);
+        let style = AnnotationTemplate::red_arrow();
+        let rows: Vec<_> = ["  review  ", "Review", "reView (2)", "NEW", "new"]
+            .map(|name| serde_json::json!({"name":name,"template":style}))
+            .into();
+        fs::write(&path, serde_json::json!({"version":1, "entries":rows}).to_string()).unwrap();
+        let (merged, report) = local.import_json(&path).unwrap();
+        assert_eq!(report, TemplateImportReport { imported: 5, skipped: 0, over_limit: 0 });
+        let names: Vec<_> = merged.entries()[3..].iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["review (3)", "Review (5)", "reView (6)", "NEW", "new (2)"]);
+        assert!(merged.entries()[3..].iter().all(|t| t.template == style));
+        assert_eq!(&merged.entries()[..3], local.entries());
+        assert_eq!(&merged.metadata[..3], local.metadata);
+        assert_eq!(merged.metadata[3..], [TemplateMetadata::default(); 5]);
+        assert_eq!(merged.sort_order(), local.sort_order());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn import_legacy_rows_reset_private_fields_and_shorten_long_unicode_conflicts() {
+        let path = std::env::temp_dir().join(format!("templates-legacy-{}.json", std::process::id()));
+        let mut source = TemplateLibrary::default();
+        let name = "範".repeat(MAX_NAME_CHARS);
+        assert!(source.add(&name, AnnotationTemplate::red_arrow()));
+        assert!(source.toggle_pinned(0));
+        assert!(source.mark_used_at(0, 111));
+        source.set_sort_order(TemplateSort::Name);
+        source.store(&path).unwrap();
+        let (merged, report) = source.import_json(&path).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(merged.entries()[1].name, format!("{} (2)", "範".repeat(MAX_NAME_CHARS - 4)));
+        assert_eq!(merged.metadata[1], TemplateMetadata::default());
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), source);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn import_skips_ambiguous_invalid_and_positional_rows_without_claiming_names() {
+        let path = std::env::temp_dir().join(format!("template-bad-rows-{}.json", std::process::id()));
+        let pen = r#"{"kind":"pen","color":[1,2,3],"width":"thin","opacity":70}"#;
+        let mut rows = vec![
+            "null".to_owned(),
+            format!(r#"["Ink",{pen}]"#),
+            format!(r#"["Ink",{pen},true,12,9]"#),
+            format!(r#"{{"name":"Ink","name":"Ink","template":{pen}}}"#),
+            format!(r#"{{"name":"Ink","extra":0,"template":{pen}}}"#),
+            format!(r#"{{"name":"{}","template":{pen}}}"#, "a".repeat(MAX_NAME_CHARS + 1)),
+            format!(r#"{{"name":"x\ny","template":{pen}}}"#),
+            format!(r#"{{"name":"\u200b","template":{pen}}}"#),
+            r#"{"name":"Ink","template":["pen",[1,2,3],"thin",70]}"#.to_owned(),
+            r#"{"name":"Ink","template":{"kind":{"text":[true]},"color":[1,2,3],"width":"thin","opacity":70}}"#.to_owned(),
+            r#"{"name":"Ink","template":{"kind":{"text":{"background":true,"background":false}},"color":[1,2,3],"width":"thin","opacity":70}}"#.to_owned(),
+        ];
+        for bad in [
+            pen.replace("pen", "unknown"),
+            pen.replace("thin", "tiny"),
+            pen.replace("1,2,3", "1,2,256"),
+            pen.replace("70", "9"),
+            pen.replace("70", "101"),
+            pen.replace("70", r#"0,"opacity":70"#),
+        ] {
+            rows.push(format!(r#"{{"name":"Ink","template":{bad}}}"#));
+        }
+        let input = format!(r#"{{"version":1,"entries":[{},{{"name":"Ink","template":{pen}}}]}}"#, rows.join(","));
+        fs::write(&path, &input).unwrap();
+        let (library, report) = TemplateLibrary::default().import_json(&path).unwrap();
+        assert_eq!(report, TemplateImportReport { imported: 1, skipped: rows.len(), over_limit: 0 });
+        assert_eq!(library.entries()[0].name, "Ink");
+        assert_eq!(library.entries()[0].template.tool(), Tool::Pen);
+        assert_eq!(fs::read_to_string(&path).unwrap(), input);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn import_ignores_injected_usage_and_pins_and_keeps_empty_destination_absent() {
+        let dir = std::env::temp_dir().join(format!("template-portable-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(TEMPLATE_FILE);
+        let source = dir.join("shared.json");
+        let empty = TemplateLibrary::default();
+        empty.export_json(&source).unwrap();
+        let result = empty.import_and_store(&source, &path, "Legacy").unwrap();
+        let TemplateImportOutcome::Merged { library, report } = result else { panic!("unexpected conflict") };
+        assert_eq!(report, TemplateImportReport::default());
+        assert_eq!(library, empty);
+        assert!(!path.exists());
+
+        let template = AnnotationTemplate::blue_box();
+        let rows = serde_json::json!({"version":1,"entries":[
+            {"name":"Ink","template":template,"pinned":true,"last_used":u64::MAX,"use_count":u64::MAX},
+            {"name":"ink","template":template,"pinned":false,"use_count":9}
+        ]});
+        let contents = format!("{}{}", " ".repeat(MAX_BYTES as usize), rows);
+        fs::write(&source, &contents).unwrap();
+        let result = empty.import_and_store(&source, &path, "Legacy").unwrap();
+        let TemplateImportOutcome::Merged { library, report } = result else { panic!("unexpected conflict") };
+        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 0, over_limit: 0 });
+        assert_eq!(library.entries()[1].name, "ink (2)");
+        assert_eq!(library.metadata, [TemplateMetadata::default(); 2]);
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), library);
+        assert_eq!(fs::read_to_string(&source).unwrap(), contents);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn import_rejects_bad_envelopes_versions_and_oversized_input() {
+        let path = std::env::temp_dir().join(format!("template-version-{}.json", std::process::id()));
+        for input in [
+            r#"{"version":2,"entries":[]}"#,
+            r#"{"version":0,"entries":[]}"#,
+            r#"{"version":null,"entries":[]}"#,
+            r#"{"version":"1","entries":[]}"#,
+            r#"{"version":1,"version":1,"entries":[]}"#,
+            r#"{"version":1,"entries":[],"entries":[]}"#,
+            r#"{"version":1,"entries":[],"extra":true}"#,
+            r#"{"version":1,"entries":{}}"#,
+            r#"{"version":1}"#,
+            r#"[1,[]]"#,
+            &format!(r#"{{"version":1,"entries":[]}}{}"#, " ".repeat(MAX_IMPORT_BYTES as usize)),
+        ] {
+            fs::write(&path, input).unwrap();
+            assert_eq!(TemplateLibrary::default().import_json(&path).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn import_conflicts_never_replace_recreate_or_rewrite_local_settings() {
+        let dir = std::env::temp_dir().join(format!("template-conflict-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(TEMPLATE_FILE);
+        let source = dir.join("shared.json");
+        let mut previous = TemplateLibrary::default();
+        assert!(previous.add("Ink", AnnotationTemplate::red_arrow()));
+        previous.export_json(&source).unwrap();
+        for i in 0..6 {
+            let mut current = previous.clone();
+            match i {
+                0 => assert!(current.rename(0, "INK")),
+                1 => assert!(current.replace(0, AnnotationTemplate::blue_box())),
+                2 => assert!(current.toggle_pinned(0)),
+                3 => assert!(current.mark_used_at(0, 1)),
+                4 => current.set_sort_order(TemplateSort::Name),
+                _ => assert!(current.remove(0)),
+            }
+            current.store(&path).unwrap();
+            let before = fs::read(&path).ok();
+            let result = previous.import_and_store(&source, &path, "Legacy").unwrap();
+            assert!(matches!(result, TemplateImportOutcome::Stale(actual) if actual == current));
+            assert_eq!(fs::read(&path).ok(), before);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1 + usize::from(before.is_some()));
+        }
+        // A stale receiver still gets refreshed if the source is unreadable.
+        let shared = fs::read(&source).unwrap();
+        fs::remove_file(&source).unwrap();
+        let result = previous.import_and_store(&source, &path, "Legacy").unwrap();
+        assert!(matches!(result, TemplateImportOutcome::Stale(actual) if actual == TemplateLibrary::default()));
+        assert!(!path.exists());
+        fs::write(&source, shared).unwrap();
+        fs::write(&path, b"broken").unwrap();
+        assert!(previous.import_and_store(&source, &path, "Legacy").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"broken");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn import_stores_only_available_slots_and_never_writes_for_zero_accepted() {
+        let dir = std::env::temp_dir().join(format!("template-capacity-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(TEMPLATE_FILE);
+        let source = dir.join("shared.json");
+        let mut library = TemplateLibrary::default();
+        for i in 0..7 {
+            assert!(library.add(&i.to_string(), AnnotationTemplate::blue_box()));
+        }
+        library.store(&path).unwrap();
+        let mut shared = TemplateLibrary::default();
+        assert!(shared.add("First", AnnotationTemplate::red_arrow()));
+        assert!(shared.add("Second", AnnotationTemplate::blue_box()));
+        shared.export_json(&source).unwrap();
+        let TemplateImportOutcome::Merged { library, report } =
+            library.import_and_store(&source, &path, "Legacy").unwrap()
+        else {
+            panic!("unexpected conflict")
+        };
+        assert_eq!(report, TemplateImportReport { imported: 1, skipped: 1, over_limit: 1 });
+        assert_eq!(library.entries()[7].name, "First");
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), library);
+        // Noncanonical whitespace and a reserved temp file expose any attempted save.
+        let before = format!("  {}\n", serde_json::to_string(&library).unwrap());
+        fs::write(&path, &before).unwrap();
+        let blocker = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        fs::write(&blocker, b"guard").unwrap();
+        for (input, invalid, over) in [
+            (fs::read_to_string(&source).unwrap(), 0, 2),
+            (r#"{"version":1,"entries":[null]}"#.to_owned(), 1, 0),
+            (r#"{"version":1,"entries":[]}"#.to_owned(), 0, 0),
+        ] {
+            fs::write(&source, input).unwrap();
+            let TemplateImportOutcome::Merged { library: actual, report } =
+                library.import_and_store(&source, &path, "Legacy").unwrap()
+            else {
+                panic!("unexpected conflict")
+            };
+            assert_eq!(actual, library);
+            assert_eq!((report.imported, report.invalid(), report.over_limit), (0, invalid, over));
+            assert_eq!(fs::read_to_string(&path).unwrap(), before);
+            assert_eq!(fs::read(&blocker).unwrap(), b"guard");
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1860,20 +2184,21 @@ mod tests {
         assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), source);
         source.export_json(&export).unwrap();
         let raw: Value = serde_json::from_slice(&fs::read(&export).unwrap()).unwrap();
-        assert_eq!(raw["sort_order"], "most_used");
-        assert_eq!(raw["entries"][0]["use_count"], 2);
-        assert_eq!(raw["entries"][1]["use_count"], 3);
+        assert_eq!(raw, serde_json::json!({"version":1, "entries":source.entries()}));
 
         let mut local = TemplateLibrary::default();
         assert!(local.add("Review", AnnotationTemplate::blue_box()));
         assert!(local.mark_used_at(0, 10));
         local.set_sort_order(TemplateSort::Name);
         let (merged, report) = local.import_json(&export).unwrap();
-        assert_eq!(report, TemplateImportReport { imported: 1, skipped: 1 });
+        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 0, over_limit: 0 });
         assert_eq!(merged.sort_order(), TemplateSort::Name);
         assert_eq!(merged.entries()[0], local.entries()[0]);
         assert_eq!(merged.metadata[0], local.metadata[0]);
-        assert_eq!(merged.metadata[1], source.metadata[1]);
+        assert_eq!(merged.entries()[1].name, "REVIEW (2)");
+        assert_eq!(merged.entries()[1].template, source.entries()[0].template);
+        assert_eq!(merged.entries()[2], source.entries()[1]);
+        assert_eq!(merged.metadata[1..], [TemplateMetadata::default(); 2]);
         merged.store(&path).unwrap();
         assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), merged);
         fs::remove_dir_all(dir).unwrap();
@@ -1889,9 +2214,11 @@ mod tests {
             {"name":"Old", "template":style, "last_used":5}
         ]});
         fs::write(&path, data.to_string()).unwrap();
-        let (mut loaded, report) = TemplateLibrary::default().import_json(&path).unwrap();
-        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 1 });
-        assert_eq!(loaded, TemplateLibrary::load(&path, "Legacy").unwrap());
+        let (imported, report) = TemplateLibrary::default().import_json(&path).unwrap();
+        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 1, over_limit: 0 });
+        let mut loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
+        assert_eq!(imported.entries(), loaded.entries());
+        assert_eq!(imported.metadata, [TemplateMetadata::default(); 2]);
         assert!(loaded.mark_used_at(0, 90));
         assert!(loaded.mark_used_at(1, 100));
         assert_eq!(loaded.use_count(0), u64::MAX);
@@ -1916,7 +2243,7 @@ mod tests {
         assert!(library.toggle_pinned(2));
         assert_eq!(library.menu_indices(), vec![2, 0, 1]);
 
-        library.export_json(&path).unwrap();
+        library.store(&path).unwrap();
         let raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(raw["entries"][0]["pinned"], true);
         assert_eq!(raw["entries"][0]["last_used"], 10);
@@ -1948,7 +2275,7 @@ mod tests {
         assert_eq!(loaded.menu_groups(""), TemplateMenuGroups { pinned: vec![], unpinned: vec![0, 1] });
         assert_eq!(loaded.menu_groups("ECON").unpinned, vec![1]);
         let (imported, report) = TemplateLibrary::default().import_json(&path).unwrap();
-        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 0 });
+        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 0, over_limit: 0 });
         assert_eq!(imported, loaded);
         assert_eq!(imported.menu_groups("second"), loaded.menu_groups("second"));
         assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(&old).unwrap());
