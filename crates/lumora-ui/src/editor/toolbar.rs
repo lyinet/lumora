@@ -28,8 +28,8 @@ use objc2_app_kit::{
     NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSButton, NSColor,
     NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSImageSymbolConfiguration, NSMenu,
     NSMenuItem, NSPopUpButton, NSProgressIndicator, NSProgressIndicatorStyle, NSSearchField, NSSegmentSwitchTracking,
-    NSSegmentedControl, NSSlider, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView,
+    NSSegmentedControl, NSSlider, NSTextField, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSVisualEffectState, NSVisualEffectView,
 };
 use objc2_foundation::{NSArray, NSString};
 use objc2_quartz_core::CALayer;
@@ -738,12 +738,11 @@ impl Toolbar {
 
         let saved = self.annotation_templates();
         let all = saved.menu_groups("");
-        let count_label = menu_label(mtm, Msg::TemplateResultCount, indent);
         let pinned = menu_label(mtm, Msg::TemplatePinned, indent);
         let unpinned = menu_label(mtm, Msg::TemplateUnpinned, indent);
         let empty = menu_label(mtm, Msg::TemplateNoMatches, indent);
         // Keep sorting available even when the search has no matches.
-        let mut items = vec![count_label.clone(), menu_label(mtm, Msg::TemplateSortBy, indent)];
+        let mut items = vec![menu_label(mtm, Msg::TemplateSortBy, indent)];
         for (order, label) in [
             (TemplateSort::Recent, Msg::TemplateSortRecent),
             (TemplateSort::Name, Msg::TemplateSortName),
@@ -776,10 +775,8 @@ impl Toolbar {
 
         // Hide rows in place so typing never replaces the active field or
         // rebinds an action to a position in the filtered list.
-        let search = self.template_search_item(mtm, saved.menu_tools(), move |text, tool| {
+        let controls = self.template_search_items(mtm, saved.menu_tools(), move |text, tool| {
             let (groups, count) = template_results(&saved, text, tool);
-            count_label.setTitle(&NSString::from_str(count.as_deref().unwrap_or_default()));
-            count_label.setHidden(count.is_none());
             pinned.setHidden(groups.pinned.is_empty());
             unpinned.setHidden(groups.unpinned.is_empty());
             let message = if tool.is_some() { Msg::TemplateNoToolMatches } else { Msg::TemplateNoMatches };
@@ -791,17 +788,18 @@ impl Toolbar {
                 }
                 item.setHidden(!template_action_visible(*action, &groups, &saved));
             }
+            count
         });
-        items.insert(0, search);
+        items.splice(0..0, controls);
         items
     }
 
-    fn template_search_item(
+    fn template_search_items(
         &self,
         mtm: MainThreadMarker,
         tools: Vec<Tool>,
-        filter: impl Fn(&str, Option<Tool>) + 'static,
-    ) -> Retained<NSMenuItem> {
+        filter: impl Fn(&str, Option<Tool>) -> Option<String> + 'static,
+    ) -> [Retained<NSMenuItem>; 2] {
         let margin = 10.0;
         let field_width = 210.0;
         let frame = Rect::new(margin, 36.0, field_width, 24.0);
@@ -818,13 +816,6 @@ impl Toolbar {
         field.setMaximumRecents(0);
         field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
 
-        let clear_title = NSString::from_str(tr(Msg::TemplateClearSearch));
-        let clear_help = NSString::from_str(tr(Msg::TemplateClearSearchHelp));
-        // SAFETY: no action until the shared search target is installed below.
-        let clear = unsafe { NSButton::buttonWithTitle_target_action(&clear_title, None, None, mtm) };
-        clear.setAccessibilityHelp(Some(&clear_help));
-        clear.setToolTip(Some(&clear_help));
-        clear.sizeToFit();
         let popup = NSPopUpButton::initWithFrame_pullsDown(
             NSPopUpButton::alloc(mtm),
             cg_rect(Rect::new(margin, 3.0, field_width, 26.0)),
@@ -839,18 +830,28 @@ impl Toolbar {
             let title = tool.map_or(Msg::TemplateAllTools, tool_tip);
             popup.addItemWithTitle(&NSString::from_str(tr(title)));
         }
-        let tool = self.template_session.tool.clone();
-        let selected = choices.iter().position(|&choice| choice == tool.get()).unwrap_or(0);
+        let selected = choices.iter().position(|&choice| choice == self.template_session.tool.get()).unwrap_or(0);
         popup.selectItemAtIndex(selected as isize);
         popup.setEnabled(choices.len() > 1);
 
-        let reset_title = NSString::from_str(tr(Msg::TemplateShowAllTools));
-        // SAFETY: both buttons receive their shared target below.
-        let reset = unsafe { NSButton::buttonWithTitle_target_action(&reset_title, None, None, mtm) };
-        reset.sizeToFit();
+        let filter_button = |title, help: Option<Msg>| {
+            let title = NSString::from_str(tr(title));
+            // SAFETY: no action until the shared search target is installed below.
+            let button = unsafe { NSButton::buttonWithTitle_target_action(&title, None, None, mtm) };
+            if let Some(help) = help {
+                let help = NSString::from_str(tr(help));
+                button.setAccessibilityHelp(Some(&help));
+                button.setToolTip(Some(&help));
+            }
+            button.sizeToFit();
+            button
+        };
+        let clear = filter_button(Msg::TemplateClearSearch, Some(Msg::TemplateClearSearchHelp));
+        let reset = filter_button(Msg::TemplateShowAllTools, None);
+        let clear_all = filter_button(Msg::TemplateClearFilters, Some(Msg::TemplateClearFiltersHelp));
         let x = margin + field_width + 6.0;
-        let width = clear.frame().size.width.max(reset.frame().size.width);
-        for (button, y) in [(&clear, 32.0), (&reset, 0.0)] {
+        let width = clear.frame().size.width.max(reset.frame().size.width).max(clear_all.frame().size.width);
+        for (button, y) in [(&clear, 32.0), (&reset, 0.0), (&clear_all, 0.0)] {
             let height = button.frame().size.height;
             button.setFrame(cg_rect(Rect::new(x, y + (32.0 - height) / 2.0, width, height)));
             button.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
@@ -864,37 +865,57 @@ impl Toolbar {
         let search = NSMenuItem::new(mtm);
         search.setView(Some(&view));
 
-        let query = self.template_session.query.clone();
-        let clear_button = clear.clone();
-        let reset_button = reset.clone();
-        let update = move |text: &str, selected: Option<Tool>| {
-            clear_button.setEnabled(!text.is_empty());
-            reset_button.setHidden(selected.is_none());
-            filter(text, selected);
-        };
-        update(&query.borrow(), tool.get());
+        // Keep the count and its reset button in one collapsible row in both layouts.
+        let count = NSTextField::labelWithString(&NSString::new(), mtm);
+        count.setFrame(cg_rect(Rect::new(margin, 6.0, field_width, 20.0)));
+        count.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        let frame = Rect::new(0.0, 0.0, x + width + margin, 32.0);
+        let row = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(frame));
+        row.addSubview(&count);
+        row.addSubview(&clear_all);
+        let summary = NSMenuItem::new(mtm);
+        summary.setView(Some(&row));
+
         let input = field.clone();
         let picker = popup.clone();
+        let clear_button = clear.clone();
+        let reset_button = reset.clone();
+        let clear_filters = clear_all.clone();
+        let count_row = summary.clone();
+        let update = self.template_session.filter_handler(move |text, selected| {
+            // Avoid rewriting a live search field while the user is typing.
+            if text.is_empty() && !input.stringValue().is_empty() {
+                input.setStringValue(&NSString::new());
+            }
+            if selected.is_none() && picker.indexOfSelectedItem() != 0 {
+                picker.selectItemAtIndex(0);
+            }
+            clear_button.setEnabled(!text.is_empty());
+            reset_button.setHidden(selected.is_none());
+            let title = filter(text, selected);
+            count.setStringValue(&NSString::from_str(title.as_deref().unwrap_or_default()));
+            clear_filters.setEnabled(title.is_some());
+            count_row.setHidden(title.is_none());
+        });
         let clear_name = clear.clone();
         let clear_tool = reset.clone();
-        let active = self.template_session.guard();
+        let clear_both = clear_all.clone();
         let target = ActionTarget::new(mtm, move |sender| {
-            if !active() {
-                return;
-            }
-            // NSPopUpButton is itself an NSButton. Match the reset controls by identity.
-            if let Some(button) = sender.downcast_ref::<NSButton>() {
+            if let Some(input) = sender.downcast_ref::<NSSearchField>() {
+                update(TemplateFilterChange::Search(input.stringValue().to_string()));
+            } else if let Some(picker) = sender.downcast_ref::<NSPopUpButton>() {
+                if let Some(&tool) = choices.get(picker.indexOfSelectedItem() as usize) {
+                    update(TemplateFilterChange::SelectTool(tool));
+                }
+            } else if let Some(button) = sender.downcast_ref::<NSButton>() {
                 if std::ptr::eq(button, &*clear_name) {
-                    input.setStringValue(&NSString::new());
+                    update(TemplateFilterChange::Search(String::new()));
                 } else if std::ptr::eq(button, &*clear_tool) {
-                    picker.selectItemAtIndex(0);
+                    update(TemplateFilterChange::SelectTool(None));
+                } else if std::ptr::eq(button, &*clear_both) {
+                    update(TemplateFilterChange::Clear);
                 }
             }
-            let Some(&selected) = choices.get(picker.indexOfSelectedItem() as usize) else { return };
-            let text = input.stringValue().to_string();
-            update(&text, selected);
-            tool.set(selected);
-            query.replace(text);
         });
         // SAFETY: the search target lives as long as the other menu targets.
         unsafe {
@@ -902,13 +923,13 @@ impl Toolbar {
             field.setAction(Some(ActionTarget::action()));
             popup.setTarget(Some(&target));
             popup.setAction(Some(ActionTarget::action()));
-            for button in [&clear, &reset] {
+            for button in [&clear, &reset, &clear_all] {
                 button.setTarget(Some(&target));
                 button.setAction(Some(ActionTarget::action()));
             }
         }
         self.menu_targets.borrow_mut().push(target);
-        search
+        [search, summary]
     }
 
     /// Pop up the overflow menu under "…" with the hidden items.
@@ -1203,6 +1224,12 @@ impl Toolbar {
 /// action) entries.
 type StyleSection = (Msg, Vec<(String, bool, ToolbarAction)>);
 
+enum TemplateFilterChange {
+    Search(String),
+    SelectTool(Option<Tool>),
+    Clear,
+}
+
 /// A retained AppKit callback must not change the filters or run a command
 /// in a newer menu, even when the same template is still visible.
 #[derive(Default)]
@@ -1215,6 +1242,33 @@ struct TemplateMenuSession {
 impl TemplateMenuSession {
     fn groups(&self, saved: &TemplateLibrary) -> TemplateMenuGroups {
         saved.menu_groups_for_tool(&self.query.borrow(), self.tool.get())
+    }
+
+    /// Render once per change, including when clearing both filters together.
+    fn filter_handler(&self, render: impl Fn(&str, Option<Tool>) + 'static) -> impl Fn(TemplateFilterChange) + 'static {
+        let active = self.guard();
+        let query = self.query.clone();
+        let tool = self.tool.clone();
+        render(&query.borrow(), tool.get());
+        move |change| {
+            if !active() {
+                return;
+            }
+            match change {
+                TemplateFilterChange::Search(text) => *query.borrow_mut() = text,
+                TemplateFilterChange::SelectTool(selected) => tool.set(selected),
+                TemplateFilterChange::Clear => {
+                    if !template_filters_active(&query.borrow(), tool.get()) {
+                        return;
+                    }
+                    query.borrow_mut().clear();
+                    tool.set(None);
+                }
+            }
+            // Release the borrow before updating live AppKit controls.
+            let text = query.borrow().clone();
+            render(&text, tool.get());
+        }
     }
 
     fn refresh(&self, previous: &TemplateLibrary, saved: &TemplateLibrary) {
@@ -1283,10 +1337,14 @@ fn template_slot_guard(saved: &TemplateLibrary, index: usize) -> impl Fn(&Templa
     move |current| shown.is_some() && current.entries().get(index) == shown.as_ref()
 }
 
+fn template_filters_active(query: &str, tool: Option<Tool>) -> bool {
+    tool.is_some() || !query.trim().is_empty()
+}
+
 /// Count the same source slots used for the rows, even when every template matches.
 fn template_results(saved: &TemplateLibrary, query: &str, tool: Option<Tool>) -> (TemplateMenuGroups, Option<String>) {
     let groups = saved.menu_groups_for_tool(query, tool);
-    let count = (tool.is_some() || !query.trim().is_empty()).then(|| {
+    let count = template_filters_active(query, tool).then(|| {
         lumora_core::i18n::trf(Msg::TemplateResultCount, &[&groups.indices().count(), &saved.entries().len()])
     });
     (groups, count)
@@ -1593,6 +1651,90 @@ mod tests {
                 assert_eq!(title, expected, "{sort:?}, {query:?}, {tool:?}");
             }
         }
+    }
+
+    #[test]
+    fn clear_filters_restores_both_groups_and_commands_in_one_update() {
+        use TemplateFilterChange::{Clear, Search, SelectTool};
+
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(saved.add("Review", arrow));
+        assert!(saved.add("Box", AnnotationTemplate::blue_box()));
+        assert!(saved.add("Draft", arrow));
+        assert!(saved.toggle_pinned(1));
+        assert!(saved.mark_used_at(2, 7));
+        for sort in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
+            saved.set_sort_order(sort);
+            let session = TemplateMenuSession::default();
+            let apply = session.action_guard(&saved, ToolbarAction::UsePersonalTemplate { index: 0, template: arrow });
+            let renders = Rc::new(RefCell::new(Vec::new()));
+            let log = renders.clone();
+            let library = saved.clone();
+            let update = session.filter_handler(move |text, tool| {
+                log.borrow_mut().push(template_results(&library, text, tool));
+            });
+            let all = (saved.menu_groups(""), None);
+            assert_eq!(renders.borrow()[0], all);
+            update(Search(" \t ".into()));
+            update(Clear);
+            assert_eq!(renders.borrow().len(), 2);
+            assert_eq!(&*session.query.borrow(), " \t ");
+            for (text, tool) in [
+                ("Box", None),
+                ("", Some(Tool::Rect)),
+                (" \t ", Some(Tool::Rect)),
+                ("Box", Some(Tool::Arrow)),
+                ("Draft", Some(Tool::Arrow)),
+            ] {
+                update(Search(text.into()));
+                update(SelectTool(tool));
+                assert!(renders.borrow().last().unwrap().1.is_some());
+                assert!(!apply(&saved));
+                let before = renders.borrow().len();
+                update(Clear);
+                assert_eq!(renders.borrow().len(), before + 1);
+                assert_eq!(renders.borrow().last(), Some(&all));
+                assert!(session.query.borrow().is_empty());
+                assert_eq!(session.tool.get(), None);
+                assert!(apply(&saved));
+                update(Clear);
+                assert_eq!(renders.borrow().len(), before + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn clear_filters_is_window_local_and_expired_controls_cannot_restore_or_clear_filters() {
+        use TemplateFilterChange::{Clear, Search, SelectTool};
+
+        let first = TemplateMenuSession::default();
+        let second = TemplateMenuSession::default();
+        let stale = first.filter_handler(|_, _| {});
+        let other = second.filter_handler(|_, _| {});
+        first.track(|| {
+            stale(Search("Box".into()));
+            stale(SelectTool(Some(Tool::Arrow)));
+            other(Search("Draft".into()));
+            other(SelectTool(Some(Tool::Rect)));
+        });
+        stale(Clear);
+        assert_eq!(&*first.query.borrow(), "Box");
+        assert_eq!(first.tool.get(), Some(Tool::Arrow));
+        let current = first.filter_handler(|_, _| {});
+        current(Clear);
+        stale(Search("Box".into()));
+        stale(SelectTool(Some(Tool::Arrow)));
+        assert!(first.query.borrow().is_empty());
+        assert_eq!(first.tool.get(), None);
+        assert_eq!(&*second.query.borrow(), "Draft");
+        assert_eq!(second.tool.get(), Some(Tool::Rect));
+        current(Search("Review".into()));
+        stale(Clear);
+        other(Clear);
+        assert_eq!(&*first.query.borrow(), "Review");
+        assert!(second.query.borrow().is_empty());
+        assert_eq!(second.tool.get(), None);
     }
 
     #[test]

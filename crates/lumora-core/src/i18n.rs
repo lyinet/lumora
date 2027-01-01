@@ -385,6 +385,8 @@ messages! {
     TemplateFilterByTool => "Filter by Tool", "按工具筛选", "依工具篩選";
     TemplateAllTools => "All Tools", "全部工具", "全部工具";
     TemplateShowAllTools => "Show All Tools", "显示全部工具", "顯示全部工具";
+    TemplateClearFilters => "Clear Filters", "清除筛选", "清除篩選";
+    TemplateClearFiltersHelp => "Clear the name search and show all tools in this window.", "清空当前窗口的名称搜索，并显示全部工具。", "清空目前視窗的名稱搜尋，並顯示全部工具。";
     TemplateResultCount => "Showing {0} of {1}", "显示 {0} 个，共 {1} 个", "顯示 {0} 個，共 {1} 個";
     TemplateNoToolMatches => "No matching templates for this tool", "此工具没有匹配的模板", "此工具沒有符合的範本";
     TemplateShowResults => "Show Templates", "显示模板", "顯示範本";
@@ -1119,6 +1121,18 @@ mod tests {
         assert_eq!(s, "“A” and “2”");
         assert_eq!(Msg::CopiedHex.text(Language::ZhHans), "已复制 {0}");
         assert_eq!(Msg::CopiedHex.text(Language::ZhHant), "已複製 {0}");
+    }
+
+    #[test]
+    fn clear_filters_is_distinct_from_the_single_filter_controls() {
+        for (lang, expected) in
+            [(Language::En, "Clear Filters"), (Language::ZhHans, "清除筛选"), (Language::ZhHant, "清除篩選")]
+        {
+            assert_eq!(Msg::TemplateClearFilters.text(lang), expected);
+            assert_ne!(Msg::TemplateClearSearch.text(lang), expected);
+            assert_ne!(Msg::TemplateShowAllTools.text(lang), expected);
+            assert_ne!(Msg::TemplateClearFiltersHelp.text(lang), Msg::TemplateClearSearchHelp.text(lang));
+        }
     }
 
     #[test]

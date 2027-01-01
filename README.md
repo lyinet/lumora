@@ -71,7 +71,9 @@ Open **Styles and Templates → Personal Templates** or, in a narrow window, **�
 
 The **Filter by Tool** menu below the search field starts on **All Tools**. It lists each tool in your personal library once, even if the name search hides its templates. Choose **Arrow (A)** and search for `Review` to see only arrow templates with that text in their names. Each group keeps its sort order, and usage counts stay with their templates. If you see **No matching templates for this tool**, click **Show All Tools** to keep the search and include every tool.
 
-When you search by name or choose a tool, a count appears below the filters. **Showing 3 of 8** means three of your eight personal templates match across both groups. The count updates as you filter, including when it drops to zero. Each window recalculates it when you reopen the menu. Clear both filters to hide it.
+When you search by name or choose a tool, a count appears below the filters. **Showing 3 of 8** means three of your eight personal templates match across both groups. The count updates as you filter, including when it drops to zero. Each window recalculates it when you reopen the menu.
+
+Click **Clear Filters** beside the count to empty the search and return to **All Tools** in one step. The full list returns in its current sort order, and the count and button disappear. Other windows keep their filters. The button appears only when a filter is active, even if no templates match.
 
 Under **Sort By**, choose **Recently Used** (the default), **Name A-Z** or **Most Used**. The choice applies within each group, both in the regular menu and under **…** in narrow windows. **Recently Used** puts the most recently applied templates first. **Name A-Z** ignores case. **Most Used** puts the highest counts first. For equal counts, the more recently used template comes first. Any remaining ties keep their saved order. Lumora remembers your choice across restarts. Importing templates keeps your current sort order.
 
