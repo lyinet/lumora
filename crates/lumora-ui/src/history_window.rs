@@ -24,7 +24,8 @@ use std::rc::{Rc, Weak};
 
 use lumora_core::geometry::Rect;
 use lumora_core::history::{
-    Filter, Grid, HistoryItem, HistorySearch, HistoryTimeRange, ItemKind, OcrPatch, ThumbnailCache,
+    Filter, Grid, HistoryItem, HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, ItemKind, OcrPatch,
+    ThumbnailCache,
 };
 use lumora_core::i18n::{language, tr, trf, Language, Msg};
 use objc2::rc::Retained;
@@ -52,7 +53,8 @@ use crate::util::{cg_rect, screen_under_mouse, weight, ActionTarget};
 const WIDTH: f64 = 900.0;
 const HEIGHT: f64 = 640.0;
 const BAR: f64 = 52.0;
-const TOOLBAR: f64 = BAR + 36.0;
+const OVERVIEW_H: f64 = 44.0;
+const TOOLBAR: f64 = BAR + 36.0 + OVERVIEW_H;
 const BANNER: f64 = 40.0;
 const SELECT_BAR: f64 = 40.0;
 const PAD: f64 = 20.0;
@@ -72,11 +74,6 @@ fn local_clock() -> (u64, impl Fn(u64) -> u64) {
         let date = NSDate::dateWithTimeIntervalSince1970(instant as f64);
         calendar.startOfDayForDate(&date).timeIntervalSince1970() as u64
     })
-}
-
-fn apply_time_range(search: &mut HistorySearch, range: HistoryTimeRange) -> bool {
-    let (now, start_of_day) = local_clock();
-    search.set_time_range(range, now, start_of_day)
 }
 
 define_class!(
@@ -197,6 +194,10 @@ struct State {
     duplicates: Retained<NSButton>,
     selection_bar: Retained<NSView>,
     selection_label: Retained<NSTextField>,
+    overview_bar: Retained<NSView>,
+    overview_library: Retained<NSTextField>,
+    overview_filtered: Retained<NSTextField>,
+    overview_copy: Retained<NSButton>,
     select_all: Retained<NSButton>,
     favorite_selected: Retained<NSButton>,
     copy_list: Retained<NSButton>,
@@ -269,6 +270,19 @@ fn symbol_button(mtm: MainThreadMarker, symbol: &str, tip: &str, target: &Action
     b
 }
 
+// These titles change in place when the language changes. Reserve enough
+// room before the neighboring labels and selection actions are positioned.
+fn localized_button_width(button: &NSButton, title: Msg) -> f64 {
+    let mut width: f64 = 0.0;
+    for lang in Language::ALL {
+        button.setTitle(&NSString::from_str(title.text(lang)));
+        button.sizeToFit();
+        width = width.max(button.frame().size.width);
+    }
+    button.setTitle(&NSString::from_str(tr(title)));
+    width.ceil()
+}
+
 fn kind_symbol(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Screenshot => "photo",
@@ -304,6 +318,12 @@ impl State {
             content.height - TOOLBAR - SELECT_BAR,
             content.width,
             SELECT_BAR,
+        )));
+        self.overview_bar.setFrame(cg_rect(Rect::new(
+            0.0,
+            content.height - BAR - OVERVIEW_H,
+            content.width,
+            OVERVIEW_H,
         )));
         self.banner.setHidden(!show_expired);
         self.banner.setFrame(cg_rect(Rect::new(
@@ -347,11 +367,12 @@ impl State {
             tr(Msg::HistoryOcrSelectHint).to_owned()
         };
         self.selection_label.setStringValue(&NSString::from_str(&label));
-        for (button, help, empty) in [
-            (&self.copy_list, Msg::HistoryCopyListHelp, Msg::HistoryCopyListNone),
-            (&self.ocr_copy_selected, Msg::HistoryCopyOcrHelp, Msg::HistoryOcrNone),
-            (&self.ocr_export_selected, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
+        for (button, title, help, empty) in [
+            (&self.copy_list, Msg::HistoryCopyList, Msg::HistoryCopyListHelp, Msg::HistoryCopyListNone),
+            (&self.ocr_copy_selected, Msg::HistoryCopyOcr, Msg::HistoryCopyOcrHelp, Msg::HistoryOcrNone),
+            (&self.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
         ] {
+            button.setTitle(&NSString::from_str(tr(title)));
             let help = NSString::from_str(tr(if has_selection { help } else { empty }));
             button.setToolTip(Some(&help));
             button.setAccessibilityHelp(Some(&help));
@@ -371,8 +392,98 @@ impl State {
         self.copy_list.setEnabled(has_selection);
         self.ocr_copy_selected.setEnabled(has_selection);
         self.ocr_export_selected.setEnabled(has_selection && !self.ocr_export_busy.get());
+        self.export_selected.setTitle(&NSString::from_str(tr(Msg::HistoryExport)));
+        self.trash_selected.setTitle(&NSString::from_str(tr(Msg::HistoryTrashSelected)));
         self.export_selected.setEnabled(has_selection);
         self.trash_selected.setEnabled(has_selection);
+    }
+
+    fn overview_line(label: Msg, stats: HistoryStats) -> String {
+        trf(
+            Msg::HistoryOverviewLine,
+            &[
+                &tr(label),
+                &stats.total,
+                &tr(Msg::HistoryOverviewFavorites),
+                &stats.favorites,
+                &tr(Msg::HistoryOverviewOcr),
+                &stats.ocr_text,
+                &tr(Msg::HistoryOverviewTags),
+                &stats.tag_kinds,
+                &tr(Msg::HistoryOverviewRecent7),
+                &stats.last_7_days,
+            ],
+        )
+    }
+
+    fn show_overview(&self, overview: HistoryOverview) {
+        self.overview_bar.setHidden(self.loading.get());
+        self.overview_copy.setTitle(&NSString::from_str(tr(Msg::HistoryOverviewCopy)));
+        let library = if overview.library.total == 0 {
+            tr(Msg::HistoryOverviewNoLibrary).to_owned()
+        } else {
+            Self::overview_line(Msg::HistoryOverviewLibrary, overview.library)
+        };
+        let filtered = if overview.library.total == 0 {
+            String::new()
+        } else if overview.filtered.total == 0 {
+            tr(Msg::HistoryOverviewNoResults).to_owned()
+        } else {
+            Self::overview_line(Msg::HistoryOverviewFiltered, overview.filtered)
+        };
+        for (label, line) in [(&self.overview_library, library), (&self.overview_filtered, filtered)] {
+            let text = NSString::from_str(&line);
+            label.setStringValue(&text);
+            label.setToolTip(Some(&text));
+        }
+        let can_copy = overview.can_copy();
+        self.overview_copy.setEnabled(can_copy);
+        let help = NSString::from_str(tr(if can_copy {
+            Msg::HistoryOverviewCopyHelp
+        } else if overview.library.total == 0 {
+            Msg::HistoryOverviewNoLibrary
+        } else {
+            Msg::HistoryOverviewCopyNone
+        }));
+        self.overview_copy.setToolTip(Some(&help));
+        self.overview_copy.setAccessibilityHelp(Some(&help));
+    }
+
+    fn item_at(&self, index: Option<usize>) -> Option<(usize, PathBuf)> {
+        let index = index?;
+        self.search.borrow().get_before_ocr(index).map(|item| (index, item.path.clone()))
+    }
+
+    fn restored_index(&self, index: usize, path: &std::path::Path) -> usize {
+        crate::history_keys::restore(&self.search.borrow(), self.limit.get(), index, path).unwrap_or(0)
+    }
+
+    fn refresh_overview(self: &Rc<Self>) -> HistoryOverview {
+        self.refresh_grid(self.focused_index(), false)
+    }
+
+    fn refresh_grid(self: &Rc<Self>, focus: Option<usize>, force_rebuild: bool) -> HistoryOverview {
+        let previous = self.item_at(focus);
+        let (now, start_of_day) = local_clock();
+        let (overview, changed) = self.search.borrow_mut().refresh_overview(now, start_of_day);
+        self.show_overview(overview);
+        if changed {
+            self.rebuild_grid(previous.map(|(index, path)| self.restored_index(index, &path)));
+        } else if force_rebuild {
+            self.rebuild_grid(focus);
+        }
+        overview
+    }
+
+    // The upper bound can move within a day, including when the clock is
+    // corrected. A weak reference lets the timer stop after the window closes.
+    fn watch_clock(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        crate::util::schedule_timer(60.0, true, move || {
+            let Some(state) = weak.upgrade() else { return false };
+            state.refresh_overview();
+            true
+        });
     }
 
     fn update_selection_controls(&self, visible: &HistorySearch) {
@@ -396,10 +507,11 @@ impl State {
 
     fn show_all_captures(self: &Rc<Self>) {
         self.search.borrow_mut().reset_filters();
-        self.sync_filters();
+        let (now, start_of_day) = local_clock();
+        self.sync_filters(now, start_of_day);
     }
 
-    fn sync_filters(self: &Rc<Self>) {
+    fn sync_filters(self: &Rc<Self>, now: u64, start_of_day: impl Fn(u64) -> u64) {
         let search = self.search.borrow();
         let filters = search.filters();
         self.search_field.setStringValue(&NSString::from_str(&filters.query));
@@ -413,8 +525,7 @@ impl State {
         self.text_only.setState(state(filters.text_only));
         self.tags.sync(&search);
         drop(search);
-        self.limit.set(PAGE);
-        self.rebuild();
+        self.rebuild_filtered(now, start_of_day);
     }
 
     fn sync_search_hint(&self, text_only: bool) {
@@ -425,9 +536,17 @@ impl State {
     }
 
     fn update_time_range(self: &Rc<Self>, range: HistoryTimeRange) {
-        apply_time_range(&mut self.search.borrow_mut(), range);
+        let (now, start_of_day) = local_clock();
+        self.search.borrow_mut().set_time_range(range, now, &start_of_day);
+        self.rebuild_filtered(now, start_of_day);
+    }
+
+    // The filter was just applied with this clock. Use it for the counters too.
+    fn rebuild_filtered(self: &Rc<Self>, now: u64, start_of_day: impl Fn(u64) -> u64) {
         self.limit.set(PAGE);
-        self.rebuild();
+        let overview = self.search.borrow().overview(now, start_of_day);
+        self.show_overview(overview);
+        self.rebuild_grid(self.focused_index());
     }
 
     fn toggle_selection(&self, index: usize, selected: bool) {
@@ -481,20 +600,29 @@ impl State {
         }
     }
 
-    fn copy_favorite_list(&self) {
+    fn copy_favorite_list(self: &Rc<Self>) {
+        self.refresh_overview();
         let list = self.search.borrow().favorite_list();
         if let Some(list) = list {
-            self.emit(HistoryAction::CopyFavoriteList(list));
+            self.emit(HistoryAction::CopyFavoriteList(list, language()));
         }
     }
 
-    fn export_ocr_selection(&self) {
+    fn copy_overview(self: &Rc<Self>) {
+        let overview = self.refresh_overview();
+        if overview.can_copy() {
+            self.emit(HistoryAction::CopyOverview(overview, language()));
+        }
+    }
+
+    fn export_ocr_selection(self: &Rc<Self>) {
         if !self.ocr_export_busy.get() {
             self.ocr_selection_action(HistoryAction::ExportOcrMarkdown);
         }
     }
 
-    fn ocr_selection_action(&self, action: fn(HashSet<PathBuf>) -> HistoryAction) {
+    fn ocr_selection_action(self: &Rc<Self>, action: fn(HashSet<PathBuf>) -> HistoryAction) {
+        self.refresh_overview();
         let paths = self.search.borrow().ocr_selection().cloned();
         if let Some(paths) = paths {
             self.emit(action(paths));
@@ -535,6 +663,11 @@ impl State {
     }
 
     fn rebuild_at(self: &Rc<Self>, focus: Option<usize>) {
+        self.refresh_grid(focus, true);
+    }
+
+    // The caller has already refreshed the overview and its time bounds.
+    fn rebuild_grid(self: &Rc<Self>, focus: Option<usize>) {
         let visible = self.search.borrow();
         self.update_selection_controls(&visible);
         let mtm = self.mtm;
@@ -1033,6 +1166,52 @@ impl HistoryWindow {
         let tag_x = PAD + saved_filters::MENU_WIDTH + 10.0;
         let tags = tags::TagControls::new(mtm, &filter_target_slot, &content, tag_x, w, h - TOOLBAR);
 
+        // The overview is read-only and deliberately separate from the
+        // editable tag row. Both lines use the same snapshot and local clock.
+        let overview_bar =
+            NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, h - BAR - OVERVIEW_H, w, OVERVIEW_H)));
+        overview_bar.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
+        overview_bar.setWantsLayer(true);
+        if let Some(layer) = overview_bar.layer() {
+            layer.setBackgroundColor(Some(&NSColor::controlAccentColor().colorWithAlphaComponent(0.04).CGColor()));
+        }
+        let slot = filter_target_slot.clone();
+        let overview_copy_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = slot.borrow().upgrade() {
+                s.copy_overview();
+            }
+        });
+        // SAFETY: the window retains the action target for the lifetime of the button.
+        let overview_copy = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryOverviewCopy)),
+                Some(&overview_copy_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        overview_copy.setBezelStyle(NSBezelStyle::Push);
+        let overview_copy_w = localized_button_width(&overview_copy, Msg::HistoryOverviewCopy).max(112.0);
+        let overview_copy_x = w - PAD - overview_copy_w;
+        overview_copy.setFrame(cg_rect(Rect::new(overview_copy_x, 7.0, overview_copy_w, 30.0)));
+        overview_copy.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        overview_copy.setEnabled(false);
+        let overview_label = |y: f64| {
+            let label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+            label.setFont(Some(&NSFont::systemFontOfSize_weight(typography::CAPTION, weight::REGULAR)));
+            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            label.setFrame(cg_rect(Rect::new(PAD, y, overview_copy_x - PAD - 8.0, 17.0)));
+            label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+            overview_bar.addSubview(&label);
+            label
+        };
+        // NSView coordinates start at the bottom. Match the Markdown column order.
+        let overview_library = overview_label(23.0);
+        let overview_filtered = overview_label(4.0);
+        overview_bar.addSubview(&overview_copy);
+        content.addSubview(&overview_bar);
+
         // Batch actions live below the filters and tag editor.
         let selection_label = NSTextField::labelWithString(&NSString::from_str(tr(Msg::HistoryOcrSelectHint)), mtm);
         selection_label.setFont(Some(&NSFont::systemFontOfSize_weight(typography::BODY, weight::MEDIUM)));
@@ -1043,14 +1222,9 @@ impl HistoryWindow {
         selection_label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
 
         // Reserve the wider title for buttons that change with the selection.
-        let toggle_width = |button: &NSButton, alternate| {
-            let title = button.title();
-            button.setTitle(&NSString::from_str(tr(alternate)));
-            button.sizeToFit();
-            let width = button.frame().size.width;
-            button.setTitle(&title);
-            button.sizeToFit();
-            width.max(button.frame().size.width).ceil()
+        let toggle_width = |button: &NSButton, title, alternate| {
+            let other = localized_button_width(button, alternate);
+            other.max(localized_button_width(button, title))
         };
 
         let slot = filter_target_slot.clone();
@@ -1070,7 +1244,7 @@ impl HistoryWindow {
             )
         };
         select_all.setBezelStyle(NSBezelStyle::Push);
-        let select_w = toggle_width(&select_all, Msg::HistoryDeselectAll);
+        let select_w = toggle_width(&select_all, Msg::HistorySelectAll, Msg::HistoryDeselectAll);
 
         let slot = filter_target_slot.clone();
         let export_target = ActionTarget::new(mtm, move |_| {
@@ -1088,10 +1262,9 @@ impl HistoryWindow {
             )
         };
         export_selected.setBezelStyle(NSBezelStyle::Push);
-        export_selected.sizeToFit();
-        let export_w = export_selected.frame().size.width.max(88.0);
+        let export_w = localized_button_width(&export_selected, Msg::HistoryExport).max(88.0);
 
-        let markdown_button = |title, action: fn(&State)| {
+        let markdown_button = |title, action: fn(&Rc<State>)| {
             let slot = filter_target_slot.clone();
             let target = ActionTarget::new(mtm, move |_| {
                 if let Some(s) = slot.borrow().upgrade() {
@@ -1108,19 +1281,18 @@ impl HistoryWindow {
                 )
             };
             button.setBezelStyle(NSBezelStyle::Push);
-            button.sizeToFit();
             button.setEnabled(false);
             (button, target)
         };
         let (copy_list, copy_list_target) = markdown_button(Msg::HistoryCopyList, State::copy_favorite_list);
-        let list_w = copy_list.frame().size.width.ceil();
+        let list_w = localized_button_width(&copy_list, Msg::HistoryCopyList);
         let (ocr_copy_selected, ocr_copy_target) = markdown_button(Msg::HistoryCopyOcr, |s| {
             s.ocr_selection_action(HistoryAction::CopyOcrMarkdown);
         });
-        let ocr_copy_w = ocr_copy_selected.frame().size.width.ceil();
+        let ocr_copy_w = localized_button_width(&ocr_copy_selected, Msg::HistoryCopyOcr);
         let (ocr_export_selected, ocr_export_target) =
             markdown_button(Msg::HistoryExportOcr, State::export_ocr_selection);
-        let ocr_export_w = ocr_export_selected.frame().size.width.max(132.0);
+        let ocr_export_w = localized_button_width(&ocr_export_selected, Msg::HistoryExportOcr).max(132.0);
 
         let slot = filter_target_slot.clone();
         let favorite_target = ActionTarget::new(mtm, move |_| {
@@ -1138,7 +1310,7 @@ impl HistoryWindow {
             )
         };
         favorite_selected.setBezelStyle(NSBezelStyle::Push);
-        let favorite_w = toggle_width(&favorite_selected, Msg::HistoryUnfavoriteSelected);
+        let favorite_w = toggle_width(&favorite_selected, Msg::HistoryFavoriteSelected, Msg::HistoryUnfavoriteSelected);
 
         let slot = filter_target_slot.clone();
         let trash_selected_target = ActionTarget::new(mtm, move |_| {
@@ -1159,8 +1331,7 @@ impl HistoryWindow {
             )
         };
         trash_selected.setBezelStyle(NSBezelStyle::Push);
-        trash_selected.sizeToFit();
-        let trash_w = trash_selected.frame().size.width.max(142.0);
+        let trash_w = localized_button_width(&trash_selected, Msg::HistoryTrashSelected).max(142.0);
         let actions = [
             (&select_all, select_w),
             (&favorite_selected, favorite_w),
@@ -1314,6 +1485,10 @@ impl HistoryWindow {
             duplicates,
             selection_bar,
             selection_label,
+            overview_bar,
+            overview_library,
+            overview_filtered,
+            overview_copy,
             select_all,
             favorite_selected,
             copy_list,
@@ -1348,6 +1523,7 @@ impl HistoryWindow {
                 text_target,
                 duplicates_target,
                 search_target,
+                overview_copy_target,
                 select_all_target,
                 favorite_target,
                 copy_list_target,
@@ -1373,6 +1549,7 @@ impl HistoryWindow {
         }
         state.update_banner();
         state.rebuild();
+        state.watch_clock();
 
         NSApplication::sharedApplication(mtm).activate();
         window.makeKeyAndOrderFront(None);
@@ -1382,7 +1559,15 @@ impl HistoryWindow {
         HistoryWindow { state }
     }
 
+    /// Refresh the overview and Markdown actions immediately, even if a
+    /// background scan started before the language changed.
+    pub fn relabel(&self) {
+        // Tile copy actions also have localized tooltips and accessibility labels.
+        self.state.rebuild();
+    }
+
     pub fn focus(&self) {
+        self.state.refresh_overview();
         NSApplication::sharedApplication(self.state.mtm).activate();
         self.state.window.makeKeyAndOrderFront(None);
     }
@@ -1422,27 +1607,20 @@ impl HistoryWindow {
         if initial {
             s.duplicates.setEnabled(true);
         }
-        let previous = s
-            .focused_index()
-            .and_then(|index| s.search.borrow().get_before_ocr(index).map(|item| (index, item.path.clone())));
-        let changed = {
-            let mut search = s.search.borrow_mut();
-            let range = search.time_range();
-            let range_changed = range != HistoryTimeRange::All && apply_time_range(&mut search, range);
-            // Always publish the snapshot, even if the time bounds just changed.
-            let items_changed = search.replace_items(items, s.limit.get());
-            range_changed || items_changed
-        };
+        let previous = s.item_at(s.focused_index());
+        let (now, start_of_day) = local_clock();
+        let (overview, changed) =
+            s.search.borrow_mut().replace_and_refresh_overview(items, s.limit.get(), now, start_of_day);
+        s.show_overview(overview);
         // Tags can change outside the visible page even when it is reusable.
         s.tags.sync(&s.search.borrow());
         s.expired.set((expired, days));
         s.update_banner();
         if changed {
-            let search = s.search.borrow();
             let focus = if let Some((index, path)) = previous {
-                Some(crate::history_keys::restore(&search, s.limit.get(), index, &path).unwrap_or(0))
+                Some(s.restored_index(index, &path))
             } else if initial
-                && !search.is_empty()
+                && !s.search.borrow().is_empty()
                 && s.window.firstResponder().is_some_and(|r| r.downcast_ref::<NSWindow>().is_some())
             {
                 // Don't steal focus from someone already typing during the initial scan.
@@ -1450,8 +1628,7 @@ impl HistoryWindow {
             } else {
                 None
             };
-            drop(search);
-            s.rebuild_at(focus);
+            s.rebuild_grid(focus);
         } else {
             s.update_selection_controls(&s.search.borrow());
             s.relayout_if_needed();

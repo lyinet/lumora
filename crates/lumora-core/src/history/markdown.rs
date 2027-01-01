@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use super::{Filter, HistoryItem, HistorySearch, SourceFile};
+use super::{Filter, HistoryItem, HistoryOverview, HistorySearch, SourceFile};
 use crate::format::format_utc;
 use crate::i18n::{format_args_into, Language, Msg};
 
@@ -61,6 +61,33 @@ impl FavoriteList {
             }
         }
         out
+    }
+}
+
+impl HistoryOverview {
+    /// Render only the two scopes and five counts. It contains no paths or
+    /// record data, so copying it cannot expose more than the visible totals.
+    pub fn markdown(self, lang: Language) -> String {
+        let title = Msg::HistoryOverviewTitle.text(lang);
+        let metric = Msg::HistoryOverviewMetric.text(lang);
+        let library = Msg::HistoryOverviewLibrary.text(lang);
+        let filtered = Msg::HistoryOverviewFiltered.text(lang);
+        let mut out = format!("# {title}\n\n| {metric} | {library} | {filtered} |\n| --- | ---: | ---: |\n");
+        let (all, current) = (self.library, self.filtered);
+        for (label, total, matches) in [
+            (Msg::HistoryOverviewTotal, all.total, current.total),
+            (Msg::HistoryOverviewFavorites, all.favorites, current.favorites),
+            (Msg::HistoryOverviewOcr, all.ocr_text, current.ocr_text),
+            (Msg::HistoryOverviewTags, all.tag_kinds, current.tag_kinds),
+            (Msg::HistoryOverviewRecent7, all.last_7_days, current.last_7_days),
+        ] {
+            writeln!(out, "| {} | {total} | {matches} |", label.text(lang)).unwrap();
+        }
+        out
+    }
+
+    pub fn summary(self, lang: Language) -> String {
+        format_args_into(Msg::HistoryOverviewSummary.text(lang), &[&self.library.total, &self.filtered.total])
     }
 }
 
@@ -196,7 +223,7 @@ fn inline(out: &mut String, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{CaptureSource, FileMeta, HistoryIndex, ItemKind};
+    use crate::history::{CaptureSource, FileMeta, HistoryIndex, HistoryStats, ItemKind};
     use std::rc::Rc;
 
     fn shot(name: &str, text: Option<&str>) -> HistoryItem {
@@ -237,6 +264,67 @@ mod tests {
             "## Favorites (2)\n\n- `z.png`\n- `a.lumora`\n\n## Not in Favorites (2)\n\n- `z.mov`\n- `a.png`\n"
         );
         assert_eq!(list.summary(Language::En), "4 total · 2 in Favorites · 2 not in Favorites");
+    }
+
+    #[test]
+    fn overview_markdown_contains_both_scopes_and_all_translated_metrics() {
+        let overview = HistoryOverview {
+            library: HistoryStats { total: 12, favorites: 7, ocr_text: 8, tag_kinds: 6, last_7_days: 9 },
+            filtered: HistoryStats { total: 5, favorites: 2, ocr_text: 3, tag_kinds: 4, last_7_days: 1 },
+        };
+        for (lang, table, summary) in [
+            (
+                Language::En,
+                concat!(
+                    "# Capture History Summary\n\n| Metric | Entire library | Current filter |\n| --- | ---: | ---: |\n",
+                    "| Total | 12 | 5 |\n| Favorites | 7 | 2 |\n| OCR text | 8 | 3 |\n",
+                    "| Distinct tags | 6 | 4 |\n| Last 7 days (local calendar) | 9 | 1 |\n",
+                ),
+                "12 in the library · 5 in the current filter",
+            ),
+            (
+                Language::ZhHans,
+                concat!(
+                    "# 截图历史概览\n\n| 指标 | 全库 | 当前筛选 |\n| --- | ---: | ---: |\n",
+                    "| 总数 | 12 | 5 |\n| 收藏数 | 7 | 2 |\n| 有 OCR 文本 | 8 | 3 |\n",
+                    "| 标签种类 | 6 | 4 |\n| 最近 7 天（本地日历） | 9 | 1 |\n",
+                ),
+                "全库 12 项 · 当前筛选 5 项",
+            ),
+            (
+                Language::ZhHant,
+                concat!(
+                    "# 截圖歷史概覽\n\n| 指標 | 全庫 | 目前篩選 |\n| --- | ---: | ---: |\n",
+                    "| 總數 | 12 | 5 |\n| 最愛數 | 7 | 2 |\n| 有 OCR 文字 | 8 | 3 |\n",
+                    "| 標籤種類 | 6 | 4 |\n| 最近 7 天（本地日曆） | 9 | 1 |\n",
+                ),
+                "全庫 12 項 · 目前篩選 5 項",
+            ),
+        ] {
+            assert_eq!(overview.markdown(lang), table);
+            assert_eq!(overview.summary(lang), summary);
+        }
+    }
+
+    #[test]
+    fn overview_copy_uses_all_hits_and_omits_record_details() {
+        let mut rows: Vec<_> = (0..245).map(|i| shot(&format!("match-{i}.png"), None)).collect();
+        rows[244].tags.insert("virtual-tag".into());
+        rows[244].ocr_text = Some("virtual-text".into());
+        rows.push(shot("other.png", None));
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "match");
+        let overview = search.overview(951_782_400, |t| t - t % 86_400);
+        assert!(overview.can_copy());
+        assert!(search.selected().is_empty());
+        search.set_query("missing");
+        assert!(!search.overview(951_782_400, |t| t - t % 86_400).can_copy());
+        for lang in Language::ALL {
+            let markdown = overview.markdown(lang);
+            assert!(markdown.contains(&format!("| {} | 246 | 245 |", Msg::HistoryOverviewTotal.text(lang))));
+            assert!(markdown.contains(&format!("| {} | 1 | 1 |", Msg::HistoryOverviewOcr.text(lang))));
+            assert!(markdown.contains(&format!("| {} | 1 | 1 |", Msg::HistoryOverviewTags.text(lang))));
+            assert!(!markdown.contains("virtual") && !markdown.contains(".png"));
+        }
     }
 
     #[test]

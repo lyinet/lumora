@@ -26,7 +26,7 @@ use lumora_core::recording::RecordingSession;
 use lumora_core::settings::Settings;
 use lumora_ui::countdown::Countdown;
 use lumora_ui::editor::EditorWindow;
-use lumora_ui::events::{CardAction, EventSink, FrozenDisplay, OnboardingAction, UiEvent};
+use lumora_ui::events::{CardAction, EventSink, FrozenDisplay, HistoryAction, OnboardingAction, UiEvent};
 use lumora_ui::onboarding::Onboarding;
 use lumora_ui::overlay::OverlayController;
 use lumora_ui::pin::PinWindow;
@@ -717,6 +717,24 @@ impl App {
         }
     }
 
+    // A worker callback can run after the next click but before drain_events
+    // assigns that click a request number.
+    pub(crate) fn pending_history_copy_or_close(&self) -> bool {
+        self.events.borrow().iter().any(|event| {
+            matches!(
+                event,
+                UiEvent::History(
+                    HistoryAction::Copy(_)
+                        | HistoryAction::CopyText(_)
+                        | HistoryAction::CopyOverview(..)
+                        | HistoryAction::CopyFavoriteList(..)
+                        | HistoryAction::CopyOcrMarkdown(_)
+                        | HistoryAction::Closed
+                )
+            )
+        })
+    }
+
     fn drain_events(self: &Rc<Self>) {
         self.drain_scheduled.set(false);
         loop {
@@ -998,6 +1016,7 @@ impl App {
         let lang = system::apply_language(self.settings.borrow().general.language);
         log::info!("language: {}", lang.tag());
         self.status.relabel();
+        self.relabel_history();
         self.update_export_progress();
         let reopen = self.settings_window.borrow_mut().take();
         if let Some(old) = reopen.filter(|w| w.is_visible()) {

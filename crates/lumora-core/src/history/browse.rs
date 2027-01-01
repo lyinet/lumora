@@ -22,6 +22,45 @@ pub enum HistoryTimeRange {
     Last30Days,
 }
 
+/// Counts for one history scope. OCR means non-blank indexed OCR text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HistoryStats {
+    pub total: usize,
+    pub favorites: usize,
+    pub ocr_text: usize,
+    pub tag_kinds: usize,
+    pub last_7_days: usize,
+}
+
+impl HistoryStats {
+    fn from_items<'a>(items: impl IntoIterator<Item = &'a HistoryItem>, recent_start: u64, now: u64) -> Self {
+        let mut stats = Self::default();
+        let mut tags = HashSet::new();
+        for item in items {
+            stats.total += 1;
+            stats.favorites += usize::from(item.favorite);
+            stats.ocr_text += usize::from(item.ocr_text.as_deref().is_some_and(|text| !text.trim().is_empty()));
+            stats.last_7_days += usize::from(item.created_at >= recent_start && item.created_at <= now);
+            tags.extend(item.tags.iter().map(String::as_str));
+        }
+        stats.tag_kinds = tags.len();
+        stats
+    }
+}
+
+/// The library-wide counts and the same counts after the active filters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HistoryOverview {
+    pub library: HistoryStats,
+    pub filtered: HistoryStats,
+}
+
+impl HistoryOverview {
+    pub fn can_copy(self) -> bool {
+        self.library.total > 0 && self.filtered.total > 0
+    }
+}
+
 impl HistoryTimeRange {
     pub const ALL: [Self; 4] = [Self::All, Self::Today, Self::Last7Days, Self::Last30Days];
 
@@ -123,6 +162,40 @@ impl HistorySearch {
 
     pub fn len(&self) -> usize {
         self.hits.len()
+    }
+
+    /// Advance the active range and count both scopes at the same instant.
+    /// The flag indicates that the window must reconcile its grid and selection.
+    pub fn refresh_overview(&mut self, now: u64, start_of_day: impl Fn(u64) -> u64) -> (HistoryOverview, bool) {
+        let bounds = self.time_range().bounds(now, &start_of_day);
+        let changed = self.rescan_time_bounds(bounds);
+        (self.overview(now, start_of_day), changed)
+    }
+
+    /// Publish a snapshot with the current time bounds in one pass. Reconciling
+    /// selections under the old upper bound first could drop a still-visible path
+    /// when its timestamp was updated between snapshots.
+    pub fn replace_and_refresh_overview(
+        &mut self,
+        items: Rc<Vec<HistoryItem>>,
+        limit: usize,
+        now: u64,
+        start_of_day: impl Fn(u64) -> u64,
+    ) -> (HistoryOverview, bool) {
+        let bounds = self.time_range().bounds(now, &start_of_day);
+        let changed = self.replace_items_with_bounds(items, limit, bounds);
+        (self.overview(now, start_of_day), changed)
+    }
+
+    /// Count the complete snapshot separately from the current filtered hits.
+    /// Live windows use `refresh_overview` to advance relative filters first.
+    /// The seven-day window includes today and the previous six local dates.
+    pub fn overview(&self, now: u64, start_of_day: impl Fn(u64) -> u64) -> HistoryOverview {
+        let recent_start = HistoryTimeRange::Last7Days.bounds(now, start_of_day).map_or(0, |(start, _)| start);
+        HistoryOverview {
+            library: HistoryStats::from_items(self.items.iter(), recent_start, now),
+            filtered: HistoryStats::from_items(self.hits.iter().map(|&i| &self.items[i]), recent_start, now),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -336,8 +409,22 @@ impl HistorySearch {
             return false;
         }
         self.filters.time_range = range;
+        self.rescan_time_bounds(bounds);
+        true
+    }
+
+    fn rescan_time_bounds(&mut self, bounds: Option<(u64, u64)>) -> bool {
+        if self.time_bounds == bounds {
+            return false;
+        }
         self.time_bounds = bounds;
+        // A later upper bound alone needn't disturb the focused grid. Compare
+        // identities within this snapshot, since equal counts can hide a swap.
+        let previous = std::mem::take(&mut self.hits);
         self.rescan();
+        if previous == self.hits {
+            return false;
+        }
         self.selected.retain(|path| self.hits.iter().any(|&i| self.items[i].path == *path));
         true
     }
@@ -433,16 +520,26 @@ impl HistorySearch {
     /// Replace the snapshot even when the displayed cells can be reused.
     /// Return true when their content, order, count or empty state may differ.
     pub fn replace_items(&mut self, items: Rc<Vec<HistoryItem>>, limit: usize) -> bool {
+        self.replace_items_with_bounds(items, limit, self.time_bounds)
+    }
+
+    fn replace_items_with_bounds(
+        &mut self,
+        items: Rc<Vec<HistoryItem>>,
+        limit: usize,
+        time_bounds: Option<(u64, u64)>,
+    ) -> bool {
         let inserted = !self.ocr_insertions.is_empty();
         self.ocr_insertions.clear();
         if Rc::ptr_eq(&self.items, &items) {
             // Even an unchanged empty grid may need to leave the loading state.
-            return inserted || self.is_empty();
+            let hits_changed = self.rescan_time_bounds(time_bounds);
+            return inserted || hits_changed || self.is_empty();
         }
         let mut next = Self {
             items,
             filters: std::mem::take(&mut self.filters),
-            time_bounds: self.time_bounds,
+            time_bounds,
             terms: std::mem::take(&mut self.terms),
             ..Self::default()
         };
@@ -971,6 +1068,222 @@ mod tests {
         }
         assert_eq!(HistoryTimeRange::Last30Days.bounds(1, local_midnight), Some((0, 1)));
         assert_eq!(HistoryTimeRange::All.bounds(0, |_| unreachable!()), None);
+    }
+
+    #[test]
+    fn overview_counts_full_library_and_all_filtered_pages() {
+        let now = 1_800_000_000;
+        let mut rows = Vec::with_capacity(300);
+        for i in 0..300 {
+            let mut row = timed_item(
+                &format!("{}-{i}.png", if i % 2 == 0 { "match" } else { "hidden" }),
+                ItemKind::Screenshot,
+                now,
+            );
+            row.favorite = i % 4 == 0;
+            if i % 6 == 0 {
+                row.ocr_text = Some("indexed text".into());
+            } else if i % 5 == 0 {
+                row.ocr_text = Some(" \t\n\u{3000}".into());
+            }
+            row.tags.insert(format!("group-{}", i % 4));
+            rows.push(row);
+        }
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::Screenshots, "match");
+        assert_eq!(search.thumbnail_rows(120).count(), 120);
+        search.set_selected(0, true);
+        let overview = search.overview(now, local_midnight);
+        assert_eq!(
+            overview.library,
+            HistoryStats { total: 300, favorites: 75, ocr_text: 50, tag_kinds: 4, last_7_days: 300 }
+        );
+        assert_eq!(
+            overview.filtered,
+            HistoryStats { total: 150, favorites: 75, ocr_text: 50, tag_kinds: 2, last_7_days: 150 }
+        );
+        assert!(overview.can_copy());
+        assert_eq!(search.selected().len(), 1);
+        search.set_all_selected(true);
+        assert_eq!(search.overview(now, local_midnight), overview);
+        search.set_query("missing");
+        let empty = search.overview(now, local_midnight);
+        assert_eq!(empty.library, overview.library);
+        assert_eq!(empty.filtered, HistoryStats::default());
+        assert!(!empty.can_copy());
+        search.reset_filters();
+        assert_eq!(search.overview(now, local_midnight).filtered, overview.library);
+    }
+
+    #[test]
+    fn overview_advances_relative_filters_and_selection_across_local_midnight() {
+        let yesterday = local_midnight(1_800_000_000);
+        for hours in [23, 24, 25] {
+            let today = yesterday + hours * 3600;
+            let midnight = |t| {
+                if t >= today {
+                    today
+                } else if t >= yesterday {
+                    yesterday
+                } else {
+                    local_midnight(t)
+                }
+            };
+            for (range, previous) in
+                [(HistoryTimeRange::Today, 0), (HistoryTimeRange::Last7Days, 6), (HistoryTimeRange::Last30Days, 29)]
+            {
+                let first = yesterday - previous * super::super::DAY;
+                let mut new = timed_item("match-new.png", ItemKind::Screenshot, today);
+                new.favorite = true;
+                let rows = vec![
+                    timed_item("match-future.png", ItemKind::Screenshot, today + 1),
+                    timed_item("other.png", ItemKind::Screenshot, today),
+                    new,
+                    timed_item("match-old.png", ItemKind::Screenshot, first),
+                ];
+                let mut search = HistorySearch::new(Rc::new(rows), Filter::Screenshots, "match");
+                search.set_time_range(range, today - 1, midnight);
+                search.set_all_selected(true);
+                assert_eq!(search.selected().len(), 1);
+                let (overview, changed) = search.refresh_overview(today, midnight);
+                assert!(changed);
+                assert_eq!(overview.library.total, 4);
+                assert_eq!(
+                    overview.filtered,
+                    HistoryStats { total: 1, favorites: 1, last_7_days: 1, ..HistoryStats::default() }
+                );
+                assert_eq!(search.get(0).unwrap().file_name(), "match-new.png");
+                assert!(search.selected().is_empty());
+                assert_eq!(search.refresh_overview(today, midnight), (overview, false));
+                search.set_all_selected(true);
+                let (later, changed) = search.refresh_overview(today + 1, midnight);
+                assert!(changed);
+                assert_eq!(later.filtered.total, 2);
+                assert_eq!(search.refresh_overview(today + 2, midnight), (later, false));
+                assert!(search.selected().contains(&search.get(1).unwrap().path));
+            }
+        }
+    }
+
+    #[test]
+    fn overview_today_can_become_empty_without_a_new_snapshot() {
+        let today = local_midnight(1_800_000_000);
+        let rows = vec![timed_item("yesterday.png", ItemKind::Screenshot, today - 1)];
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "");
+        search.set_time_range(HistoryTimeRange::Today, today - 1, local_midnight);
+        search.set_all_selected(true);
+        let (overview, changed) = search.refresh_overview(today, local_midnight);
+        assert!(changed && search.is_empty() && search.selected().is_empty());
+        assert_eq!(overview.library.last_7_days, 1);
+        assert_eq!(overview.filtered, HistoryStats::default());
+        assert!(!overview.can_copy());
+        search.set_time_range(HistoryTimeRange::All, today, local_midnight);
+        assert!(search.selected().is_empty());
+        let (all, changed) = search.refresh_overview(today + 7 * super::super::DAY, local_midnight);
+        assert!(!changed);
+        assert_eq!(all.filtered, all.library);
+        assert_eq!(all.filtered.total, 1);
+        assert_eq!(all.filtered.last_7_days, 0);
+    }
+
+    #[test]
+    fn overview_refreshes_offscreen_counts_even_when_the_first_page_is_reused() {
+        let now = 1_800_000_000;
+        let mut rows: Vec<_> =
+            (0..245).map(|i| timed_item(&format!("shot-{i}.png"), ItemKind::Screenshot, now)).collect();
+        rows.push(timed_item("movie.mov", ItemKind::Recording, 0));
+        let mut search = HistorySearch::new(Rc::new(rows.clone()), Filter::Screenshots, "");
+        assert_eq!(search.overview(now, local_midnight).library.favorites, 0);
+        rows[244].favorite = true;
+        rows[244].tags.insert("shared".into());
+        rows[244].ocr_text = Some(" indexed ".into());
+        rows[245].favorite = true;
+        rows[245].tags.extend(["shared".into(), "movie".into()]);
+        let (overview, changed) = search.replace_and_refresh_overview(Rc::new(rows), 120, now, local_midnight);
+        assert!(!changed);
+        assert_eq!(
+            overview.library,
+            HistoryStats { total: 246, favorites: 2, ocr_text: 1, tag_kinds: 2, last_7_days: 245 }
+        );
+        assert_eq!(
+            overview.filtered,
+            HistoryStats { total: 245, favorites: 1, ocr_text: 1, tag_kinds: 1, last_7_days: 245 }
+        );
+    }
+
+    #[test]
+    fn overview_recounts_shared_ocr_patches_even_if_the_grid_is_unchanged() {
+        let now = 1_800_000_000;
+        for query in ["", "ready"] {
+            let mut snapshot = Rc::new(vec![
+                timed_item("a.png", ItemKind::Screenshot, now),
+                timed_item("b.png", ItemKind::Screenshot, now),
+            ]);
+            let mut search = HistorySearch::new(snapshot.clone(), Filter::All, query);
+            search.set_time_range(HistoryTimeRange::Today, now, local_midnight);
+            assert_eq!(search.overview(now, local_midnight).library.ocr_text, 0);
+            let patch = OcrPatch(vec![(0, snapshot[0].clone(), "ready".into()), (1, snapshot[1].clone(), "  ".into())]);
+            assert!(search.try_patch_ocr(&mut snapshot, patch));
+            let (overview, changed) = search.replace_and_refresh_overview(snapshot, 120, now, local_midnight);
+            assert_eq!(changed, !query.is_empty());
+            assert_eq!(overview.library.ocr_text, 1);
+            assert_eq!(overview.filtered.ocr_text, 1);
+            assert_eq!(overview.filtered.total, if query.is_empty() { 2 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn overview_publishing_the_same_snapshot_still_advances_the_range() {
+        let today = local_midnight(1_800_000_000);
+        let mut new = timed_item("new.png", ItemKind::Screenshot, today);
+        new.favorite = true;
+        let snapshot = Rc::new(vec![new, timed_item("old.png", ItemKind::Screenshot, today - 1)]);
+        let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "");
+        search.set_time_range(HistoryTimeRange::Today, today - 1, local_midnight);
+        search.set_all_selected(true);
+        let (overview, changed) = search.replace_and_refresh_overview(snapshot.clone(), 120, today, local_midnight);
+        assert!(changed);
+        assert_eq!(overview.filtered.total, 1);
+        assert_eq!(overview.filtered.favorites, 1);
+        assert!(search.selected().is_empty());
+        assert_eq!(search.get(0), Some(&snapshot[0]));
+        assert_eq!(search.replace_and_refresh_overview(snapshot, 120, today + 1, local_midnight), (overview, false));
+    }
+
+    #[test]
+    fn overview_recent_seven_days_uses_local_date_boundaries() {
+        let yesterday = local_midnight(1_800_000_000);
+        let first = yesterday - 5 * super::super::DAY;
+        for hours in [23, 24, 25] {
+            let today = yesterday + hours * 3600;
+            let now = today + 3600;
+            let midnight = |t| {
+                if t >= today {
+                    today
+                } else if t >= yesterday {
+                    yesterday
+                } else {
+                    local_midnight(t)
+                }
+            };
+            let rows = vec![
+                timed_item("included-start.png", ItemKind::Screenshot, first),
+                timed_item("before-boundary.png", ItemKind::Screenshot, first - 1),
+                timed_item("included-now.png", ItemKind::Screenshot, now),
+                timed_item("future.png", ItemKind::Screenshot, now + 1),
+            ];
+            let search = HistorySearch::new(Rc::new(rows), Filter::All, "included");
+            let overview = search.overview(now, midnight);
+            assert_eq!(overview.library.last_7_days, 2);
+            assert_eq!(overview.filtered.last_7_days, 2);
+            assert_eq!(overview.filtered.total, 2);
+        }
+    }
+
+    #[test]
+    fn empty_overview_has_zero_scopes_and_cannot_copy() {
+        let overview = HistorySearch::default().overview(1_800_000_000, local_midnight);
+        assert_eq!(overview, HistoryOverview::default());
+        assert!(!overview.can_copy());
     }
 
     #[test]

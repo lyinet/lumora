@@ -34,7 +34,7 @@ mod markdown;
 mod saved_filters;
 mod text;
 mod thumbnails;
-pub use browse::{HistorySearch, HistoryTimeRange, ThumbnailCache};
+pub use browse::{HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, ThumbnailCache};
 pub use cleanup::CleanupPreview;
 pub use markdown::{ocr_markdown, ocr_markdown_copy, ocr_markdown_export, FavoriteList, OcrMarkdown};
 pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};

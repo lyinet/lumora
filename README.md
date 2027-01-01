@@ -106,6 +106,10 @@ Each style adjustment is one undo step. By default Lumora saves an editable `.lu
 - **Capture Text** copies recognised text using Vision on your Mac. Recover a table as Markdown or CSV, restore indentation in code or make a checklist. Summaries and translation require AI Writing.
 - **Smart Redact** (<kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>R</kbd> in the editor) detects faces and sensitive text such as email addresses, phone numbers, IDs and credentials locally. Pixelate or blur matches in one undoable group. Choose categories and automatic redaction in **Settings → Capture**. Review the result before sharing.
 - **Capture History** searches saved captures by file name and screenshot text. Reopen the editable document when available. Choose **Text only** to search OCR results. Click **Copy Text** or press **⌘⇧C** on a focused image to copy its text.
+- In **Capture History**, the two rows below the search bar compare **Entire library** with **Current filter**. Each row counts all items, favorites, items with nonblank indexed OCR text, distinct tag names and captures from the last 7 days. This period runs from local midnight six days ago through now. Counts include matches on every page, regardless of selection.
+  - Click **Copy Summary** to copy both rows as a Markdown table. It contains only labels and counts, with no file names, paths, tag names or OCR text. Copying leaves history unchanged. The button is disabled when the library is empty or no items match.
+  - The window checks the local time every minute and again when you click **Copy Summary**, **Copy List** or **Copy OCR**. Results and counts update together. Only selections still in range stay checked. If **Today** becomes empty, copying is disabled and the clipboard stays unchanged.
+  - Changing languages updates the copy buttons and their help in the open window. **Copy Summary** and **Copy List** use the language selected when you clicked. The notification uses the current language. A newer history copy request, closing the window or a clipboard change cancels a pending write.
 - **Capture time** in Capture History defaults to **All time**. **Today** starts at the beginning of the current day in the Mac’s local time zone, the same one used on history cards. **Last 7 days** includes today and the previous 6 calendar days. **Last 30 days** includes today and the previous 29. All three date filters include both the start of the first day and the current time, even when the clocks change.
   - The count includes every capture that matches the range and all active filters, including type, **Favorites only**, tag, file name or OCR search, and **Text only**. Changing the range keeps the other filters and any selections still in view. Hidden items stay deselected when you return to **All time**.
   - If no captures match, **Show all captures** clears all filters. Reopening Capture History or restarting Lumora restores **All time**.
@@ -242,6 +246,12 @@ Run the same platform-independent tests as the Linux CI job.
 
 ```sh
 cargo test --locked -p lumora-core -p lumora-ui -p lumora-capture -p lumora-ai
+```
+
+Use a freshly built `lumora-core` library to test Capture History offline with a simulated clock, window and clipboard. The test runs without AppKit or real captures.
+
+```sh
+bash scripts/test_history_overview.sh target/debug/liblumora_core.rlib target/debug/deps
 ```
 
 With the Apple targets installed, you can also type-check the app from another host.

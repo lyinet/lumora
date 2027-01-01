@@ -21,7 +21,7 @@ use lumora_capture::image::Thumbnailer;
 use lumora_core::history::{
     self, CaptureSource, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, NameMatcher, OcrPatch,
 };
-use lumora_core::i18n::{language, tr, trf, Msg};
+use lumora_core::i18n::{language, tr, trf, Language, Msg};
 use lumora_core::lumora_doc;
 use lumora_ui::events::{HistoryAction, ThumbRequest};
 use lumora_ui::history_window::{HistoryThumbnails, HistoryWindow};
@@ -226,6 +226,12 @@ impl App {
     /// Whether the history window is open.
     pub fn history_open(&self) -> bool {
         self.history.borrow().window.is_some()
+    }
+
+    pub(crate) fn relabel_history(&self) {
+        if let Some(window) = self.history.borrow().window.as_ref() {
+            window.relabel();
+        }
     }
 
     /// Status menu / ⌥⇧H: open (or bring forward) the history window.
@@ -563,7 +569,8 @@ impl App {
                 let sources = lumora_core::export::selected_sources(&self.history.borrow().snapshot, paths);
                 self.choose_export_folder(count - sources.len(), sources);
             }
-            HistoryAction::CopyFavoriteList(list) => self.history_copy_favorite_list(list),
+            HistoryAction::CopyFavoriteList(list, lang) => self.history_copy_favorite_list(list, lang),
+            HistoryAction::CopyOverview(overview, lang) => self.history_copy_overview(overview, lang),
             HistoryAction::CopyOcrMarkdown(paths) => self.history_copy_ocr_markdown(paths),
             HistoryAction::ExportOcrMarkdown(paths) => self.history_export_ocr_markdown(paths),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
@@ -599,18 +606,39 @@ impl App {
         });
     }
 
-    fn history_copy_favorite_list(&self, list: history::FavoriteList) {
-        let lang = language();
+    fn history_copy_favorite_list(&self, list: history::FavoriteList, lang: Language) {
+        // Freeze clipboard text at request time. Resolve both parts of the
+        // notification together when the winning write actually succeeds.
         let can_copy = self.history_copy_guard();
         user_initiated().exec_async(move || {
             let markdown = list.markdown(lang);
-            let summary = list.summary(lang);
             on_main(move |app| {
                 if !can_copy(app) {
                     return;
                 }
                 if lumora_capture::clipboard::copy_text(&markdown) {
-                    app.notify(Notice::Success(Msg::HistoryListCopied), Some(summary));
+                    app.notify(Notice::Success(Msg::HistoryListCopied), Some(list.summary(language())));
+                } else {
+                    app.notify(Notice::Warning(Msg::TextCopyFailed), None);
+                }
+            });
+        });
+    }
+
+    fn history_copy_overview(&self, overview: history::HistoryOverview, lang: Language) {
+        if !overview.can_copy() {
+            self.notify(Notice::Warning(Msg::HistoryOverviewCopyNone), None);
+            return;
+        }
+        let can_copy = self.history_copy_guard();
+        user_initiated().exec_async(move || {
+            let markdown = overview.markdown(lang);
+            on_main(move |app| {
+                if !can_copy(app) {
+                    return;
+                }
+                if lumora_capture::clipboard::copy_text(&markdown) {
+                    app.notify(Notice::Success(Msg::HistoryOverviewCopied), Some(overview.summary(language())));
                 } else {
                     app.notify(Notice::Warning(Msg::TextCopyFailed), None);
                 }
@@ -822,7 +850,9 @@ impl App {
         };
         let clipboard = lumora_capture::clipboard::change_count();
         move |app| {
-            app.history.borrow().copy_request == request && lumora_capture::clipboard::change_count() == clipboard
+            app.history.borrow().copy_request == request
+                && !app.pending_history_copy_or_close()
+                && lumora_capture::clipboard::change_count() == clipboard
         }
     }
 
