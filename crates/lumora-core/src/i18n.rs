@@ -748,6 +748,13 @@ messages! {
     HistoryExport => "Export…", "导出…", "匯出…";
     HistoryFavoriteSelected => "Favorite Selected", "收藏所选", "加入所選最愛";
     HistoryUnfavoriteSelected => "Unfavorite Selected", "取消所选收藏", "取消所選最愛";
+    HistoryCopyList => "Copy List", "复制清单", "複製清單";
+    HistoryCopyListHelp => "Copy selected file names as a Markdown list grouped by favorite status.", "将所选文件名按是否收藏分组，复制为 Markdown 清单。", "將所選檔案名稱依是否加入最愛分組，複製為 Markdown 清單。";
+    HistoryCopyListNone => "Select captures to copy a Markdown list grouped by favorite status.", "请勾选项目以复制按收藏状态分组的 Markdown 清单。", "請勾選項目以複製依最愛狀態分組的 Markdown 清單。";
+    HistoryListFavorites => "Favorites ({0})", "已收藏（{0}）", "已加入最愛（{0}）";
+    HistoryListOthers => "Not in Favorites ({0})", "未收藏（{0}）", "未加入最愛（{0}）";
+    HistoryListCopied => "Markdown list copied", "已复制 Markdown 清单", "已複製 Markdown 清單";
+    HistoryListSummary => "{0} total · {1} in Favorites · {2} not in Favorites", "共 {0} 项 · 已收藏 {1} 项 · 未收藏 {2} 项", "共 {0} 項 · 已加入最愛 {1} 項 · 未加入最愛 {2} 項";
     HistoryExportOcr => "Export OCR Markdown…", "导出 OCR Markdown…", "匯出 OCR Markdown…";
     HistoryCopyOcr => "Copy OCR", "复制 OCR", "複製 OCR";
     HistoryCopyOcrHelp => "Copy the selected screenshots’ indexed text as Markdown in display order. Skip screenshots without text.", "按显示顺序将所选截图已索引的文字复制为 Markdown，跳过无文字的截图。", "依顯示順序將所選截圖已建立索引的文字複製為 Markdown，略過沒有文字的截圖。";

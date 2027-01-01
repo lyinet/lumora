@@ -199,6 +199,7 @@ struct State {
     selection_label: Retained<NSTextField>,
     select_all: Retained<NSButton>,
     favorite_selected: Retained<NSButton>,
+    copy_list: Retained<NSButton>,
     ocr_copy_selected: Retained<NSButton>,
     ocr_export_selected: Retained<NSButton>,
     ocr_export_busy: Cell<bool>,
@@ -339,17 +340,19 @@ impl State {
     fn update_selection_summary(&self, visible: &HistorySearch) {
         let selected_count = visible.selected().len();
         let all_visible = visible.all_selected();
-        let has_selection = visible.ocr_selection().is_some();
+        let has_selection = selected_count > 0;
         let label = if has_selection {
             trf(Msg::HistorySelectedCount, &[&selected_count])
         } else {
             tr(Msg::HistoryOcrSelectHint).to_owned()
         };
         self.selection_label.setStringValue(&NSString::from_str(&label));
-        for (button, help) in
-            [(&self.ocr_copy_selected, Msg::HistoryCopyOcrHelp), (&self.ocr_export_selected, Msg::HistoryOcrHelp)]
-        {
-            let help = NSString::from_str(tr(if has_selection { help } else { Msg::HistoryOcrNone }));
+        for (button, help, empty) in [
+            (&self.copy_list, Msg::HistoryCopyListHelp, Msg::HistoryCopyListNone),
+            (&self.ocr_copy_selected, Msg::HistoryCopyOcrHelp, Msg::HistoryOcrNone),
+            (&self.ocr_export_selected, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
+        ] {
+            let help = NSString::from_str(tr(if has_selection { help } else { empty }));
             button.setToolTip(Some(&help));
             button.setAccessibilityHelp(Some(&help));
         }
@@ -363,12 +366,13 @@ impl State {
         } else {
             Msg::HistoryFavoriteSelected
         })));
-        self.favorite_selected.setEnabled(selected_count > 0);
-        self.tags.set_editable(selected_count > 0);
+        self.favorite_selected.setEnabled(has_selection);
+        self.tags.set_editable(has_selection);
+        self.copy_list.setEnabled(has_selection);
         self.ocr_copy_selected.setEnabled(has_selection);
         self.ocr_export_selected.setEnabled(has_selection && !self.ocr_export_busy.get());
-        self.export_selected.setEnabled(selected_count > 0);
-        self.trash_selected.setEnabled(selected_count > 0);
+        self.export_selected.setEnabled(has_selection);
+        self.trash_selected.setEnabled(has_selection);
     }
 
     fn update_selection_controls(&self, visible: &HistorySearch) {
@@ -474,6 +478,13 @@ impl State {
         drop(search);
         if !paths.is_empty() {
             self.emit(HistoryAction::SetFavorites { favorite, paths });
+        }
+    }
+
+    fn copy_favorite_list(&self) {
+        let list = self.search.borrow().favorite_list();
+        if let Some(list) = list {
+            self.emit(HistoryAction::CopyFavoriteList(list));
         }
     }
 
@@ -1023,20 +1034,24 @@ impl HistoryWindow {
         let tags = tags::TagControls::new(mtm, &filter_target_slot, &content, tag_x, w, h - TOOLBAR);
 
         // Batch actions live below the filters and tag editor.
-        let selection_bar =
-            NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, h - TOOLBAR - SELECT_BAR, w, SELECT_BAR)));
-        selection_bar.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
-        selection_bar.setWantsLayer(true);
-        if let Some(l) = selection_bar.layer() {
-            l.setBackgroundColor(Some(&NSColor::controlAccentColor().colorWithAlphaComponent(0.08).CGColor()));
-        }
         let selection_label = NSTextField::labelWithString(&NSString::from_str(tr(Msg::HistoryOcrSelectHint)), mtm);
         selection_label.setFont(Some(&NSFont::systemFontOfSize_weight(typography::BODY, weight::MEDIUM)));
         selection_label.setTextColor(Some(&NSColor::labelColor()));
         selection_label.sizeToFit();
-        let hint_w = selection_label.frame().size.width.ceil();
+        // A multi-page count can be wider than the translated empty hint.
+        let hint_w = selection_label.frame().size.width.ceil().max(112.0);
         selection_label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-        selection_bar.addSubview(&selection_label);
+
+        // Reserve the wider title for buttons that change with the selection.
+        let toggle_width = |button: &NSButton, alternate| {
+            let title = button.title();
+            button.setTitle(&NSString::from_str(tr(alternate)));
+            button.sizeToFit();
+            let width = button.frame().size.width;
+            button.setTitle(&title);
+            button.sizeToFit();
+            width.max(button.frame().size.width).ceil()
+        };
 
         let slot = filter_target_slot.clone();
         let select_all_target = ActionTarget::new(mtm, move |_| {
@@ -1055,8 +1070,7 @@ impl HistoryWindow {
             )
         };
         select_all.setBezelStyle(NSBezelStyle::Push);
-        select_all.sizeToFit();
-        let select_w = select_all.frame().size.width.max(112.0);
+        let select_w = toggle_width(&select_all, Msg::HistoryDeselectAll);
 
         let slot = filter_target_slot.clone();
         let export_target = ActionTarget::new(mtm, move |_| {
@@ -1077,14 +1091,14 @@ impl HistoryWindow {
         export_selected.sizeToFit();
         let export_w = export_selected.frame().size.width.max(88.0);
 
-        let ocr_button = |title, action: fn(&State)| {
+        let markdown_button = |title, action: fn(&State)| {
             let slot = filter_target_slot.clone();
             let target = ActionTarget::new(mtm, move |_| {
                 if let Some(s) = slot.borrow().upgrade() {
                     action(&s);
                 }
             });
-            // SAFETY: both targets are retained in _bar_targets.
+            // SAFETY: the window retains each target in _bar_targets.
             let button = unsafe {
                 NSButton::buttonWithTitle_target_action(
                     &NSString::from_str(tr(title)),
@@ -1095,16 +1109,17 @@ impl HistoryWindow {
             };
             button.setBezelStyle(NSBezelStyle::Push);
             button.sizeToFit();
-            button.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
             button.setEnabled(false);
-            selection_bar.addSubview(&button);
             (button, target)
         };
-        let (ocr_copy_selected, ocr_copy_target) = ocr_button(Msg::HistoryCopyOcr, |s| {
+        let (copy_list, copy_list_target) = markdown_button(Msg::HistoryCopyList, State::copy_favorite_list);
+        let list_w = copy_list.frame().size.width.ceil();
+        let (ocr_copy_selected, ocr_copy_target) = markdown_button(Msg::HistoryCopyOcr, |s| {
             s.ocr_selection_action(HistoryAction::CopyOcrMarkdown);
         });
         let ocr_copy_w = ocr_copy_selected.frame().size.width.ceil();
-        let (ocr_export_selected, ocr_export_target) = ocr_button(Msg::HistoryExportOcr, State::export_ocr_selection);
+        let (ocr_export_selected, ocr_export_target) =
+            markdown_button(Msg::HistoryExportOcr, State::export_ocr_selection);
         let ocr_export_w = ocr_export_selected.frame().size.width.max(132.0);
 
         let slot = filter_target_slot.clone();
@@ -1123,8 +1138,7 @@ impl HistoryWindow {
             )
         };
         favorite_selected.setBezelStyle(NSBezelStyle::Push);
-        favorite_selected.sizeToFit();
-        let favorite_w = favorite_selected.frame().size.width.max(128.0);
+        let favorite_w = toggle_width(&favorite_selected, Msg::HistoryUnfavoriteSelected);
 
         let slot = filter_target_slot.clone();
         let trash_selected_target = ActionTarget::new(mtm, move |_| {
@@ -1147,33 +1161,45 @@ impl HistoryWindow {
         trash_selected.setBezelStyle(NSBezelStyle::Push);
         trash_selected.sizeToFit();
         let trash_w = trash_selected.frame().size.width.max(142.0);
-        trash_selected.setFrame(cg_rect(Rect::new(w - PAD - trash_w, 5.0, trash_w, 30.0)));
-        let export_x = w - PAD - trash_w - 8.0 - export_w;
-        let ocr_export_x = export_x - 8.0 - ocr_export_w;
-        let ocr_copy_x = ocr_export_x - 8.0 - ocr_copy_w;
-        let favorite_x = ocr_copy_x - 8.0 - favorite_w;
-        let select_x = favorite_x - 8.0 - select_w;
-        // Keep the localized empty-selection hint visible beside all actions.
-        let bar_min_w = w - select_x + PAD + 8.0 + hint_w;
-        window.setContentMinSize(CGSize::new(min_w.max(bar_min_w), MIN_H));
+        let actions = [
+            (&select_all, select_w),
+            (&favorite_selected, favorite_w),
+            (&copy_list, list_w),
+            (&ocr_copy_selected, ocr_copy_w),
+            (&ocr_export_selected, ocr_export_w),
+            (&export_selected, export_w),
+            (&trash_selected, trash_w),
+        ];
+        // Lay out at the measured minimum even when the initial window is
+        // narrower. AppKit can then resize the label without covering a button.
+        let actions_w: f64 = actions.iter().map(|(_, width)| width + 8.0).sum();
+        let min_w = min_w.max(2.0 * PAD + hint_w + actions_w);
+        let bar_w = w.max(min_w);
+        window.setContentMinSize(CGSize::new(min_w, MIN_H));
         window.setFrameAutosaveName(&NSString::from_str("LumoraHistoryWindow"));
-        selection_label.setFrame(cg_rect(Rect::new(PAD, 11.0, (select_x - PAD - 8.0).max(0.0), 18.0)));
-        select_all.setFrame(cg_rect(Rect::new(select_x, 5.0, select_w, 30.0)));
-        favorite_selected.setFrame(cg_rect(Rect::new(favorite_x, 5.0, favorite_w, 30.0)));
-        ocr_copy_selected.setFrame(cg_rect(Rect::new(ocr_copy_x, 5.0, ocr_copy_w, 30.0)));
-        ocr_export_selected.setFrame(cg_rect(Rect::new(ocr_export_x, 5.0, ocr_export_w, 30.0)));
-        export_selected.setFrame(cg_rect(Rect::new(export_x, 5.0, export_w, 30.0)));
-        export_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-        export_selected.setEnabled(false);
-        favorite_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        let selection_bar = NSView::initWithFrame(
+            NSView::alloc(mtm),
+            cg_rect(Rect::new(0.0, h - TOOLBAR - SELECT_BAR, bar_w, SELECT_BAR)),
+        );
+        selection_bar.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
+        selection_bar.setWantsLayer(true);
+        if let Some(l) = selection_bar.layer() {
+            l.setBackgroundColor(Some(&NSColor::controlAccentColor().colorWithAlphaComponent(0.08).CGColor()));
+        }
+        let label_w = bar_w - 2.0 * PAD - actions_w;
+        selection_label.setFrame(cg_rect(Rect::new(PAD, 11.0, label_w, 18.0)));
+        selection_bar.addSubview(&selection_label);
+        let mut x = PAD + label_w;
+        for (button, width) in actions {
+            x += 8.0;
+            button.setFrame(cg_rect(Rect::new(x, 5.0, width, 30.0)));
+            button.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+            selection_bar.addSubview(button);
+            x += width;
+        }
         favorite_selected.setEnabled(false);
-        selection_bar.addSubview(&export_selected);
-        selection_bar.addSubview(&favorite_selected);
-        select_all.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-        trash_selected.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        export_selected.setEnabled(false);
         trash_selected.setEnabled(false);
-        selection_bar.addSubview(&select_all);
-        selection_bar.addSubview(&trash_selected);
         selection_bar.setHidden(true);
         content.addSubview(&selection_bar);
 
@@ -1290,6 +1316,7 @@ impl HistoryWindow {
             selection_label,
             select_all,
             favorite_selected,
+            copy_list,
             ocr_copy_selected,
             ocr_export_selected,
             ocr_export_busy: Cell::new(false),
@@ -1323,6 +1350,7 @@ impl HistoryWindow {
                 search_target,
                 select_all_target,
                 favorite_target,
+                copy_list_target,
                 ocr_copy_target,
                 ocr_export_target,
                 export_target,
@@ -1339,6 +1367,10 @@ impl HistoryWindow {
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         *state._delegate.borrow_mut() = Some(delegate);
         window.setContentView(Some(&content));
+        let size = content.frame().size;
+        if size.width < min_w {
+            window.setContentSize(CGSize::new(min_w, size.height));
+        }
         state.update_banner();
         state.rebuild();
 

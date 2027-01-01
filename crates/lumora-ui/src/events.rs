@@ -286,6 +286,8 @@ pub enum HistoryAction {
     Delete(std::path::PathBuf),
     /// Export the selected history rows, including paged-out matches.
     ExportMany(std::collections::HashSet<std::path::PathBuf>),
+    /// File names grouped by the stars visible when the user clicked Copy List.
+    CopyFavoriteList(lumora_core::history::FavoriteList),
     /// Copy indexed screenshot text in display order, skipping empty entries.
     CopyOcrMarkdown(std::collections::HashSet<std::path::PathBuf>),
     /// Export OCR text from selected rows into one Markdown file.

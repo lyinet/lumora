@@ -563,6 +563,7 @@ impl App {
                 let sources = lumora_core::export::selected_sources(&self.history.borrow().snapshot, paths);
                 self.choose_export_folder(count - sources.len(), sources);
             }
+            HistoryAction::CopyFavoriteList(list) => self.history_copy_favorite_list(list),
             HistoryAction::CopyOcrMarkdown(paths) => self.history_copy_ocr_markdown(paths),
             HistoryAction::ExportOcrMarkdown(paths) => self.history_export_ocr_markdown(paths),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
@@ -593,6 +594,25 @@ impl App {
                     Ok(snapshot) if app.history_open() => app.history_loaded(snapshot),
                     Ok(_) => {}
                     Err(_) => app.notify(Notice::Error(failure), None),
+                }
+            });
+        });
+    }
+
+    fn history_copy_favorite_list(&self, list: history::FavoriteList) {
+        let lang = language();
+        let can_copy = self.history_copy_guard();
+        user_initiated().exec_async(move || {
+            let markdown = list.markdown(lang);
+            let summary = list.summary(lang);
+            on_main(move |app| {
+                if !can_copy(app) {
+                    return;
+                }
+                if lumora_capture::clipboard::copy_text(&markdown) {
+                    app.notify(Notice::Success(Msg::HistoryListCopied), Some(summary));
+                } else {
+                    app.notify(Notice::Warning(Msg::TextCopyFailed), None);
                 }
             });
         });

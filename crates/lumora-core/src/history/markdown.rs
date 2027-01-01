@@ -1,12 +1,73 @@
-//! One local Markdown document in history order, using indexed text only.
+//! Markdown from the history selection: grouped file names or indexed OCR.
 
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use super::{Filter, HistoryItem, SourceFile};
+use super::{Filter, HistoryItem, HistorySearch, SourceFile};
 use crate::format::format_utc;
 use crate::i18n::{format_args_into, Language, Msg};
+
+/// A nonempty snapshot of the checked file names. No directories, tags,
+/// source metadata or OCR text need to travel with the clipboard request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FavoriteList {
+    favorites: Vec<String>,
+    others: Vec<String>,
+}
+
+impl HistorySearch {
+    /// Walk the filtered results, including pages not yet drawn. A path is
+    /// counted once, but distinct captures with the same name both belong.
+    pub fn favorite_list(&self) -> Option<FavoriteList> {
+        let mut remaining: HashSet<_> = self.selected().iter().collect();
+        let mut list = FavoriteList { favorites: Vec::new(), others: Vec::new() };
+        for item in self.iter() {
+            if remaining.is_empty() {
+                break;
+            }
+            if remaining.remove(&item.path) {
+                let group = if item.favorite { &mut list.favorites } else { &mut list.others };
+                group.push(item.file_name());
+            }
+        }
+        (!list.favorites.is_empty() || !list.others.is_empty()).then_some(list)
+    }
+}
+
+impl FavoriteList {
+    pub fn summary(&self, lang: Language) -> String {
+        let (favorites, others) = (self.favorites.len(), self.others.len());
+        format_args_into(Msg::HistoryListSummary.text(lang), &[&(favorites + others), &favorites, &others])
+    }
+
+    pub fn markdown(&self, lang: Language) -> String {
+        let mut out = String::new();
+        for (title, names) in [(Msg::HistoryListFavorites, &self.favorites), (Msg::HistoryListOthers, &self.others)] {
+            if names.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            writeln!(out, "## {}\n", format_args_into(title.text(lang), &[&names.len()])).unwrap();
+            for name in names {
+                // Literal code spans keep links, HTML and list markers inert.
+                // CommonMark strips one matching pair of padding spaces.
+                let name = name.replace(inline_control, " ");
+                let fence = backtick_fence(&name, 1);
+                let pad = if name.starts_with(['`', ' ']) || name.ends_with(['`', ' ']) { " " } else { "" };
+                writeln!(out, "- {fence}{pad}{name}{pad}{fence}").unwrap();
+            }
+        }
+        out
+    }
+}
+
+fn backtick_fence(text: &str, minimum: usize) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(minimum.max(longest + 1))
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct OcrMarkdown {
@@ -73,8 +134,7 @@ fn render(items: &[HistoryItem], selected: &HashSet<PathBuf>, destination: Desti
             exported += 1;
             // A fence longer than any run in the OCR keeps even pasted
             // Markdown, HTML and closing fences literal, including indentation.
-            let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-            let fence = "`".repeat(longest.max(2) + 1);
+            let fence = backtick_fence(text, 3);
             writeln!(out, "{fence}text").unwrap();
             out.push_str(text);
             if !text.ends_with('\n') {
@@ -111,12 +171,16 @@ fn metadata(out: &mut String, item: &HistoryItem, file: Option<SourceFile>, lang
     out.push('\n');
 }
 
+fn inline_control(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// Keep file names and window metadata on a single line and out of
 /// Markdown links, emphasis, table markup and inline HTML.
 fn inline(out: &mut String, value: &str) {
     for c in value.chars() {
         match c {
-            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => out.push(' '),
+            c if inline_control(c) => out.push(' '),
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
@@ -132,7 +196,7 @@ fn inline(out: &mut String, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{CaptureSource, FileMeta, HistoryIndex, HistorySearch, ItemKind};
+    use crate::history::{CaptureSource, FileMeta, HistoryIndex, ItemKind};
     use std::rc::Rc;
 
     fn shot(name: &str, text: Option<&str>) -> HistoryItem {
@@ -143,6 +207,84 @@ mod tests {
         );
         row.ocr_text = text.map(str::to_owned);
         row
+    }
+
+    #[test]
+    fn favorite_list_freezes_checked_names_in_display_order_within_groups() {
+        let mut movie = shot("z.mov", None);
+        movie.kind = ItemKind::Recording;
+        let mut star = shot("z.png", Some("private body"));
+        star.source = CaptureSource::from_window("Notes".into(), "Draft".into());
+        star.tags.insert("private tag".into());
+        star.favorite = true;
+        let mut doc = shot("a.lumora", None);
+        doc.kind = ItemKind::Document;
+        doc.favorite = true;
+        let rows = Rc::new(vec![movie, star, shot("unchecked.png", None), shot("a.png", None), doc]);
+        let mut search = HistorySearch::new(rows.clone(), Filter::All, "");
+        assert!(search.favorite_list().is_none());
+        for i in [4, 3, 1, 0] {
+            search.set_selected(i, true);
+        }
+        let checked = search.selected().clone();
+        let list = search.favorite_list().unwrap();
+        assert_eq!(search.selected(), &checked);
+        assert_eq!(rows.iter().map(|r| r.favorite).collect::<Vec<_>>(), [false, true, false, false, true]);
+        search.set_query("unchecked");
+        assert!(search.favorite_list().is_none());
+        assert_eq!(
+            list.markdown(Language::En),
+            "## Favorites (2)\n\n- `z.png`\n- `a.lumora`\n\n## Not in Favorites (2)\n\n- `z.mov`\n- `a.png`\n"
+        );
+        assert_eq!(list.summary(Language::En), "4 total · 2 in Favorites · 2 not in Favorites");
+    }
+
+    #[test]
+    fn favorite_list_deduplicates_paths_and_keeps_unusual_names_on_one_literal_line() {
+        let first = shot("one/same.png", None);
+        let mut duplicate = first.clone();
+        duplicate.favorite = true;
+        let rows =
+            Rc::new(vec![first, duplicate, shot("two/same.png", None), shot("`a``[x](y)\n## <b>\u{2028}_.png", None)]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        search.set_all_selected(true);
+        let list = search.favorite_list().unwrap();
+        assert_eq!(
+            list.markdown(Language::En),
+            "## Not in Favorites (3)\n\n- `same.png`\n- `same.png`\n- ``` `a``[x](y) ## <b> _.png ```\n"
+        );
+        assert_eq!(list.summary(Language::ZhHans), "共 3 项 · 已收藏 0 项 · 未收藏 3 项");
+        assert_eq!(list.summary(Language::ZhHant), "共 3 項 · 已加入最愛 0 項 · 未加入最愛 3 項");
+    }
+
+    #[test]
+    fn favorite_list_respects_filters_across_pages_and_omits_empty_groups() {
+        let mut rows: Vec<_> = (0..245).map(|i| shot(&format!("match-{i}.png"), None)).collect();
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.favorite = i % 2 == 0;
+        }
+        let mut hidden = shot("hidden.png", None);
+        hidden.favorite = true;
+        rows.push(hidden);
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "match");
+        search.set_all_selected(true);
+        let list = search.favorite_list().unwrap();
+        assert_eq!(list.summary(Language::En), "245 total · 123 in Favorites · 122 not in Favorites");
+        // Changing this filter clears the old selection; select the filtered results anew.
+        search.set_favorites_only(true);
+        assert!(search.favorite_list().is_none());
+        search.set_all_selected(true);
+        let stars = search.favorite_list().unwrap();
+        for (lang, heading) in [
+            (Language::En, "## Favorites (123)"),
+            (Language::ZhHans, "## 已收藏（123）"),
+            (Language::ZhHant, "## 已加入最愛（123）"),
+        ] {
+            let expected: String = (0..245).step_by(2).map(|i| format!("- `match-{i}.png`\n")).collect();
+            assert_eq!(stars.markdown(lang), format!("{heading}\n\n{expected}"));
+        }
+        search.set_all_selected(false);
+        assert!(search.favorite_list().is_none());
     }
 
     #[test]
