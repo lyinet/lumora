@@ -89,11 +89,55 @@ impl HistoryTagStatus {
     }
 }
 
+/// Length of indexed OCR text after trimming whitespace. Recordings have no OCR text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryOcrLength {
+    #[default]
+    All,
+    NoText,
+    Short,
+    Long,
+}
+
+impl HistoryOcrLength {
+    pub const ALL: [Self; 4] = [Self::All, Self::NoText, Self::Short, Self::Long];
+    pub const SHORT_MAX_CHARS: usize = 100;
+
+    pub fn msg(self) -> Msg {
+        match self {
+            Self::All => Msg::HistoryStatusAll,
+            Self::NoText => Msg::HistoryOcrLengthNoText,
+            Self::Short => Msg::HistoryOcrLengthShort,
+            Self::Long => Msg::HistoryOcrLengthLong,
+        }
+    }
+
+    pub(super) fn is_all(&self) -> bool {
+        *self == Self::All
+    }
+
+    fn classify(item: &HistoryItem) -> Self {
+        let Some(text) = indexed_text(item) else { return Self::NoText };
+        // Count Unicode scalar values, stopping as soon as the text is long.
+        if text.trim().chars().nth(Self::SHORT_MAX_CHARS).is_some() {
+            Self::Long
+        } else {
+            Self::Short
+        }
+    }
+
+    fn includes(self, length: Self) -> bool {
+        self.is_all() || self == length
+    }
+}
+
 /// Each row counts all pages with just that row's restriction removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HistoryFilterCounts {
     pub status: [(HistoryStatus, usize); 4],
     pub tag_status: [(HistoryTagStatus, usize); 3],
+    pub ocr_length: [(HistoryOcrLength, usize); 4],
 }
 
 /// Capture History ranges count local calendar dates, including today.
@@ -240,10 +284,11 @@ fn matches_result(
 ) -> bool {
     filters.tag_status.accepts(item)
         && filters.status.accepts(item)
+        && (filters.ocr_length.is_all() || filters.ocr_length == HistoryOcrLength::classify(item))
         && matches_candidate(item, filters, time_bounds, terms)
 }
 
-// Everything except the two status rows. Counts and results use the same
+// Everything except the quick filter rows. Counts and results use the same
 // search scope, including any explicit Favorites only or text checkboxes.
 fn matches_candidate(
     item: &HistoryItem,
@@ -331,22 +376,31 @@ impl HistorySearch {
         self.quick_filter_counts().status
     }
 
-    /// Search terms, dates and explicit checkboxes apply to both rows.
-    /// Check the shared conditions once, even when both rows narrow the grid.
+    /// Apply the shared conditions once. Each row keeps the other two selections.
     pub fn quick_filter_counts(&self) -> HistoryFilterCounts {
         let mut counts = HistoryFilterCounts {
             status: HistoryStatus::ALL.map(|status| (status, 0)),
             tag_status: HistoryTagStatus::ALL.map(|status| (status, 0)),
+            ocr_length: HistoryOcrLength::ALL.map(|length| (length, 0)),
         };
         let mut count = |item: &HistoryItem| {
-            if self.filters.tag_status.accepts(item) {
+            let tags_match = self.filters.tag_status.accepts(item);
+            let status_matches = self.filters.status.accepts(item);
+            let length = HistoryOcrLength::classify(item);
+            let length_matches = self.filters.ocr_length.includes(length);
+            if tags_match && length_matches {
                 for (status, total) in &mut counts.status {
                     *total += usize::from(status.accepts(item));
                 }
             }
-            if self.filters.status.accepts(item) {
+            if status_matches && length_matches {
                 for (tag_status, total) in &mut counts.tag_status {
                     *total += usize::from(tag_status.accepts(item));
+                }
+            }
+            if status_matches && tags_match {
+                for (bucket, total) in &mut counts.ocr_length {
+                    *total += usize::from(bucket.includes(length));
                 }
             }
         };
@@ -588,7 +642,7 @@ impl HistorySearch {
         &self.filters
     }
 
-    /// Apply all controls together. Changes to only time, either status, Untagged and No text keep
+    /// Apply all controls together. Changes to only time, quick filters, Untagged and No text keep
     /// matching selections, just like the manual controls.
     pub fn apply_filters(&mut self, filters: &HistoryFilters, now: u64, local_day: impl Fn(u64) -> HistoryDay) {
         let filters = filters.clone().normalized();
@@ -601,6 +655,7 @@ impl HistorySearch {
         if keep_selection
             && self.filters.status == filters.status
             && self.filters.tag_status == filters.tag_status
+            && self.filters.ocr_length == filters.ocr_length
             && self.filters.untagged_only == filters.untagged_only
             && self.filters.no_text == filters.no_text
         {
@@ -706,6 +761,13 @@ impl HistorySearch {
     pub fn set_tag_status(&mut self, status: HistoryTagStatus) {
         if self.filters.tag_status != status {
             self.filters.tag_status = status;
+            self.rescan_with_selection();
+        }
+    }
+
+    pub fn set_ocr_length(&mut self, length: HistoryOcrLength) {
+        if self.filters.ocr_length != length {
+            self.filters.ocr_length = length;
             self.rescan_with_selection();
         }
     }
@@ -1753,6 +1815,168 @@ mod tests {
         assert!(!empty.has_items());
         assert!(empty.reset_filters());
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn ocr_length_counts_trimmed_unicode_scalars_and_recordings_as_no_text() {
+        use HistoryOcrLength::*;
+        let texts = [
+            None,
+            Some(String::new()),
+            Some("\u{3000} \t\n".into()),
+            Some("ignored".repeat(20)),
+            Some(" 界\n".into()),
+            Some(format!("\t{}\u{3000}", "📷".repeat(100))),
+            Some(format!("{} 字", "a".repeat(99))),
+            Some(format!("\n{}\t", "图".repeat(101))),
+            Some(format!("{}e\u{301}", "a".repeat(99))),
+        ];
+        let rows: Vec<_> = texts
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let kind = match i {
+                    3 => ItemKind::Recording,
+                    5 => ItemKind::Document,
+                    _ => ItemKind::Screenshot,
+                };
+                let mut row = timed_item(&format!("item-{i}"), kind, 100);
+                row.ocr_text = text;
+                row
+            })
+            .collect();
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "");
+        for (length, range) in [(All, 0..9), (NoText, 0..4), (Short, 4..6), (Long, 6..9)] {
+            search.set_ocr_length(length);
+            assert!(search.iter().map(|row| row.path.clone()).eq(range.map(|i| PathBuf::from(format!("item-{i}")))));
+            let counts = search.quick_filter_counts();
+            assert_eq!(counts.ocr_length, [(All, 9), (NoText, 4), (Short, 2), (Long, 3)]);
+            assert_eq!(counts.status[0].1, search.len());
+            assert_eq!(counts.tag_status[0].1, search.len());
+        }
+        search.set_ocr_length(NoText);
+        assert_eq!(search.status_counts().map(|(_, n)| n), [4, 0, 0, 3]);
+        search.set_filter(Filter::Recordings);
+        assert_eq!(search.len(), 1);
+        assert_eq!(search.quick_filter_counts().ocr_length.map(|(_, n)| n), [1, 1, 0, 0]);
+        search.set_no_text(true);
+        assert!(search.is_empty());
+        assert_eq!(search.quick_filter_counts().ocr_length.map(|(_, n)| n), [0; 4]);
+        assert!(search.reset_filters());
+        assert_eq!(search.len(), 9);
+    }
+
+    #[test]
+    fn ocr_length_keeps_the_search_scope_but_counts_recordings_as_no_text() {
+        let mut movie = timed_item("clip.mov", ItemKind::Recording, 100);
+        movie.ocr_text = Some("review 旧内容".into());
+        let mut shot = timed_item("clip.png", ItemKind::Screenshot, 100);
+        shot.ocr_text = movie.ocr_text.clone();
+        let rows = Rc::new(vec![movie, shot]);
+        let mut search = HistorySearch::new(rows.clone(), Filter::All, "");
+        search.set_ocr_length(HistoryOcrLength::NoText);
+
+        // Check both a fresh multi-term query and narrowing an existing name match.
+        for query in ["review", "clip 旧内容", "clip", "clip review", "旧内容", "CLIP MOV", "missing"] {
+            search.set_query(query);
+            let movie_matches = query != "missing";
+            let movie_count = usize::from(movie_matches);
+            let shot_count = usize::from(movie_matches && query != "CLIP MOV");
+            let counts = search.quick_filter_counts();
+            assert_eq!(counts.ocr_length.map(|(_, n)| n), [movie_count + shot_count, movie_count, shot_count, 0]);
+            assert_eq!(search.len(), movie_count, "{query}");
+            let stats = search.overview(100, local_midnight).filtered;
+            assert_eq!((stats.total, stats.ocr_text), (movie_count, 0));
+            assert_eq!(counts.status.map(|(_, n)| n), [movie_count, 0, 0, 0]);
+            let matches = matching_items(&rows, Filter::All, query);
+            assert!(search.iter().eq(matches.filter(|item| item.kind == ItemKind::Recording)));
+        }
+    }
+
+    #[test]
+    fn ocr_length_counts_keep_the_other_rows_search_date_type_tag_and_checkboxes() {
+        let now = 1_800_000_000;
+        let mut rows: Vec<_> = (0..10)
+            .map(|i| {
+                let mut row = timed_item(&format!("plan-{i}.png"), ItemKind::Screenshot, now);
+                row.favorite = i != 3;
+                if !matches!(i, 4 | 9) {
+                    row.tags.insert(if i == 5 { "other" } else { "work" }.into());
+                }
+                row.ocr_text = match i {
+                    1 => Some("界".repeat(101)),
+                    2 | 9 => None,
+                    4 => Some("PLAN".into()),
+                    _ => Some("short".into()),
+                };
+                row
+            })
+            .collect();
+        rows[0].tags.insert("second".into());
+        rows[6].path = "unrelated.png".into();
+        rows[7].created_at = local_midnight(now).start - 1;
+        rows[8].kind = ItemKind::Document;
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::Screenshots, "plan");
+        search.set_time_range(HistoryTimeRange::Today, now, local_midnight);
+        search.set_status(HistoryStatus::Favorites);
+        search.set_tag_status(HistoryTagStatus::Tagged);
+        search.set_all_selected(true);
+        search.set_ocr_length(HistoryOcrLength::Short);
+        let check = |s: &HistorySearch, lengths: [usize; 4], status: [usize; 4], tags: [usize; 3]| {
+            let counts = s.quick_filter_counts();
+            assert_eq!(counts.ocr_length.map(|(_, n)| n), lengths);
+            assert_eq!(counts.status.map(|(_, n)| n), status);
+            assert_eq!(counts.tag_status.map(|(_, n)| n), tags);
+            assert_eq!(s.len(), lengths[2]);
+        };
+        check(&search, [4, 1, 2, 1], [3, 2, 3, 0], [3, 2, 1]);
+        assert!(search.all_selected());
+        search.set_tag_filter(Some("work"));
+        check(&search, [3, 1, 1, 1], [2, 1, 2, 0], [1, 1, 0]);
+        search.set_favorites_only(true);
+        check(&search, [3, 1, 1, 1], [1, 1, 1, 0], [1, 1, 0]);
+        search.set_untagged_only(true);
+        check(&search, [0; 4], [0; 4], [1, 0, 1]);
+        search.set_tag_status(HistoryTagStatus::Untagged);
+        check(&search, [2, 1, 1, 0], [1, 1, 1, 0], [1, 0, 1]);
+        search.set_text_only(true);
+        check(&search, [1, 0, 1, 0], [1, 1, 1, 0], [1, 0, 1]);
+        search.set_no_text(true);
+        check(&search, [1, 1, 0, 0], [0; 4], [0; 3]);
+    }
+
+    #[test]
+    fn ocr_length_reconciles_backfill_with_a_fresh_search_in_every_segment() {
+        for n in [100, 101] {
+            for length in HistoryOcrLength::ALL {
+                let mut index = pending();
+                let mut snapshot = Rc::new(index.items.clone());
+                let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "");
+                search.set_ocr_length(length);
+                search.set_all_selected(true);
+                let mut updates = results(&index);
+                updates[0].2 = "字".repeat(n);
+                let (_, patch) = index.backfill_ocr_batch(updates, search.can_patch_ocr(&snapshot));
+                assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+                let counts = search.quick_filter_counts();
+                assert_eq!(
+                    counts.ocr_length.map(|(_, total)| total),
+                    [3, 2, usize::from(n == 100), usize::from(n == 101)]
+                );
+                let mut fresh = HistorySearch::new(snapshot.clone(), Filter::All, "");
+                fresh.apply_filters(search.filters(), 200, local_midnight);
+                assert!(search.iter().eq(fresh.iter()));
+                assert_eq!(counts, fresh.quick_filter_counts());
+                assert_eq!(
+                    search.selected().len(),
+                    match length {
+                        HistoryOcrLength::All => 3,
+                        HistoryOcrLength::NoText => 2,
+                        _ => 0,
+                    }
+                );
+            }
+        }
     }
 
     #[test]

@@ -746,6 +746,12 @@ messages! {
     HistoryStatusWithOcr => "With OCR text ({0})", "有 OCR 文字（{0}）", "有 OCR 文字（{0}）";
     HistoryStatusWithoutOcr => "Without OCR text ({0})", "无 OCR 文字（{0}）", "無 OCR 文字（{0}）";
     HistoryStatusHelp => "Counts include every page after the other filters. Both OCR groups exclude recordings. Choose All to clear only this filter.", "各档计数涵盖符合其他条件的所有页面。两种 OCR 状态都排除录屏。选择「全部」仅清除此项。", "各選項的計數涵蓋符合其他條件的所有頁面。兩種 OCR 狀態都排除錄影。選擇「全部」僅清除此項。";
+    HistoryOcrLengthLabel => "OCR length", "OCR 文字长度", "OCR 文字長度";
+    HistoryOcrLengthNoText => "No text ({0})", "无文字（{0}）", "無文字（{0}）";
+    HistoryOcrLengthShort => "Short text ({0})", "短文本（{0}）", "短文本（{0}）";
+    HistoryOcrLengthLong => "Long text ({0})", "长文本（{0}）", "長文本（{0}）";
+    HistoryOcrLengthHelp => "After trimming, short text has 1–{0} characters and long text has more. No text includes recordings. Search scope stays the same. Counts cover all pages matching the other filters.", "去除首尾空白后，1–{0} 个字符为短文本，更多为长文本。无文字包括录屏。切换长度不改变搜索范围。计数涵盖所有页面中符合其他条件的项目。", "去除首尾空白後，1–{0} 個字元為短文本，更多為長文本。無文字包括錄影。切換長度不會改變搜尋範圍。計數涵蓋所有頁面中符合其他條件的項目。";
+    HistoryOcrLengthConflict => "This length conflicts with another filter. Set OCR length to All.", "文字长度与其他条件冲突。请将 OCR 文字长度改为「全部」。", "文字長度與其他條件衝突。請將 OCR 文字長度改為「全部」。";
     HistoryTagStatusLabel => "Tag status", "标签状态", "標籤狀態";
     HistoryTagStatusTagged => "Tagged ({0})", "已打标签（{0}）", "已加標籤（{0}）";
     HistoryTagStatusUntagged => "Untagged ({0})", "未打标签（{0}）", "未加標籤（{0}）";
@@ -763,7 +769,7 @@ messages! {
     HistoryTimeRange7Days => "Last 7 days", "近 7 天", "近 7 天";
     HistoryTimeRange30Days => "Last 30 days", "近 30 天", "近 30 天";
     HistoryShowAllCaptures => "Show all captures", "显示全部截图", "顯示全部截圖";
-    HistoryRecordingTextHelp => "Text filters exclude recordings. Change the capture type or turn off the text filter.", "录屏不参与文字筛选。请切换项目类型或关闭文字筛选。", "錄影不適用文字篩選。請切換項目類型或關閉文字篩選。";
+    HistoryRecordingTextHelp => "The selected text filter excludes recordings. Change the capture type or turn off that filter.", "当前文字条件排除录屏。请切换项目类型或关闭该条件。", "目前的文字條件排除錄影。請切換項目類型或關閉該條件。";
     HistoryNoFilterMatchesDetail => "Change a filter or show all captures.", "更改筛选条件，或显示全部截图。", "更改篩選條件，或顯示全部截圖。";
     HistorySearchPlaceholder => "Search names and text", "搜索文件名和文字", "搜尋檔案名稱和文字";
     HistoryAddFavorite => "Add to Favorites", "收藏", "加入最愛";
@@ -803,7 +809,7 @@ messages! {
     HistoryNoText => "No text", "无文字", "無文字";
     HistoryTextPlaceholder => "Search recognized text", "搜索识别出的文字", "搜尋辨識出的文字";
     HistoryNoTextPlaceholder => "Search file names", "搜索文件名", "搜尋檔案名稱";
-    HistoryTextOnlyHelp => "Match every keyword in recognized text. Leave the search blank to see all captures with text. Turns off No text.", "所有关键词都须出现在识别文字中。留空可查看所有识别出文字的项目。勾选后关闭「无文字」。", "所有關鍵字都須出現在辨識文字中。留空可查看所有辨識出文字的項目。勾選後關閉「無文字」。";
+    HistoryTextOnlyHelp => "Match every keyword in recognized text. Leave the search blank to see all captures with text. Clears the No text checkbox.", "所有关键词都须出现在识别文字中。留空可查看所有识别出文字的项目。勾选后会取消勾选「无文字」复选框。", "所有關鍵字都須出現在辨識文字中。留空可查看所有辨識出文字的項目。勾選後會取消勾選「無文字」核取方塊。";
     HistoryNoTextHelp => "Show screenshots and documents with missing or blank indexed OCR text. Turns off Text only. Search matches file names. The count includes matching items on every page after other filters are applied.", "只显示索引中缺少 OCR 文字或文字全为空白的截图和文档。勾选后关闭「只搜文字」，搜索仅匹配文件名。计数涵盖所有页面中同时满足其他筛选条件的项目。", "只顯示索引中缺少 OCR 文字或文字全為空白的截圖和文件。勾選後關閉「僅搜尋文字」，搜尋僅比對檔案名稱。計數涵蓋所有頁面中同時符合其他篩選條件的項目。";
     HistoryFilterLabel => "Filter captures by type", "按类型筛选历史项目", "依類型篩選歷史項目";
     HistorySearchHelp => "Press Command-Shift-F to focus the first result.", "按 Command-Shift-F 聚焦首个结果。", "按 Command-Shift-F 聚焦第一個結果。";

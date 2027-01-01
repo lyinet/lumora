@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Filter, HistoryStatus, HistoryTagStatus, HistoryTimeRange};
+use super::{Filter, HistoryOcrLength, HistoryStatus, HistoryTagStatus, HistoryTimeRange};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -14,6 +14,8 @@ pub struct HistoryFilters {
     pub status: HistoryStatus,
     #[serde(skip_serializing_if = "HistoryTagStatus::is_all")]
     pub tag_status: HistoryTagStatus,
+    #[serde(skip_serializing_if = "HistoryOcrLength::is_all")]
+    pub ocr_length: HistoryOcrLength,
     pub favorites_only: bool,
     pub tag_filter: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -25,9 +27,9 @@ pub struct HistoryFilters {
 }
 
 impl HistoryFilters {
-    /// Either row may hide candidates that still contribute to its counts.
+    /// Any quick filter row may hide candidates that still contribute to its counts.
     pub fn has_status_filter(&self) -> bool {
-        self.status != HistoryStatus::All || self.tag_status != HistoryTagStatus::All
+        !self.status.is_all() || !self.tag_status.is_all() || !self.ocr_length.is_all()
     }
 
     /// Keep old saved names literal, even "Untagged". A concrete name wins
@@ -168,6 +170,7 @@ mod tests {
         search.set_time_range(filters.time_range, NOW, midnight);
         search.set_status(filters.status);
         search.set_tag_status(filters.tag_status);
+        search.set_ocr_length(filters.ocr_length);
         search.set_favorites_only(filters.favorites_only);
         search.set_tag_filter(filters.tag_filter.as_deref());
         search.set_untagged_only(filters.untagged_only);
@@ -204,6 +207,7 @@ mod tests {
             time_range: HistoryTimeRange::Last7Days,
             status: HistoryStatus::WithOcr,
             tag_status: HistoryTagStatus::Tagged,
+            ocr_length: HistoryOcrLength::Short,
             favorites_only: true,
             tag_filter: Some("review".into()),
             untagged_only: false,
@@ -241,6 +245,34 @@ mod tests {
         let remaining: SavedHistoryFilters = serde_json::from_slice(&serde_json::to_vec(&restored).unwrap()).unwrap();
         assert_eq!(remaining.entries(), &saved.entries()[1..]);
         assert_eq!(applied.len(), 125);
+    }
+
+    #[test]
+    fn saved_ocr_length_round_trips_and_legacy_presets_restore_all_lengths() {
+        use HistoryOcrLength::*;
+        let legacy: HistoryFilters =
+            serde_json::from_str(r#"{"tag_status":"tagged","status":"favorites","tag_filter":"review"}"#).unwrap();
+        assert_eq!(legacy.ocr_length, All);
+        assert!(!serde_json::to_string(&legacy).unwrap().contains("ocr_length"));
+        let mut saved = SavedHistoryFilters::default();
+        for (name, ocr_length) in [("Short", Short), ("Old", All), ("Long", Long), ("Blank", NoText)] {
+            saved.save(name, HistoryFilters { ocr_length, ..legacy.clone() }).unwrap();
+        }
+        let restored: SavedHistoryFilters = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(restored, saved);
+        let mut rows = captures()[..3].to_vec();
+        rows[0].ocr_text = Some("字".repeat(101));
+        rows[1].ocr_text = None;
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "");
+        search.apply_filters(&legacy, NOW, midnight);
+        search.set_all_selected(true);
+        for (entry, (total, checked)) in restored.entries().iter().zip([(1, 1), (3, 1), (1, 0), (1, 0)]) {
+            search.apply_filters(&entry.filters, NOW, midnight);
+            assert_eq!(search.filters(), &entry.filters);
+            assert_eq!(search.len(), total);
+            assert_eq!(search.selected().len(), checked);
+            assert_eq!(search.quick_filter_counts().ocr_length.map(|(_, n)| n), [3, 1, 1, 1]);
+        }
     }
 
     #[test]

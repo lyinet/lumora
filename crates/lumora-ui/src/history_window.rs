@@ -24,8 +24,8 @@ use std::rc::{Rc, Weak};
 
 use lumora_core::geometry::Rect;
 use lumora_core::history::{
-    Filter, Grid, HistoryDay, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats, HistoryStatus,
-    HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch, TagChange, ThumbnailCache,
+    Filter, Grid, HistoryDay, HistoryFilters, HistoryItem, HistoryOcrLength, HistoryOverview, HistorySearch,
+    HistoryStats, HistoryStatus, HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch, TagChange, ThumbnailCache,
 };
 use lumora_core::i18n::{language, tr, trf, Language, Msg};
 use objc2::rc::Retained;
@@ -55,12 +55,12 @@ const HEIGHT: f64 = 640.0;
 const BAR: f64 = 52.0;
 const OVERVIEW_H: f64 = 44.0;
 const STATUS_H: f64 = 36.0;
-const TOOLBAR: f64 = BAR + OVERVIEW_H + 2.0 * STATUS_H + 36.0;
+const TOOLBAR: f64 = BAR + OVERVIEW_H + 3.0 * STATUS_H + 36.0;
 const BANNER: f64 = 40.0;
 const SELECT_BAR: f64 = 40.0;
 const PAD: f64 = 20.0;
 const MIN_W: f64 = 680.0;
-const MIN_H: f64 = 400.0;
+const MIN_H: f64 = TOOLBAR + 196.0;
 const SEARCH_W: f64 = 240.0;
 /// Cells built per page ("Show More" adds another).
 pub const PAGE: usize = 120;
@@ -198,6 +198,8 @@ struct State {
     status_filter: Retained<NSSegmentedControl>,
     tag_status_label: Retained<NSTextField>,
     tag_status_filter: Retained<NSSegmentedControl>,
+    ocr_length_label: Retained<NSTextField>,
+    ocr_length_filter: Retained<NSSegmentedControl>,
     favorites_only: Retained<NSButton>,
     text_only: Retained<NSButton>,
     no_text: Retained<NSButton>,
@@ -592,6 +594,14 @@ impl State {
             || (filters.no_text && filters.status == HistoryStatus::WithOcr)
         {
             (Msg::HistoryNoFilterMatches, tr(Msg::HistoryStatusConflictHelp))
+        } else if (filters.ocr_length == HistoryOcrLength::NoText
+            && (filters.text_only || filters.status == HistoryStatus::WithOcr))
+            || (matches!(filters.ocr_length, HistoryOcrLength::Short | HistoryOcrLength::Long)
+                && (filters.filter == Filter::Recordings
+                    || filters.no_text
+                    || filters.status == HistoryStatus::WithoutOcr))
+        {
+            (Msg::HistoryNoFilterMatches, tr(Msg::HistoryOcrLengthConflict))
         } else if filters.untagged_only && filters.tag_status == HistoryTagStatus::Tagged {
             (Msg::HistoryNoFilterMatches, tr(Msg::HistoryTagStatusCheckboxConflict))
         } else if filters.tag_filter.is_some() && filters.tag_status == HistoryTagStatus::Untagged {
@@ -652,24 +662,40 @@ impl State {
         self.rebuild_at(previous.map(|(index, path)| self.restored_index(index, &path)));
     }
 
+    fn update_ocr_length(self: &Rc<Self>, length: HistoryOcrLength) {
+        let previous = self.item_at(self.focused_index());
+        self.search.borrow_mut().set_ocr_length(length);
+        self.limit.set(PAGE);
+        self.rebuild_at(previous.map(|(index, path)| self.restored_index(index, &path)));
+    }
+
     fn sync_status(&self, search: &HistorySearch) {
         let counts = search.quick_filter_counts();
         let status = counts.status.map(|(s, n)| (s.msg(), n, s == search.filters().status));
         let tags = counts.tag_status.map(|(s, n)| (s.msg(), n, s == search.filters().tag_status));
+        let lengths = counts.ocr_length.map(|(s, n)| (s.msg(), n, s == search.filters().ocr_length));
+        let length_help = trf(Msg::HistoryOcrLengthHelp, &[&HistoryOcrLength::SHORT_MAX_CHARS]);
         for (label, control, title, help, segments) in [
-            (&self.status_label, &self.status_filter, Msg::HistoryStatusLabel, Msg::HistoryStatusHelp, &status[..]),
+            (&self.status_label, &self.status_filter, Msg::HistoryStatusLabel, tr(Msg::HistoryStatusHelp), &status[..]),
             (
                 &self.tag_status_label,
                 &self.tag_status_filter,
                 Msg::HistoryTagStatusLabel,
-                Msg::HistoryTagStatusHelp,
+                tr(Msg::HistoryTagStatusHelp),
                 &tags[..],
+            ),
+            (
+                &self.ocr_length_label,
+                &self.ocr_length_filter,
+                Msg::HistoryOcrLengthLabel,
+                length_help.as_str(),
+                &lengths[..],
             ),
         ] {
             let title = NSString::from_str(tr(title));
             label.setStringValue(&title);
             control.setAccessibilityLabel(Some(&title));
-            let help = NSString::from_str(tr(help));
+            let help = NSString::from_str(help);
             control.setToolTip(Some(&help));
             control.setAccessibilityHelp(Some(&help));
             control.setEnabled(!self.loading.get());
@@ -1344,7 +1370,7 @@ impl HistoryWindow {
             label.setFrame(cg_rect(Rect::new(PAD, y + 9.0, 90.0, 18.0)));
             label.setAutoresizingMask(top_pin);
             content.addSubview(&label);
-            // SAFETY: the window retains both action targets in _bar_targets.
+            // SAFETY: the window retains the action targets in _bar_targets.
             let control = unsafe {
                 NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
                     &NSArray::from_retained_slice(labels),
@@ -1384,6 +1410,18 @@ impl HistoryWindow {
         let labels = HistoryTagStatus::ALL.map(|status| NSString::from_str(&trf(status.msg(), &[&0])));
         let (tag_status_label, tag_status_filter) =
             add_status_row(status_y - STATUS_H, Msg::HistoryTagStatusLabel, &labels, &tag_status_target);
+
+        let slot = filter_target_slot.clone();
+        let ocr_length_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+            let Some(s) = slot.borrow().upgrade() else { return };
+            let Some(seg) = sender.downcast_ref::<NSSegmentedControl>() else { return };
+            if let Some(&length) = HistoryOcrLength::ALL.get(seg.selectedSegment() as usize) {
+                s.update_ocr_length(length);
+            }
+        });
+        let labels = HistoryOcrLength::ALL.map(|length| NSString::from_str(&trf(length.msg(), &[&0])));
+        let (ocr_length_label, ocr_length_filter) =
+            add_status_row(status_y - 2.0 * STATUS_H, Msg::HistoryOcrLengthLabel, &labels, &ocr_length_target);
 
         // The tag filter stays reachable even if a search returns no rows.
         let saved_filters = saved_filters::SavedFilterControls::new(mtm, &filter_target_slot, &content, h - TOOLBAR);
@@ -1717,6 +1755,8 @@ impl HistoryWindow {
             status_filter,
             tag_status_label,
             tag_status_filter,
+            ocr_length_label,
+            ocr_length_filter,
             favorites_only,
             text_only,
             no_text,
@@ -1761,6 +1801,7 @@ impl HistoryWindow {
                 time_range_target,
                 status_target,
                 tag_status_target,
+                ocr_length_target,
                 favorites_target,
                 text_target,
                 no_text_target,

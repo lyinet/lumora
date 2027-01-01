@@ -679,6 +679,7 @@ fn tag_delete_reconciles_all_pages_after_commit_and_keeps_saved_conditions() {
         time_range: HistoryTimeRange::Last7Days,
         status: HistoryStatus::WithOcr,
         tag_status: HistoryTagStatus::All,
+        ocr_length: HistoryOcrLength::All,
         favorites_only: true,
         tag_filter: Some("alpha".into()),
         untagged_only: false,

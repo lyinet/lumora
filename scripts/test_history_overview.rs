@@ -2,8 +2,8 @@
 #![allow(non_snake_case)]
 
 use lumora_core::history::{
-    self, FileMeta, Filter, HistoryDay, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats,
-    HistoryStatus, HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch,
+    self, FileMeta, Filter, HistoryDay, HistoryFilters, HistoryItem, HistoryOcrLength, HistoryOverview, HistorySearch,
+    HistoryStats, HistoryStatus, HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch,
 };
 use lumora_core::i18n::{language, set_language, tr, trf, Language, Msg};
 use std::cell::{Cell, RefCell};
@@ -159,6 +159,8 @@ struct State {
     status_filter: Control,
     tag_status_label: Control,
     tag_status_filter: Control,
+    ocr_length_label: Control,
+    ocr_length_filter: Control,
     favorites_only: Control,
     text_only: Control,
     no_text: Control,
@@ -272,6 +274,213 @@ fn assert_status(s: &State, selected: isize, counts: [usize; 4]) {
     assert_eq!(*s.status_filter.help.borrow(), tr(Msg::HistoryStatusHelp));
     assert_eq!(*s.status_filter.tip.borrow(), tr(Msg::HistoryStatusHelp));
     assert_eq!(s.search.borrow().len(), counts[selected as usize]);
+}
+
+fn assert_ocr_length(s: &State, selected: isize, counts: [usize; 4]) {
+    let expected =
+        [Msg::HistoryStatusAll, Msg::HistoryOcrLengthNoText, Msg::HistoryOcrLengthShort, Msg::HistoryOcrLengthLong];
+    let labels = expected.into_iter().zip(counts).map(|(msg, n)| trf(msg, &[&n])).collect::<Vec<_>>();
+    let help = trf(Msg::HistoryOcrLengthHelp, &[&100]);
+    assert_eq!(*s.ocr_length_filter.items.borrow(), labels);
+    assert_eq!(s.ocr_length_filter.selected.get(), selected);
+    assert_eq!(s.ocr_length_label.stringValue(), tr(Msg::HistoryOcrLengthLabel));
+    assert_eq!(*s.ocr_length_filter.label.borrow(), tr(Msg::HistoryOcrLengthLabel));
+    assert_eq!(*s.ocr_length_filter.help.borrow(), help);
+    assert_eq!(*s.ocr_length_filter.tip.borrow(), help);
+    assert_eq!(s.search.borrow().len(), counts[selected as usize]);
+}
+
+#[test]
+fn ocr_length_recounts_hidden_hits_relabels_restores_and_resets() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    s.loading.set(true);
+    w.relabel();
+    assert!(!s.ocr_length_filter.enabled.get());
+    let mut data = rows(&[APRIL, APRIL - 1, APRIL - 2]);
+    data[0].path = "virtual/plan.png".into();
+    data[0].ocr_text = Some(" 字 ".into());
+    data[0].favorite = true;
+    data[0].tags.insert("work".into());
+    data[1].path = "virtual/plot.png".into();
+    data[1].ocr_text = Some("字".repeat(101));
+    w.set_snapshot(Rc::new(data), 0, 0);
+    assert!(s.ocr_length_filter.enabled.get());
+    assert_ocr_length(&s, 0, [3, 1, 1, 1]);
+    s.update_ocr_length(HistoryOcrLength::Short);
+    assert!(!s.clear_filters.hidden.get());
+    let redraws = s.redraws.get();
+    s.update_query("pl");
+    assert_ocr_length(&s, 2, [2, 0, 1, 1]);
+    s.update_query("plan");
+    assert_ocr_length(&s, 2, [1, 0, 1, 0]);
+    assert_eq!(s.redraws.get(), redraws);
+    s.update_status(HistoryStatus::Favorites);
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    s.saved_filter_action(1);
+    let saved = s.search.borrow().filters().clone();
+    assert_eq!(s.saved_filters.saved.borrow().entries()[0].filters, saved);
+    for lang in Language::ALL {
+        set_language(lang);
+        w.relabel();
+        assert_ocr_length(&s, 2, [1, 0, 1, 0]);
+        s.update_ocr_length(HistoryOcrLength::Long);
+        assert_ocr_length(&s, 3, [1, 0, 1, 0]);
+        assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoMatches));
+        assert_eq!(s.overview_filtered.stringValue(), tr(Msg::HistoryOverviewNoResults));
+        assert!(!s.empty_reset.hidden.get() && !s.overview_copy.enabled.get());
+        s.show_all_captures();
+        assert!(s.clear_filters.hidden.get() && s.empty_reset.hidden.get());
+        assert_eq!(s.search.borrow().filters(), &HistoryFilters::default());
+        assert_ocr_length(&s, 0, [3, 1, 1, 1]);
+        s.saved_filter_action(FIRST_FILTER);
+        assert_eq!(s.search.borrow().filters(), &saved);
+        assert_ocr_length(&s, 2, [1, 0, 1, 0]);
+    }
+    s.update_ocr_length(HistoryOcrLength::All);
+    assert_eq!(s.search.borrow().filters(), &HistoryFilters { ocr_length: HistoryOcrLength::All, ..saved });
+    s.update_ocr_length(HistoryOcrLength::Short);
+    w.set_snapshot(Rc::new(Vec::new()), 0, 0);
+    assert_ocr_length(&s, 2, [0; 4]);
+    assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryEmptyTitle));
+    assert_eq!(s.overview_library.stringValue(), tr(Msg::HistoryOverviewNoLibrary));
+    assert!(s.overview_filtered.stringValue().is_empty());
+}
+
+#[test]
+fn ocr_length_no_text_includes_recordings_and_explains_conflicts_without_changing_other_filters() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&[APRIL, APRIL - 1, APRIL - 2]);
+    data[0].kind = ItemKind::Recording;
+    data[0].path = "virtual/movie.mov".into();
+    data[0].ocr_text = Some("review 旧内容".into());
+    data[1].ocr_text = Some("\n ".into());
+    data[2].ocr_text = Some("ready".into());
+    w.set_snapshot(Rc::new(data), 0, 0);
+    for lang in Language::ALL {
+        set_language(lang);
+        w.relabel();
+        s.update_ocr_length(HistoryOcrLength::NoText);
+        assert_ocr_length(&s, 1, [3, 2, 1, 0]);
+        assert_status(&s, 0, [2, 0, 0, 1]);
+        // Length alone leaves the usual name and text search in place.
+        s.update_query("movie 旧内容");
+        assert_ocr_length(&s, 1, [1, 1, 0, 0]);
+        assert_eq!(*s.search_field.placeholder.borrow(), tr(Msg::HistorySearchPlaceholder));
+        assert_eq!(*s.search_field.label.borrow(), tr(Msg::HistorySearchPlaceholder));
+        assert_eq!(*s.filtered_ocr_copy.help.borrow(), tr(Msg::HistoryFilteredOcrEmpty));
+        s.update_query("");
+        s.update_status(HistoryStatus::WithOcr);
+        assert_ocr_length(&s, 1, [1, 0, 1, 0]);
+        assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistoryOcrLengthConflict));
+        s.update_status(HistoryStatus::All);
+        s.update_text_filter(HistorySearch::set_text_only, true);
+        assert_ocr_length(&s, 1, [1, 0, 1, 0]);
+        assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistoryOcrLengthConflict));
+        s.update_text_filter(HistorySearch::set_no_text, true);
+        assert_ocr_length(&s, 1, [1, 1, 0, 0]);
+        assert_eq!(*s.search_field.placeholder.borrow(), tr(Msg::HistoryNoTextPlaceholder));
+        s.update_ocr_length(HistoryOcrLength::Short);
+        assert_ocr_length(&s, 2, [1, 1, 0, 0]);
+        assert!(s.search.borrow().filters().no_text);
+        assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistoryOcrLengthConflict));
+        s.show_all_captures();
+        s.search.borrow_mut().set_filter(Filter::Recordings);
+        let app = Rc::new(App::default());
+        for (length, warning) in [
+            (HistoryOcrLength::Long, Msg::HistoryOverviewCopyNone),
+            (HistoryOcrLength::NoText, Msg::HistoryFilteredOcrEmpty),
+        ] {
+            s.update_ocr_length(length);
+            if length == HistoryOcrLength::Long {
+                assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistoryOcrLengthConflict));
+            } else {
+                assert_ocr_length(&s, 1, [1, 1, 0, 0]);
+            }
+            s.copy_filtered_ocr();
+            app.history_copy_filtered_ocr(s.filtered_ocr.take().unwrap(), s.clicked.get());
+            finish_work();
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), vec![tr(warning)]);
+            WRITES.with(|writes| assert!(writes.borrow().is_empty()));
+        }
+        s.show_all_captures();
+        assert_eq!(*s.search_field.placeholder.borrow(), tr(Msg::HistorySearchPlaceholder));
+    }
+}
+
+#[test]
+fn ocr_length_scopes_focus_checks_overview_and_markdown_across_pages() {
+    let app = Rc::new(App::default());
+    let now = APRIL + 3600;
+    NOW.with(|t| t.set(now));
+    let mut data = rows(&(0..PAGE + 5).map(|i| now - i as u64).collect::<Vec<_>>());
+    for (i, row) in data.iter_mut().enumerate() {
+        row.path = format!("virtual/plan-{i}.png").into();
+        row.favorite = i != PAGE + 4;
+        row.tags.insert("work".into());
+        row.ocr_text = if i == 0 {
+            None
+        } else if i == PAGE + 2 {
+            Some("short".into())
+        } else {
+            Some(format!("{} {i}", "图".repeat(100)))
+        };
+    }
+    data[PAGE + 3].created_at = APRIL - 1;
+    let s = window(HistoryTimeRange::Today, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    w.set_snapshot(Rc::new(data.clone()), 0, 0);
+    s.update_query("plan");
+    s.update_status(HistoryStatus::Favorites);
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    s.search.borrow_mut().set_all_selected(true);
+    s.limit.set(PAGE * 2);
+    s.focus.set(Some(PAGE));
+    s.update_ocr_length(HistoryOcrLength::Long);
+    assert_eq!(s.limit.get(), PAGE);
+    assert_eq!(s.focus.get(), Some(PAGE - 1));
+    assert!(s.search.borrow().all_selected());
+    assert_ocr_length(&s, 3, [PAGE + 3, 1, 1, PAGE + 1]);
+    assert_status(&s, 1, [PAGE + 2, PAGE + 1, PAGE + 2, 0]);
+    assert_tag_status(&s, 1, [PAGE + 1, PAGE + 1, 0]);
+    s.copy_overview();
+    let overview = s.copied.get().unwrap();
+    assert_eq!(overview.library.total, PAGE + 5);
+    assert_eq!((overview.filtered.total, overview.filtered.ocr_text), (PAGE + 1, PAGE + 1));
+    let copy = || {
+        s.copy_filtered_ocr();
+        app.history_copy_filtered_ocr(s.filtered_ocr.take().unwrap(), s.clicked.get());
+        finish_work();
+        deliver(&app, 0);
+        WRITES.with(|w| w.take().pop().unwrap())
+    };
+    let long = copy();
+    assert_eq!(long.matches("## ").count(), PAGE + 1);
+    assert!(long.contains(&format!("plan-{}.png", PAGE + 1)));
+    for i in [0, PAGE + 2, PAGE + 3, PAGE + 4] {
+        assert!(!long.contains(&format!("plan-{i}.png")));
+    }
+    // Swap two offscreen lengths without changing the first page or total.
+    let redraws = s.redraws.get();
+    data[PAGE + 1].ocr_text = Some("new short".into());
+    data[PAGE + 2].ocr_text = Some("📷".repeat(101));
+    w.set_snapshot(Rc::new(data), 0, 0);
+    assert_eq!(s.redraws.get(), redraws);
+    assert_eq!(s.search.borrow().selected().len(), PAGE);
+    let updated = copy();
+    assert!(!updated.contains(&format!("plan-{}.png", PAGE + 1)));
+    assert!(updated.contains(&format!("plan-{}.png", PAGE + 2)));
+    s.update_ocr_length(HistoryOcrLength::Short);
+    assert!(s.search.borrow().selected().is_empty());
+    let short = copy();
+    assert_eq!(short.matches("## ").count(), 1);
+    assert!(short.contains("new short"));
+    NOW.with(|t| t.set(APRIL + 86_400));
+    s.copy_overview();
+    assert_ocr_length(&s, 2, [0; 4]);
+    assert!(!s.overview_copy.enabled.get());
 }
 
 fn assert_tag_status(s: &State, selected: isize, counts: [usize; 3]) {
