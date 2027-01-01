@@ -16,7 +16,7 @@ use std::rc::Rc;
 use lumora_core::annotate::editor::{Tool, ToolOptions};
 use lumora_core::annotate::shape::RedactMode;
 use lumora_core::annotate::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style, OPACITY_MAX, OPACITY_MIN, PALETTE};
-use lumora_core::annotate::template::{AnnotationTemplate, TemplateLibrary, TemplateMenuGroups};
+use lumora_core::annotate::template::{AnnotationTemplate, TemplateLibrary, TemplateMenuGroups, TemplateSort};
 use lumora_core::color::Rgb8;
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{tr, Msg};
@@ -54,6 +54,7 @@ pub enum ToolbarAction {
         template: AnnotationTemplate,
     },
     EditTemplate(TemplateAction),
+    SortTemplates(TemplateSort),
     ExportTemplates,
     ImportTemplates,
     /// Pop up the styles and templates menu.
@@ -686,7 +687,7 @@ impl Toolbar {
         item
     }
 
-    /// Both toolbar layouts use the same search field and source-bound actions.
+    /// Both toolbar layouts share the search field, sort choices and source-bound actions.
     fn style_items(
         &self,
         mtm: MainThreadMarker,
@@ -720,7 +721,18 @@ impl Toolbar {
         let pinned = menu_label(mtm, Msg::TemplatePinned, indent);
         let unpinned = menu_label(mtm, Msg::TemplateUnpinned, indent);
         let empty = menu_label(mtm, Msg::TemplateNoMatches, indent);
-        let mut items = vec![search, empty.clone()];
+        // Keep sorting available even when the search has no matches.
+        let mut items = vec![search, menu_label(mtm, Msg::TemplateSortBy, indent)];
+        for (order, label) in
+            [(TemplateSort::Recent, Msg::TemplateSortRecent), (TemplateSort::Name, Msg::TemplateSortName)]
+        {
+            let item =
+                self.menu_item(mtm, tr(label), None, saved.sort_order() == order, ToolbarAction::SortTemplates(order));
+            item.setIndentationLevel(indent + 1);
+            items.push(item);
+        }
+        items.push(NSMenuItem::separatorItem(mtm));
+        items.push(empty.clone());
         let rows: Vec<_> = rows.collect();
         let mut in_results = true;
         for (action, item) in &rows {
@@ -1251,6 +1263,44 @@ mod tests {
         let details = lumora_core::i18n::trf(Msg::TemplateSizeOpacity, &[&34, &65]);
         assert_eq!(items[0].0, format!("标题 {{0}} · {} · {details} · {}", tr(Msg::ToolText), template.color().hex()));
         assert_eq!(items[0].2, ToolbarAction::UsePersonalTemplate { index: 0, template });
+    }
+
+    #[test]
+    fn name_order_keeps_filtered_commands_bound_to_the_matching_templates() {
+        let mut saved = TemplateLibrary::default();
+        let template = AnnotationTemplate::red_arrow();
+        for name in ["Z QA", "Hidden", "alpha QA", "pin QA"] {
+            assert!(saved.add(name, template));
+        }
+        assert!(saved.toggle_pinned(3));
+        assert!(saved.mark_used_at(0, 20));
+        saved.set_sort_order(TemplateSort::Name);
+        let groups = saved.menu_groups("qa");
+        let (_, items) = style_sections(Tool::Select, Style::default(), None, &saved)
+            .into_iter()
+            .find(|(title, _)| *title == Msg::TemplatePersonal)
+            .unwrap();
+        let visible: Vec<_> =
+            items.into_iter().map(|(_, _, a)| a).filter(|&a| template_action_visible(a, &groups, &saved)).collect();
+        let edit = ToolbarAction::EditTemplate;
+        assert_eq!(
+            visible,
+            [
+                ToolbarAction::UsePersonalTemplate { index: 3, template },
+                ToolbarAction::UsePersonalTemplate { index: 2, template },
+                ToolbarAction::UsePersonalTemplate { index: 0, template },
+                edit(TemplateAction::Rename),
+                edit(TemplateAction::Remove),
+                edit(TemplateAction::Duplicate(3)),
+                edit(TemplateAction::TogglePinned(3)),
+                edit(TemplateAction::Duplicate(2)),
+                edit(TemplateAction::TogglePinned(2)),
+                edit(TemplateAction::Duplicate(0)),
+                edit(TemplateAction::TogglePinned(0)),
+                ToolbarAction::ExportTemplates,
+                ToolbarAction::ImportTemplates,
+            ]
+        );
     }
 
     #[test]

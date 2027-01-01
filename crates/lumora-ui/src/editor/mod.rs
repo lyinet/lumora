@@ -804,16 +804,7 @@ impl State {
         if !matches!(action, ToolbarAction::Copy | ToolbarAction::Save) {
             State::end_text_edit(this);
         }
-        if matches!(action, ToolbarAction::ExportTemplates | ToolbarAction::ImportTemplates) {
-            let previous = this.toolbar.annotation_templates();
-            let action = match action {
-                ToolbarAction::ExportTemplates => EditorAction::ExportTemplates { library: previous },
-                ToolbarAction::ImportTemplates => EditorAction::ImportTemplates { previous },
-                _ => unreachable!(),
-            };
-            (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(action) });
-            return;
-        }
+        let send = |action| (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(action) });
         let effect = {
             let mut ed = this.editor.borrow_mut();
             match action {
@@ -831,12 +822,29 @@ impl State {
                     let previous = this.toolbar.annotation_templates();
                     let mut updated = previous.clone();
                     if updated.mark_used(index) {
-                        (this.sink)(UiEvent::Editor {
-                            id: this.id,
-                            action: EditorAction::StoreTemplateUsage { previous, updated },
-                        });
+                        send(EditorAction::StoreTemplateUsage { previous, updated });
                     }
                     effect
+                }
+                ToolbarAction::SortTemplates(order) => {
+                    drop(ed);
+                    let previous = this.toolbar.annotation_templates();
+                    if previous.sort_order() != order {
+                        let mut updated = previous.clone();
+                        updated.set_sort_order(order);
+                        send(EditorAction::StoreTemplateUsage { previous, updated });
+                    }
+                    return;
+                }
+                ToolbarAction::ExportTemplates => {
+                    drop(ed);
+                    send(EditorAction::ExportTemplates { library: this.toolbar.annotation_templates() });
+                    return;
+                }
+                ToolbarAction::ImportTemplates => {
+                    drop(ed);
+                    send(EditorAction::ImportTemplates { previous: this.toolbar.annotation_templates() });
+                    return;
                 }
                 ToolbarAction::EditTemplate(action) => {
                     drop(ed);
@@ -844,10 +852,7 @@ impl State {
                     let previous = this.toolbar.annotation_templates();
                     let groups = this.toolbar.template_groups();
                     if let Some(updated) = templates::edit(this.mtm, action, &previous, &groups) {
-                        (this.sink)(UiEvent::Editor {
-                            id: this.id,
-                            action: EditorAction::StoreTemplates { previous, updated },
-                        });
+                        send(EditorAction::StoreTemplates { previous, updated });
                     }
                     Effect::None
                 }

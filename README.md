@@ -67,7 +67,9 @@ Under **Annotation Templates**, choose a red arrow, blue rounded box or yellow h
 
 To reuse a style, select a colored annotation or set up a drawing tool with nothing selected. Under **Personal Templates**, choose **Save New Template…** and enter a unique name with at least one visible character and up to 32 characters in total. Click a name in the list to use that tool and style for your next mark. Finish cropping before using templates.
 
-In **Personal Templates**, type part of a name in **Search by name**. Results update as you type and ignore case. **Pinned** appears above **Other Templates**. Each group lists recently used templates first and keeps unused templates in saved order. Empty groups stay hidden.
+In **Personal Templates**, type part of a name in **Search by name**. Results update as you type and ignore case. **Pinned** always appears above **Other Templates**. Empty groups stay hidden.
+
+Under **Sort By**, choose **Recently Used** (the default) or **Name A-Z**. The choice applies within each group, both in the regular menu and under **…** in narrow windows. **Recently Used** puts the most recently applied templates first and keeps unused templates in saved order. **Name A-Z** ignores case. Ties keep their saved order. Lumora remembers your choice across restarts. Importing templates keeps your current sort order.
 
 If you see **No matching templates**, clear the search field to show all templates. **Replace Template…**, **Rename Template…** and **Delete Template…** list only matching names in the same order. **Export Templates…** always includes the full library.
 
@@ -79,7 +81,7 @@ Under **Personal Templates**, choose **Duplicate “Review”** to copy a templa
 
 Use **Pin “Review”** or **Unpin “Review”** to move a template between groups. Applying a personal template records its latest use. Pin state and usage timestamps survive restart and JSON export/import.
 
-Your previous single template appears as **My Template**. The first successful change updates the local file `annotation-template.json` beside your settings. It contains names, tools, appearance settings, pin state and recent-use timestamps. Images, annotation text and coordinates stay out of this file. Older files without pin or usage fields remain valid and receive the default unpinned, never-used state.
+Your previous single template appears as **My Template**. The first successful change updates the local file `annotation-template.json` beside your settings. It stores names, tools, appearance settings, pin state, recent-use timestamps and your sort preference. Images, annotation text and coordinates stay out of this file. Older files without a sort preference use **Recently Used**. Missing pin and usage fields default to unpinned and never used.
 
 Lumora loads the first eight valid entries in file order. It trims names and keeps the first valid match for each name regardless of case. It skips entries with invisible-only names, invalid styles or duplicate JSON fields, then continues with the next entry. Opening the editor leaves the file untouched. Your next successful edit saves the filtered list.
 

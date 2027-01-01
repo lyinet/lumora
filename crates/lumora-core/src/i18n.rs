@@ -379,6 +379,9 @@ messages! {
     TemplateMine => "My Template", "我的模板", "我的範本";
     TemplatePersonal => "Personal Templates", "个人模板", "個人範本";
     TemplateSearch => "Search by name", "按名称搜索", "依名稱搜尋";
+    TemplateSortBy => "Sort By", "排序方式", "排序方式";
+    TemplateSortRecent => "Recently Used", "最近使用", "最近使用";
+    TemplateSortName => "Name A-Z", "名称 A-Z", "名稱 A-Z";
     TemplatePinned => "Pinned", "已置顶", "已置頂";
     TemplateUnpinned => "Other Templates", "普通模板", "一般範本";
     TemplateNoMatches => "No matching templates", "没有匹配的模板", "沒有符合的範本";
