@@ -223,7 +223,7 @@ fn inline(out: &mut String, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{CaptureSource, FileMeta, HistoryIndex, HistoryStats, ItemKind};
+    use crate::history::{CaptureSource, FileMeta, HistoryDay, HistoryIndex, HistoryStats, ItemKind};
     use std::rc::Rc;
 
     fn shot(name: &str, text: Option<&str>) -> HistoryItem {
@@ -313,11 +313,11 @@ mod tests {
         rows[244].ocr_text = Some("virtual-text".into());
         rows.push(shot("other.png", None));
         let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "match");
-        let overview = search.overview(951_782_400, |t| t - t % 86_400);
+        let overview = search.overview(951_782_400, |t| HistoryDay::fixed_offset(t, 0));
         assert!(overview.can_copy());
         assert!(search.selected().is_empty());
         search.set_query("missing");
-        assert!(!search.overview(951_782_400, |t| t - t % 86_400).can_copy());
+        assert!(!search.overview(951_782_400, |t| HistoryDay::fixed_offset(t, 0)).can_copy());
         for lang in Language::ALL {
             let markdown = overview.markdown(lang);
             assert!(markdown.contains(&format!("| {} | 246 | 245 |", Msg::HistoryOverviewTotal.text(lang))));

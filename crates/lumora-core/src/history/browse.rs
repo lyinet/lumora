@@ -24,8 +24,38 @@ pub enum HistoryTimeRange {
     #[default]
     All,
     Today,
+    ThisWeek,
+    ThisMonth,
     Last7Days,
     Last30Days,
+}
+
+/// A date from the same local calendar as the capture cards. Midnight alone
+/// cannot identify a date (UTC+14 and UTC-10 can have identical midnights).
+#[derive(Clone, Copy, Debug)]
+pub struct HistoryDay {
+    /// First representable Unix second of this local day.
+    pub start: u64,
+    /// Sunday = 1 through Saturday = 7, as in NSCalendar.
+    pub weekday: u8,
+    /// One-based day in the current month.
+    pub day_of_month: u8,
+}
+
+impl HistoryDay {
+    fn days_since_monday(self) -> u8 {
+        (self.weekday + 5) % 7
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixed_offset(t: u64, offset: i32) -> Self {
+        let local = t.saturating_add_signed(offset.into());
+        Self {
+            start: t.saturating_sub(local % 86_400),
+            weekday: ((local / 86_400 + 4) % 7 + 1) as u8,
+            day_of_month: crate::format::format_utc(local)[8..10].parse().unwrap(),
+        }
+    }
 }
 
 /// Counts for one history scope. OCR means non-blank indexed OCR text.
@@ -68,12 +98,15 @@ impl HistoryOverview {
 }
 
 impl HistoryTimeRange {
-    pub const ALL: [Self; 4] = [Self::All, Self::Today, Self::Last7Days, Self::Last30Days];
+    pub const ALL: [Self; 6] =
+        [Self::All, Self::Today, Self::ThisWeek, Self::ThisMonth, Self::Last7Days, Self::Last30Days];
 
     pub fn msg(self) -> Msg {
         match self {
             Self::All => Msg::HistoryTimeRangeAll,
             Self::Today => Msg::HistoryTimeRangeToday,
+            Self::ThisWeek => Msg::HistoryTimeRangeThisWeek,
+            Self::ThisMonth => Msg::HistoryTimeRangeThisMonth,
             Self::Last7Days => Msg::HistoryTimeRange7Days,
             Self::Last30Days => Msg::HistoryTimeRange30Days,
         }
@@ -81,21 +114,33 @@ impl HistoryTimeRange {
 
     /// Inclusive Unix seconds. Ask the local calendar about the second
     /// before each day starts, since a day need not contain 24 hours.
-    pub fn bounds(self, now: u64, start_of_day: impl Fn(u64) -> u64) -> Option<(u64, u64)> {
+    pub fn bounds(self, now: u64, local_day: impl Fn(u64) -> HistoryDay) -> Option<(u64, u64)> {
+        if self == Self::All {
+            return None;
+        }
+        let mut day = local_day(now);
         let previous_days = match self {
-            Self::All => return None,
-            Self::Today => 0,
+            Self::All | Self::Today => 0,
+            Self::ThisWeek => day.days_since_monday(),
+            Self::ThisMonth => day.day_of_month.saturating_sub(1),
             Self::Last7Days => 6,
             Self::Last30Days => 29,
         };
-        let mut start = start_of_day(now);
         for _ in 0..previous_days {
-            if start == 0 {
+            if day.start == 0 {
                 break;
             }
-            start = start_of_day(start - 1);
+            let previous = local_day(day.start - 1);
+            // A time-zone change can skip an entire civil date. Never
+            // compensate by including a day from the prior week or month.
+            if (self == Self::ThisWeek && previous.days_since_monday() >= day.days_since_monday())
+                || (self == Self::ThisMonth && previous.day_of_month >= day.day_of_month)
+            {
+                break;
+            }
+            day = previous;
         }
-        Some((start, now))
+        Some((day.start, now))
     }
 }
 
@@ -187,10 +232,10 @@ impl HistorySearch {
 
     /// Advance the active range and count both scopes at the same instant.
     /// The flag indicates that the window must reconcile its grid and selection.
-    pub fn refresh_overview(&mut self, now: u64, start_of_day: impl Fn(u64) -> u64) -> (HistoryOverview, bool) {
-        let bounds = self.time_range().bounds(now, &start_of_day);
+    pub fn refresh_overview(&mut self, now: u64, local_day: impl Fn(u64) -> HistoryDay) -> (HistoryOverview, bool) {
+        let bounds = self.time_range().bounds(now, &local_day);
         let changed = self.rescan_time_bounds(bounds);
-        (self.overview(now, start_of_day), changed)
+        (self.overview(now, local_day), changed)
     }
 
     /// Publish a snapshot with the current time bounds in one pass. Reconciling
@@ -201,9 +246,9 @@ impl HistorySearch {
         items: Rc<Vec<HistoryItem>>,
         limit: usize,
         now: u64,
-        start_of_day: impl Fn(u64) -> u64,
+        local_day: impl Fn(u64) -> HistoryDay,
     ) -> (HistoryOverview, bool) {
-        self.publish_snapshot(items, limit, now, start_of_day, None)
+        self.publish_snapshot(items, limit, now, local_day, None)
     }
 
     /// Follow a committed tag edit only if the user is still filtering by its
@@ -213,19 +258,19 @@ impl HistorySearch {
         items: Rc<Vec<HistoryItem>>,
         limit: usize,
         now: u64,
-        start_of_day: impl Fn(u64) -> u64,
+        local_day: impl Fn(u64) -> HistoryDay,
         change: Option<&TagChange>,
     ) -> (HistoryOverview, bool) {
-        let bounds = self.time_range().bounds(now, &start_of_day);
+        let bounds = self.time_range().bounds(now, &local_day);
         let changed = self.replace_items_with_bounds(items, limit, bounds, change);
-        (self.overview(now, start_of_day), changed)
+        (self.overview(now, local_day), changed)
     }
 
     /// Count the complete snapshot separately from the current filtered hits.
     /// Live windows use `refresh_overview` to advance relative filters first.
     /// The seven-day window includes today and the previous six local dates.
-    pub fn overview(&self, now: u64, start_of_day: impl Fn(u64) -> u64) -> HistoryOverview {
-        let recent_start = HistoryTimeRange::Last7Days.bounds(now, start_of_day).map_or(0, |(start, _)| start);
+    pub fn overview(&self, now: u64, local_day: impl Fn(u64) -> HistoryDay) -> HistoryOverview {
+        let recent_start = HistoryTimeRange::Last7Days.bounds(now, local_day).map_or(0, |(start, _)| start);
         HistoryOverview {
             library: HistoryStats::from_items(self.items.iter(), recent_start, now),
             filtered: HistoryStats::from_items(self.hits.iter().map(|&i| &self.items[i]), recent_start, now),
@@ -416,7 +461,7 @@ impl HistorySearch {
 
     /// Apply all controls together. Changes to only time, Untagged and No text keep
     /// matching selections, just like the manual controls.
-    pub fn apply_filters(&mut self, filters: &HistoryFilters, now: u64, start_of_day: impl Fn(u64) -> u64) {
+    pub fn apply_filters(&mut self, filters: &HistoryFilters, now: u64, local_day: impl Fn(u64) -> HistoryDay) {
         let filters = filters.clone().normalized();
         let terms = query_terms(&filters.query);
         let keep_selection = self.filters.filter == filters.filter
@@ -429,10 +474,10 @@ impl HistorySearch {
             && self.filters.no_text == filters.no_text
         {
             self.filters.query = filters.query;
-            self.set_time_range(filters.time_range, now, start_of_day);
+            self.set_time_range(filters.time_range, now, local_day);
             return;
         }
-        self.time_bounds = filters.time_range.bounds(now, start_of_day);
+        self.time_bounds = filters.time_range.bounds(now, local_day);
         self.filters = filters;
         self.terms = terms;
         if keep_selection {
@@ -458,8 +503,8 @@ impl HistorySearch {
     /// Change only the time range. Rows filtered out by the new range are
     /// removed from the selection. Rows that remain visible stay selected,
     /// and switching back never silently re-selects rows removed earlier.
-    pub fn set_time_range(&mut self, range: HistoryTimeRange, now: u64, start_of_day: impl Fn(u64) -> u64) -> bool {
-        let bounds = range.bounds(now, start_of_day);
+    pub fn set_time_range(&mut self, range: HistoryTimeRange, now: u64, local_day: impl Fn(u64) -> HistoryDay) -> bool {
+        let bounds = range.bounds(now, local_day);
         if self.filters.time_range == range && self.time_bounds == bounds {
             return false;
         }
@@ -1123,15 +1168,14 @@ mod tests {
     }
 
     // Synthetic UTC+05:30 dates keep local midnight distinct from UTC midnight.
-    fn local_midnight(t: u64) -> u64 {
-        let offset = 5 * 3600 + 1800;
-        t.saturating_sub((t + offset) % 86_400)
+    fn local_midnight(t: u64) -> HistoryDay {
+        HistoryDay::fixed_offset(t, 19_800)
     }
 
     #[test]
     fn time_ranges_include_local_midnight_and_now_and_report_their_hit_count() {
         let now = 1_800_000_000;
-        let today = local_midnight(now);
+        let today = local_midnight(now).start;
         let seven = today - 6 * 86_400;
         let thirty = today - 29 * 86_400;
         let times = [now + 1, now, today, today - 1, seven, seven - 1, thirty, thirty - 1];
@@ -1154,6 +1198,63 @@ mod tests {
     }
 
     #[test]
+    fn calendar_ranges_follow_local_mondays_and_month_starts_through_leap_day() {
+        const DAY: u64 = 86_400;
+        // 2024-02-01, 2024-02-26 and 2024-03-01 at local midnight in UTC+05:30.
+        let feb = 1_706_745_600 - 19_800;
+        let monday = feb + 25 * DAY;
+        let march = feb + 29 * DAY;
+        for (now, week, month) in [
+            (march - DAY, monday, feb), // Thursday, Feb 29
+            (march - 1, monday, feb),
+            (march, monday, march),               // Friday, Mar 1
+            (march + 3 * DAY - 1, monday, march), // Sunday, Mar 3
+            (march + 3 * DAY, march + 3 * DAY, march),
+        ] {
+            for (range, start) in [(HistoryTimeRange::ThisWeek, week), (HistoryTimeRange::ThisMonth, month)] {
+                let times = [now + 1, now, start, start - 1];
+                let rows = times
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &t)| timed_item(&format!("capture-{i}.png"), ItemKind::Screenshot, t))
+                    .collect();
+                let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "");
+                assert_eq!(range.bounds(now, local_midnight), Some((start, now)));
+                search.set_time_range(range, now, local_midnight);
+                assert_eq!(search.iter().map(|row| row.created_at).collect::<Vec<_>>(), [now, start]);
+                assert_eq!(search.overview(now, local_midnight).filtered.total, 2);
+            }
+        }
+    }
+
+    #[test]
+    fn identical_midnight_instants_can_belong_to_different_weeks_and_months() {
+        // At the same instant it is Monday, Jan 1, 2024 in UTC+14, and Sunday,
+        // Dec 31, 2023 in UTC-10. The latter's week and month began last year.
+        let start = 1_704_067_200 - 14 * 3600;
+        let now = start + 1;
+        let east = |t| HistoryDay::fixed_offset(t, 14 * 3600);
+        let west = |t| HistoryDay::fixed_offset(t, -10 * 3600);
+        assert_eq!(east(now).start, west(now).start);
+        for (range, days) in [(HistoryTimeRange::ThisWeek, 6), (HistoryTimeRange::ThisMonth, 30)] {
+            assert_eq!(range.bounds(now, east), Some((start, now)));
+            assert_eq!(range.bounds(now, west), Some((start - days * 86_400, now)));
+            assert_eq!(range.bounds(0, local_midnight), Some((0, 0)));
+        }
+    }
+
+    #[test]
+    fn a_skipped_calendar_date_does_not_pull_in_the_previous_sunday_or_month() {
+        // Synthetic jump from UTC-10 to UTC+14 skipping Wednesday, Feb 28.
+        let jump = 1_709_164_800 - 14 * 3600;
+        let day = |t| HistoryDay::fixed_offset(t, if t < jump { -10 * 3600 } else { 14 * 3600 });
+        assert_eq!(day(jump - 1).day_of_month, 27);
+        assert_eq!(day(jump).day_of_month, 29);
+        assert_eq!(HistoryTimeRange::ThisWeek.bounds(jump, day), Some((jump - 2 * 86_400, jump)));
+        assert_eq!(HistoryTimeRange::ThisMonth.bounds(jump, day), Some((jump - 27 * 86_400, jump)));
+    }
+
+    #[test]
     fn time_ranges_follow_short_and_long_local_days_and_stop_at_the_epoch() {
         for hours in [23, 25] {
             // Yesterday spans a clock change. Every other date lasts 24 hours.
@@ -1162,13 +1263,16 @@ mod tests {
             let now = today + 3600;
             let midnight = |t| {
                 if t >= today {
-                    today
+                    HistoryDay { start: today, ..HistoryDay::fixed_offset(yesterday + 86_400, 0) }
                 } else if t >= yesterday {
-                    yesterday
+                    HistoryDay::fixed_offset(yesterday, 0)
                 } else {
-                    t - t % 86_400
+                    HistoryDay::fixed_offset(t, 0)
                 }
             };
+            // Saturday, February 21, 1970, after a 23- or 25-hour Friday.
+            assert_eq!(HistoryTimeRange::ThisWeek.bounds(now, midnight), Some((yesterday - 4 * 86_400, now)));
+            assert_eq!(HistoryTimeRange::ThisMonth.bounds(now, midnight), Some((yesterday - 19 * 86_400, now)));
             assert_eq!(HistoryTimeRange::Today.bounds(now, midnight), Some((today, now)));
             assert_eq!(HistoryTimeRange::Last7Days.bounds(now, midnight), Some((yesterday - 5 * 86_400, now)));
             assert_eq!(HistoryTimeRange::Last30Days.bounds(now, midnight), Some((yesterday - 28 * 86_400, now)));
@@ -1223,16 +1327,16 @@ mod tests {
 
     #[test]
     fn overview_advances_relative_filters_and_selection_across_local_midnight() {
-        let yesterday = local_midnight(1_800_000_000);
+        let yesterday = local_midnight(1_800_000_000).start;
         for hours in [23, 24, 25] {
             let today = yesterday + hours * 3600;
             let midnight = |t| {
                 if t >= today {
-                    today
+                    HistoryDay { start: today, ..HistoryDay::fixed_offset(yesterday + 86_400, 19_800) }
                 } else if t >= yesterday {
-                    yesterday
+                    HistoryDay::fixed_offset(yesterday, 19_800)
                 } else {
-                    local_midnight(t)
+                    HistoryDay::fixed_offset(t, 19_800)
                 }
             };
             for (range, previous) in
@@ -1273,7 +1377,7 @@ mod tests {
 
     #[test]
     fn overview_today_can_become_empty_without_a_new_snapshot() {
-        let today = local_midnight(1_800_000_000);
+        let today = local_midnight(1_800_000_000).start;
         let rows = vec![timed_item("yesterday.png", ItemKind::Screenshot, today - 1)];
         let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "");
         search.set_time_range(HistoryTimeRange::Today, today - 1, local_midnight);
@@ -1340,7 +1444,7 @@ mod tests {
 
     #[test]
     fn overview_publishing_the_same_snapshot_still_advances_the_range() {
-        let today = local_midnight(1_800_000_000);
+        let today = local_midnight(1_800_000_000).start;
         let mut new = timed_item("new.png", ItemKind::Screenshot, today);
         new.favorite = true;
         let snapshot = Rc::new(vec![new, timed_item("old.png", ItemKind::Screenshot, today - 1)]);
@@ -1358,18 +1462,18 @@ mod tests {
 
     #[test]
     fn overview_recent_seven_days_uses_local_date_boundaries() {
-        let yesterday = local_midnight(1_800_000_000);
+        let yesterday = local_midnight(1_800_000_000).start;
         let first = yesterday - 5 * super::super::DAY;
         for hours in [23, 24, 25] {
             let today = yesterday + hours * 3600;
             let now = today + 3600;
             let midnight = |t| {
                 if t >= today {
-                    today
+                    HistoryDay { start: today, ..HistoryDay::fixed_offset(yesterday + 86_400, 19_800) }
                 } else if t >= yesterday {
-                    yesterday
+                    HistoryDay::fixed_offset(yesterday, 19_800)
                 } else {
-                    local_midnight(t)
+                    HistoryDay::fixed_offset(t, 19_800)
                 }
             };
             let rows = vec![
@@ -1405,7 +1509,7 @@ mod tests {
             let mut row = hit.clone();
             row.path = name.into();
             match name {
-                "outside.png" => row.created_at = local_midnight(now) - 6 * 86_400 - 1,
+                "outside.png" => row.created_at = local_midnight(now).start - 6 * 86_400 - 1,
                 "other.lumora" => row.kind = ItemKind::Document,
                 "unstarred.png" => row.favorite = false,
                 "untagged.png" => row.tags.clear(),
@@ -1432,7 +1536,7 @@ mod tests {
     #[test]
     fn time_range_retains_selected_paths_and_never_reselects_hidden_rows() {
         let now = 1_800_000_000;
-        let old = timed_item("old.png", ItemKind::Screenshot, local_midnight(now) - 1);
+        let old = timed_item("old.png", ItemKind::Screenshot, local_midnight(now).start - 1);
         let kept = timed_item("kept.png", ItemKind::Screenshot, now);
         let other = timed_item("other.png", ItemKind::Screenshot, now);
         let rows = vec![old.clone(), kept.clone(), other.clone()];
@@ -1451,7 +1555,7 @@ mod tests {
 
     #[test]
     fn time_range_applies_to_live_ocr_and_advances_at_local_midnight() {
-        let now = local_midnight(1_800_000_000) - 1;
+        let now = local_midnight(1_800_000_000).start - 1;
         let mut snapshot = Rc::new(vec![
             timed_item("before.png", ItemKind::Screenshot, now),
             timed_item("after.png", ItemKind::Screenshot, now + 1),
@@ -1473,7 +1577,7 @@ mod tests {
     #[test]
     fn empty_time_range_can_reset_all_filters_without_reloading_the_snapshot() {
         let now = 1_800_000_000;
-        let mut old = timed_item("old.png", ItemKind::Screenshot, local_midnight(now) - 1);
+        let mut old = timed_item("old.png", ItemKind::Screenshot, local_midnight(now).start - 1);
         old.favorite = true;
         old.tags.insert("review".into());
         old.ocr_text = Some("ready".into());
@@ -1550,7 +1654,7 @@ mod tests {
     #[test]
     fn no_text_intersects_name_type_time_favorites_and_both_tag_modes() {
         let now = 1_800_000_000;
-        let mut hit = timed_item("plan.png", ItemKind::Screenshot, local_midnight(now));
+        let mut hit = timed_item("plan.png", ItemKind::Screenshot, local_midnight(now).start);
         hit.favorite = true;
         hit.tags.insert("review".into());
         let mut rows = vec![hit.clone()];
@@ -1656,7 +1760,7 @@ mod tests {
     #[test]
     fn untagged_combines_with_type_time_favorites_name_and_ocr_until_reset() {
         let now = 1_800_000_000;
-        let mut hit = timed_item("plan.png", ItemKind::Screenshot, local_midnight(now));
+        let mut hit = timed_item("plan.png", ItemKind::Screenshot, local_midnight(now).start);
         hit.favorite = true;
         hit.ocr_text = Some("plan ready".into());
         let mut rows = vec![hit.clone()];

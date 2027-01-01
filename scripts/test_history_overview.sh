@@ -42,6 +42,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo 'impl State {'
     methods "$tags" choose_tag update_untagged delete_tag apply_tag
     methods "$saved" saved_filter_action
+    methods "$window" select_time_range configure_time_range sync_reset_controls
     methods "$window" update_result_status show_all_captures sync_filters sync_text_controls update_text_filter update_query
     methods "$window" selected_paths
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \

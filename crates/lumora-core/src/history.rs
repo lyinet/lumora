@@ -34,7 +34,9 @@ mod markdown;
 mod saved_filters;
 mod text;
 mod thumbnails;
-pub use browse::{HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, TagChange, ThumbnailCache};
+pub use browse::{
+    HistoryDay, HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, TagChange, ThumbnailCache,
+};
 pub use cleanup::CleanupPreview;
 pub use markdown::{ocr_markdown, ocr_markdown_copy, ocr_markdown_export, FavoriteList, OcrMarkdown};
 pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};
@@ -4274,7 +4276,8 @@ mod tests {
         let rows = Rc::new(HistoryIndex::load(&file).unwrap().items);
         assert!(rows.iter().all(|r| r.tags.len() == 1 && r.tags.contains("target")));
         let change = TagChange { from: "source".into(), to: Some("target".into()) };
-        let (counts, changed) = view.publish_snapshot(rows.clone(), 120, 300, |_| 0, Some(&change));
+        let (counts, changed) =
+            view.publish_snapshot(rows.clone(), 120, 300, |t| HistoryDay::fixed_offset(t, 0), Some(&change));
         assert!(changed);
         assert_eq!(view.tag_filter(), Some("target"));
         assert_eq!(view.tag_options(), ["target"]);
@@ -4287,12 +4290,14 @@ mod tests {
         // A later filter choice wins. A stale saved filter remains literal,
         // and never becomes a possible source for a new rename.
         view.set_tag_filter(Some("absent"));
-        let (counts, _) = view.publish_snapshot(rows.clone(), 120, 300, |_| 0, Some(&change));
+        let (counts, _) =
+            view.publish_snapshot(rows.clone(), 120, 300, |t| HistoryDay::fixed_offset(t, 0), Some(&change));
         assert_eq!(counts.filtered.total, 0);
         assert_eq!(view.tag_options(), ["absent", "target"]);
         assert_eq!(view.library_tags(), ["target"]);
         view.set_tag_filter(Some("source"));
-        let (counts, changed) = view.publish_snapshot(rows, 120, 300, |_| 0, Some(&change));
+        let (counts, changed) =
+            view.publish_snapshot(rows, 120, 300, |t| HistoryDay::fixed_offset(t, 0), Some(&change));
         assert!(changed);
         assert_eq!(counts.filtered.total, 149);
         std::fs::remove_dir_all(dir).unwrap();

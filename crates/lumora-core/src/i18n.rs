@@ -743,6 +743,11 @@ messages! {
     HistoryTimeRangeLabel => "Capture time", "截图时间", "截圖時間";
     HistoryTimeRangeAll => "All time", "全部时间", "全部時間";
     HistoryTimeRangeToday => "Today", "今天", "今天";
+    HistoryTimeRangeThisWeek => "This week", "本周", "本週";
+    HistoryTimeRangeThisMonth => "This month", "本月", "本月";
+    HistoryTimeRangeHelp => "Dates use local time through now. Days start at midnight, weeks on Monday and months on the 1st. All time keeps other filters.", "按本地时间筛选到现在。今天从零点开始，本周从周一开始，本月从 1 日开始。全部时间保留其他筛选条件。", "依本機時間篩選至現在。今天從零時開始，本週從週一開始，本月從 1 日開始。全部時間保留其他篩選條件。";
+    HistoryClearFilters => "Clear Filters", "清除筛选", "清除篩選";
+    HistoryClearFiltersHelp => "Clear the search and all filters to show all captures.", "清除搜索和所有筛选条件，显示全部截图。", "清除搜尋和所有篩選條件，顯示全部截圖。";
     HistoryTimeRange7Days => "Last 7 days", "近 7 天", "近 7 天";
     HistoryTimeRange30Days => "Last 30 days", "近 30 天", "近 30 天";
     HistoryShowAllCaptures => "Show all captures", "显示全部截图", "顯示全部截圖";

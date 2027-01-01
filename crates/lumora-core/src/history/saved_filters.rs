@@ -114,14 +114,14 @@ impl SavedHistoryFilters {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{FileMeta, HistoryItem, HistorySearch, ItemKind};
+    use crate::history::{FileMeta, HistoryDay, HistoryItem, HistorySearch, ItemKind};
     use std::rc::Rc;
 
     const NOW: u64 = 1_800_000_000;
     const DAY: u64 = 86_400;
 
-    fn midnight(t: u64) -> u64 {
-        t.saturating_sub((t + 19_800) % DAY)
+    fn midnight(t: u64) -> HistoryDay {
+        HistoryDay::fixed_offset(t, 19_800)
     }
 
     fn captures() -> Rc<Vec<HistoryItem>> {
@@ -137,13 +137,13 @@ mod tests {
                 item
             })
             .collect();
-        rows[0].created_at = midnight(NOW) - 6 * DAY;
+        rows[0].created_at = midnight(NOW).start - 6 * DAY;
         for i in 0..6 {
             let mut item = base.clone();
             item.path = format!("Plan 截图 {i}.png").into();
             match i {
                 0 => item.kind = ItemKind::Document,
-                1 => item.created_at = midnight(NOW) - 6 * DAY - 1,
+                1 => item.created_at = midnight(NOW).start - 6 * DAY - 1,
                 2 => item.favorite = false,
                 3 => item.tags.clear(),
                 4 => item.ocr_text = None,
@@ -307,6 +307,54 @@ mod tests {
         search.apply_filters(&restored.entries()[1].filters, NOW, midnight);
         assert!(!search.filters().untagged_only);
         assert_eq!(search.tag_filter(), Some("review"));
+    }
+
+    #[test]
+    fn saved_calendar_ranges_recompute_at_rollover_and_keep_legacy_names() {
+        // Monday, April 1, 2024 starts a new week and a new month in UTC+05:30.
+        let boundary = 1_711_929_600 - 19_800;
+        for (range, name) in [(HistoryTimeRange::ThisWeek, "this_week"), (HistoryTimeRange::ThisMonth, "this_month")] {
+            let filters = HistoryFilters {
+                time_range: range,
+                query: "plan".into(),
+                text_only: true,
+                tag_filter: Some("review".into()),
+                ..Default::default()
+            };
+            let mut saved = SavedHistoryFilters::default();
+            saved.save("Calendar", filters.clone()).unwrap();
+            let encoded = serde_json::to_string(&saved).unwrap();
+            assert!(encoded.contains(name));
+            let restored: SavedHistoryFilters = serde_json::from_str(&encoded).unwrap();
+            let preset = &restored.entries()[0].filters;
+            assert_eq!(preset, &filters);
+
+            let mut rows = Vec::new();
+            for (i, created) in [boundary, boundary - 1].into_iter().enumerate() {
+                let mut row = HistoryItem::new(
+                    format!("test-{i}.png").into(),
+                    ItemKind::Screenshot,
+                    FileMeta { created, ..Default::default() },
+                );
+                row.tags.insert("review".into());
+                row.ocr_text = Some("Project PLAN".into());
+                rows.push(row);
+            }
+            let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "");
+            search.apply_filters(preset, boundary - 1, midnight);
+            assert_eq!(search.len(), 1);
+            assert_eq!(search.get(0).unwrap().created_at, boundary - 1);
+            search.set_all_selected(true);
+            search.apply_filters(preset, boundary, midnight);
+            assert_eq!(search.len(), 1);
+            assert_eq!(search.get(0).unwrap().created_at, boundary);
+            assert!(search.selected().is_empty());
+        }
+        for (name, range) in
+            [("last7_days", HistoryTimeRange::Last7Days), ("last30_days", HistoryTimeRange::Last30Days)]
+        {
+            assert_eq!(serde_json::from_value::<HistoryTimeRange>(serde_json::json!(name)).unwrap(), range);
+        }
     }
 
     #[test]

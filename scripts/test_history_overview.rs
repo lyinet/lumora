@@ -2,7 +2,7 @@
 #![allow(non_snake_case)]
 
 use lumora_core::history::{
-    self, FileMeta, Filter, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats,
+    self, FileMeta, Filter, HistoryDay, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats,
     HistoryTimeRange, ItemKind, OcrPatch,
 };
 use lumora_core::i18n::{language, set_language, tr, trf, Language, Msg};
@@ -25,9 +25,13 @@ thread_local! {
     static WRITES: RefCell<Vec<String>> = RefCell::new(Vec::new());
 }
 
-fn local_clock() -> (u64, impl Fn(u64) -> u64) {
+fn local_clock() -> (u64, impl Fn(u64) -> HistoryDay) {
     CLOCK_READS.with(|n| n.set(n.get() + 1));
-    (NOW.with(Cell::get), |t| t - t % 86400)
+    (NOW.with(Cell::get), |t| HistoryDay {
+        start: t - t % 86400,
+        weekday: ((t / 86400 + 4) % 7 + 1) as u8,
+        day_of_month: lumora_core::format::format_utc(t)[8..10].parse().unwrap(),
+    })
 }
 mod util {
     pub fn schedule_timer(delay: f64, repeats: bool, callback: impl FnMut() -> bool + 'static) {
@@ -87,6 +91,7 @@ impl Control {
         None
     }
 }
+type NSPopUpButton = Control;
 struct NSWindow;
 struct Responder;
 impl Responder {
@@ -123,6 +128,7 @@ struct State {
     overview_library: Control,
     overview_filtered: Control,
     overview_copy: Control,
+    clear_filters: Control,
     selection_label: Control,
     select_all: Control,
     favorite_selected: Control,
@@ -199,12 +205,202 @@ fn window(range: HistoryTimeRange, times: &[u64]) -> Rc<State> {
     search.set_time_range(range, now, day);
     search.set_all_selected(true);
     let state = Rc::new(State { search: RefCell::new(search), limit: Cell::new(PAGE), ..Default::default() });
-    for range in HistoryTimeRange::ALL {
-        state.time_range.addItemWithTitle(&NSString::from_str(tr(range.msg())));
-    }
+    State::configure_time_range(&state.time_range, range);
     state.tags.relabel(&state.search.borrow());
     state.refresh_overview();
     state
+}
+
+// Monday, April 1, 2024 at midnight in the simulated calendar.
+const APRIL: u64 = 1_711_929_600;
+
+#[test]
+fn calendar_menu_and_clear_actions_relabel_without_losing_the_saved_range() {
+    NOW.with(|n| n.set(APRIL + 60));
+    let s = window(HistoryTimeRange::All, &[APRIL, APRIL - 1]);
+    let w = HistoryWindow { state: s.clone() };
+    for (lang, week, month, monday) in [
+        (Language::En, "This week", "This month", "Monday"),
+        (Language::ZhHans, "本周", "本月", "周一"),
+        (Language::ZhHant, "本週", "本月", "週一"),
+    ] {
+        set_language(lang);
+        for (index, range) in [(2, HistoryTimeRange::ThisWeek), (3, HistoryTimeRange::ThisMonth)] {
+            s.update_time_range(range);
+            w.relabel();
+            let labels = s.time_range.items.borrow().clone();
+            assert_eq!(labels.len(), 6);
+            assert_eq!(labels.iter().collect::<HashSet<_>>().len(), 6);
+            assert_eq!((&labels[2][..], &labels[3][..]), (week, month));
+            assert_eq!(s.time_range.selected.get(), index);
+            assert_eq!(*s.time_range.label.borrow(), tr(Msg::HistoryTimeRangeLabel));
+            assert!(s.time_range.tip.borrow().contains(monday));
+            assert_eq!(*s.time_range.help.borrow(), tr(Msg::HistoryTimeRangeHelp));
+            assert_eq!(s.count.stringValue(), trf(Msg::HistoryCountOne, &[&1]));
+            assert!(!s.clear_filters.hidden.get() && s.empty_reset.hidden.get());
+            assert_eq!(s.clear_filters.stringValue(), tr(Msg::HistoryClearFilters));
+            assert_eq!(*s.clear_filters.tip.borrow(), tr(Msg::HistoryClearFiltersHelp));
+            assert_eq!(*s.clear_filters.help.borrow(), tr(Msg::HistoryClearFiltersHelp));
+
+            let mut presets = history::SavedHistoryFilters::default();
+            presets.save("Date", s.search.borrow().filters().clone()).unwrap();
+            s.saved_filters.saved.replace(presets);
+            s.show_all_captures();
+            assert_eq!(s.search.borrow().len(), 2);
+            assert!(s.clear_filters.hidden.get());
+            assert_eq!(s.time_range.selected.get(), 0);
+            s.saved_filter_action(FIRST_FILTER);
+            assert_eq!(s.time_range.selected.get(), index);
+            assert_eq!(s.search.borrow().time_range(), range);
+            assert_eq!(s.search.borrow().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn calendar_ranges_intersect_search_tags_and_no_text_across_all_pages() {
+    NOW.with(|n| n.set(APRIL + 3600));
+    let hits = PAGE + 1;
+    let mut data = rows(&(0..hits + 6).map(|i| APRIL + 3600 - i as u64).collect::<Vec<_>>());
+    for (i, row) in data.iter_mut().enumerate() {
+        row.path = format!("virtual/plan-{i}.png").into();
+        row.favorite = true;
+    }
+    data[PAGE].ocr_text = Some("　 ".into());
+    data[hits].path = "virtual/other.png".into();
+    data[hits + 1].kind = ItemKind::Document;
+    data[hits + 2].favorite = false;
+    data[hits + 3].ocr_text = Some("indexed".into());
+    data[hits + 4].tags.insert("review".into());
+    data[hits + 5].created_at = APRIL - 1;
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    w.set_snapshot(Rc::new(data), 0, 0);
+    s.search.borrow_mut().set_filter(Filter::Screenshots);
+    s.search.borrow_mut().set_favorites_only(true);
+    s.update_query("PLAN");
+    s.update_untagged(true);
+    s.update_text_filter(HistorySearch::set_no_text, true);
+    s.search.borrow_mut().set_all_selected(true);
+    assert_eq!(s.search.borrow().selected().len(), hits + 1);
+    for range in [HistoryTimeRange::ThisWeek, HistoryTimeRange::ThisMonth] {
+        s.limit.set(PAGE * 2);
+        s.update_time_range(range);
+        assert_eq!(s.limit.get(), PAGE);
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&hits]));
+        let stats = HistoryStats { total: hits, favorites: hits, last_7_days: hits, ..Default::default() };
+        assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewUntaggedNoText, stats));
+        assert_eq!(s.search.borrow().selected().len(), hits);
+        s.update_time_range(HistoryTimeRange::All);
+        assert_eq!(s.search.borrow().len(), hits + 1);
+        assert_eq!(s.search.borrow().selected().len(), hits);
+    }
+    s.search.borrow_mut().set_tag_filter(Some("review"));
+    s.update_time_range(HistoryTimeRange::ThisMonth);
+    assert_eq!(s.search.borrow().len(), 1);
+    assert!(s.search.borrow().get(0).unwrap().tags.contains("review"));
+    s.show_all_captures();
+    assert_eq!(s.search.borrow().len(), hits + 6);
+    assert_eq!(s.search.borrow().filters(), &HistoryFilters::default());
+    assert_eq!(s.search_field.stringValue(), "");
+    assert_eq!(s.time_range.selected.get(), 0);
+    assert!(s.clear_filters.hidden.get() && s.empty_reset.hidden.get());
+}
+
+#[test]
+fn clear_filters_tracks_a_query_even_when_every_result_stays_visible() {
+    let s = window(HistoryTimeRange::All, &[MIDNIGHT - 1, MIDNIGHT - 2]);
+    s.search.borrow_mut().set_all_selected(false);
+    assert!(s.clear_filters.hidden.get());
+    s.update_query("png");
+    assert_eq!(s.search.borrow().len(), 2);
+    assert_eq!(s.redraws.get(), 0);
+    assert!(!s.clear_filters.hidden.get());
+    s.show_all_captures();
+    assert!(s.clear_filters.hidden.get());
+    assert_eq!(s.search.borrow().filters(), &HistoryFilters::default());
+    s.update_query("   ");
+    assert!(!s.clear_filters.hidden.get());
+    s.update_query("");
+    assert!(s.clear_filters.hidden.get());
+}
+
+#[test]
+fn calendar_search_refreshes_equal_hits_before_the_timer_ticks() {
+    for (range, boundary) in [
+        (HistoryTimeRange::ThisWeek, APRIL + 7 * 86_400),   // Monday, April 8
+        (HistoryTimeRange::ThisMonth, APRIL + 30 * 86_400), // Wednesday, May 1
+    ] {
+        NOW.with(|n| n.set(boundary - 1));
+        let s = window(range, &[boundary, boundary - 1]);
+        s.search.borrow_mut().set_all_selected(false);
+        s.update_query("p");
+        assert_eq!(s.search.borrow().get(0).unwrap().created_at, boundary - 1);
+        assert_eq!(s.redraws.get(), 0);
+        NOW.with(|n| n.set(boundary));
+        CLOCK_READS.with(|n| n.set(0));
+        s.update_query("png");
+        assert_eq!(CLOCK_READS.with(Cell::get), 1);
+        assert_eq!(s.search.borrow().len(), 1);
+        assert_eq!(s.search.borrow().get(0).unwrap().created_at, boundary, "{range:?}");
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCountOne, &[&1]));
+        assert_eq!(s.redraws.get(), 1);
+
+        // A match can also expire without a replacement.
+        NOW.with(|n| n.set(boundary - 1));
+        let old = window(range, &[boundary - 1]);
+        old.search.borrow_mut().set_all_selected(false);
+        NOW.with(|n| n.set(boundary));
+        old.update_query("png");
+        assert!(old.search.borrow().is_empty());
+        assert_eq!(old.count.stringValue(), trf(Msg::HistoryCount, &[&0]));
+        assert_eq!(old.empty_title.stringValue(), tr(Msg::HistoryNoMatches));
+        assert!(old.clear_filters.hidden.get() && !old.empty_reset.hidden.get());
+    }
+}
+
+#[test]
+fn calendar_rollover_replaces_equal_counts_and_rechecks_actions_before_the_next_tick() {
+    for range in [HistoryTimeRange::ThisWeek, HistoryTimeRange::ThisMonth] {
+        NOW.with(|n| n.set(APRIL - 1));
+        let s = window(range, &[APRIL, APRIL - 1]);
+        assert_eq!(s.search.borrow().selected().len(), 1);
+        s.watch_clock();
+        NOW.with(|n| n.set(APRIL));
+        CLOCK_READS.with(|n| n.set(0));
+        assert!(tick());
+        assert_eq!(CLOCK_READS.with(Cell::get), 1);
+        assert_eq!(s.search.borrow().len(), 1);
+        assert_eq!(s.search.borrow().get(0).unwrap().created_at, APRIL);
+        assert!(s.search.borrow().selected().is_empty());
+        assert_eq!(s.redraws.get(), 1);
+        drop(s);
+        assert!(!tick());
+
+        NOW.with(|n| n.set(APRIL - 1));
+        let s = window(range, &[APRIL - 1]);
+        NOW.with(|n| n.set(APRIL));
+        s.ocr_selection_action(HistoryAction::CopyOcrMarkdown);
+        assert!(s.ocr.borrow().is_none());
+        assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoFilterMatches));
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&0]));
+        assert!(s.clear_filters.hidden.get() && !s.empty_reset.hidden.get());
+        assert!(!s.overview_copy.enabled.get());
+        let w = HistoryWindow { state: s.clone() };
+        for lang in Language::ALL {
+            set_language(lang);
+            w.relabel();
+            assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoFilterMatches));
+            assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistoryNoFilterMatchesDetail));
+        }
+        s.show_all_captures();
+        assert_eq!(s.search.borrow().len(), 1);
+        s.update_time_range(range);
+        w.set_snapshot(Rc::new(Vec::new()), 0, 0);
+        assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryEmptyTitle));
+        assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistoryEmptyDetail));
+        assert_eq!(s.overview_library.stringValue(), tr(Msg::HistoryOverviewNoLibrary));
+    }
 }
 
 #[test]
