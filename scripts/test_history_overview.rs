@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const MIDNIGHT: u64 = 100 * 86400;
 type Work = Box<dyn FnOnce() + Send>;
-type Main = Box<dyn FnOnce(&App) + Send>;
+type Main = Box<dyn FnOnce(&Rc<App>) + Send>;
 thread_local! {
     static NOW: Cell<u64> = Cell::new(MIDNIGHT - 1);
     static CLOCK_READS: Cell<usize> = Cell::new(0);
@@ -40,6 +40,11 @@ fn tick() -> bool {
 }
 
 struct NSString(String);
+impl AsRef<str> for NSString {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
 impl NSString {
     fn from_str(text: &str) -> Self {
         Self(text.into())
@@ -52,13 +57,15 @@ struct Control {
     tip: RefCell<String>,
     enabled: Cell<bool>,
     hidden: Cell<bool>,
+    items: RefCell<Vec<String>>,
+    selected: Cell<isize>,
 }
 impl Control {
     fn setTitle(&self, s: &NSString) {
         self.title.replace(s.0.clone());
     }
-    fn setStringValue(&self, s: &NSString) {
-        self.setTitle(s);
+    fn setStringValue(&self, s: &impl AsRef<str>) {
+        self.title.replace(s.as_ref().to_owned());
     }
     fn setToolTip(&self, s: Option<&NSString>) {
         self.tip.replace(s.unwrap().0.clone());
@@ -72,11 +79,9 @@ impl Control {
     fn setHidden(&self, hidden: bool) {
         self.hidden.set(hidden);
     }
-    fn sync(&self, _: &HistorySearch) {}
     fn firstResponder(&self) -> Option<Responder> {
         None
     }
-    fn set_editable(&self, _: bool) {}
 }
 struct NSWindow;
 struct Responder;
@@ -105,7 +110,8 @@ struct State {
     selection_label: Control,
     select_all: Control,
     favorite_selected: Control,
-    tags: Control,
+    tags: TagControls,
+    tag_event: RefCell<Option<HistoryAction>>,
     copy_list: Control,
     ocr_copy_selected: Control,
     ocr_export_selected: Control,
@@ -142,6 +148,7 @@ impl State {
                 *self.list.borrow_mut() = Some(list);
             }
             HistoryAction::CopyOcrMarkdown(paths) => *self.ocr.borrow_mut() = Some(paths),
+            HistoryAction::SetTag { .. } => *self.tag_event.borrow_mut() = Some(action),
             _ => panic!("unexpected history event"),
         }
     }
@@ -169,6 +176,7 @@ fn window(range: HistoryTimeRange, times: &[u64]) -> Rc<State> {
     search.set_time_range(range, now, day);
     search.set_all_selected(true);
     let state = Rc::new(State { search: RefCell::new(search), limit: Cell::new(PAGE), ..Default::default() });
+    state.tags.relabel(&state.search.borrow());
     state.refresh_overview();
     state
 }
@@ -363,6 +371,11 @@ fn reusing_the_first_page_still_publishes_offscreen_changes() {
 
 #[derive(Default)]
 struct History {
+    index: SharedIndex,
+    snapshot_revision: u64,
+    pending_preferences: usize,
+    renaming_tag: bool,
+    deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
     window: Option<HistoryWindow>,
     copy_request: u64,
     ocr_export_request: u64,
@@ -371,6 +384,8 @@ struct History {
 }
 #[derive(Default)]
 struct App {
+    settings: RefCell<Settings>,
+    index_path: PathBuf,
     history: RefCell<History>,
     events: RefCell<Vec<UiEvent>>,
     warnings: RefCell<Vec<&'static str>>,
@@ -379,12 +394,13 @@ struct App {
 enum Notice {
     Success(Msg),
     Warning(Msg),
+    Error(Msg),
 }
 impl App {
     fn notify(&self, notice: Notice, detail: Option<String>) {
         match notice {
-            Notice::Success(msg) => self.notices.borrow_mut().push((tr(msg), detail.unwrap())),
-            Notice::Warning(msg) => self.warnings.borrow_mut().push(tr(msg)),
+            Notice::Success(msg) => self.notices.borrow_mut().push((tr(msg), detail.unwrap_or_default())),
+            Notice::Warning(msg) | Notice::Error(msg) => self.warnings.borrow_mut().push(tr(msg)),
         }
     }
 }
@@ -412,19 +428,19 @@ impl Queue {
         WORK.with(|w| w.borrow_mut().push(Box::new(work)));
     }
 }
-fn on_main(callback: impl FnOnce(&App) + Send + 'static) {
+fn on_main(callback: impl FnOnce(&Rc<App>) + Send + 'static) {
     MAIN.with(|m| m.borrow_mut().push(Box::new(callback)));
 }
 fn finish_work() {
     WORK.with(|w| w.borrow_mut().pop().unwrap())();
 }
-fn deliver(app: &App, index: usize) {
+fn deliver(app: &Rc<App>, index: usize) {
     MAIN.with(|m| m.borrow_mut().remove(index))(app);
 }
 
 #[test]
 fn relabel_open_window_before_next_scan_including_no_results() {
-    let app = App::default();
+    let app = Rc::new(App::default());
     let state = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
     app.history.borrow_mut().window = Some(HistoryWindow { state: state.clone() });
     for lang in [Language::En, Language::ZhHans, Language::ZhHant, Language::En] {
@@ -464,7 +480,7 @@ fn relabel_open_window_before_next_scan_including_no_results() {
 
 #[test]
 fn latest_request_wins_in_either_completion_order_and_localizes_feedback_at_delivery() {
-    let app = App::default();
+    let app = Rc::new(App::default());
     let state = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
     state.copy_favorite_list();
     let list = state.list.take().unwrap();
@@ -514,7 +530,7 @@ fn latest_request_wins_in_either_completion_order_and_localizes_feedback_at_deli
 
 #[test]
 fn same_kind_older_worker_finishes_last_only_new_counts_are_written() {
-    let app = App::default();
+    let app = Rc::new(App::default());
     let state = window(HistoryTimeRange::All, &[MIDNIGHT - 1, MIDNIGHT - 2]);
     app.history_copy_overview(state.refresh_overview(), language());
     state.search.borrow_mut().set_query(&format!("{}.png", MIDNIGHT - 1));
@@ -531,7 +547,7 @@ fn same_kind_older_worker_finishes_last_only_new_counts_are_written() {
 
 #[test]
 fn clipboard_change_or_close_and_reopen_cancels_pending_writes() {
-    let app = App::default();
+    let app = Rc::new(App::default());
     for close in [false, true] {
         let state = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
         app.history.borrow_mut().window = Some(HistoryWindow { state: state.clone() });
@@ -551,7 +567,7 @@ fn clipboard_change_or_close_and_reopen_cancels_pending_writes() {
 
 #[test]
 fn failed_latest_write_cannot_be_replaced_by_an_older_success() {
-    let app = App::default();
+    let app = Rc::new(App::default());
     let state = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
     app.history_copy_favorite_list(state.search.borrow().favorite_list().unwrap(), language());
     app.history_copy_overview(state.refresh_overview(), language());
@@ -569,7 +585,7 @@ fn failed_latest_write_cannot_be_replaced_by_an_older_success() {
 
 #[test]
 fn ocr_and_overview_share_the_same_copy_guard() {
-    let app = App::default();
+    let app = Rc::new(App::default());
     let mut data = rows(&[MIDNIGHT - 1]);
     data[0].ocr_text = Some("sample".into());
     let paths = HashSet::from([data[0].path.clone()]);
@@ -598,7 +614,7 @@ fn ocr_and_overview_share_the_same_copy_guard() {
 
 #[test]
 fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
-    let app = App::default();
+    let app = Rc::new(App::default());
     let state = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
     let overview = state.refresh_overview();
     let list = state.search.borrow().favorite_list().unwrap();

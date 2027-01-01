@@ -91,6 +91,8 @@ pub struct HistoryState {
     refresh_again: bool,
     cleanup_running: bool,
     pending_preferences: usize,
+    renaming_tag: bool,
+    deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
 }
 
 impl HistoryState {
@@ -316,25 +318,37 @@ impl App {
 
     /// Workers can enqueue their callbacks in a different order from
     /// their writes. Never replace a newer snapshot with an older one.
-    fn history_loaded(self: &Rc<Self>, (items, revision): (Vec<HistoryItem>, u64)) {
+    fn history_loaded(self: &Rc<Self>, snapshot: (Vec<HistoryItem>, u64)) {
+        self.publish_history(snapshot, None);
+    }
+
+    fn publish_history(self: &Rc<Self>, (items, revision): (Vec<HistoryItem>, u64), renamed: Option<(&str, &str)>) {
         {
             let mut h = self.history.borrow_mut();
             if revision < h.snapshot_revision {
                 return;
             }
+            // A scan can publish the renamed rows before the write callback.
+            // Applying the old filter even once would discard checked paths.
+            if h.renaming_tag {
+                if h.deferred_snapshot.as_ref().map_or(true, |(_, rev)| revision >= *rev) {
+                    h.deferred_snapshot = Some((items, revision));
+                }
+                return;
+            }
             h.snapshot = Rc::new(items);
             h.snapshot_revision = revision;
         }
-        self.show_history_snapshot();
+        self.show_history_snapshot(renamed);
     }
 
-    fn show_history_snapshot(self: &Rc<Self>) {
+    fn show_history_snapshot(self: &Rc<Self>, renamed: Option<(&str, &str)>) {
         let policy = self.settings.borrow().history;
         {
             let h = self.history.borrow();
             if let Some(w) = h.window.as_ref() {
                 let expired = policy.cleanup_count_sorted(&h.snapshot, system::unix_now());
-                w.set_snapshot(h.snapshot.clone(), expired, policy.retention.days().unwrap_or(0));
+                w.set_snapshot_with_rename(h.snapshot.clone(), expired, policy.retention.days().unwrap_or(0), renamed);
             }
         }
         self.continue_history_ocr();
@@ -483,7 +497,7 @@ impl App {
                 {
                     *snapshot_revision = revision;
                     drop(h);
-                    self.show_history_snapshot();
+                    self.show_history_snapshot(None);
                     return;
                 }
                 // A dialog pinned the snapshot or a newer edit intervened. Keep
@@ -539,20 +553,21 @@ impl App {
             HistoryAction::Copy(path) => self.history_copy(&path),
             HistoryAction::CopyText(path) => self.history_copy_text(&path),
             HistoryAction::SetFavorite { path, favorite } => {
-                self.history_save_preferences(Msg::HistoryFavoriteFailed, move |index, file| {
+                self.history_save_preferences(Msg::HistoryFavoriteFailed, None, move |index, file| {
                     index.save_favorite(file, &path, favorite)
                 });
             }
             HistoryAction::SetFavorites { paths, favorite } => {
-                self.history_save_preferences(Msg::HistoryFavoriteFailed, move |index, file| {
+                self.history_save_preferences(Msg::HistoryFavoriteFailed, None, move |index, file| {
                     index.save_favorites(file, &paths, favorite)
                 });
             }
             HistoryAction::SetTag { paths, name, present } => {
-                self.history_save_preferences(Msg::HistoryTagFailed, move |index, file| {
+                self.history_save_preferences(Msg::HistoryTagFailed, None, move |index, file| {
                     index.save_tag(file, &paths, &name, present)
                 });
             }
+            HistoryAction::RenameTag { from, to, merge } => self.history_rename_tag(from, to, merge),
             HistoryAction::Share(path) => {
                 if self.history_item(&path).is_some_and(|item| item.kind != ItemKind::Document) {
                     self.share_capture(path);
@@ -584,23 +599,69 @@ impl App {
         }
     }
 
+    fn history_rename_tag(&self, from: String, to: String, merge: bool) {
+        // Only one rename may be awaiting publication. Otherwise two chained
+        // renames could redirect the same filter in reverse callback order.
+        if self.history.borrow().renaming_tag {
+            self.notify(Notice::Error(Msg::HistoryRenameTagFailed), None);
+            return;
+        }
+        let success = if merge { Msg::HistoryTagMerged } else { Msg::HistoryTagRenamed };
+        let renamed = Some((from.clone(), to.clone(), success));
+        self.history_save_preferences(Msg::HistoryRenameTagFailed, renamed, move |index, file| {
+            if !index.rename_tag(file, &from, &to, merge)? {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            Ok(true)
+        });
+    }
+
     fn history_save_preferences(
-        self: &Rc<Self>,
+        &self,
         failure: Msg,
+        renamed: Option<(String, String, Msg)>,
         update: impl FnOnce(&mut HistoryIndex, &Path) -> std::io::Result<bool> + Send + 'static,
     ) {
-        self.history.borrow_mut().pending_preferences += 1;
-        let shared = self.history.borrow().index.clone();
+        let (shared, generation) = {
+            let mut h = self.history.borrow_mut();
+            h.pending_preferences += 1;
+            if renamed.is_some() {
+                h.renaming_tag = true;
+            }
+            (h.index.clone(), h.generation.load(Ordering::SeqCst))
+        };
         let index_path = self.history_index_path();
         user_initiated().exec_async(move || {
             let result =
                 shared.lock().unwrap_or_else(|p| p.into_inner()).save_preferences(|index| update(index, &index_path));
             on_main(move |app| {
-                app.history.borrow_mut().pending_preferences -= 1;
-                match result {
-                    Ok(snapshot) if app.history_open() => app.history_loaded(snapshot),
-                    Ok(_) => {}
-                    Err(_) => app.notify(Notice::Error(failure), None),
+                let (same_window, deferred) = {
+                    let mut h = app.history.borrow_mut();
+                    h.pending_preferences -= 1;
+                    let deferred = if renamed.is_some() {
+                        h.renaming_tag = false;
+                        h.deferred_snapshot.take()
+                    } else {
+                        None
+                    };
+                    (h.generation.load(Ordering::SeqCst) == generation, deferred)
+                };
+                let (saved, rename) = match result {
+                    Ok(snapshot) => (Some(snapshot), renamed.filter(|_| same_window)),
+                    Err(_) => {
+                        app.notify(Notice::Error(failure), None);
+                        (None, None)
+                    }
+                };
+                if app.history_open() {
+                    // Even on failure release a newer scan, without redirecting its filter.
+                    if let Some(snapshot) = saved.into_iter().chain(deferred).max_by_key(|(_, rev)| *rev) {
+                        let follow = rename.as_ref().map(|(from, to, _)| (from.as_str(), to.as_str()));
+                        app.publish_history(snapshot, follow);
+                    }
+                    if let Some((_, _, success)) = rename {
+                        app.notify(Notice::Success(success), None);
+                    }
                 }
             });
         });

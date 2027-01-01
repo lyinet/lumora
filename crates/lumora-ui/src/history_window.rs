@@ -1562,6 +1562,7 @@ impl HistoryWindow {
     /// Refresh the overview and Markdown actions immediately, even if a
     /// background scan started before the language changed.
     pub fn relabel(&self) {
+        self.state.tags.relabel(&self.state.search.borrow());
         // Tile copy actions also have localized tooltips and accessibility labels.
         self.state.rebuild();
     }
@@ -1602,6 +1603,17 @@ impl HistoryWindow {
 
     /// Share the main thread's snapshot, including its OCR strings.
     pub fn set_snapshot(&self, items: Rc<Vec<HistoryItem>>, expired: usize, days: u64) {
+        self.set_snapshot_with_rename(items, expired, days, None);
+    }
+
+    /// Apply filter and draft changes only after the index write commits.
+    pub fn set_snapshot_with_rename(
+        &self,
+        items: Rc<Vec<HistoryItem>>,
+        expired: usize,
+        days: u64,
+        renamed: Option<(&str, &str)>,
+    ) {
         let s = &self.state;
         let initial = s.loading.replace(false);
         if initial {
@@ -1610,7 +1622,10 @@ impl HistoryWindow {
         let previous = s.item_at(s.focused_index());
         let (now, start_of_day) = local_clock();
         let (overview, changed) =
-            s.search.borrow_mut().replace_and_refresh_overview(items, s.limit.get(), now, start_of_day);
+            s.search.borrow_mut().publish_snapshot(items, s.limit.get(), now, start_of_day, renamed);
+        if let Some((from, to)) = renamed {
+            s.tags.follow_rename(from, to);
+        }
         s.show_overview(overview);
         // Tags can change outside the visible page even when it is reusable.
         s.tags.sync(&s.search.borrow());

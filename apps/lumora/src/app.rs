@@ -747,7 +747,13 @@ impl App {
     }
 
     fn handle_event(self: &Rc<Self>, event: UiEvent) {
-        log::debug!("ui event {event:?}");
+        // Tag names are arbitrary user text, including both names in a merge.
+        match &event {
+            UiEvent::History(HistoryAction::SetTag { .. } | HistoryAction::RenameTag { .. }) => {
+                log::debug!("ui event history tag edit");
+            }
+            _ => log::debug!("ui event {event:?}"),
+        }
         match event {
             UiEvent::OverlayConfirmed { mode, target } => self.on_overlay_confirmed(mode, target),
             UiEvent::OverlayCancelled { .. } => {

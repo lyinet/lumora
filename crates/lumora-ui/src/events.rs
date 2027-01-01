@@ -280,6 +280,12 @@ pub enum HistoryAction {
         name: String,
         present: bool,
     },
+    /// Change the entire library. Merging requires explicit confirmation.
+    RenameTag {
+        from: String,
+        to: String,
+        merge: bool,
+    },
     Share(std::path::PathBuf),
     Reveal(std::path::PathBuf),
     /// Move to the Trash (the app confirms first).

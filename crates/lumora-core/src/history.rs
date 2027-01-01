@@ -1672,6 +1672,15 @@ fn migrate_with(json: &mut Value, from: u32, to: u32, steps: &[MigrationStep]) -
     Ok(())
 }
 
+/// The same literal, case-sensitive names are used for membership edits and renames.
+pub fn tag_name(input: &str) -> std::io::Result<&str> {
+    let name = input.trim();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(name)
+}
+
 impl HistoryIndex {
     /// Parse (and migrate) `history.json`. Unknown keys are ignored and
     /// missing optional ones default, so additive changes need no migration.
@@ -1773,10 +1782,7 @@ impl HistoryIndex {
         name: &str,
         present: bool,
     ) -> std::io::Result<bool> {
-        let name = name.trim();
-        if name.is_empty() || name.chars().any(char::is_control) {
-            return Err(std::io::ErrorKind::InvalidInput.into());
-        }
+        let name = tag_name(name)?;
         let selected: HashSet<_> = paths.iter().map(PathBuf::as_path).collect();
         let mut changed = Vec::new();
         for (row, item) in self.items.iter_mut().enumerate() {
@@ -1790,6 +1796,40 @@ impl HistoryIndex {
         if let Err(error) = self.save(index_path) {
             for row in changed {
                 self.items[row].set_tag(name, !present);
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    /// Rename a tag throughout the index in one atomic save. A destination
+    /// created since the dialog opened must never cause an unconfirmed merge.
+    pub fn rename_tag(&mut self, index_path: &Path, from: &str, to: &str, allow_merge: bool) -> std::io::Result<bool> {
+        let (from, to) = (tag_name(from)?, tag_name(to)?);
+        if from == to {
+            return Ok(false);
+        }
+        let mut rows = Vec::new();
+        for (i, item) in self.items.iter().enumerate() {
+            if !allow_merge && item.tags.contains(to) {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            if item.tags.contains(from) {
+                rows.push((i, item.tags.contains(to)));
+            }
+        }
+        if rows.is_empty() {
+            return Ok(false);
+        }
+        for &(i, _) in &rows {
+            self.items[i].set_tag(from, false);
+            self.items[i].set_tag(to, true);
+        }
+        if let Err(error) = self.save(index_path) {
+            // A row may have carried both tags before the merge.
+            for (i, had_destination) in rows {
+                self.items[i].set_tag(to, had_destination);
+                self.items[i].set_tag(from, true);
             }
             return Err(error);
         }
@@ -4088,6 +4128,103 @@ mod tests {
         assert!(view.selected().is_empty());
         view.set_tag_filter(None);
         assert_eq!(view.len(), matches.len());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rename_tag_rejects_invalid_or_stale_edits_and_rolls_back_a_mixed_merge() {
+        use std::io::ErrorKind;
+
+        let dir = temp_dir("rename-tag");
+        let file = dir.join(INDEX_FILE_NAME);
+        let mut index = HistoryIndex::default();
+        for (i, names) in ["old keep", "old new", "new", "Old", ""].iter().enumerate() {
+            let mut row = item(&format!("virtual/{i}.png"), ItemKind::Screenshot, 10 - i as u64);
+            row.tags.extend(names.split_whitespace().map(str::to_owned));
+            row.favorite = i == 1;
+            row.ocr_text = Some("old new".into());
+            index.items.push(row);
+        }
+        index.save(&file).unwrap();
+        let before = index.clone();
+        for invalid in ["", " \t ", "a\nb", "a\0b"] {
+            for (from, to) in [(invalid, "ok"), ("old", invalid)] {
+                assert_eq!(index.rename_tag(&dir, from, to, true).unwrap_err().kind(), ErrorKind::InvalidInput);
+            }
+        }
+        assert!(!index.rename_tag(&dir, "old", " old ", true).unwrap());
+        assert!(!index.rename_tag(&dir, "missing", "new", true).unwrap());
+        assert_eq!(index.rename_tag(&dir, "old", "new", false).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        // A directory forces publication to fail after all rows have been edited.
+        for (name, merge) in [("new", true), ("fresh", false)] {
+            assert!(index.rename_tag(&dir, "old", name, merge).is_err());
+            assert_eq!(index, before);
+            assert_eq!(HistoryIndex::load(&file).unwrap(), before);
+        }
+        assert!(index.rename_tag(&file, " old ", " 产品 Review ", false).unwrap());
+        let mut index = HistoryIndex::load(&file).unwrap();
+        assert!(index.items[..2].iter().all(|r| r.tags.contains("产品 Review") && !r.tags.contains("old")));
+        assert!(index.rename_tag(&file, "产品 Review", "new", true).unwrap());
+        let mut expected = before;
+        expected.items[0].tags = BTreeSet::from(["keep".into(), "new".into()]);
+        expected.items[1].tags = BTreeSet::from(["new".into()]);
+        assert_eq!(index, expected);
+        assert_eq!(HistoryIndex::load(&file).unwrap(), expected);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rename_tag_covers_filtered_out_rows_and_preserves_only_checked_paths_on_merge() {
+        use std::rc::Rc;
+
+        let dir = temp_dir("merge-pages");
+        let file = dir.join(INDEX_FILE_NAME);
+        let mut index = HistoryIndex::default();
+        for i in 0..300 {
+            let kind = if i == 299 { ItemKind::Recording } else { ItemKind::Screenshot };
+            let mut row = item(&format!("virtual/{i:03}.png"), kind, 300 - i);
+            row.favorite = i % 2 == 0;
+            row.ocr_text = Some(if i == 4 { "skip" } else { "review" }.into());
+            if i != 0 {
+                row.tags.insert("source".into());
+            }
+            if i < 3 {
+                row.tags.insert("target".into());
+            }
+            index.items.push(row);
+        }
+        let mut view = HistorySearch::new(Rc::new(index.items.clone()), Filter::Screenshots, "review");
+        view.set_tag_filter(Some("source"));
+        view.set_favorites_only(true);
+        view.set_text_only(true);
+        assert_eq!(view.len(), 148);
+        assert!(view.selected().is_empty());
+        view.set_all_selected(true);
+        let checked = view.selected().clone();
+        assert!(index.rename_tag(&file, "source", "target", true).unwrap());
+        let rows = Rc::new(HistoryIndex::load(&file).unwrap().items);
+        assert!(rows.iter().all(|r| r.tags.len() == 1 && r.tags.contains("target")));
+        let (counts, changed) = view.publish_snapshot(rows.clone(), 120, 300, |_| 0, Some(("source", "target")));
+        assert!(changed);
+        assert_eq!(view.tag_filter(), Some("target"));
+        assert_eq!(view.tag_options(), ["target"]);
+        assert_eq!(view.selected(), &checked);
+        assert!(!view.all_selected());
+        assert_eq!(view.len(), 149);
+        assert_eq!((counts.library.total, counts.filtered.total), (300, 149));
+        assert_eq!((counts.library.tag_kinds, counts.filtered.tag_kinds), (1, 1));
+        assert_eq!(counts.filtered.ocr_text, 149);
+        // A later filter choice wins. A stale saved filter remains literal,
+        // and never becomes a possible source for a new rename.
+        view.set_tag_filter(Some("absent"));
+        let (counts, _) = view.publish_snapshot(rows.clone(), 120, 300, |_| 0, Some(("source", "target")));
+        assert_eq!(counts.filtered.total, 0);
+        assert_eq!(view.tag_options(), ["absent", "target"]);
+        assert_eq!(view.library_tags(), ["target"]);
+        view.set_tag_filter(Some("source"));
+        let (counts, changed) = view.publish_snapshot(rows, 120, 300, |_| 0, Some(("source", "target")));
+        assert!(changed);
+        assert_eq!(counts.filtered.total, 149);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

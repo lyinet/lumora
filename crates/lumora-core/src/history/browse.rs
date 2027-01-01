@@ -182,8 +182,21 @@ impl HistorySearch {
         now: u64,
         start_of_day: impl Fn(u64) -> u64,
     ) -> (HistoryOverview, bool) {
+        self.publish_snapshot(items, limit, now, start_of_day, None)
+    }
+
+    /// Follow a committed rename only if the user is still filtering by its
+    /// source. Reconcile the selection once against the final set of hits.
+    pub fn publish_snapshot(
+        &mut self,
+        items: Rc<Vec<HistoryItem>>,
+        limit: usize,
+        now: u64,
+        start_of_day: impl Fn(u64) -> u64,
+        renamed: Option<(&str, &str)>,
+    ) -> (HistoryOverview, bool) {
         let bounds = self.time_range().bounds(now, &start_of_day);
-        let changed = self.replace_items_with_bounds(items, limit, bounds);
+        let changed = self.replace_items_with_bounds(items, limit, bounds, renamed);
         (self.overview(now, start_of_day), changed)
     }
 
@@ -455,18 +468,28 @@ impl HistorySearch {
         self.filters.tag_filter.as_deref()
     }
 
+    fn tag_set(&self) -> BTreeSet<&str> {
+        self.items.iter().flat_map(|item| item.tags.iter().map(String::as_str)).collect()
+    }
+
+    /// Only names that can actually be renamed, excluding stale saved filters.
+    pub fn library_tags(&self) -> Vec<String> {
+        self.tag_set().into_iter().map(str::to_owned).collect()
+    }
+
     /// Offer tags from every page, independent of other filters. Keep an
     /// active tag visible even after its last match is removed so the view
     /// stays empty until the user explicitly switches filters.
     pub fn tag_options(&self) -> Vec<String> {
-        self.items
-            .iter()
-            .flat_map(|item| item.tags.iter().map(String::as_str))
-            .chain(self.tag_filter())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
+        self.tag_menu().0
+    }
+
+    /// A stale active filter stays selectable but cannot enable the rename command.
+    pub fn tag_menu(&self) -> (Vec<String>, bool) {
+        let mut names = self.tag_set();
+        let can_rename = !names.is_empty();
+        names.extend(self.tag_filter());
+        (names.into_iter().map(str::to_owned).collect(), can_rename)
     }
 
     pub fn set_tag_filter(&mut self, tag: Option<&str>) {
@@ -520,7 +543,7 @@ impl HistorySearch {
     /// Replace the snapshot even when the displayed cells can be reused.
     /// Return true when their content, order, count or empty state may differ.
     pub fn replace_items(&mut self, items: Rc<Vec<HistoryItem>>, limit: usize) -> bool {
-        self.replace_items_with_bounds(items, limit, self.time_bounds)
+        self.replace_items_with_bounds(items, limit, self.time_bounds, None)
     }
 
     fn replace_items_with_bounds(
@@ -528,10 +551,15 @@ impl HistorySearch {
         items: Rc<Vec<HistoryItem>>,
         limit: usize,
         time_bounds: Option<(u64, u64)>,
+        renamed: Option<(&str, &str)>,
     ) -> bool {
+        let follow = renamed.filter(|&(from, _)| self.tag_filter() == Some(from));
+        if let Some((_, to)) = follow {
+            self.filters.tag_filter = Some(to.to_owned());
+        }
         let inserted = !self.ocr_insertions.is_empty();
         self.ocr_insertions.clear();
-        if Rc::ptr_eq(&self.items, &items) {
+        if follow.is_none() && Rc::ptr_eq(&self.items, &items) {
             // Even an unchanged empty grid may need to leave the loading state.
             let hits_changed = self.rescan_time_bounds(time_bounds);
             return inserted || hits_changed || self.is_empty();

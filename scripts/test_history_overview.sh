@@ -11,6 +11,7 @@ out=target/history-overview-test
 mkdir -p "$out"
 window=crates/lumora-ui/src/history_window.rs
 flow=apps/lumora/src/history_flow.rs
+tags=crates/lumora-ui/src/history_window/tags.rs
 
 # Only the platform boundary is mocked. A renamed or missing method fails compilation.
 methods() {
@@ -21,28 +22,45 @@ methods() {
     done
 }
 cp scripts/test_history_overview.rs "$out/tests.rs"
+cp scripts/test_history_tags.rs "$out/tags.rs"
 {
     sed -n '/^pub struct ThumbRequest {/,/^}/p; /^pub enum HistoryAction {/,/^}/p' crates/lumora-ui/src/events.rs
     sed -n '/^pub const PAGE: usize = /p' "$window"
     echo 'mod history_keys { use super::*;'
     sed -n '/^pub(crate) fn restore(/,/^}$/p' crates/lumora-ui/src/history_keys.rs
     echo '}'
+    echo 'include!("tags.rs");'
+    echo '#[derive(Default)]'
+    sed -n '/^struct VersionedIndex {/,/^}/p; /^type SharedIndex = /p; /^impl VersionedIndex {/,/^}/p' "$flow"
+    sed -n '/^fn rename_action(/,/^}/p' "$tags"
+    echo 'impl TagControls {'
+    methods "$tags" set_editable sync relabel set_labels update_menu follow_rename | sed 's/pub(super) fn/fn/'
+    echo '}'
     echo 'impl State {'
+    methods "$tags" choose_tag apply_tag
+    methods "$window" selected_paths
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
         copy_overview copy_favorite_list ocr_selection_action update_selection_summary update_selection_controls
     echo '}'
     echo 'impl HistoryWindow {'
-    methods "$window" relabel set_snapshot
+    methods "$window" relabel set_snapshot set_snapshot_with_rename
     echo '}'
     echo 'impl History {'
     methods "$flow" close_window selected_ocr_items
     echo '}'
     echo 'impl App {'
     methods apps/lumora/src/app.rs pending_history_copy_or_close
+    echo 'fn dispatch_tag(self: &Rc<Self>, action: HistoryAction) { match action {'
+    sed -n '/^            HistoryAction::SetTag {/,/^            HistoryAction::RenameTag /p' "$flow"
+    echo '_ => panic!("unexpected tag action"), } }'
+    methods "$flow" history_open history_rename_tag history_save_preferences history_loaded publish_history show_history_snapshot
     methods "$flow" relabel_history history_copy_guard history_copy_overview history_copy_favorite_list history_copy_ocr_markdown
     echo '}'
 } >> "$out/tests.rs"
 rustc --edition=2021 --test -C codegen-units=1 -L "dependency=$deps" --extern "lumora_core=$core" \
     "$out/tests.rs" -o "$out/tests"
-"$out/tests" --test-threads=1
+# Keep the simulated index under the project, even when invoked from a user shell.
+scratch=$(mktemp -d "$PWD/$out/cases.XXXXXXXX")
+TMPDIR="$scratch" "$out/tests" --test-threads=1
+rmdir "$scratch"
