@@ -391,9 +391,10 @@ messages! {
     TemplateNoToolMatches => "No matching templates for this tool", "此工具没有匹配的模板", "此工具沒有符合的範本";
     TemplateShowResults => "Show Templates", "显示模板", "顯示範本";
     TemplateSortBy => "Sort By", "排序方式", "排序方式";
-    TemplateSortRecent => "Recently Used", "最近使用", "最近使用";
+    TemplateSortOriginal => "Original Order", "原顺序", "原順序";
     TemplateSortName => "Name A-Z", "名称 A-Z", "名稱 A-Z";
-    TemplateSortMostUsed => "Most Used", "最常用", "最常用";
+    TemplateSortRecent => "Recently Used", "最近使用", "最近使用";
+    TemplateSortMostUsed => "Most Used", "使用最多", "使用最多";
     TemplateUseCount => "Used {0}×", "已使用 {0} 次", "已使用 {0} 次";
     TemplatePinned => "Pinned", "已置顶", "已置頂";
     TemplateUnpinned => "Other Templates", "普通模板", "一般範本";

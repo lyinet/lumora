@@ -750,11 +750,7 @@ impl Toolbar {
         let empty = menu_label(mtm, Msg::TemplateNoMatches, indent);
         // Keep sorting available even when the search has no matches.
         let mut items = vec![menu_label(mtm, Msg::TemplateSortBy, indent)];
-        for (order, label) in [
-            (TemplateSort::Recent, Msg::TemplateSortRecent),
-            (TemplateSort::Name, Msg::TemplateSortName),
-            (TemplateSort::MostUsed, Msg::TemplateSortMostUsed),
-        ] {
+        for (order, label) in TEMPLATE_SORTS {
             let item =
                 self.menu_item(mtm, tr(label), None, saved.sort_order() == order, ToolbarAction::SortTemplates(order));
             item.setIndentationLevel(indent + 1);
@@ -1231,6 +1227,13 @@ impl Toolbar {
 /// action) entries.
 type StyleSection = (Msg, Vec<(String, bool, ToolbarAction)>);
 
+const TEMPLATE_SORTS: [(TemplateSort, Msg); 4] = [
+    (TemplateSort::Original, Msg::TemplateSortOriginal),
+    (TemplateSort::Name, Msg::TemplateSortName),
+    (TemplateSort::Recent, Msg::TemplateSortRecent),
+    (TemplateSort::MostUsed, Msg::TemplateSortMostUsed),
+];
+
 enum TemplateFilterChange {
     Search(String),
     SelectTool(Option<Tool>),
@@ -1338,6 +1341,8 @@ impl TemplateMenuSession {
         // Import merges against the whole library, including hidden entries
         // and local metadata that another window may have changed.
         let import = matches!(action, ToolbarAction::ImportTemplates).then(|| saved.clone());
+        // Only sort commands depend on which order this menu showed as checked.
+        let shown_order = matches!(action, ToolbarAction::SortTemplates(_)).then_some(saved.sort_order());
         let slot = match action {
             ToolbarAction::UsePersonalTemplate { index, .. }
             | ToolbarAction::EditTemplate(TemplateAction::Duplicate(index) | TemplateAction::TogglePinned(index)) => {
@@ -1352,6 +1357,7 @@ impl TemplateMenuSession {
         move |current| {
             if !active()
                 || import.as_ref().is_some_and(|snapshot| snapshot != current)
+                || shown_order.is_some_and(|order| current.sort_order() != order)
                 || slot.as_ref().is_some_and(|valid| !valid(current))
                 || pin.is_some_and(|(index, pinned)| current.is_pinned(index) != pinned)
             {
@@ -1627,7 +1633,7 @@ mod tests {
         assert!(saved.toggle_pinned(0));
         assert!(saved.mark_used_at(2, 1));
         let edit = ToolbarAction::EditTemplate;
-        for order in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
+        for (order, _) in TEMPLATE_SORTS {
             saved.set_sort_order(order);
             let groups = saved.menu_groups_for_tool("qa", Some(Tool::Arrow));
             let (_, rows) = style_sections(Tool::Select, Style::default(), Some(arrow), &saved)
@@ -1658,6 +1664,48 @@ mod tests {
     }
 
     #[test]
+    fn sorted_filtered_commands_keep_source_slots_and_expire_with_the_menu() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(saved.add("QA box", AnnotationTemplate::blue_box()));
+        assert!(saved.add("Z QA", arrow));
+        assert!(saved.add("A QA", arrow));
+        assert!(saved.add("Other", arrow));
+        saved.set_sort_order(TemplateSort::Name);
+        let session = TemplateMenuSession::default();
+        session.query.replace("qa".into());
+        session.tool.set(Some(Tool::Arrow));
+        let groups = session.groups(&saved);
+        assert_eq!(groups.unpinned, [2, 1]);
+        let (_, rows) = style_sections(Tool::Select, Style::default(), None, &saved)
+            .into_iter()
+            .find(|(title, _)| *title == Msg::TemplatePersonal)
+            .unwrap();
+        let first = rows.into_iter().find(|row| template_action_visible(row.2, &groups, &saved)).unwrap().2;
+        assert_eq!(first, ToolbarAction::UsePersonalTemplate { index: 2, template: arrow });
+
+        let live = Rc::new(RefCell::new(saved.clone()));
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let log = calls.clone();
+        let on: ToolbarHandler = Rc::new(move |action| log.borrow_mut().push(action));
+        let apply = session.action_handler(live.clone(), first, on.clone(), || unreachable!());
+        let sort = ToolbarAction::SortTemplates(TemplateSort::Original);
+        let change_order = session.action_handler(live.clone(), sort, on, || unreachable!());
+        session.track(|| {
+            change_order();
+            live.borrow_mut().set_sort_order(TemplateSort::Original);
+            session.refresh(&saved, &live.borrow());
+            assert_eq!(session.groups(&live.borrow()).unpinned, [1, 2]);
+            apply();
+        });
+        // Restore the exact snapshot so only the expired menu lifetime blocks these calls.
+        live.borrow_mut().set_sort_order(saved.sort_order());
+        apply();
+        change_order();
+        assert_eq!(*calls.borrow(), [sort, first]);
+    }
+
+    #[test]
     fn result_count_includes_both_groups_and_only_personal_templates() {
         let mut saved = TemplateLibrary::default();
         let arrow = AnnotationTemplate::red_arrow();
@@ -1667,7 +1715,7 @@ mod tests {
         assert!(saved.add("Draft", arrow));
         assert!(saved.toggle_pinned(0));
         assert!(saved.mark_used_at(1, 42));
-        for sort in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
+        for (sort, _) in TEMPLATE_SORTS {
             saved.set_sort_order(sort);
             for (query, tool, expected) in [
                 ("", None, None),
@@ -1697,7 +1745,7 @@ mod tests {
         assert!(saved.add("Draft", arrow));
         assert!(saved.toggle_pinned(1));
         assert!(saved.mark_used_at(2, 7));
-        for sort in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
+        for (sort, _) in TEMPLATE_SORTS {
             saved.set_sort_order(sort);
             let session = TemplateMenuSession::default();
             let apply = session.action_guard(&saved, ToolbarAction::UsePersonalTemplate { index: 0, template: arrow });
@@ -2040,6 +2088,32 @@ mod tests {
     }
 
     #[test]
+    fn stale_sort_commands_cannot_undo_a_sort_change_in_another_window() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(saved.add("Review", arrow));
+        saved.set_sort_order(TemplateSort::Name);
+        let session = TemplateMenuSession::default();
+        let checked = session.action_guard(&saved, ToolbarAction::SortTemplates(TemplateSort::Name));
+        let reset = session.action_guard(&saved, ToolbarAction::SortTemplates(TemplateSort::Original));
+        let apply = session.action_guard(&saved, ToolbarAction::UsePersonalTemplate { index: 0, template: arrow });
+
+        let mut updated = saved.clone();
+        assert!(updated.mark_used_at(0, 1));
+        assert!(updated.toggle_pinned(0));
+        session.refresh(&saved, &updated);
+        assert!(checked(&updated) && reset(&updated));
+
+        updated.set_sort_order(TemplateSort::MostUsed);
+        session.refresh(&saved, &updated);
+        assert!(!checked(&updated));
+        assert!(!reset(&updated));
+        assert!(apply(&updated));
+        let fresh = session.action_guard(&updated, ToolbarAction::SortTemplates(TemplateSort::Original));
+        assert!(fresh(&updated));
+    }
+
+    #[test]
     fn stale_pin_command_cannot_undo_a_pin_change_in_another_window() {
         let mut saved = TemplateLibrary::default();
         let arrow = AnnotationTemplate::red_arrow();
@@ -2093,6 +2167,7 @@ mod tests {
     fn personal_template_usage_is_shown_only_on_the_used_source_row() {
         let template = AnnotationTemplate::red_arrow();
         let mut saved = TemplateLibrary::default();
+        saved.set_sort_order(TemplateSort::MostUsed);
         assert!(saved.add("Other", template));
         assert!(saved.add("QA {0}", template));
         let rows = |library: &TemplateLibrary| {
@@ -2124,7 +2199,7 @@ mod tests {
         assert!(saved.toggle_pinned(2));
         assert!(saved.mark_used_at(1, 10));
         let action = ToolbarAction::EditTemplate(TemplateAction::Rename);
-        for order in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
+        for (order, _) in TEMPLATE_SORTS {
             let mut library = saved.clone();
             library.set_sort_order(order);
             assert_eq!(template_rename_title(&library.menu_groups("QA"), &library), tr(Msg::TemplateRename));
@@ -2168,6 +2243,7 @@ mod tests {
         assert!(saved.mark_used_at(1, 10));
 
         for (order, matches, all) in [
+            (TemplateSort::Original, [0, 2], [0, 1, 2]),
             (TemplateSort::Recent, [0, 2], [0, 1, 2]),
             (TemplateSort::Name, [2, 0], [2, 1, 0]),
             (TemplateSort::MostUsed, [0, 2], [1, 0, 2]),

@@ -179,14 +179,15 @@ pub struct NamedTemplate {
 #[serde(rename_all = "snake_case")]
 pub enum TemplateSort {
     #[default]
-    Recent,
+    Original,
     Name,
+    Recent,
     MostUsed,
 }
 
 impl TemplateSort {
-    fn is_recent(&self) -> bool {
-        *self == Self::Recent
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -322,7 +323,7 @@ fn is_zero(count: &u64) -> bool {
 struct StoredLibrary<'a> {
     entries: Vec<StoredEntryExport<'a>>,
     // Keep the default order implicit, as in libraries without sort preferences.
-    #[serde(skip_serializing_if = "TemplateSort::is_recent")]
+    #[serde(skip_serializing_if = "TemplateSort::is_default")]
     sort_order: TemplateSort,
 }
 
@@ -446,21 +447,9 @@ impl TemplateLibrary {
         self.sort_order = order;
     }
 
-    /// Pinned first, then the selected order. Stable ties keep file order.
-    /// Only sort indices so actions still address the original slots.
+    /// Use the same source slots and ordering as the filtered menu.
     pub fn menu_indices(&self) -> Vec<usize> {
-        let mut indices: Vec<_> = (0..self.entries.len()).collect();
-        match self.sort_order {
-            TemplateSort::Recent | TemplateSort::MostUsed => indices.sort_by_key(|&i| {
-                let meta = self.metadata.get(i).copied().unwrap_or_default();
-                let count = if self.sort_order == TemplateSort::MostUsed { meta.use_count } else { 0 };
-                (!meta.pinned, Reverse(count), Reverse(meta.last_used))
-            }),
-            TemplateSort::Name => {
-                indices.sort_by_cached_key(|&i| (!self.is_pinned(i), self.entries[i].name.to_lowercase()));
-            }
-        }
-        indices
+        self.menu_groups("").indices().collect()
     }
 
     /// Available tools follow toolbar order, independent of search, pins and sorting.
@@ -475,12 +464,19 @@ impl TemplateLibrary {
     /// Match the saved name and optional tool without renumbering source slots.
     pub fn menu_groups_for_tool(&self, query: &str, tool: Option<Tool>) -> TemplateMenuGroups {
         let query = query.trim().to_lowercase();
-        let (pinned, unpinned) = self
-            .menu_indices()
-            .into_iter()
+        let (mut pinned, mut unpinned): (Vec<_>, Vec<_>) = (0..self.entries.len())
             .filter(|&i| tool.map_or(true, |t| self.entries[i].template.tool() == t))
             .filter(|&i| query.is_empty() || self.entries[i].name.to_lowercase().contains(&query))
             .partition(|&i| self.is_pinned(i));
+        // Partition in file order, then stably sort only the matching source indices.
+        for group in [&mut pinned, &mut unpinned] {
+            match self.sort_order {
+                TemplateSort::Original => {}
+                TemplateSort::Name => group.sort_by_cached_key(|&i| self.entries[i].name.to_lowercase()),
+                TemplateSort::Recent => group.sort_by_key(|&i| Reverse(self.metadata.get(i).and_then(|m| m.last_used))),
+                TemplateSort::MostUsed => group.sort_by_key(|&i| Reverse(self.use_count(i))),
+            }
+        }
         TemplateMenuGroups { pinned, unpinned }
     }
 
@@ -737,7 +733,7 @@ impl TemplateLibrary {
 
     /// An empty library still needs a file for a non-default sort preference.
     pub fn store(&self, path: &Path) -> io::Result<()> {
-        if self.entries.is_empty() && self.sort_order == TemplateSort::default() {
+        if self.entries.is_empty() && self.sort_order.is_default() {
             return match fs::remove_file(path) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
                 result => result,
@@ -1043,7 +1039,7 @@ mod tests {
         let bytes = br#"{"kind":{"arrow":{"curved":false,"heads":"filled","dash":"solid"}},"color":[255,59,48],"width":"thick","opacity":100}"#;
         fs::write(&path, bytes).unwrap();
         let mut library = TemplateLibrary::load(&path, "我的範本").unwrap();
-        assert_eq!(library.sort_order(), TemplateSort::Recent);
+        assert_eq!(library.sort_order(), TemplateSort::Original);
         assert_eq!(library.entries()[0].name, "我的範本");
         assert_eq!(library.entries()[0].template, AnnotationTemplate::red_arrow());
         assert_eq!(library.menu_groups("範本"), TemplateMenuGroups { pinned: vec![], unpinned: vec![0] });
@@ -1614,7 +1610,7 @@ mod tests {
         assert_eq!(report, TemplateImportReport { imported: 8, skipped: 0, over_limit: 0 });
         assert_eq!(imported.entries(), saved.entries());
         assert_eq!(imported.metadata, [TemplateMetadata::default(); 8]);
-        assert_eq!(imported.sort_order(), TemplateSort::Recent);
+        assert_eq!(imported.sort_order(), TemplateSort::Original);
         imported.export_json(&path).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), raw);
         fs::remove_file(path).unwrap();
@@ -1896,7 +1892,7 @@ mod tests {
             assert!(library.toggle_pinned(index));
             assert!(library.mark_used_at(index, time));
         }
-        for order in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
+        for order in [TemplateSort::Original, TemplateSort::Name, TemplateSort::Recent, TemplateSort::MostUsed] {
             let mut renamed = library.clone();
             renamed.set_sort_order(order);
             let before = renamed.clone();
@@ -1907,7 +1903,11 @@ mod tests {
             assert!(renamed.rename(index, "  A 审阅  "));
             assert!(renamed.menu_groups("LU").is_empty());
             assert_eq!(renamed.menu_groups("审阅"), TemplateMenuGroups { pinned: vec![2], unpinned: vec![] });
-            assert_eq!(renamed.menu_groups("a").indices().collect::<Vec<_>>(), [2, 0, 1]);
+            let expected = match order {
+                TemplateSort::Original | TemplateSort::MostUsed => [0, 2, 1],
+                TemplateSort::Name | TemplateSort::Recent => [2, 0, 1],
+            };
+            assert_eq!(renamed.menu_groups("a").indices().collect::<Vec<_>>(), expected);
             if order == TemplateSort::Name {
                 assert_eq!(before.menu_indices(), [0, 2, 1]);
             } else {
@@ -1964,13 +1964,14 @@ mod tests {
         for i in [0, 1, 2, 3] {
             assert!(saved.toggle_pinned(i));
         }
-        for (i, time) in [(0, 99), (1, 6), (2, 1), (2, 3), (4, 2), (4, 4), (5, 7)] {
+        for (i, time) in [(0, 99), (1, 6), (2, 1), (2, 3), (4, 2), (4, 4), (5, 5), (5, 6), (5, 7)] {
             assert!(saved.mark_used_at(i, time));
         }
         for (order, pinned, unpinned) in [
-            (TemplateSort::Recent, [1, 2], [5, 4]),
+            (TemplateSort::Original, [1, 2], [4, 5]),
             (TemplateSort::Name, [2, 1], [4, 5]),
-            (TemplateSort::MostUsed, [2, 1], [4, 5]),
+            (TemplateSort::Recent, [1, 2], [5, 4]),
+            (TemplateSort::MostUsed, [2, 1], [5, 4]),
         ] {
             saved.set_sort_order(order);
             let before = serde_json::to_vec(&saved).unwrap();
@@ -1978,7 +1979,7 @@ mod tests {
             assert_eq!(groups.pinned, pinned);
             assert_eq!(groups.unpinned, unpinned);
             assert_eq!(saved.use_count(2), 2);
-            assert_eq!(saved.use_count(5), 1);
+            assert_eq!(saved.use_count(5), 3);
             assert!(saved.menu_groups_for_tool("审阅", Some(Tool::Arrow)).is_empty());
             assert_eq!(saved.menu_groups_for_tool("审阅", None).only_index(), Some(6));
             assert_eq!(saved.menu_groups_for_tool("  ", Some(Tool::Rect)).indices().collect::<Vec<_>>(), [0, 6]);
@@ -1991,6 +1992,7 @@ mod tests {
     #[test]
     fn menu_search_keeps_recency_ties_and_group_boundaries_in_source_indices() {
         let mut library = TemplateLibrary::default();
+        library.set_sort_order(TemplateSort::Recent);
         assert!(library.menu_groups("").is_empty());
         for name in ["Review A", "Other", "REVIEW B", "Préview", "ReView C", "review D", "Review E", "审阅 Review F"]
         {
@@ -1999,7 +2001,7 @@ mod tests {
         for index in [1, 2, 4] {
             assert!(library.toggle_pinned(index));
         }
-        for (index, time) in [(1, 100), (2, 10), (4, 20), (5, 90), (6, 90)] {
+        for (index, time) in [(1, 100), (2, 10), (4, 20), (5, 90), (6, 30), (6, 90)] {
             assert!(library.mark_used_at(index, time));
         }
         let before = library.clone();
@@ -2028,7 +2030,9 @@ mod tests {
             assert!(library.mark_used_at(index, time));
         }
         let original = library.clone();
-        assert_eq!(library.sort_order(), TemplateSort::Recent);
+        assert_eq!(library.sort_order(), TemplateSort::Original);
+        assert_eq!(library.menu_indices(), [0, 4, 1, 2, 3, 5, 6]);
+        library.set_sort_order(TemplateSort::Recent);
         assert_eq!(library.menu_indices(), [0, 4, 3, 1, 2, 5, 6]);
         library.set_sort_order(TemplateSort::Name);
         assert_eq!(library.menu_indices(), [4, 0, 2, 1, 3, 5, 6]);
@@ -2044,6 +2048,10 @@ mod tests {
         assert_eq!(library.menu_groups("QA"), filtered);
         library.set_sort_order(TemplateSort::Recent);
         assert_eq!(library.menu_indices(), [0, 4, 1, 3, 2, 5, 6]);
+        library.set_sort_order(TemplateSort::Original);
+        assert_eq!(library.menu_indices(), original.menu_indices());
+        assert_eq!(library.entries(), original.entries());
+        assert_eq!(library.use_count(1), 2);
     }
 
     #[test]
@@ -2068,32 +2076,36 @@ mod tests {
         assert!(library.add("Zebra", AnnotationTemplate::red_arrow()));
         assert!(library.add("apple", AnnotationTemplate::blue_box()));
         assert!(library.mark_used_at(0, 99));
-        library.set_sort_order(TemplateSort::Name);
-        library.store(&path).unwrap();
-        let raw: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(raw["sort_order"], "name");
-        let loaded = library.reload_for_edit(&path, "Legacy").unwrap();
-        assert_eq!(loaded, library);
-        assert_eq!(loaded.menu_indices(), [1, 0]);
-        let (merged, report) = TemplateLibrary::default().import_json(&path).unwrap();
-        assert_eq!(report.imported, 2);
-        assert_eq!(merged.sort_order(), TemplateSort::Recent);
-        assert_eq!(merged.menu_indices(), [0, 1]);
+        let entries = serde_json::to_value(&library).unwrap()["entries"].clone();
+        for (order, key, indices) in [
+            (TemplateSort::Name, Some("name"), [1, 0]),
+            (TemplateSort::Recent, Some("recent"), [0, 1]),
+            (TemplateSort::MostUsed, Some("most_used"), [0, 1]),
+            (TemplateSort::Original, None, [0, 1]),
+        ] {
+            library.set_sort_order(order);
+            library.store(&path).unwrap();
+            let raw: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(raw.get("sort_order"), key.map(Value::from).as_ref());
+            assert_eq!(raw["entries"], entries);
+            let loaded = library.reload_for_edit(&path, "Legacy").unwrap();
+            assert_eq!(loaded, library);
+            assert_eq!(loaded.menu_indices(), indices);
+            let (merged, report) = TemplateLibrary::default().import_json(&path).unwrap();
+            assert_eq!(report.imported, 2);
+            assert_eq!(merged.sort_order(), TemplateSort::Original);
+            assert_eq!(merged.menu_indices(), [0, 1]);
+        }
 
-        library.set_sort_order(TemplateSort::Recent);
-        library.store(&path).unwrap();
-        let raw: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert!(raw.get("sort_order").is_none());
-        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), library);
         library.set_sort_order(TemplateSort::Name);
         assert!(library.remove(1));
         assert!(library.remove(0));
-        for order in [TemplateSort::Name, TemplateSort::MostUsed] {
+        for order in [TemplateSort::Name, TemplateSort::Recent, TemplateSort::MostUsed] {
             library.set_sort_order(order);
             library.store(&path).unwrap();
             assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), library);
         }
-        library.set_sort_order(TemplateSort::Recent);
+        library.set_sort_order(TemplateSort::Original);
         library.store(&path).unwrap();
         assert!(!path.exists());
         fs::remove_dir(dir).unwrap();
@@ -2102,6 +2114,7 @@ mod tests {
     #[test]
     fn filtered_actions_target_original_slots_after_pinning_and_deletion() {
         let mut library = TemplateLibrary::default();
+        library.set_sort_order(TemplateSort::Recent);
         assert!(library.add("Keep", AnnotationTemplate::yellow_highlighter()));
         assert!(library.add("QA A", AnnotationTemplate::red_arrow()));
         assert!(library.add("QA B", AnnotationTemplate::blue_box()));
@@ -2142,7 +2155,7 @@ mod tests {
     }
 
     #[test]
-    fn most_used_ranks_each_group_by_count_then_recency_then_storage_order() {
+    fn most_used_keeps_storage_order_for_equal_counts_even_with_different_recency() {
         let mut library = TemplateLibrary::default();
         for name in ["Z QA", "B QA", "Pinned", "A QA", "Other", "Y QA", "X QA", "New"] {
             assert!(library.add(name, AnnotationTemplate::red_arrow()));
@@ -2150,18 +2163,18 @@ mod tests {
         for i in [0, 2, 5, 6] {
             assert!(library.toggle_pinned(i));
         }
-        for (i, time) in [(0, 80), (1, 50), (2, 90), (3, 50), (4, 10), (5, 80), (6, 20)] {
+        for (i, time) in [(0, 80), (1, 50), (2, 90), (3, 55), (4, 10), (5, 80), (6, 20)] {
             assert!(library.mark_used_at(i, time));
         }
         for i in [4, 4, 6] {
             assert!(library.mark_used_at(i, 30));
         }
         library.set_sort_order(TemplateSort::MostUsed);
-        assert_eq!(library.menu_indices(), [6, 2, 0, 5, 4, 1, 3, 7]);
+        assert_eq!(library.menu_indices(), [6, 0, 2, 5, 4, 1, 3, 7]);
         let matches = library.menu_groups(" qa ");
         assert_eq!(matches, TemplateMenuGroups { pinned: vec![6, 0, 5], unpinned: vec![1, 3] });
         assert!(library.mark_used_at(matches.unpinned[1], 60));
-        assert_eq!(library.menu_indices(), [6, 2, 0, 5, 4, 3, 1, 7]);
+        assert_eq!(library.menu_indices(), [6, 0, 2, 5, 4, 3, 1, 7]);
         library.set_sort_order(TemplateSort::Recent);
         assert_eq!(library.menu_indices(), [2, 0, 5, 6, 3, 1, 4, 7]);
     }
@@ -2236,6 +2249,7 @@ mod tests {
         assert!(library.add("Original", AnnotationTemplate::red_arrow()));
         assert!(library.add("Recent", AnnotationTemplate::blue_box()));
         assert!(library.add("Pinned", AnnotationTemplate::yellow_highlighter()));
+        library.set_sort_order(TemplateSort::Recent);
         assert!(library.mark_used_at(0, 10));
         assert!(library.mark_used_at(1, 30));
         assert!(library.mark_used_at(2, 20));
@@ -2269,7 +2283,7 @@ mod tests {
         });
         fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
         let loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
-        assert_eq!(loaded.sort_order(), TemplateSort::Recent);
+        assert_eq!(loaded.sort_order(), TemplateSort::Original);
         assert_eq!(loaded.menu_indices(), vec![0, 1]);
         assert!(!loaded.is_pinned(0));
         assert_eq!(loaded.menu_groups(""), TemplateMenuGroups { pinned: vec![], unpinned: vec![0, 1] });
@@ -2284,16 +2298,25 @@ mod tests {
         let mut previous = old;
         previous["entries"][1]["last_used"] = json!(123);
         previous["entries"][0]["pinned"] = json!(false);
-        for (key, order, expected) in [("recent", TemplateSort::Recent, [1, 0]), ("name", TemplateSort::Name, [0, 1])] {
-            previous["sort_order"] = json!(key);
-            fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+        for (key, order, expected) in [
+            (None, TemplateSort::Original, [0, 1]),
+            (Some("recent"), TemplateSort::Recent, [1, 0]),
+            (Some("name"), TemplateSort::Name, [0, 1]),
+            (Some("most_used"), TemplateSort::MostUsed, [0, 1]),
+        ] {
+            let mut file = previous.clone();
+            if let Some(key) = key {
+                file["sort_order"] = json!(key);
+            }
+            let bytes = serde_json::to_vec(&file).unwrap();
+            fs::write(&path, &bytes).unwrap();
             let mut loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
             assert_eq!(loaded.sort_order(), order);
             assert_eq!(loaded.menu_indices(), expected);
             assert_eq!(loaded.use_count(1), 0);
             loaded.set_sort_order(TemplateSort::MostUsed);
-            assert_eq!(loaded.menu_indices(), [1, 0]);
-            assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(&previous).unwrap());
+            assert_eq!(loaded.menu_indices(), [0, 1]);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
         }
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
