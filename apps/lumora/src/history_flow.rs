@@ -637,6 +637,7 @@ impl App {
                 self.history_copy_selected_ocr(list, lang, clipboard)
             }
             HistoryAction::CopySelectedJson(list, clipboard) => self.history_copy_selected_json(list, clipboard),
+            HistoryAction::CopySelectedTsv(list, clipboard) => self.history_copy_selected_tsv(list, clipboard),
             HistoryAction::CopyOcrMarkdown(rows, clipboard) => self.history_copy_ocr_markdown(rows, clipboard),
             HistoryAction::ExportOcrMarkdown(rows) => self.history_export_ocr_markdown(rows),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
@@ -833,6 +834,15 @@ impl App {
             Some(list.item_count()),
             self.history_copy_guard_at(clipboard),
             move || list.json(),
+        );
+    }
+
+    fn history_copy_selected_tsv(&self, list: history::SelectedOcrList, clipboard: isize) {
+        Self::history_copy_ocr_list(
+            Msg::HistorySelectedTsvCopied,
+            Some(list.item_count()),
+            self.history_copy_guard_at(clipboard),
+            move || list.tsv(),
         );
     }
 

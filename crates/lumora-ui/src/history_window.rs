@@ -225,6 +225,7 @@ struct State {
     ocr_copy_selected: Retained<NSButton>,
     selected_ocr_list_copy: Retained<NSButton>,
     selected_json_copy: Retained<NSButton>,
+    selected_tsv_copy: Retained<NSButton>,
     ocr_export_selected: Retained<NSButton>,
     ocr_export_busy: Cell<bool>,
     export_selected: Retained<NSButton>,
@@ -395,6 +396,12 @@ impl State {
                 Msg::HistoryCopySelectedJsonHelp,
                 Msg::HistorySelectedJsonNone,
             ),
+            (
+                &self.selected_tsv_copy,
+                Msg::HistoryCopySelectedTsv,
+                Msg::HistoryCopySelectedTsvHelp,
+                if visible.is_empty() { Msg::HistorySelectedTsvNoMatches } else { Msg::HistorySelectedTsvNone },
+            ),
             (&self.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
         ] {
             button.setTitle(&NSString::from_str(tr(title)));
@@ -424,6 +431,7 @@ impl State {
         // Allow an empty click to explain the selection requirement.
         self.selected_ocr_list_copy.setEnabled(!self.loading.get());
         self.selected_json_copy.setEnabled(!self.loading.get());
+        self.selected_tsv_copy.setEnabled(!self.loading.get());
         self.ocr_export_selected.setEnabled(has_selection && !self.ocr_export_busy.get());
         self.export_selected.setTitle(&NSString::from_str(tr(Msg::HistoryExport)));
         self.trash_selected.setTitle(&NSString::from_str(tr(Msg::HistoryTrashSelected)));
@@ -920,13 +928,21 @@ impl State {
     }
 
     fn copy_selected_ocr(self: &Rc<Self>) {
-        let clipboard = lumora_capture::clipboard::change_count();
-        self.refresh_overview();
-        let list = self.search.borrow().selected_ocr_list();
-        self.emit(HistoryAction::CopySelectedOcr(list, language(), clipboard));
+        self.selected_list_action(|list, clipboard| HistoryAction::CopySelectedOcr(list, language(), clipboard));
     }
 
     fn copy_selected_json(self: &Rc<Self>) {
+        self.selected_list_action(HistoryAction::CopySelectedJson);
+    }
+
+    fn copy_selected_tsv(self: &Rc<Self>) {
+        self.selected_list_action(HistoryAction::CopySelectedTsv);
+    }
+
+    fn selected_list_action(
+        self: &Rc<Self>,
+        action: impl FnOnce(lumora_core::history::SelectedOcrList, isize) -> HistoryAction,
+    ) {
         if self.loading.get() {
             return;
         }
@@ -934,7 +950,7 @@ impl State {
         let clipboard = lumora_capture::clipboard::change_count();
         self.refresh_overview();
         let list = self.search.borrow().selected_ocr_list();
-        self.emit(HistoryAction::CopySelectedJson(list, clipboard));
+        self.emit(action(list, clipboard));
     }
 
     fn copy_ocr_markdown(self: &Rc<Self>) {
@@ -1700,6 +1716,9 @@ impl HistoryWindow {
         let (selected_json_copy, selected_json_target) =
             list_button(Msg::HistoryCopySelectedJson, State::copy_selected_json);
         let selected_json_w = localized_button_width(&selected_json_copy, Msg::HistoryCopySelectedJson);
+        let (selected_tsv_copy, selected_tsv_target) =
+            list_button(Msg::HistoryCopySelectedTsv, State::copy_selected_tsv);
+        let selected_tsv_w = localized_button_width(&selected_tsv_copy, Msg::HistoryCopySelectedTsv);
         let (ocr_export_selected, ocr_export_target) = list_button(Msg::HistoryExportOcr, State::export_ocr_selection);
         let ocr_export_w = localized_button_width(&ocr_export_selected, Msg::HistoryExportOcr).max(132.0);
 
@@ -1758,9 +1777,10 @@ impl HistoryWindow {
             (&ocr_copy_selected, ocr_copy_w),
             (&selected_ocr_list_copy, selected_ocr_w),
         ];
-        // On narrow screens wrap before JSON so neither row needs a wider window.
+        // Keep JSON and TSV together on the second row when space is tight.
         let trailing_actions = [
             (&selected_json_copy, selected_json_w),
+            (&selected_tsv_copy, selected_tsv_w),
             (&ocr_export_selected, ocr_export_w),
             (&export_selected, export_w),
             (&trash_selected, trash_w),
@@ -1929,6 +1949,7 @@ impl HistoryWindow {
             ocr_copy_selected,
             selected_ocr_list_copy,
             selected_json_copy,
+            selected_tsv_copy,
             ocr_export_selected,
             ocr_export_busy: Cell::new(false),
             export_selected,
@@ -1973,6 +1994,7 @@ impl HistoryWindow {
                 ocr_copy_target,
                 selected_ocr_target,
                 selected_json_target,
+                selected_tsv_target,
                 ocr_export_target,
                 export_target,
                 trash_selected_target,

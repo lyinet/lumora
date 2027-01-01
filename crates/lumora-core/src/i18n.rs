@@ -889,6 +889,11 @@ messages! {
     HistoryCopySelectedJsonHelp => "Copy checked items across all pages in display order as JSON with file names, UTC times, tags, favorite status and OCR summaries of up to 160 characters.", "按显示顺序将所有页面的勾选项复制为 JSON，包含文件名、UTC 时间、标签、收藏状态和最多 160 个字符的 OCR 摘要。", "依顯示順序將所有頁面勾選的項目複製為 JSON，包含檔名、UTC 時間、標籤、最愛狀態和最多 160 個字元的 OCR 摘要。";
     HistorySelectedJsonNone => "Check at least one item to copy a JSON list.", "请至少勾选一项以复制 JSON 清单。", "請至少勾選一個項目以複製 JSON 清單。";
     HistorySelectedJsonCopied => "JSON list copied", "已复制 JSON 清单", "已複製 JSON 清單";
+    HistoryCopySelectedTsv => "Copy Checked Items as TSV", "将勾选项复制为 TSV", "將勾選項目複製為 TSV";
+    HistoryCopySelectedTsvHelp => "Copy checked items across all pages in display order as TSV with a header, file names, UTC times, tags, favorite status and full indexed OCR text. Tabs and line breaks are escaped.", "按显示顺序将所有页面的勾选项复制为带表头的 TSV，包含文件名、UTC 时间、标签、收藏状态和完整的已索引 OCR 文字。制表符和换行符会转义。", "依顯示順序將所有頁面勾選的項目複製為含欄名的 TSV，包含檔名、UTC 時間、標籤、最愛狀態和完整的已索引 OCR 文字。定位字元和換行字元會逸出。";
+    HistorySelectedTsvNone => "Check at least one item to copy as TSV. The clipboard is unchanged.", "请至少勾选一项再复制为 TSV。剪贴板内容未变。", "請至少勾選一個項目再複製為 TSV。剪貼簿內容未變。";
+    HistorySelectedTsvNoMatches => "No items match the current filters. Nothing was copied as TSV.", "当前筛选无匹配项，未复制 TSV，剪贴板内容未变。", "目前沒有符合篩選條件的項目，未複製 TSV，剪貼簿內容未變。";
+    HistorySelectedTsvCopied => "TSV list copied", "已复制 TSV 清单", "已複製 TSV 清單";
     HistoryOcrFavorite => "★ Favorite", "★ 已收藏", "★ 已加入最愛";
     HistoryOcrNotFavorite => "☆ Not in Favorites", "☆ 未收藏", "☆ 未加入最愛";
     HistoryOcrTags => "Tags", "标签", "標籤";

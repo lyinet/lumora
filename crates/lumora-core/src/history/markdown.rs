@@ -1,4 +1,4 @@
-//! History clipboard lists (Markdown and JSON) and Markdown exports.
+//! History clipboard lists (Markdown, JSON and TSV) and Markdown exports.
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -43,7 +43,10 @@ pub struct FilteredOcrList(Vec<OcrRow>);
 
 /// Checked hits at click time, including their visible tags and stars.
 #[derive(Clone, PartialEq, Eq)]
-pub struct SelectedOcrList(Vec<SelectedOcrRow>);
+pub struct SelectedOcrList {
+    rows: Vec<SelectedOcrRow>,
+    no_matches: bool,
+}
 
 // UI events are debug-logged. Keep paths and recognized text out of logs.
 impl std::fmt::Debug for FilteredOcrList {
@@ -70,9 +73,17 @@ impl OcrRow {
         }
     }
 
+    fn file_name(&self) -> std::borrow::Cow<'_, str> {
+        self.path.file_name().unwrap_or_default().to_string_lossy()
+    }
+
+    fn created_at_utc(&self) -> String {
+        format_utc(self.created_at).replacen(' ', "T", 1)
+    }
+
     fn heading(&self, out: &mut String, date: &str) {
         write!(out, "## {date} · ").unwrap();
-        inline(out, &self.path.file_name().unwrap_or_default().to_string_lossy());
+        inline(out, &self.file_name());
         out.push_str("\n\n");
     }
 
@@ -91,7 +102,7 @@ struct SelectedOcrRow {
 
 impl std::fmt::Debug for SelectedOcrList {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SelectedOcrList").field("count", &self.0.len()).finish_non_exhaustive()
+        f.debug_struct("SelectedOcrList").field("count", &self.item_count()).finish_non_exhaustive()
     }
 }
 
@@ -102,8 +113,10 @@ impl HistorySearch {
     }
 
     pub fn selected_ocr_list(&self) -> SelectedOcrList {
-        SelectedOcrList(
-            self.checked_items()
+        SelectedOcrList {
+            no_matches: self.is_empty(),
+            rows: self
+                .checked_items()
                 .map(|item| SelectedOcrRow {
                     capture: OcrRow::new(item),
                     recording: item.kind == ItemKind::Recording,
@@ -111,7 +124,7 @@ impl HistorySearch {
                     tags: item.tags.iter().cloned().collect(),
                 })
                 .collect(),
-        )
+        }
     }
 
     /// Walk the filtered results, including pages not yet drawn. A path is
@@ -160,7 +173,7 @@ impl FilteredOcrList {
 impl SelectedOcrList {
     /// Count the distinct checked paths in this snapshot, including rows without text.
     pub fn item_count(&self) -> usize {
-        self.0.len()
+        self.rows.len()
     }
 
     /// Keep the clipboard schema independent of the UI language and the index schema.
@@ -174,15 +187,15 @@ impl SelectedOcrList {
             ocr_summary: Option<String>,
         }
 
-        if self.0.is_empty() {
+        if self.rows.is_empty() {
             return Err(Msg::HistorySelectedJsonNone);
         }
         let entries: Vec<_> = self
-            .0
+            .rows
             .iter()
             .map(|row| Entry {
-                file_name: row.capture.path.file_name().unwrap_or_default().to_string_lossy(),
-                created_at_utc: format_utc(row.capture.created_at).replacen(' ', "T", 1),
+                file_name: row.capture.file_name(),
+                created_at_utc: row.capture.created_at_utc(),
                 tags: &row.tags,
                 favorite: row.favorite,
                 ocr_summary: row.capture.current_text().map(ocr_summary),
@@ -191,13 +204,32 @@ impl SelectedOcrList {
         serde_json::to_string_pretty(&entries).map_err(|_| Msg::TextCopyFailed)
     }
 
+    /// Keep one physical line per checked path, including captures with no usable text.
+    pub fn tsv(&self) -> Result<String, Msg> {
+        if self.rows.is_empty() {
+            return Err(if self.no_matches { Msg::HistorySelectedTsvNoMatches } else { Msg::HistorySelectedTsvNone });
+        }
+        let mut out = String::from("file_name\tcreated_at_utc\ttags\tfavorite\tocr_text");
+        for row in &self.rows {
+            out.push('\n');
+            tsv_field(&mut out, row.capture.file_name())?;
+            write!(out, "\t{}\t", row.capture.created_at_utc()).unwrap();
+            tsv_field(&mut out, &row.tags)?;
+            write!(out, "\t{}\t", row.favorite).unwrap();
+            if let Some(text) = row.capture.current_text() {
+                tsv_field(&mut out, text)?;
+            }
+        }
+        Ok(out)
+    }
+
     /// Render every checked row on the worker queue, even if all need placeholders.
     pub fn markdown(&self, lang: Language) -> Result<String, Msg> {
-        if self.0.is_empty() {
+        if self.rows.is_empty() {
             return Err(Msg::HistorySelectedOcrNone);
         }
         let mut out = String::new();
-        for row in &self.0 {
+        for row in &self.rows {
             row.capture.heading(&mut out, &format_utc(row.capture.created_at));
             let star = if row.favorite { Msg::HistoryOcrFavorite } else { Msg::HistoryOcrNotFavorite };
             write!(out, "{} · ", star.text(lang)).unwrap();
@@ -220,6 +252,21 @@ impl SelectedOcrList {
         }
         Ok(out)
     }
+}
+
+/// Keep tag arrays intact. For plain text use just the JSON string contents,
+/// so leading quotes cannot start a quoted cell and literal "\n" stays distinct from LF.
+fn tsv_field(out: &mut String, value: impl serde::Serialize) -> Result<(), Msg> {
+    let json = serde_json::to_string(&value).map_err(|_| Msg::TextCopyFailed)?;
+    let field = json.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(&json);
+    for ch in field.chars() {
+        match ch {
+            // These line breaks are valid unescaped JSON characters.
+            '\u{85}' | '\u{2028}' | '\u{2029}' => write!(out, "\\u{:04x}", ch as u32).unwrap(),
+            _ => out.push(ch),
+        }
+    }
+    Ok(())
 }
 
 /// A single line of at most 160 Unicode scalar values, including the ellipsis.
@@ -713,6 +760,70 @@ mod tests {
     }
 
     #[test]
+    fn selected_tsv_escapes_every_free_text_column_and_keeps_the_full_index() {
+        let long = "字🐈".repeat(100);
+        let text = format!("  {long}\tline\r\nnext\rlast\n\\n\\t\0 ");
+        let mut first = shot("one/图\t\\名\r\n.png", Some(&text));
+        first.tags.extend(["a,\tb".into(), "c\r\nd\"\\e".into()]);
+        first.source = CaptureSource::from_window("hidden app".into(), "hidden window".into());
+        let mut second = shot("two/图\t\\名\r\n.png", Some("document"));
+        second.kind = ItemKind::Document;
+        second.created_at = 0;
+        second.favorite = true;
+        let rows = Rc::new(vec![first, shot("omit.png", Some("unchecked")), second]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        search.set_selected(2, true);
+        search.set_selected(0, true);
+        let list = search.selected_ocr_list();
+        let tsv = list.tsv().unwrap();
+        assert_eq!(
+            tsv,
+            format!(
+                "file_name\tcreated_at_utc\ttags\tfavorite\tocr_text\n\
+                 图\\t\\\\名\\r\\n.png\t2000-02-29T00:00:00Z\t[\"a,\\tb\",\"c\\r\\nd\\\"\\\\e\"]\tfalse\t  {long}\\tline\\r\\nnext\\rlast\\n\\\\n\\\\t\\u0000 \n\
+                 图\\t\\\\名\\r\\n.png\t1970-01-01T00:00:00Z\t[]\ttrue\tdocument"
+            )
+        );
+        assert_eq!(tsv.lines().count(), list.item_count() + 1);
+        assert!(tsv.lines().all(|line| line.split('\t').count() == 5));
+        assert_eq!(search.selected().len(), 2);
+    }
+
+    #[test]
+    fn selected_tsv_escapes_leading_quotes_and_unicode_line_breaks_in_all_text_fields() {
+        let mut row = shot("\"a\u{85}b.png", Some("\"first\u{2028}second\u{2029}\""));
+        row.tags.insert("c\u{2028}d".into());
+        let mut search = HistorySearch::new(Rc::new(vec![row]), Filter::All, "");
+        search.set_all_selected(true);
+        let tsv = search.selected_ocr_list().tsv().unwrap();
+        let fields: Vec<_> = tsv.split_once('\n').unwrap().1.split('\t').collect();
+        assert_eq!(fields[0], r#"\"a\u0085b.png"#);
+        assert_eq!(fields[2], r#"["c\u2028d"]"#);
+        assert_eq!(fields[4], r#"\"first\u2028second\u2029\""#);
+    }
+
+    #[test]
+    fn selected_tsv_distinguishes_empty_states_and_keeps_unique_rows_without_text() {
+        let mut movie = shot("clip.mov", Some("transcript"));
+        movie.kind = ItemKind::Recording;
+        let rows = Rc::new(vec![shot("a.png", Some("\t \n")), shot("a.png", Some("duplicate")), movie]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        let unchecked = search.selected_ocr_list();
+        search.set_all_selected(true);
+        let selected = search.selected_ocr_list();
+        search.set_query("absent");
+        assert_eq!(search.selected_ocr_list().tsv(), Err(Msg::HistorySelectedTsvNoMatches));
+        assert_eq!(unchecked.tsv(), Err(Msg::HistorySelectedTsvNone));
+        assert_eq!(selected.item_count(), 2);
+        assert_eq!(
+            selected.tsv().unwrap(),
+            "file_name\tcreated_at_utc\ttags\tfavorite\tocr_text\n\
+             a.png\t2000-02-29T00:00:00Z\t[]\tfalse\t\n\
+             clip.mov\t2000-02-29T00:00:00Z\t[]\tfalse\t"
+        );
+    }
+
+    #[test]
     fn selected_ocr_rechecks_file_identity_after_the_click() {
         let dir = std::env::temp_dir().join(format!("lumora-checked-ocr-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -727,13 +838,16 @@ mod tests {
         let summary =
             || serde_json::from_str::<serde_json::Value>(&list.json().unwrap()).unwrap()[0]["ocr_summary"].clone();
         assert_eq!(summary(), "old text");
+        assert!(list.tsv().unwrap().ends_with("\told text"));
         std::fs::write(&path, b"replacement").unwrap();
         let replaced = list.markdown(Language::En).unwrap();
         assert!(summary().is_null());
+        assert!(list.tsv().unwrap().ends_with("\tfalse\t"));
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
         let removed = list.markdown(Language::En).unwrap();
         assert!(summary().is_null());
+        assert!(list.tsv().unwrap().ends_with("\tfalse\t"));
         for md in [replaced, removed] {
             assert!(md.contains("synthetic.png") && md.contains(Msg::HistoryFilteredOcrMissing.text(Language::En)));
             assert!(!md.contains("old text"));

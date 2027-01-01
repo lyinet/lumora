@@ -207,6 +207,7 @@ struct State {
     ocr_copy_selected: Control,
     selected_ocr_list_copy: Control,
     selected_json_copy: Control,
+    selected_tsv_copy: Control,
     ocr_export_selected: Control,
     ocr_export_busy: Cell<bool>,
     export_selected: Control,
@@ -217,6 +218,7 @@ struct State {
     filtered_ocr: RefCell<Option<history::FilteredOcrList>>,
     selected_ocr_event: RefCell<Option<HistoryAction>>,
     json_event: RefCell<Option<HistoryAction>>,
+    tsv_event: RefCell<Option<HistoryAction>>,
     ocr_event: RefCell<Option<HistoryAction>>,
     ocr_export: RefCell<Option<history::CheckedOcr>>,
     file_export: RefCell<Option<HistoryAction>>,
@@ -249,6 +251,7 @@ impl State {
             }
             HistoryAction::CopySelectedOcr(..) => *self.selected_ocr_event.borrow_mut() = Some(action),
             HistoryAction::CopySelectedJson(..) => *self.json_event.borrow_mut() = Some(action),
+            HistoryAction::CopySelectedTsv(..) => *self.tsv_event.borrow_mut() = Some(action),
             HistoryAction::CopyFavoriteList(list, lang) => {
                 self.clicked.set(lang);
                 *self.list.borrow_mut() = Some(list);
@@ -2172,6 +2175,12 @@ fn relabel_open_window_before_next_scan_including_no_results() {
                     Msg::HistoryCopySelectedJsonHelp,
                     Msg::HistorySelectedJsonNone,
                 ),
+                (
+                    &state.selected_tsv_copy,
+                    Msg::HistoryCopySelectedTsv,
+                    Msg::HistoryCopySelectedTsvHelp,
+                    Msg::HistorySelectedTsvNoMatches,
+                ),
                 (&state.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
             ] {
                 let expected = tr(if query.is_empty() { help } else { empty });
@@ -2297,6 +2306,147 @@ fn failed_latest_write_cannot_be_replaced_by_an_older_success() {
 fn click_json(app: &App, state: &Rc<State>) {
     state.copy_selected_json();
     app.dispatch_checked_copy(state.json_event.take().unwrap());
+}
+
+fn click_tsv(app: &App, state: &Rc<State>) {
+    state.copy_selected_tsv();
+    app.dispatch_checked_copy(state.tsv_event.take().unwrap());
+}
+
+#[test]
+fn checked_tsv_copies_filtered_pages_at_click_time_and_localizes_the_count_at_delivery() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&(0..=PAGE as u64).rev().collect::<Vec<_>>());
+    for item in &mut data {
+        item.ocr_text = Some("keep\tA\r\nB\\n".into());
+    }
+    data[0].tags.insert("a\tb".into());
+    data[PAGE].favorite = true;
+    data.extend(rows(&[999]));
+    w.set_snapshot(Rc::new(data), 0, 0);
+    for (lang, count) in [(Language::En, 1), (Language::ZhHans, PAGE + 1), (Language::ZhHant, PAGE + 1)] {
+        s.update_query("keep");
+        choose_sort(&s, HistorySort::OldestFirst);
+        if count == 1 {
+            s.toggle_selection(0, true);
+        } else {
+            s.select_all(true);
+        }
+        assert_eq!(s.limit.get(), PAGE);
+        s.copy_selected_tsv();
+        assert_eq!(s.search.borrow().selected().len(), count);
+        s.update_query("absent");
+        app.dispatch_checked_copy(s.tsv_event.take().unwrap());
+        finish_work();
+        set_language(lang);
+        deliver(&app, 0);
+        let writes = WRITES.with(|w| w.take());
+        assert_eq!(writes.len(), 1);
+        let mut lines = writes[0].lines();
+        assert_eq!(lines.next(), Some("file_name\tcreated_at_utc\ttags\tfavorite\tocr_text"));
+        for i in 0..count {
+            let fields: Vec<_> = lines.next().unwrap().split('\t').collect();
+            assert_eq!(fields.len(), 5);
+            assert_eq!(fields[0], format!("{i}.png"));
+            assert_eq!(fields[2], if i == PAGE { r#"["a\tb"]"# } else { "[]" });
+            assert_eq!(fields[3], if i == 0 { "true" } else { "false" });
+            assert_eq!(fields[4], r"keep\tA\r\nB\\n");
+        }
+        assert_eq!(lines.next(), None);
+        let unit = if count == 1 { Msg::HistoryCountOne } else { Msg::HistoryCount };
+        assert_eq!(app.notices.take(), [(tr(Msg::HistorySelectedTsvCopied), trf(unit, &[&count]))]);
+        assert!(app.warnings.borrow().is_empty());
+    }
+}
+
+#[test]
+fn checked_tsv_distinguishes_unchecked_and_expired_results_and_cancels_pending_copies() {
+    let app = Rc::new(App::default());
+    assert!(lumora_capture::clipboard::copy_text("unchanged"));
+    for lang in Language::ALL {
+        set_language(lang);
+        for expired in [false, true] {
+            NOW.with(|now| now.set(MIDNIGHT - 1));
+            let s = window(HistoryTimeRange::Today, &[MIDNIGHT - 1]);
+            s.loading.set(true);
+            s.update_selection_controls(&s.search.borrow());
+            assert!(!s.selected_tsv_copy.enabled.get());
+            s.copy_selected_tsv();
+            assert!(s.tsv_event.borrow().is_none());
+            s.loading.set(false);
+            click_json(&app, &s);
+            finish_work();
+            let expected = if expired {
+                NOW.with(|now| now.set(MIDNIGHT));
+                Msg::HistorySelectedTsvNoMatches
+            } else {
+                s.select_all(false);
+                Msg::HistorySelectedTsvNone
+            };
+            click_tsv(&app, &s);
+            assert!(s.selected_tsv_copy.enabled.get());
+            assert_eq!(*s.selected_tsv_copy.help.borrow(), tr(expected));
+            assert_eq!(*s.selected_tsv_copy.tip.borrow(), tr(expected));
+            finish_work();
+            deliver(&app, 1);
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), [tr(expected)]);
+            assert!(app.notices.borrow().is_empty());
+            WRITES.with(|w| assert_eq!(w.borrow().as_slice(), ["unchanged"]));
+        }
+    }
+}
+
+#[test]
+fn checked_tsv_respects_newer_clipboard_contents_and_reports_only_the_latest_failure() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[1]);
+    s.copy_selected_tsv();
+    assert!(lumora_capture::clipboard::copy_text("external"));
+    app.dispatch_checked_copy(s.tsv_event.take().unwrap());
+    finish_work();
+    deliver(&app, 0);
+    assert!(app.warnings.borrow().is_empty());
+    click_tsv(&app, &s);
+    finish_work();
+    click_tsv(&app, &s);
+    finish_work();
+    FAIL_WRITE.with(|f| f.set(true));
+    deliver(&app, 1);
+    FAIL_WRITE.with(|f| f.set(false));
+    deliver(&app, 0);
+    assert_eq!(WRITES.with(|w| w.take()), ["external"]);
+    assert!(app.notices.borrow().is_empty());
+    assert_eq!(app.warnings.take(), [tr(Msg::TextCopyFailed)]);
+}
+
+#[test]
+fn checked_tsv_help_and_both_readmes_describe_the_clipboard_format() {
+    for lang in Language::ALL {
+        let help = Msg::HistoryCopySelectedTsvHelp.text(lang);
+        assert!(help.contains("TSV") && help.contains("UTC") && help.contains("OCR"));
+        for msg in [
+            Msg::HistoryCopySelectedTsv,
+            Msg::HistorySelectedTsvCopied,
+            Msg::HistorySelectedTsvNone,
+            Msg::HistorySelectedTsvNoMatches,
+        ] {
+            assert!(msg.text(lang).contains("TSV"));
+        }
+        assert_ne!(Msg::HistorySelectedTsvNone.text(lang), Msg::HistorySelectedTsvNoMatches.text(lang));
+    }
+    for (path, lang) in [("README.md", Language::En), ("README.zh-CN.md", Language::ZhHans)] {
+        let readme = std::fs::read_to_string(path).unwrap();
+        let title = format!("**{}**", Msg::HistoryCopySelectedTsv.text(lang));
+        let row = readme.lines().find(|line| line.contains(&title)).unwrap();
+        for term in
+            ["file_name", "created_at_utc", "tags", "favorite", "ocr_text", "ISO 8601", r"\\", r"\t", r"\r", r"\n"]
+        {
+            assert!(row.contains(term), "{path} missing {term}");
+        }
+    }
 }
 
 #[test]
@@ -2892,6 +3042,10 @@ fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
             state.search.borrow().selected_ocr_list(),
             lumora_capture::clipboard::change_count(),
         ),
+        HistoryAction::CopySelectedTsv(
+            state.search.borrow().selected_ocr_list(),
+            lumora_capture::clipboard::change_count(),
+        ),
         HistoryAction::CopyFavoriteList(list, language()),
         HistoryAction::CopyOcrMarkdown(
             state.search.borrow().checked_ocr().unwrap(),
@@ -2983,6 +3137,11 @@ fn history_sort_menu_keeps_loading_empty_and_zero_matches_in_every_language() {
                 finish_work();
                 deliver(&app, 0);
                 assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedJsonNone)]);
+                assert_eq!(*s.selected_tsv_copy.help.borrow(), tr(Msg::HistorySelectedTsvNoMatches));
+                click_tsv(&app, &s);
+                finish_work();
+                deliver(&app, 0);
+                assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedTsvNoMatches)]);
                 assert_eq!(lumora_capture::clipboard::change_count(), 0);
                 assert!(!s.overview_copy.enabled.get());
                 s.export_selection();
@@ -3076,6 +3235,7 @@ fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order(
         assert_eq!(s.copied.get(), Some(summary));
         s.copy_selected_ocr();
         s.copy_selected_json();
+        s.copy_selected_tsv();
         s.copy_filtered_ocr();
         s.copy_ocr_markdown();
         s.export_ocr_selection();
@@ -3083,6 +3243,7 @@ fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order(
         // A later choice must not reorder any queued copy or export.
         choose_sort(&s, if sort == HistorySort::FileName { HistorySort::NewestFirst } else { HistorySort::FileName });
         let HistoryAction::CopySelectedJson(list, _) = s.json_event.take().unwrap() else { panic!() };
+        let HistoryAction::CopySelectedTsv(tsv, _) = s.tsv_event.take().unwrap() else { panic!() };
         let HistoryAction::ExportMany { skipped, sources } = s.file_export.take().unwrap() else { panic!() };
         assert_eq!(skipped, 0);
         let paths: Vec<_> = sources.iter().map(|s| s.path().file_name().unwrap().to_str().unwrap()).collect();
@@ -3091,6 +3252,7 @@ fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order(
         let HistoryAction::CopyOcrMarkdown(rows, _) = s.ocr_event.take().unwrap() else { panic!() };
         for text in [
             list.json().unwrap(),
+            tsv.tsv().unwrap(),
             selected.markdown(lang).unwrap(),
             rows.copy().unwrap().markdown,
             s.ocr_export.take().unwrap().export(language()).unwrap().markdown,
