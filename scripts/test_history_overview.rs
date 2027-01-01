@@ -3,7 +3,7 @@
 
 use lumora_core::history::{
     self, FileMeta, Filter, HistoryDay, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats,
-    HistoryStatus, HistoryTimeRange, ItemKind, OcrPatch,
+    HistoryStatus, HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch,
 };
 use lumora_core::i18n::{language, set_language, tr, trf, Language, Msg};
 use std::cell::{Cell, RefCell};
@@ -101,7 +101,9 @@ impl Control {
     fn sizeToFit(&self) {}
     fn setLabel_forSegment(&self, title: &NSString, index: isize) {
         let mut labels = self.items.borrow_mut();
-        labels.resize(HistoryStatus::ALL.len(), String::new());
+        if labels.len() <= index as usize {
+            labels.resize(index as usize + 1, String::new());
+        }
         labels[index as usize].clone_from(&title.0);
     }
     fn setTitle(&self, s: &NSString) {
@@ -155,6 +157,8 @@ struct State {
     time_range: Control,
     status_label: Control,
     status_filter: Control,
+    tag_status_label: Control,
+    tag_status_filter: Control,
     favorites_only: Control,
     text_only: Control,
     no_text: Control,
@@ -270,6 +274,224 @@ fn assert_status(s: &State, selected: isize, counts: [usize; 4]) {
     assert_eq!(s.search.borrow().len(), counts[selected as usize]);
 }
 
+fn assert_tag_status(s: &State, selected: isize, counts: [usize; 3]) {
+    let expected = [Msg::HistoryStatusAll, Msg::HistoryTagStatusTagged, Msg::HistoryTagStatusUntagged];
+    let labels = expected.into_iter().zip(counts).map(|(msg, n)| trf(msg, &[&n])).collect::<Vec<_>>();
+    assert_eq!(*s.tag_status_filter.items.borrow(), labels);
+    assert_eq!(s.tag_status_filter.selected.get(), selected);
+    assert_eq!(s.tag_status_label.stringValue(), tr(Msg::HistoryTagStatusLabel));
+    assert_eq!(*s.tag_status_filter.label.borrow(), tr(Msg::HistoryTagStatusLabel));
+    assert_eq!(*s.tag_status_filter.help.borrow(), tr(Msg::HistoryTagStatusHelp));
+    assert_eq!(*s.tag_status_filter.tip.borrow(), tr(Msg::HistoryTagStatusHelp));
+    assert_eq!(s.search.borrow().len(), counts[selected as usize]);
+}
+
+#[test]
+fn tag_status_recounts_hidden_search_hits_relabels_and_restores_saved_filters() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    s.loading.set(true);
+    w.relabel();
+    assert!(!s.tag_status_filter.enabled.get());
+    let mut data = rows(&[APRIL, APRIL - 1, APRIL - 2]);
+    data[0].tags.insert("work".into());
+    data[0].path = "virtual/plan.png".into();
+    data[0].favorite = true;
+    data[1].path = "virtual/plot.png".into();
+    w.set_snapshot(Rc::new(data), 0, 0);
+    assert!(s.tag_status_filter.enabled.get());
+    assert_tag_status(&s, 0, [3, 1, 2]);
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    assert!(!s.clear_filters.hidden.get());
+    let redraws = s.redraws.get();
+    s.update_query("pl");
+    assert_tag_status(&s, 1, [2, 1, 1]);
+    s.update_query("plan");
+    assert_tag_status(&s, 1, [1, 1, 0]);
+    assert_eq!(s.redraws.get(), redraws);
+    s.update_status(HistoryStatus::Favorites);
+    s.saved_filter_action(1);
+    let saved = s.search.borrow().filters().clone();
+    assert_eq!(s.saved_filters.saved.borrow().entries()[0].filters, saved);
+    for lang in Language::ALL {
+        set_language(lang);
+        w.relabel();
+        assert_tag_status(&s, 1, [1, 1, 0]);
+        s.update_tag_status(HistoryTagStatus::Untagged);
+        assert_tag_status(&s, 2, [1, 1, 0]);
+        assert_eq!(s.overview_filtered.stringValue(), tr(Msg::HistoryOverviewNoResults));
+        assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoMatches));
+        assert!(!s.empty_reset.hidden.get() && !s.overview_copy.enabled.get());
+        s.show_all_captures();
+        assert_eq!(s.search.borrow().filters(), &HistoryFilters::default());
+        assert!(s.clear_filters.hidden.get() && s.empty_reset.hidden.get());
+        assert_tag_status(&s, 0, [3, 1, 2]);
+        s.saved_filter_action(FIRST_FILTER);
+        assert_eq!(s.search.borrow().filters(), &saved);
+        assert_tag_status(&s, 1, [1, 1, 0]);
+        assert_status(&s, 1, [1, 1, 0, 1]);
+    }
+    s.update_tag_status(HistoryTagStatus::All);
+    assert_eq!(s.search.borrow().filters(), &HistoryFilters { tag_status: HistoryTagStatus::All, ..saved });
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    w.set_snapshot(Rc::new(Vec::new()), 0, 0);
+    assert_tag_status(&s, 1, [0; 3]);
+    assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryEmptyTitle));
+    assert_eq!(s.overview_library.stringValue(), tr(Msg::HistoryOverviewNoLibrary));
+    assert!(s.overview_filtered.stringValue().is_empty());
+}
+
+#[test]
+fn tag_status_conflicts_keep_the_selected_tag_or_untagged_checkbox() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&[APRIL, APRIL - 1]);
+    data[0].tags.insert("alpha".into());
+    w.set_snapshot(Rc::new(data), 0, 0);
+    for lang in Language::ALL {
+        set_language(lang);
+        w.relabel();
+        s.choose_tag(3); // alpha
+        s.update_tag_status(HistoryTagStatus::Untagged);
+        assert_eq!(s.search.borrow().tag_filter(), Some("alpha"));
+        assert_tag_status(&s, 2, [1, 1, 0]);
+        assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistoryTagStatusNamedConflict));
+        assert!(s.empty_detail.stringValue().contains(tr(Msg::HistoryAllTags)));
+        s.choose_tag(0);
+        assert_tag_status(&s, 2, [2, 1, 1]);
+        s.choose_tag(3);
+        s.update_tag_status(HistoryTagStatus::All);
+        assert_eq!(s.search.borrow().tag_filter(), Some("alpha"));
+        assert_tag_status(&s, 0, [1, 1, 0]);
+        s.update_untagged(true);
+        assert_tag_status(&s, 0, [1, 0, 1]);
+        s.update_tag_status(HistoryTagStatus::Tagged);
+        assert_tag_status(&s, 1, [1, 0, 1]);
+        assert_eq!(s.tags.untagged.selected.get(), NSControlStateValueOn);
+        assert_eq!(s.overview_filtered.stringValue(), tr(Msg::HistoryOverviewNoResults));
+        assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistoryTagStatusCheckboxConflict));
+        assert!(s.empty_detail.stringValue().contains(tr(Msg::HistoryUntagged)));
+        s.update_untagged(false);
+        assert_tag_status(&s, 1, [2, 1, 1]);
+        s.show_all_captures();
+        assert_tag_status(&s, 0, [2, 1, 1]);
+    }
+}
+
+#[test]
+fn tag_status_keeps_focus_on_the_same_capture_or_a_visible_neighbor() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&(0..PAGE + 3).map(|i| APRIL - i as u64).collect::<Vec<_>>());
+    data[1].tags.insert("alpha".into());
+    data[PAGE + 1].tags.insert("beta".into());
+    w.set_snapshot(Rc::new(data.clone()), 0, 0);
+
+    s.limit.set(PAGE * 2);
+    s.focus.set(Some(PAGE + 1));
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    assert_eq!(s.limit.get(), PAGE);
+    assert_eq!(s.focus.get(), Some(1));
+    assert_eq!(s.search.borrow().get(1).unwrap().path, data[PAGE + 1].path);
+
+    // The newly focused item isn't on page one after widening the result.
+    s.update_tag_status(HistoryTagStatus::All);
+    assert_eq!(s.focus.get(), Some(1));
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    assert_eq!(s.focus.get(), Some(0));
+    s.focus.set(Some(1));
+    s.update_tag_status(HistoryTagStatus::Untagged);
+    assert_eq!(s.focus.get(), Some(1));
+    s.focus.set(None);
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    assert_eq!(s.focus.get(), None);
+}
+
+#[test]
+fn tag_status_saved_filter_and_reset_follow_the_focused_capture() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&[APRIL, APRIL - 1, APRIL - 2]);
+    data[1].tags.insert("work".into());
+    w.set_snapshot(Rc::new(data), 0, 0);
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    s.saved_filter_action(1);
+    s.update_tag_status(HistoryTagStatus::All);
+    s.focus.set(Some(1));
+    s.saved_filter_action(FIRST_FILTER);
+    assert_tag_status(&s, 1, [3, 1, 2]);
+    assert_eq!(s.focus.get(), Some(0));
+    s.show_all_captures();
+    assert_tag_status(&s, 0, [3, 1, 2]);
+    assert_eq!(s.focus.get(), Some(1));
+}
+
+#[test]
+fn tag_status_scopes_checks_overview_and_markdown_beyond_the_first_page() {
+    let app = Rc::new(App::default());
+    let now = APRIL + 8 * 3600;
+    NOW.with(|t| t.set(now));
+    let mut data = rows(&(0..PAGE + 4).map(|i| now - i as u64).collect::<Vec<_>>());
+    for (i, row) in data.iter_mut().enumerate() {
+        row.path = format!("virtual/plan-{i}.png").into();
+        row.favorite = i > 0;
+        if i <= PAGE + 1 {
+            row.tags.insert("work".into());
+        }
+        row.ocr_text = (i == 0 || i > PAGE).then(|| format!("indexed {i}"));
+    }
+    data[PAGE + 3].created_at = APRIL - 1;
+    let s = window(HistoryTimeRange::Today, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    w.set_snapshot(Rc::new(data.clone()), 0, 0);
+    s.update_query("plan");
+    s.update_status(HistoryStatus::Favorites);
+    s.search.borrow_mut().set_all_selected(true);
+    s.limit.set(PAGE * 2);
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    assert_eq!(s.limit.get(), PAGE);
+    assert!(s.search.borrow().all_selected());
+    assert_tag_status(&s, 1, [PAGE + 2, PAGE + 1, 1]);
+    assert_status(&s, 1, [PAGE + 2, PAGE + 1, 2, PAGE]);
+    s.copy_overview();
+    let overview = s.copied.get().unwrap();
+    assert_eq!(overview.library.total, PAGE + 4);
+    assert_eq!((overview.filtered.total, overview.filtered.ocr_text), (PAGE + 1, 1));
+    let copy = || {
+        s.copy_filtered_ocr();
+        app.history_copy_filtered_ocr(s.filtered_ocr.take().unwrap(), s.clicked.get());
+        finish_work();
+        deliver(&app, 0);
+        WRITES.with(|w| w.take().pop().unwrap())
+    };
+    let tagged = copy();
+    assert_eq!(tagged.matches("## ").count(), PAGE + 1);
+    assert!(tagged.contains(&format!("indexed {}\n", PAGE + 1)));
+    assert!(!tagged.contains("plan-0.png"));
+    assert!(!tagged.contains(&format!("plan-{}.png", PAGE + 2)));
+
+    // Swap two offscreen rows without changing the number of results.
+    let redraws = s.redraws.get();
+    data[PAGE + 1].tags.clear();
+    data[PAGE + 2].tags.insert("work".into());
+    w.set_snapshot(Rc::new(data), 0, 0);
+    assert_eq!(s.redraws.get(), redraws);
+    assert_eq!(s.search.borrow().selected().len(), PAGE);
+    let swapped = copy();
+    assert!(swapped.contains(&format!("indexed {}\n", PAGE + 2)));
+    assert!(!swapped.contains(&format!("plan-{}.png", PAGE + 1)));
+    s.update_tag_status(HistoryTagStatus::Untagged);
+    assert!(s.search.borrow().selected().is_empty());
+    assert_tag_status(&s, 2, [PAGE + 2, PAGE + 1, 1]);
+    let untagged = copy();
+    assert_eq!(untagged.matches("## ").count(), 1);
+    assert!(untagged.contains(&format!("indexed {}\n", PAGE + 1)));
+    NOW.with(|t| t.set(APRIL + 86_400));
+    s.copy_overview();
+    assert_tag_status(&s, 2, [0; 3]);
+    assert!(!s.overview_copy.enabled.get());
+}
+
 #[test]
 fn status_relabels_and_recounts_hidden_candidates_when_the_grid_is_reused() {
     let s = window(HistoryTimeRange::All, &[]);
@@ -315,7 +537,7 @@ fn status_relabels_and_recounts_hidden_candidates_when_the_grid_is_reused() {
         assert_eq!(s.search.borrow().filters(), &HistoryFilters::default());
         let (now, day) = local_clock();
         s.search.borrow_mut().apply_filters(&preset, now, &day);
-        s.sync_filters(now, day);
+        s.sync_filters(now, day, None);
         assert_status(&s, 3, [2, 1, 2, 0]);
     }
     s.update_status(HistoryStatus::All);
@@ -346,7 +568,7 @@ fn status_relabels_the_independent_favorites_checkbox_and_keeps_saved_conditions
     w.set_snapshot(Rc::new(data), 0, 0);
     s.search.borrow_mut().set_favorites_only(true);
     let (now, day) = local_clock();
-    s.sync_filters(now, day);
+    s.sync_filters(now, day, None);
     s.update_status(HistoryStatus::WithOcr);
     s.saved_filter_action(1);
     for lang in [Language::ZhHans, Language::ZhHant, Language::En] {

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Filter, HistoryStatus, HistoryTimeRange};
+use super::{Filter, HistoryStatus, HistoryTagStatus, HistoryTimeRange};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -12,6 +12,8 @@ pub struct HistoryFilters {
     pub time_range: HistoryTimeRange,
     #[serde(skip_serializing_if = "HistoryStatus::is_all")]
     pub status: HistoryStatus,
+    #[serde(skip_serializing_if = "HistoryTagStatus::is_all")]
+    pub tag_status: HistoryTagStatus,
     pub favorites_only: bool,
     pub tag_filter: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -23,6 +25,11 @@ pub struct HistoryFilters {
 }
 
 impl HistoryFilters {
+    /// Either row may hide candidates that still contribute to its counts.
+    pub fn has_status_filter(&self) -> bool {
+        self.status != HistoryStatus::All || self.tag_status != HistoryTagStatus::All
+    }
+
     /// Keep old saved names literal, even "Untagged". A concrete name wins
     /// if a hand-edited preset requests both tag conditions.
     pub(super) fn normalized(mut self) -> Self {
@@ -160,6 +167,7 @@ mod tests {
         search.set_filter(filters.filter);
         search.set_time_range(filters.time_range, NOW, midnight);
         search.set_status(filters.status);
+        search.set_tag_status(filters.tag_status);
         search.set_favorites_only(filters.favorites_only);
         search.set_tag_filter(filters.tag_filter.as_deref());
         search.set_untagged_only(filters.untagged_only);
@@ -195,6 +203,7 @@ mod tests {
             filter: Filter::Screenshots,
             time_range: HistoryTimeRange::Last7Days,
             status: HistoryStatus::WithOcr,
+            tag_status: HistoryTagStatus::Tagged,
             favorites_only: true,
             tag_filter: Some("review".into()),
             untagged_only: false,
@@ -232,6 +241,32 @@ mod tests {
         let remaining: SavedHistoryFilters = serde_json::from_slice(&serde_json::to_vec(&restored).unwrap()).unwrap();
         assert_eq!(remaining.entries(), &saved.entries()[1..]);
         assert_eq!(applied.len(), 125);
+    }
+
+    #[test]
+    fn saved_tag_status_restores_checks_and_defaults_missing_fields_to_all() {
+        let legacy: HistoryFilters = serde_json::from_str(r#"{"status":"with_ocr","query":"plan"}"#).unwrap();
+        assert_eq!(legacy.tag_status, HistoryTagStatus::All);
+        assert!(!serde_json::to_string(&legacy).unwrap().contains("tag_status"));
+        let mut saved = SavedHistoryFilters::default();
+        saved.save("Tagged", HistoryFilters { tag_status: HistoryTagStatus::Tagged, ..legacy.clone() }).unwrap();
+        saved.save("Untagged", HistoryFilters { tag_status: HistoryTagStatus::Untagged, ..legacy.clone() }).unwrap();
+        saved.save("Older", legacy.clone()).unwrap();
+        let restored: SavedHistoryFilters = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(restored, saved);
+        let mut search = HistorySearch::new(captures(), Filter::All, "");
+        search.apply_filters(&legacy, NOW, midnight);
+        search.set_all_selected(true);
+        for (entry, (total, checked)) in restored.entries().iter().zip([(129, 129), (1, 0), (130, 0)]) {
+            search.apply_filters(&entry.filters, NOW, midnight);
+            assert_eq!(search.filters(), &entry.filters);
+            assert_eq!(search.len(), total);
+            assert_eq!(search.selected().len(), checked);
+        }
+        let old: HistoryFilters = serde_json::from_str(r#"{"untagged_only":true}"#).unwrap();
+        search.apply_filters(&old, NOW, midnight);
+        assert_eq!(search.filters().tag_status, HistoryTagStatus::All);
+        assert_eq!(search.quick_filter_counts().tag_status.map(|(_, n)| n), [1, 0, 1]);
     }
 
     #[test]

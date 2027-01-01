@@ -746,6 +746,12 @@ messages! {
     HistoryStatusWithOcr => "With OCR text ({0})", "有 OCR 文字（{0}）", "有 OCR 文字（{0}）";
     HistoryStatusWithoutOcr => "Without OCR text ({0})", "无 OCR 文字（{0}）", "無 OCR 文字（{0}）";
     HistoryStatusHelp => "Counts include every page after the other filters. Both OCR groups exclude recordings. Choose All to clear only this filter.", "各档计数涵盖符合其他条件的所有页面。两种 OCR 状态都排除录屏。选择「全部」仅清除此项。", "各選項的計數涵蓋符合其他條件的所有頁面。兩種 OCR 狀態都排除錄影。選擇「全部」僅清除此項。";
+    HistoryTagStatusLabel => "Tag status", "标签状态", "標籤狀態";
+    HistoryTagStatusTagged => "Tagged ({0})", "已打标签（{0}）", "已加標籤（{0}）";
+    HistoryTagStatusUntagged => "Untagged ({0})", "未打标签（{0}）", "未加標籤（{0}）";
+    HistoryTagStatusHelp => "Counts include every page that matches the other filters, including any selected tag. All clears only Tag status.", "计数涵盖所有页面中符合其他条件的项目，包括所选标签。选择「全部」仅清除标签状态。", "計數涵蓋所有頁面中符合其他條件的項目，包括所選標籤。選擇「全部」僅清除標籤狀態。";
+    HistoryTagStatusNamedConflict => "Untagged captures cannot match a specific tag. Choose All Tags or set Tag status to All.", "未打标签的项目无法匹配具体标签。请选择「全部标签」，或将标签状态改为「全部」。", "未加標籤的項目無法符合特定標籤。請選擇「全部標籤」，或將標籤狀態改為「全部」。";
+    HistoryTagStatusCheckboxConflict => "To see tagged captures, uncheck Untagged. To keep the checkbox, set Tag status to All.", "要查看已打标签的项目，请取消勾选「无标签」。要保留勾选，请将标签状态改为「全部」。", "若要查看已加標籤的項目，請取消勾選「無標籤」。若要保留勾選，請將標籤狀態改為「全部」。";
     HistoryStatusConflictHelp => "The text filters conflict. Choose All under Quick filter or uncheck the text filter above.", "两项文字条件互相冲突。请将快速筛选改为「全部」，或取消勾选上方的文字条件。", "兩項文字條件互相衝突。請將快速篩選改為「全部」，或取消勾選上方的文字條件。";
     HistoryTimeRangeAll => "All time", "全部时间", "全部時間";
     HistoryTimeRangeToday => "Today", "今天", "今天";

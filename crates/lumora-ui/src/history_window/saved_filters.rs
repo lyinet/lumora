@@ -84,9 +84,10 @@ impl State {
                 .get(index - FIRST_FILTER)
                 .map(|entry| entry.filters.clone());
             if let Some(filters) = filters {
+                let previous = self.item_at(self.focused_index());
                 let (now, local_day) = local_clock();
                 self.search.borrow_mut().apply_filters(&filters, now, &local_day);
-                self.sync_filters(now, local_day);
+                self.sync_filters(now, local_day, previous);
             }
             return;
         }

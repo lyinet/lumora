@@ -25,7 +25,7 @@ use std::rc::{Rc, Weak};
 use lumora_core::geometry::Rect;
 use lumora_core::history::{
     Filter, Grid, HistoryDay, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats, HistoryStatus,
-    HistoryTimeRange, ItemKind, OcrPatch, TagChange, ThumbnailCache,
+    HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch, TagChange, ThumbnailCache,
 };
 use lumora_core::i18n::{language, tr, trf, Language, Msg};
 use objc2::rc::Retained;
@@ -55,7 +55,7 @@ const HEIGHT: f64 = 640.0;
 const BAR: f64 = 52.0;
 const OVERVIEW_H: f64 = 44.0;
 const STATUS_H: f64 = 36.0;
-const TOOLBAR: f64 = BAR + OVERVIEW_H + STATUS_H + 36.0;
+const TOOLBAR: f64 = BAR + OVERVIEW_H + 2.0 * STATUS_H + 36.0;
 const BANNER: f64 = 40.0;
 const SELECT_BAR: f64 = 40.0;
 const PAD: f64 = 20.0;
@@ -196,6 +196,8 @@ struct State {
     time_range: Retained<NSPopUpButton>,
     status_label: Retained<NSTextField>,
     status_filter: Retained<NSSegmentedControl>,
+    tag_status_label: Retained<NSTextField>,
+    tag_status_filter: Retained<NSSegmentedControl>,
     favorites_only: Retained<NSButton>,
     text_only: Retained<NSButton>,
     no_text: Retained<NSButton>,
@@ -444,7 +446,7 @@ impl State {
         self.sync_status(&search);
         let filtered = if overview.library.total == 0 {
             String::new()
-        } else if overview.filtered.total == 0 && filters.status != HistoryStatus::All {
+        } else if overview.filtered.total == 0 && filters.has_status_filter() {
             tr(Msg::HistoryOverviewNoResults).to_owned()
         } else if filters.no_text && filters.untagged_only {
             Self::overview_line(Msg::HistoryOverviewUntaggedNoText, overview.filtered)
@@ -553,7 +555,7 @@ impl State {
             self.sync_reset_controls(&search);
             // Narrowing the query can remove candidates from other segments
             // even when every row in the selected segment still matches.
-            if search.filters().status != HistoryStatus::All {
+            if search.filters().has_status_filter() {
                 self.sync_status(&search);
             }
         }
@@ -590,6 +592,10 @@ impl State {
             || (filters.no_text && filters.status == HistoryStatus::WithOcr)
         {
             (Msg::HistoryNoFilterMatches, tr(Msg::HistoryStatusConflictHelp))
+        } else if filters.untagged_only && filters.tag_status == HistoryTagStatus::Tagged {
+            (Msg::HistoryNoFilterMatches, tr(Msg::HistoryTagStatusCheckboxConflict))
+        } else if filters.tag_filter.is_some() && filters.tag_status == HistoryTagStatus::Untagged {
+            (Msg::HistoryNoFilterMatches, tr(Msg::HistoryTagStatusNamedConflict))
         } else {
             let title = if visible.has_query() { Msg::HistoryNoMatches } else { Msg::HistoryNoFilterMatches };
             (title, tr(Msg::HistoryNoFilterMatchesDetail))
@@ -600,12 +606,18 @@ impl State {
     }
 
     fn show_all_captures(self: &Rc<Self>) {
+        let previous = self.item_at(self.focused_index());
         self.search.borrow_mut().reset_filters();
         let (now, local_day) = local_clock();
-        self.sync_filters(now, local_day);
+        self.sync_filters(now, local_day, previous);
     }
 
-    fn sync_filters(self: &Rc<Self>, now: u64, local_day: impl Fn(u64) -> HistoryDay) {
+    fn sync_filters(
+        self: &Rc<Self>,
+        now: u64,
+        local_day: impl Fn(u64) -> HistoryDay,
+        previous: Option<(usize, PathBuf)>,
+    ) {
         let search = self.search.borrow();
         let filters = search.filters();
         self.search_field.setStringValue(&NSString::from_str(&filters.query));
@@ -615,7 +627,7 @@ impl State {
         Self::select_time_range(&self.time_range, filters.time_range);
         self.tags.sync(&search);
         drop(search);
-        self.rebuild_filtered(now, local_day);
+        self.rebuild_filtered(now, local_day, previous);
     }
 
     fn update_text_filter(self: &Rc<Self>, set: fn(&mut HistorySearch, bool), enabled: bool) {
@@ -632,19 +644,41 @@ impl State {
         self.rebuild();
     }
 
+    fn update_tag_status(self: &Rc<Self>, status: HistoryTagStatus) {
+        // Resolve the focused path before the result positions change.
+        let previous = self.item_at(self.focused_index());
+        self.search.borrow_mut().set_tag_status(status);
+        self.limit.set(PAGE);
+        self.rebuild_at(previous.map(|(index, path)| self.restored_index(index, &path)));
+    }
+
     fn sync_status(&self, search: &HistorySearch) {
-        let label = NSString::from_str(tr(Msg::HistoryStatusLabel));
-        self.status_label.setStringValue(&label);
-        self.status_filter.setAccessibilityLabel(Some(&label));
-        let help = NSString::from_str(tr(Msg::HistoryStatusHelp));
-        self.status_filter.setToolTip(Some(&help));
-        self.status_filter.setAccessibilityHelp(Some(&help));
-        self.status_filter.setEnabled(!self.loading.get());
-        for (index, (status, total)) in search.status_counts().into_iter().enumerate() {
-            let title = NSString::from_str(&trf(status.msg(), &[&total]));
-            self.status_filter.setLabel_forSegment(&title, index as isize);
-            if status == search.filters().status {
-                self.status_filter.setSelectedSegment(index as isize);
+        let counts = search.quick_filter_counts();
+        let status = counts.status.map(|(s, n)| (s.msg(), n, s == search.filters().status));
+        let tags = counts.tag_status.map(|(s, n)| (s.msg(), n, s == search.filters().tag_status));
+        for (label, control, title, help, segments) in [
+            (&self.status_label, &self.status_filter, Msg::HistoryStatusLabel, Msg::HistoryStatusHelp, &status[..]),
+            (
+                &self.tag_status_label,
+                &self.tag_status_filter,
+                Msg::HistoryTagStatusLabel,
+                Msg::HistoryTagStatusHelp,
+                &tags[..],
+            ),
+        ] {
+            let title = NSString::from_str(tr(title));
+            label.setStringValue(&title);
+            control.setAccessibilityLabel(Some(&title));
+            let help = NSString::from_str(tr(help));
+            control.setToolTip(Some(&help));
+            control.setAccessibilityHelp(Some(&help));
+            control.setEnabled(!self.loading.get());
+            for (index, &(msg, total, selected)) in segments.iter().enumerate() {
+                let text = NSString::from_str(&trf(msg, &[&total]));
+                control.setLabel_forSegment(&text, index as isize);
+                if selected {
+                    control.setSelectedSegment(index as isize);
+                }
             }
         }
     }
@@ -693,17 +727,23 @@ impl State {
     }
 
     fn update_time_range(self: &Rc<Self>, range: HistoryTimeRange) {
+        let previous = self.item_at(self.focused_index());
         let (now, local_day) = local_clock();
         self.search.borrow_mut().set_time_range(range, now, &local_day);
-        self.rebuild_filtered(now, local_day);
+        self.rebuild_filtered(now, local_day, previous);
     }
 
     // The filter was just applied with this clock. Use it for the counters too.
-    fn rebuild_filtered(self: &Rc<Self>, now: u64, local_day: impl Fn(u64) -> HistoryDay) {
+    fn rebuild_filtered(
+        self: &Rc<Self>,
+        now: u64,
+        local_day: impl Fn(u64) -> HistoryDay,
+        previous: Option<(usize, PathBuf)>,
+    ) {
         self.limit.set(PAGE);
         let overview = self.search.borrow().overview(now, local_day);
         self.show_overview(overview);
-        self.rebuild_grid(self.focused_index());
+        self.rebuild_grid(previous.map(|(index, path)| self.restored_index(index, &path)));
     }
 
     fn toggle_selection(&self, index: usize, selected: bool) {
@@ -1298,8 +1338,29 @@ impl HistoryWindow {
         }
         content.addSubview(&search);
 
-        // Give all four counts their own row so the search and tag controls
-        // retain their existing minimum widths in every language.
+        // Give each status row the full width for localized counts.
+        let add_status_row = |y: f64, title: Msg, labels: &[Retained<NSString>], target: &ActionTarget| {
+            let label = NSTextField::labelWithString(&NSString::from_str(tr(title)), mtm);
+            label.setFrame(cg_rect(Rect::new(PAD, y + 9.0, 90.0, 18.0)));
+            label.setAutoresizingMask(top_pin);
+            content.addSubview(&label);
+            // SAFETY: the window retains both action targets in _bar_targets.
+            let control = unsafe {
+                NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                    &NSArray::from_retained_slice(labels),
+                    NSSegmentSwitchTracking::SelectOne,
+                    Some(target),
+                    Some(ActionTarget::action()),
+                    mtm,
+                )
+            };
+            let x = PAD + 100.0;
+            control.setSegmentDistribution(NSSegmentDistribution::FillEqually);
+            control.setFrame(cg_rect(Rect::new(x, y + 5.0, w - x - PAD, 26.0)));
+            control.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
+            content.addSubview(&control);
+            (label, control)
+        };
         let slot = filter_target_slot.clone();
         let status_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
             let Some(s) = slot.borrow().upgrade() else { return };
@@ -1309,26 +1370,20 @@ impl HistoryWindow {
             }
         });
         let status_y = h - BAR - OVERVIEW_H - STATUS_H;
-        let status_label = NSTextField::labelWithString(&NSString::from_str(tr(Msg::HistoryStatusLabel)), mtm);
-        status_label.setFrame(cg_rect(Rect::new(PAD, status_y + 9.0, 90.0, 18.0)));
-        status_label.setAutoresizingMask(top_pin);
-        content.addSubview(&status_label);
         let labels = HistoryStatus::ALL.map(|status| NSString::from_str(&trf(status.msg(), &[&0])));
-        // SAFETY: the window retains status_target in _bar_targets.
-        let status_filter = unsafe {
-            NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
-                &NSArray::from_retained_slice(&labels),
-                NSSegmentSwitchTracking::SelectOne,
-                Some(&status_target),
-                Some(ActionTarget::action()),
-                mtm,
-            )
-        };
-        let status_x = PAD + 100.0;
-        status_filter.setSegmentDistribution(NSSegmentDistribution::FillEqually);
-        status_filter.setFrame(cg_rect(Rect::new(status_x, status_y + 5.0, w - status_x - PAD, 26.0)));
-        status_filter.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
-        content.addSubview(&status_filter);
+        let (status_label, status_filter) = add_status_row(status_y, Msg::HistoryStatusLabel, &labels, &status_target);
+
+        let slot = filter_target_slot.clone();
+        let tag_status_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+            let Some(s) = slot.borrow().upgrade() else { return };
+            let Some(seg) = sender.downcast_ref::<NSSegmentedControl>() else { return };
+            if let Some(&status) = HistoryTagStatus::ALL.get(seg.selectedSegment() as usize) {
+                s.update_tag_status(status);
+            }
+        });
+        let labels = HistoryTagStatus::ALL.map(|status| NSString::from_str(&trf(status.msg(), &[&0])));
+        let (tag_status_label, tag_status_filter) =
+            add_status_row(status_y - STATUS_H, Msg::HistoryTagStatusLabel, &labels, &tag_status_target);
 
         // The tag filter stays reachable even if a search returns no rows.
         let saved_filters = saved_filters::SavedFilterControls::new(mtm, &filter_target_slot, &content, h - TOOLBAR);
@@ -1660,6 +1715,8 @@ impl HistoryWindow {
             time_range,
             status_label,
             status_filter,
+            tag_status_label,
+            tag_status_filter,
             favorites_only,
             text_only,
             no_text,
@@ -1703,6 +1760,7 @@ impl HistoryWindow {
                 filter_target,
                 time_range_target,
                 status_target,
+                tag_status_target,
                 favorites_target,
                 text_target,
                 no_text_target,
