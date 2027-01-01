@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use super::HistoryItem;
+use super::{Filter, HistoryItem, SourceFile};
 use crate::format::format_utc;
 use crate::i18n::{format_args_into, Language, Msg};
 
@@ -26,11 +26,29 @@ pub fn ocr_markdown(items: &[HistoryItem], selected: &HashSet<PathBuf>, lang: La
     ocr_markdown_export(items, selected, lang).map(|result| result.markdown)
 }
 
-/// Count each matched path once. A stale selection is not a capture with missing OCR.
-/// Check the snapshot's window and OCR against the same file on the writer queue.
+/// Clipboard text contains only screenshot headings and literal OCR. An empty
+/// report still carries the skipped count and must not replace the clipboard.
+pub fn ocr_markdown_copy(items: &[HistoryItem], selected: &HashSet<PathBuf>) -> Option<OcrMarkdown> {
+    render(items, selected, Destination::Clipboard)
+}
+
 pub fn ocr_markdown_export(items: &[HistoryItem], selected: &HashSet<PathBuf>, lang: Language) -> Option<OcrMarkdown> {
+    render(items, selected, Destination::File(lang))
+}
+
+enum Destination {
+    Clipboard,
+    File(Language),
+}
+
+/// Count each matched path once, in snapshot order. Check the snapshot's
+/// window and OCR against the same file on the worker queue.
+fn render(items: &[HistoryItem], selected: &HashSet<PathBuf>, destination: Destination) -> Option<OcrMarkdown> {
     let mut remaining = selected.clone();
-    let mut out = format!("# {}\n\n", Msg::HistoryOcrMarkdownTitle.text(lang));
+    let mut out = match destination {
+        Destination::Clipboard => String::new(),
+        Destination::File(lang) => format!("# {}\n\n", Msg::HistoryOcrMarkdownTitle.text(lang)),
+    };
     let (mut exported, mut skipped) = (0, 0);
     for item in items {
         if remaining.is_empty() {
@@ -39,25 +57,19 @@ pub fn ocr_markdown_export(items: &[HistoryItem], selected: &HashSet<PathBuf>, l
         if !remaining.remove(&item.path) {
             continue;
         }
+        let file = item.file_on_disk();
+        let text = item.ocr_text.as_deref().filter(|text| item.file_identity == file && !text.trim().is_empty());
+        if matches!(destination, Destination::Clipboard) && (!Filter::Screenshots.accepts(item) || text.is_none()) {
+            skipped += 1;
+            continue;
+        }
         out.push_str("## ");
         inline(&mut out, &item.file_name_lossy());
-        writeln!(out, "\n\n- **{}** {}", Msg::HistoryOcrCaptured.text(lang), format_utc(item.created_at)).unwrap();
-        let file = item.file_on_disk();
-        if let Some(source) = item.current_source(file) {
-            for (label, value) in
-                [(Msg::HistoryOcrSourceApp, &source.app), (Msg::HistoryOcrWindow, &source.window_title)]
-            {
-                if !value.trim().is_empty() {
-                    write!(out, "- **{}** ", label.text(lang)).unwrap();
-                    inline(&mut out, value.trim());
-                    out.push('\n');
-                }
-            }
+        out.push_str("\n\n");
+        if let Destination::File(lang) = destination {
+            metadata(&mut out, item, file, lang);
         }
-        out.push('\n');
-        if let Some(text) =
-            item.ocr_text.as_deref().filter(|text| item.file_identity == file && !text.trim().is_empty())
-        {
+        if let Some(text) = text {
             exported += 1;
             // A fence longer than any run in the OCR keeps even pasted
             // Markdown, HTML and closing fences literal, including indentation.
@@ -69,7 +81,7 @@ pub fn ocr_markdown_export(items: &[HistoryItem], selected: &HashSet<PathBuf>, l
                 out.push('\n');
             }
             writeln!(out, "{fence}\n").unwrap();
-        } else {
+        } else if let Destination::File(lang) = destination {
             skipped += 1;
             writeln!(out, "{}\n", Msg::HistoryOcrMarkdownMissing.text(lang)).unwrap();
         }
@@ -78,9 +90,25 @@ pub fn ocr_markdown_export(items: &[HistoryItem], selected: &HashSet<PathBuf>, l
         return None;
     }
     let mut result = OcrMarkdown { markdown: out, exported, skipped };
-    let summary = result.summary(lang);
-    writeln!(result.markdown, "---\n\n{summary}").unwrap();
+    if let Destination::File(lang) = destination {
+        let summary = result.summary(lang);
+        writeln!(result.markdown, "---\n\n{summary}").unwrap();
+    }
     Some(result)
+}
+
+fn metadata(out: &mut String, item: &HistoryItem, file: Option<SourceFile>, lang: Language) {
+    writeln!(out, "- **{}** {}", Msg::HistoryOcrCaptured.text(lang), format_utc(item.created_at)).unwrap();
+    if let Some(source) = item.current_source(file) {
+        for (label, value) in [(Msg::HistoryOcrSourceApp, &source.app), (Msg::HistoryOcrWindow, &source.window_title)] {
+            if !value.trim().is_empty() {
+                write!(out, "- **{}** ", label.text(lang)).unwrap();
+                inline(out, value.trim());
+                out.push('\n');
+            }
+        }
+    }
+    out.push('\n');
 }
 
 /// Keep file names and window metadata on a single line and out of
@@ -104,7 +132,7 @@ fn inline(out: &mut String, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{CaptureSource, FileMeta, Filter, HistoryIndex, HistorySearch, ItemKind};
+    use crate::history::{CaptureSource, FileMeta, HistoryIndex, HistorySearch, ItemKind};
     use std::rc::Rc;
 
     fn shot(name: &str, text: Option<&str>) -> HistoryItem {
@@ -115,6 +143,54 @@ mod tests {
         );
         row.ocr_text = text.map(str::to_owned);
         row
+    }
+
+    #[test]
+    fn copy_uses_display_order_and_only_filename_headings_and_literal_text() {
+        let mut first = shot("z#[a]\n&.png", Some("  中文\n```\n# body"));
+        first.source = CaptureSource::from_window("Notes".into(), "Draft".into());
+        let rows = Rc::new(vec![
+            first,
+            shot("unchecked.png", Some("hidden")),
+            shot("blank.png", Some(" \t\n　")),
+            shot("a.png", Some("last\n")),
+        ]);
+        let mut search = HistorySearch::new(rows.clone(), Filter::All, "");
+        assert!(ocr_markdown_copy(&rows, search.selected()).is_none());
+        for i in [3, 2, 0] {
+            search.set_selected(i, true);
+        }
+        let report = ocr_markdown_copy(&rows, search.ocr_selection().unwrap()).unwrap();
+        assert_eq!((report.exported, report.skipped), (2, 1));
+        assert_eq!(
+            report.markdown,
+            "## z\\#\\[a\\] &amp;.png\n\n````text\n  中文\n```\n# body\n````\n\n## a.png\n\n```text\nlast\n```\n\n"
+        );
+    }
+
+    #[test]
+    fn copy_counts_unavailable_and_non_screenshot_rows_once_without_empty_headings() {
+        let mut movie = shot("clip.mov", Some("video"));
+        movie.kind = ItemKind::Recording;
+        let mut document = shot("file.lumora", Some("document"));
+        document.kind = ItemKind::Document;
+        let rows = [
+            shot("one.png", None),
+            shot("two.png", Some("")),
+            shot("three.png", Some(" \t\n　")),
+            shot("one.png", Some("duplicate")),
+            movie,
+            document,
+        ];
+        let mut paths = HashSet::from([PathBuf::from("stale.png")]);
+        assert!(ocr_markdown_copy(&rows, &paths).is_none());
+        paths.extend(rows.iter().map(|row| row.path.clone()));
+        let report = ocr_markdown_copy(&rows, &paths).unwrap();
+        assert_eq!((report.exported, report.skipped), (0, 5));
+        assert!(report.markdown.is_empty());
+        for lang in Language::ALL {
+            assert!(report.summary(lang).contains('5') && report.summary(lang).contains('0'));
+        }
     }
 
     #[test]
@@ -139,6 +215,11 @@ mod tests {
         assert_eq!((all.exported, all.skipped), (124, 1));
         assert!(all.markdown.contains("## match-124.png"));
         assert!(!all.markdown.contains("hidden.png") && !all.markdown.contains("match.mov"));
+        let copy = ocr_markdown_copy(&rows, search.ocr_selection().unwrap()).unwrap();
+        assert_eq!((copy.exported, copy.skipped), (124, 1));
+        let headings: Vec<_> = copy.markdown.lines().filter(|s| s.starts_with("## ")).collect();
+        let expected: Vec<_> = (0..125).filter(|&i| i != 4).map(|i| format!("## match-{i}.png")).collect();
+        assert_eq!(headings, expected);
         search.set_all_selected(false);
         assert!(search.ocr_selection().is_none());
         search.set_all_selected(true);

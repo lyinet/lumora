@@ -286,6 +286,8 @@ pub enum HistoryAction {
     Delete(std::path::PathBuf),
     /// Export the selected history rows, including paged-out matches.
     ExportMany(std::collections::HashSet<std::path::PathBuf>),
+    /// Copy indexed screenshot text in display order, skipping empty entries.
+    CopyOcrMarkdown(std::collections::HashSet<std::path::PathBuf>),
     /// Export OCR text from selected rows into one Markdown file.
     ExportOcrMarkdown(std::collections::HashSet<std::path::PathBuf>),
     /// Move several selected items to the Trash (the app confirms first).

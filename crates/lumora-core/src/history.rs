@@ -36,7 +36,7 @@ mod text;
 mod thumbnails;
 pub use browse::{HistorySearch, HistoryTimeRange, ThumbnailCache};
 pub use cleanup::CleanupPreview;
-pub use markdown::{ocr_markdown, ocr_markdown_export, OcrMarkdown};
+pub use markdown::{ocr_markdown, ocr_markdown_copy, ocr_markdown_export, OcrMarkdown};
 pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};
 pub use thumbnails::{visit_thumbnails, write_thumbnail};
 
@@ -4433,6 +4433,9 @@ mod tests {
             if route != "snapshot" {
                 assert!(row.wants_ocr(), "{route} inherited the old OCR");
             }
+            let copy = ocr_markdown_copy(&index.items, &selected).unwrap();
+            assert_eq!((copy.exported, copy.skipped), (0, 1), "{route}");
+            assert!(copy.markdown.is_empty(), "{route} copied stale text");
             for lang in crate::i18n::Language::ALL {
                 let report = ocr_markdown_export(&index.items, &selected, lang).unwrap();
                 assert_eq!((report.exported, report.skipped), (0, 1), "{route}");

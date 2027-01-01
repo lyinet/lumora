@@ -94,6 +94,11 @@ pub struct HistoryState {
 }
 
 impl HistoryState {
+    /// Freeze the selection in display order, including matches beyond the current page.
+    fn selected_ocr_items(&self, paths: &HashSet<PathBuf>) -> Vec<HistoryItem> {
+        self.snapshot.iter().filter(|row| paths.contains(&row.path)).cloned().collect()
+    }
+
     fn close_window(&mut self) -> Option<HistoryWindow> {
         self.copy_request += 1;
         self.ocr_export_request += 1;
@@ -558,6 +563,7 @@ impl App {
                 let sources = lumora_core::export::selected_sources(&self.history.borrow().snapshot, paths);
                 self.choose_export_folder(count - sources.len(), sources);
             }
+            HistoryAction::CopyOcrMarkdown(paths) => self.history_copy_ocr_markdown(paths),
             HistoryAction::ExportOcrMarkdown(paths) => self.history_export_ocr_markdown(paths),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
             HistoryAction::Trim(path) => {
@@ -592,14 +598,43 @@ impl App {
         });
     }
 
+    fn history_copy_ocr_markdown(&self, paths: HashSet<PathBuf>) {
+        let items = self.history.borrow().selected_ocr_items(&paths);
+        if items.is_empty() {
+            self.notify(Notice::Warning(Msg::HistoryOcrNone), None);
+            return;
+        }
+        let can_copy = self.history_copy_guard();
+        user_initiated().exec_async(move || {
+            let result = history::ocr_markdown_copy(&items, &paths);
+            on_main(move |app| {
+                if !can_copy(app) {
+                    return;
+                }
+                let Some(report) = result else {
+                    app.notify(Notice::Warning(Msg::HistoryOcrNone), None);
+                    return;
+                };
+                let notice = if report.exported == 0 {
+                    Notice::Warning(Msg::HistoryOcrNothingToCopy)
+                } else if lumora_capture::clipboard::copy_text(&report.markdown) {
+                    Notice::Success(Msg::HistoryOcrCopied)
+                } else {
+                    app.notify(Notice::Warning(Msg::TextCopyFailed), None);
+                    return;
+                };
+                app.notify(notice, Some(report.summary(language())));
+            });
+        });
+    }
+
     fn history_export_ocr_markdown(self: &Rc<Self>, paths: HashSet<PathBuf>) {
         // Reserve before the modal panel's nested event loop. Freeze only
         // the selected rows, in history order, without holding a borrow.
         let (request, items) = {
             let mut h = self.history.borrow_mut();
             let Some(request) = h.begin_ocr_export() else { return };
-            let items: Vec<_> = h.snapshot.iter().filter(|row| paths.contains(&row.path)).cloned().collect();
-            (request, items)
+            (request, h.selected_ocr_items(&paths))
         };
         if items.is_empty() {
             if self.history.borrow_mut().finish_ocr_export(request) {
