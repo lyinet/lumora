@@ -781,6 +781,13 @@ impl State {
             "z" => State::toolbar_action(this, if shift { ToolbarAction::Redo } else { ToolbarAction::Undo }),
             "c" => State::toolbar_action(this, ToolbarAction::Copy),
             "s" => State::toolbar_action(this, ToolbarAction::Save),
+            "f" if !shift
+                && !flags.intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Option)
+                && this.editor.borrow().tool() != Tool::Crop =>
+            {
+                let current = this.editor.borrow().annotation_template();
+                this.toolbar.search_templates(this.mtm, current);
+            }
             "j" if !shift => State::toolbar_action(this, ToolbarAction::Ai),
             "r" if shift => State::toolbar_action(this, ToolbarAction::SmartRedact),
             "w" => this.window.performClose(None),

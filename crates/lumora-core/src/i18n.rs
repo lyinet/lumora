@@ -379,6 +379,10 @@ messages! {
     TemplateMine => "My Template", "我的模板", "我的範本";
     TemplatePersonal => "Personal Templates", "个人模板", "個人範本";
     TemplateSearch => "Search by name", "按名称搜索", "依名稱搜尋";
+    TemplateSearchHelp => "Enter part of a template name. Search ignores case and surrounding whitespace. Press Command-F in the editor to search with the keyboard.", "输入模板名称的一部分，搜索时忽略大小写和首尾空白。在编辑器中按 Command-F 可用键盘搜索。", "輸入範本名稱的一部分，搜尋時忽略大小寫和首尾空白。在編輯器中按 Command-F 可用鍵盤搜尋。";
+    TemplateClearSearch => "Clear Search", "清除搜索", "清除搜尋";
+    TemplateClearSearchHelp => "Show all personal templates and keep the current selection.", "显示全部个人模板，保留当前选择。", "顯示所有個人範本，保留目前的選取項目。";
+    TemplateShowResults => "Show Templates", "显示模板", "顯示範本";
     TemplateSortBy => "Sort By", "排序方式", "排序方式";
     TemplateSortRecent => "Recently Used", "最近使用", "最近使用";
     TemplateSortName => "Name A-Z", "名称 A-Z", "名稱 A-Z";

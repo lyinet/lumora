@@ -35,7 +35,7 @@ use objc2_foundation::{NSArray, NSString};
 use objc2_quartz_core::CALayer;
 
 use super::views::DragTile;
-use super::TemplateAction;
+use super::{templates, TemplateAction};
 use crate::tokens::{color, motion, radius, size};
 use crate::util::{cg_color, cg_rect, cg_rgb8, spring_scalar, symbol, weight, without_actions, ActionTarget};
 
@@ -175,8 +175,8 @@ pub struct Toolbar {
     /// What the style bar styles: the selection's kind, else the tool.
     last_target: Cell<Tool>,
     templates: RefCell<TemplateLibrary>,
-    /// Source slots shown in the current menu, shared with its search field.
-    template_groups: Rc<RefCell<TemplateMenuGroups>>,
+    /// Survives menu rebuilds in this editor only. Never part of the saved library.
+    template_query: Rc<RefCell<String>>,
     menu_targets: RefCell<Vec<Retained<ActionTarget>>>,
 }
 
@@ -599,7 +599,7 @@ impl Toolbar {
             last_has_selection: Cell::new(false),
             last_target: Cell::new(Tool::default()),
             templates: RefCell::default(),
-            template_groups: Rc::default(),
+            template_query: Rc::default(),
             menu_targets: RefCell::new(Vec::new()),
         };
         toolbar.fit(width);
@@ -656,7 +656,15 @@ impl Toolbar {
     }
 
     pub(super) fn template_groups(&self) -> TemplateMenuGroups {
-        self.template_groups.borrow().clone()
+        self.templates.borrow().menu_groups(&self.template_query.borrow())
+    }
+
+    pub(super) fn search_templates(&self, mtm: MainThreadMarker, current: Option<AnnotationTemplate>) {
+        let initial = self.template_query.borrow().clone();
+        if let Some(query) = templates::search(mtm, &initial) {
+            self.template_query.replace(query);
+            self.show_style_menu(current);
+        }
     }
 
     fn menu_item(
@@ -703,26 +711,13 @@ impl Toolbar {
             return rows.map(|(_, item)| item).collect();
         }
 
-        let field = NSSearchField::initWithFrame(NSSearchField::alloc(mtm), cg_rect(Rect::new(10.0, 4.0, 260.0, 24.0)));
-        let label = NSString::from_str(tr(Msg::TemplateSearch));
-        field.setPlaceholderString(Some(&label));
-        field.setAccessibilityLabel(Some(&label));
-        field.setSendsWholeSearchString(false);
-        field.setSendsSearchStringImmediately(true);
-        field.setMaximumRecents(0);
-        field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-        let view = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, 0.0, 280.0, 32.0)));
-        view.addSubview(&field);
-        let search = NSMenuItem::new(mtm);
-        search.setView(Some(&view));
-
         let saved = self.annotation_templates();
         let all = saved.menu_groups("");
         let pinned = menu_label(mtm, Msg::TemplatePinned, indent);
         let unpinned = menu_label(mtm, Msg::TemplateUnpinned, indent);
         let empty = menu_label(mtm, Msg::TemplateNoMatches, indent);
         // Keep sorting available even when the search has no matches.
-        let mut items = vec![search, menu_label(mtm, Msg::TemplateSortBy, indent)];
+        let mut items = vec![menu_label(mtm, Msg::TemplateSortBy, indent)];
         for (order, label) in
             [(TemplateSort::Recent, Msg::TemplateSortRecent), (TemplateSort::Name, Msg::TemplateSortName)]
         {
@@ -753,29 +748,80 @@ impl Toolbar {
 
         // Hide rows in place so typing never replaces the active field or
         // rebinds an action to a position in the filtered list.
-        let visible = self.template_groups.clone();
-        let filter = move |groups: TemplateMenuGroups, saved: &TemplateLibrary| {
+        let search = self.template_search_item(mtm, move |text| {
+            let groups = saved.menu_groups(text);
             pinned.setHidden(groups.pinned.is_empty());
             unpinned.setHidden(groups.unpinned.is_empty());
             empty.setHidden(!groups.is_empty());
             for (action, item) in &rows {
-                item.setHidden(!template_action_visible(*action, &groups, saved));
+                item.setHidden(!template_action_visible(*action, &groups, &saved));
             }
-            visible.replace(groups);
+        });
+        items.insert(0, search);
+        items
+    }
+
+    fn template_search_item(&self, mtm: MainThreadMarker, filter: impl Fn(&str) + 'static) -> Retained<NSMenuItem> {
+        let margin = 10.0;
+        let field_width = 210.0;
+        let frame = Rect::new(margin, 4.0, field_width, 24.0);
+        let field = NSSearchField::initWithFrame(NSSearchField::alloc(mtm), cg_rect(frame));
+        let label = NSString::from_str(tr(Msg::TemplateSearch));
+        let help = NSString::from_str(tr(Msg::TemplateSearchHelp));
+        field.setPlaceholderString(Some(&label));
+        field.setAccessibilityLabel(Some(&label));
+        field.setAccessibilityHelp(Some(&help));
+        field.setToolTip(Some(&help));
+        field.setStringValue(&NSString::from_str(&self.template_query.borrow()));
+        field.setSendsWholeSearchString(false);
+        field.setSendsSearchStringImmediately(true);
+        field.setMaximumRecents(0);
+        field.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+
+        let clear_title = NSString::from_str(tr(Msg::TemplateClearSearch));
+        let clear_help = NSString::from_str(tr(Msg::TemplateClearSearchHelp));
+        // SAFETY: no action until the shared search target is installed below.
+        let clear = unsafe { NSButton::buttonWithTitle_target_action(&clear_title, None, None, mtm) };
+        clear.setAccessibilityHelp(Some(&clear_help));
+        clear.setToolTip(Some(&clear_help));
+        clear.sizeToFit();
+        let size = clear.frame().size;
+        let clear_x = margin + field_width + 6.0;
+        clear.setFrame(cg_rect(Rect::new(clear_x, (32.0 - size.height) / 2.0, size.width, size.height)));
+        clear.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+
+        let frame = Rect::new(0.0, 0.0, clear_x + size.width + margin, 32.0);
+        let view = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(frame));
+        view.addSubview(&field);
+        view.addSubview(&clear);
+        let search = NSMenuItem::new(mtm);
+        search.setView(Some(&view));
+
+        let query = self.template_query.clone();
+        let button = clear.clone();
+        let update = move |text: &str| {
+            button.setEnabled(!text.is_empty());
+            filter(text);
         };
-        filter(all, &saved);
+        update(&query.borrow());
+        let input = field.clone();
         let target = ActionTarget::new(mtm, move |sender| {
-            if let Some(field) = sender.downcast_ref::<NSSearchField>() {
-                filter(saved.menu_groups(&field.stringValue().to_string()), &saved);
+            if sender.downcast_ref::<NSButton>().is_some() {
+                input.setStringValue(&NSString::new());
             }
+            let text = input.stringValue().to_string();
+            update(&text);
+            query.replace(text);
         });
         // SAFETY: the search target lives as long as the other menu targets.
         unsafe {
             field.setTarget(Some(&target));
             field.setAction(Some(ActionTarget::action()));
+            clear.setTarget(Some(&target));
+            clear.setAction(Some(ActionTarget::action()));
         }
         self.menu_targets.borrow_mut().push(target);
-        items
+        search
     }
 
     /// Pop up the overflow menu under "…" with the hidden items.
@@ -946,13 +992,15 @@ impl Toolbar {
                 menu.addItem(&item);
             }
         }
-        let b = self.shape_style.bounds();
-        let at = if self.shape_style.isFlipped() {
+        // Keyboard search can open this menu even when the button has overflowed.
+        let anchor = if self.shape_style.isHidden() { &self.more } else { &self.shape_style };
+        let b = anchor.bounds();
+        let at = if anchor.isFlipped() {
             objc2_core_foundation::CGPoint::new(0.0, b.size.height + 4.0)
         } else {
             objc2_core_foundation::CGPoint::new(0.0, -4.0)
         };
-        menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(&self.shape_style));
+        menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(anchor));
     }
 
     /// Beautify button: accent glyph while beautify is on, a soft pill while
@@ -1263,6 +1311,48 @@ mod tests {
         let details = lumora_core::i18n::trf(Msg::TemplateSizeOpacity, &[&34, &65]);
         assert_eq!(items[0].0, format!("标题 {{0}} · {} · {details} · {}", tr(Msg::ToolText), template.color().hex()));
         assert_eq!(items[0].2, ToolbarAction::UsePersonalTemplate { index: 0, template });
+    }
+
+    #[test]
+    fn clearing_search_restores_the_checked_template_in_either_sort_order() {
+        use lumora_core::{annotate::Editor, Size};
+
+        let mut editor = Editor::new(Size::new(400.0, 240.0));
+        let current = AnnotationTemplate::blue_box();
+        editor.use_template(current);
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.add("Z 审阅", AnnotationTemplate::red_arrow()));
+        assert!(saved.add("Résumé 🖊", current));
+        assert!(saved.add("A 审阅", AnnotationTemplate::yellow_highlighter()));
+        assert!(saved.mark_used_at(0, 20));
+        assert!(saved.mark_used_at(1, 10));
+
+        for (order, matches, all) in
+            [(TemplateSort::Recent, [0, 2], [0, 1, 2]), (TemplateSort::Name, [2, 0], [2, 1, 0])]
+        {
+            saved.set_sort_order(order);
+            let (_, rows) = style_sections(editor.tool(), Style::default(), editor.annotation_template(), &saved)
+                .into_iter()
+                .find(|(title, _)| *title == Msg::TemplatePersonal)
+                .unwrap();
+            let visible = |query: &str| {
+                let groups = saved.menu_groups(query);
+                rows.iter()
+                    .filter_map(|&(_, checked, action)| {
+                        let ToolbarAction::UsePersonalTemplate { index, .. } = action else { return None };
+                        template_action_visible(action, &groups, &saved).then_some((index, checked))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let expected = all.map(|i| (i, i == 1));
+            assert_eq!(visible(""), expected);
+            assert_eq!(visible(" \u{3000}\t"), expected);
+            assert_eq!(visible(" \u{3000}审阅\t"), matches.map(|i| (i, false)));
+            assert!(visible("missing").is_empty());
+            assert_eq!(visible(" ÉSUMé 🖊 "), [(1, true)]);
+            assert_eq!(visible(""), expected);
+            assert_eq!(editor.annotation_template(), Some(current));
+        }
     }
 
     #[test]

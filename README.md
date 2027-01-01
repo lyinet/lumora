@@ -67,11 +67,15 @@ Under **Annotation Templates**, choose a red arrow, blue rounded box or yellow h
 
 To reuse a style, select a colored annotation or set up a drawing tool with nothing selected. Under **Personal Templates**, choose **Save New Template…** and enter a unique name with at least one visible character and up to 32 characters in total. Click a name in the list to use that tool and style for your next mark. Finish cropping before using templates.
 
-In **Personal Templates**, type part of a name in **Search by name**. Results update as you type and ignore case. **Pinned** always appears above **Other Templates**. Empty groups stay hidden.
+Open **Styles and Templates → Personal Templates** or, in a narrow window, **… → Personal Templates**. Enter any part of a name in **Search by name**. Results update as you type. Search ignores case and leading or trailing whitespace, so `  review  ` finds `Review` and `审阅` finds `设计审阅`. A blank search shows all personal templates. **Pinned** stays above **Other Templates**, and empty groups stay hidden.
 
 Under **Sort By**, choose **Recently Used** (the default) or **Name A-Z**. The choice applies within each group, both in the regular menu and under **…** in narrow windows. **Recently Used** puts the most recently applied templates first and keeps unused templates in saved order. **Name A-Z** ignores case. Ties keep their saved order. Lumora remembers your choice across restarts. Importing templates keeps your current sort order.
 
-If you see **No matching templates**, clear the search field to show all templates. **Replace Template…**, **Rename Template…** and **Delete Template…** list only matching names in the same order. **Export Templates…** always includes the full library.
+Click **Clear Search** to show all templates, even after **No matching templates**. Filtering hides the check mark if the current template falls outside the results. Clearing the search brings it back without changing your tool or style. Each editor window keeps its own search when you reopen the menu or switch sort order. The search ends when you close the window. Lumora never writes the query to settings or template exports.
+
+For keyboard access, press <kbd>⌘</kbd> <kbd>F</kbd> in the editor after finishing text entry or cropping. Enter part of a name, then press <kbd>Return</kbd> or choose **Show Templates** to open the filtered menu. Use the arrow keys to navigate. **Clear Search** opens the full list, and <kbd>Esc</kbd> cancels the dialog without changing the filter.
+
+**Replace Template…**, **Rename Template…** and **Delete Template…** list only matching names in the same order. **Export Templates…** always includes the full library.
 
 Each entry shows the tool, size, opacity and color. The size is the font size for text (15, 22 or 34 pt), the badge diameter for numbered steps, and the stroke width for other tools. Templates also remember the options for that tool, such as text background, arrowheads, fill, rounded corners and line pattern.
 

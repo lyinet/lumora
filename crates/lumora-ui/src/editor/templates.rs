@@ -1,4 +1,4 @@
-//! Native dialogs for editing a snapshot of the personal template list.
+//! Native dialogs for searching and editing the personal template list.
 //! The app publishes it to all windows only after the file has been saved.
 
 use lumora_core::annotate::template::{
@@ -7,7 +7,10 @@ use lumora_core::annotate::template::{
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{tr, trf, Msg};
 use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSPopUpButton, NSTextField};
+use objc2_app_kit::{
+    NSAccessibility, NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn,
+    NSPopUpButton, NSTextField,
+};
 use objc2_foundation::NSString;
 
 use crate::util::cg_rect;
@@ -62,6 +65,35 @@ fn choose(
     }
     let position = usize::try_from(popup.indexOfSelectedItem()).ok()?;
     groups.indices().nth(position)
+}
+
+/// Give keyboard users a first responder outside AppKit's menu tracking loop.
+pub(super) fn search(mtm: MainThreadMarker, initial: &str) -> Option<String> {
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(tr(Msg::TemplatePersonal)));
+    let label = NSString::from_str(tr(Msg::TemplateSearch));
+    alert.setInformativeText(&label);
+    let field = NSTextField::textFieldWithString(&NSString::from_str(initial), mtm);
+    field.setFrame(cg_rect(Rect::new(0.0, 0.0, 300.0, 24.0)));
+    field.setPlaceholderString(Some(&label));
+    field.setAccessibilityLabel(Some(&label));
+    field.setAccessibilityHelp(Some(&NSString::from_str(tr(Msg::TemplateSearchHelp))));
+    alert.setAccessoryView(Some(&field));
+    alert.window().setInitialFirstResponder(Some(&field));
+    let _ = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::TemplateShowResults)));
+    alert
+        .addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)))
+        .setKeyEquivalent(&NSString::from_str("\u{1b}"));
+    let clear = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::TemplateClearSearch)));
+    clear.setAccessibilityHelp(Some(&NSString::from_str(tr(Msg::TemplateClearSearchHelp))));
+    let response = alert.runModal();
+    if response == NSAlertFirstButtonReturn {
+        Some(field.stringValue().to_string())
+    } else if response == NSAlertThirdButtonReturn {
+        Some(String::new())
+    } else {
+        None
+    }
 }
 
 fn name(mtm: MainThreadMarker, initial: &str, mut apply: impl FnMut(&str) -> bool) -> Option<()> {
