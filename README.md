@@ -67,7 +67,9 @@ Counts for **Quick filter**, **Tag status** and **OCR length** cover every page 
 | What you need | Action |
 | --- | --- |
 | Plain text from one image | Focus a screenshot or standalone document and press **⌘⇧C** (**Copy Text**). The index stores up to 20,000 characters per item. If text is missing or may be truncated, Lumora runs OCR again. |
-| Markdown from a selection | **Copy OCR** copies indexed screenshot text in display order, skipping images without text. **Export OCR Markdown…** saves a file with metadata and marks missing text. **Copy List** groups file names by favorite status. |
+| Checked items with metadata | The selection bar counts checked items across all pages. **Copy Checked OCR List** copies only those items in display order as Markdown, with file names, UTC times, tags, favorite status and indexed text. Recordings and items without text get distinct placeholders. At zero, Lumora prompts you to check an item and leaves the clipboard unchanged. |
+| Selected text or names | **Copy OCR** copies indexed screenshot text in display order, skipping images without text. **Copy List** groups file names by favorite status. |
+| OCR Markdown file | **Export OCR Markdown…** saves checked items with UTC times and, when available, the source app and window title. **Select All** includes every filtered page. Missing text and text from replaced files are marked as skipped. Repeated clicks are disabled while saving. |
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the library and the current results in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
 

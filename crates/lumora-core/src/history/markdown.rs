@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use super::{browse::indexed_text, Filter, HistoryItem, HistoryOverview, HistorySearch, SourceFile};
+use super::{browse::indexed_text, Filter, HistoryItem, HistoryOverview, HistorySearch, ItemKind, SourceFile};
 use crate::format::format_utc;
 use crate::i18n::{format_args_into, Language, Msg};
 
@@ -18,7 +18,11 @@ pub struct FavoriteList {
 
 /// All hits at click time, independent of the selection and loaded pages.
 #[derive(Clone, PartialEq, Eq)]
-pub struct FilteredOcrList(Vec<FilteredOcrRow>);
+pub struct FilteredOcrList(Vec<OcrRow>);
+
+/// Checked hits at click time, including their visible tags and stars.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SelectedOcrList(Vec<SelectedOcrRow>);
 
 // UI events are debug-logged. Keep paths and recognized text out of logs.
 impl std::fmt::Debug for FilteredOcrList {
@@ -28,23 +32,62 @@ impl std::fmt::Debug for FilteredOcrList {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct FilteredOcrRow {
+struct OcrRow {
     path: PathBuf,
     created_at: u64,
     file_identity: Option<SourceFile>,
     text: Option<String>,
 }
 
+impl OcrRow {
+    fn new(item: &HistoryItem) -> Self {
+        Self {
+            path: item.path.clone(),
+            created_at: item.created_at,
+            file_identity: item.file_identity,
+            text: indexed_text(item).map(str::to_owned),
+        }
+    }
+
+    fn heading(&self, out: &mut String, date: &str) {
+        write!(out, "## {date} · ").unwrap();
+        inline(out, &self.path.file_name().unwrap_or_default().to_string_lossy());
+        out.push_str("\n\n");
+    }
+
+    fn current_text(&self) -> Option<&str> {
+        self.text.as_deref().filter(|_| self.file_identity == SourceFile::of(&self.path))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct SelectedOcrRow {
+    capture: OcrRow,
+    recording: bool,
+    favorite: bool,
+    tags: Vec<String>,
+}
+
+impl std::fmt::Debug for SelectedOcrList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SelectedOcrList").field("count", &self.0.len()).finish_non_exhaustive()
+    }
+}
+
 impl HistorySearch {
     /// Keep the fields needed for rendering and rechecking file identity.
     pub fn filtered_ocr_list(&self) -> FilteredOcrList {
-        FilteredOcrList(
-            self.iter()
-                .map(|item| FilteredOcrRow {
-                    path: item.path.clone(),
-                    created_at: item.created_at,
-                    file_identity: item.file_identity,
-                    text: indexed_text(item).map(str::to_owned),
+        FilteredOcrList(self.iter().map(OcrRow::new).collect())
+    }
+
+    pub fn selected_ocr_list(&self) -> SelectedOcrList {
+        SelectedOcrList(
+            self.checked_items()
+                .map(|item| SelectedOcrRow {
+                    capture: OcrRow::new(item),
+                    recording: item.kind == ItemKind::Recording,
+                    favorite: item.favorite,
+                    tags: item.tags.iter().cloned().collect(),
                 })
                 .collect(),
         )
@@ -52,17 +95,16 @@ impl HistorySearch {
 
     /// Walk the filtered results, including pages not yet drawn. A path is
     /// counted once, but distinct captures with the same name both belong.
-    pub fn favorite_list(&self) -> Option<FavoriteList> {
+    fn checked_items(&self) -> impl Iterator<Item = &HistoryItem> {
         let mut remaining: HashSet<_> = self.selected().iter().collect();
+        self.iter().filter(move |item| remaining.remove(&item.path)).take(self.selected().len())
+    }
+
+    pub fn favorite_list(&self) -> Option<FavoriteList> {
         let mut list = FavoriteList { favorites: Vec::new(), others: Vec::new() };
-        for item in self.iter() {
-            if remaining.is_empty() {
-                break;
-            }
-            if remaining.remove(&item.path) {
-                let group = if item.favorite { &mut list.favorites } else { &mut list.others };
-                group.push(item.file_name());
-            }
+        for item in self.checked_items() {
+            let group = if item.favorite { &mut list.favorites } else { &mut list.others };
+            group.push(item.file_name());
         }
         (!list.favorites.is_empty() || !list.others.is_empty()).then_some(list)
     }
@@ -78,10 +120,8 @@ impl FilteredOcrList {
         let mut out = String::new();
         let mut has_text = false;
         for row in &self.0 {
-            write!(out, "## {} · ", local_date(row.created_at)).unwrap();
-            inline(&mut out, &row.path.file_name().unwrap_or_default().to_string_lossy());
-            out.push_str("\n\n");
-            if let Some(text) = row.text.as_deref().filter(|_| row.file_identity == SourceFile::of(&row.path)) {
+            row.heading(&mut out, &local_date(row.created_at));
+            if let Some(text) = row.current_text() {
                 has_text = true;
                 ocr_block(&mut out, text);
             } else {
@@ -89,6 +129,38 @@ impl FilteredOcrList {
             }
         }
         has_text.then_some(out).ok_or(Msg::HistoryFilteredOcrEmpty)
+    }
+}
+
+impl SelectedOcrList {
+    /// Render every checked row on the worker queue, even if all need placeholders.
+    pub fn markdown(&self, lang: Language) -> Result<String, Msg> {
+        if self.0.is_empty() {
+            return Err(Msg::HistorySelectedOcrNone);
+        }
+        let mut out = String::new();
+        for row in &self.0 {
+            row.capture.heading(&mut out, &format_utc(row.capture.created_at));
+            let star = if row.favorite { Msg::HistoryOcrFavorite } else { Msg::HistoryOcrNotFavorite };
+            write!(out, "{} · ", star.text(lang)).unwrap();
+            if row.tags.is_empty() {
+                out.push_str(Msg::HistoryUntagged.text(lang));
+            } else {
+                out.push_str(Msg::HistoryOcrTags.text(lang));
+                for tag in &row.tags {
+                    out.push(' ');
+                    code_span(&mut out, tag);
+                }
+            }
+            out.push_str("\n\n");
+            if let Some(text) = row.capture.current_text() {
+                ocr_block(&mut out, text);
+            } else {
+                let missing = if row.recording { Msg::HistoryOcrRecording } else { Msg::HistoryFilteredOcrMissing };
+                writeln!(out, "{}\n", missing.text(lang)).unwrap();
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -109,12 +181,9 @@ impl FavoriteList {
             }
             writeln!(out, "## {}\n", format_args_into(title.text(lang), &[&names.len()])).unwrap();
             for name in names {
-                // Literal code spans keep links, HTML and list markers inert.
-                // CommonMark strips one matching pair of padding spaces.
-                let name = name.replace(inline_control, " ");
-                let fence = backtick_fence(&name, 1);
-                let pad = if name.starts_with(['`', ' ']) || name.ends_with(['`', ' ']) { " " } else { "" };
-                writeln!(out, "- {fence}{pad}{name}{pad}{fence}").unwrap();
+                out.push_str("- ");
+                code_span(&mut out, name);
+                out.push('\n');
             }
         }
         out
@@ -151,6 +220,15 @@ impl HistoryOverview {
 fn backtick_fence(text: &str, minimum: usize) -> String {
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     "`".repeat(minimum.max(longest + 1))
+}
+
+// Literal code spans keep names and tags inert. CommonMark strips one
+// matching pair of padding spaces.
+fn code_span(out: &mut String, value: &str) {
+    let value = value.replace(inline_control, " ");
+    let fence = backtick_fence(&value, 1);
+    let pad = if value.starts_with(['`', ' ']) || value.ends_with(['`', ' ']) { " " } else { "" };
+    write!(out, "{fence}{pad}{value}{pad}{fence}").unwrap();
 }
 
 fn ocr_block(out: &mut String, text: &str) {
@@ -284,7 +362,7 @@ fn inline(out: &mut String, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::{CaptureSource, FileMeta, HistoryDay, HistoryIndex, HistoryStats, ItemKind};
+    use crate::history::{CaptureSource, FileMeta, HistoryDay, HistoryIndex, HistoryStats};
     use std::rc::Rc;
 
     fn shot(name: &str, text: Option<&str>) -> HistoryItem {
@@ -434,6 +512,87 @@ mod tests {
         }
         search.set_all_selected(false);
         assert!(search.favorite_list().is_none());
+    }
+
+    #[test]
+    fn selected_ocr_freezes_checked_rows_in_display_order_without_grouping_or_logging_contents() {
+        let mut first = shot("folder/[z].png", Some("  hello\n```\n## example"));
+        first.tags.extend(["zeta".into(), "alpha".into(), "`tag`".into()]);
+        first.source = CaptureSource::from_window("Private App".into(), "Private Window".into());
+        let mut last = shot("a.lumora", Some("document"));
+        last.kind = ItemKind::Document;
+        last.favorite = true;
+        last.created_at -= 1;
+        let rows = Rc::new(vec![first, shot("unchecked.png", Some("omit me")), last]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        assert_eq!(search.selected_ocr_list().markdown(Language::En), Err(Msg::HistorySelectedOcrNone));
+        search.set_selected(2, true);
+        search.set_selected(0, true);
+        let list = search.selected_ocr_list();
+        assert_eq!(search.selected().len(), 2);
+        assert_eq!(format!("{list:?}"), "SelectedOcrList { count: 2, .. }");
+        search.set_query("unchecked");
+        assert_eq!(search.selected_ocr_list().markdown(Language::En), Err(Msg::HistorySelectedOcrNone));
+        assert_eq!(
+            list.markdown(Language::En).unwrap(),
+            concat!(
+                "## 2000-02-29 00:00:00Z · \\[z\\].png\n\n",
+                "☆ Not in Favorites · Tags `` `tag` `` `alpha` `zeta`\n\n",
+                "````text\n  hello\n```\n## example\n````\n\n",
+                "## 2000-02-28 23:59:59Z · a.lumora\n\n",
+                "★ Favorite · Untagged\n\n```text\ndocument\n```\n\n"
+            )
+        );
+    }
+
+    #[test]
+    fn selected_ocr_preserves_placeholders_per_path_in_all_languages() {
+        let mut movie = shot("clip.mov", Some("hidden transcript"));
+        movie.kind = ItemKind::Recording;
+        movie.favorite = true;
+        movie.tags.insert("a\n# <tag>".into());
+        let rows = Rc::new(vec![
+            shot("one/same.png", Some(" \t　\n")),
+            movie,
+            shot("one/same.png", Some("duplicate")),
+            shot("two/same.png", None),
+        ]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        search.set_all_selected(true);
+        for lang in Language::ALL {
+            let md = search.selected_ocr_list().markdown(lang).unwrap();
+            assert_eq!(md.matches("## ").count(), 3);
+            assert_eq!(md.matches("same.png").count(), 2);
+            assert_eq!(md.matches(Msg::HistoryFilteredOcrMissing.text(lang)).count(), 2);
+            assert_eq!(md.matches(Msg::HistoryOcrRecording.text(lang)).count(), 1);
+            assert_eq!(md.matches(Msg::HistoryOcrNotFavorite.text(lang)).count(), 2);
+            assert!(md.contains(Msg::HistoryOcrFavorite.text(lang)));
+            assert!(md.contains(Msg::HistoryOcrTags.text(lang)) && md.contains("`a # <tag>`"));
+            assert!(!md.contains("transcript") && !md.contains("duplicate"));
+        }
+    }
+
+    #[test]
+    fn selected_ocr_rechecks_file_identity_after_the_click() {
+        let dir = std::env::temp_dir().join(format!("lumora-checked-ocr-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("synthetic.png");
+        std::fs::write(&path, b"original").unwrap();
+        let mut item = HistoryItem::new(path.clone(), ItemKind::Screenshot, FileMeta::default());
+        item.ocr_text = Some("old text".into());
+        let mut search = HistorySearch::new(Rc::new(vec![item]), Filter::All, "");
+        search.set_selected(0, true);
+        let list = search.selected_ocr_list();
+        assert!(list.markdown(Language::En).unwrap().contains("old text"));
+        std::fs::write(&path, b"replacement").unwrap();
+        let replaced = list.markdown(Language::En).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        let removed = list.markdown(Language::En).unwrap();
+        for md in [replaced, removed] {
+            assert!(md.contains("synthetic.png") && md.contains(Msg::HistoryFilteredOcrMissing.text(Language::En)));
+            assert!(!md.contains("old text"));
+        }
     }
 
     #[test]

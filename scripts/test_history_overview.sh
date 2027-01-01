@@ -49,7 +49,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     methods "$window" selected_paths
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
-        copy_overview copy_filtered_ocr copy_favorite_list ocr_selection_action update_selection_summary update_selection_controls
+        copy_overview copy_filtered_ocr copy_selected_ocr copy_favorite_list ocr_selection_action update_selection_summary update_selection_controls
     echo '}'
     echo 'impl HistoryWindow {'
     methods "$window" relabel set_snapshot set_snapshot_with_tag_change try_patch_ocr
@@ -63,7 +63,8 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     sed -n '/^            HistoryAction::SetTag {/,/^            HistoryAction::DeleteTag /p' "$flow"
     echo '_ => panic!("unexpected tag action"), } }'
     methods "$flow" history_open history_edit_tag history_save_preferences history_loaded publish_history show_history_snapshot finish_history_ocr
-    methods "$flow" relabel_history history_copy_guard history_copy_overview history_copy_filtered_ocr history_copy_favorite_list history_copy_ocr_markdown
+    methods "$flow" relabel_history history_copy_guard history_copy_overview history_copy_filtered_ocr history_copy_selected_ocr \
+        history_copy_ocr_list history_copy_favorite_list history_copy_ocr_markdown
     echo '}'
 } >> "$out/tests.rs"
 rustc --edition=2021 --test -C codegen-units=1 -L "dependency=$deps" --extern "lumora_core=$core" \

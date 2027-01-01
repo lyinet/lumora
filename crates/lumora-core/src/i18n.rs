@@ -853,6 +853,14 @@ messages! {
     HistoryFilteredOcrMissing => "_No OCR text._", "_无 OCR 文字。_", "_無 OCR 文字。_";
     HistoryFilteredOcrEmpty => "No OCR text in the filtered results", "当前筛选结果均无 OCR 文字", "目前篩選結果均無 OCR 文字";
     HistoryFilteredOcrCopied => "OCR list copied as Markdown", "已将 OCR 清单复制为 Markdown", "已將 OCR 清單複製為 Markdown";
+    HistoryCopySelectedOcr => "Copy Checked OCR List", "复制勾选 OCR 清单", "複製勾選 OCR 清單";
+    HistoryCopySelectedOcrHelp => "Copy only checked items in display order as Markdown with file names, UTC times, tags, favorites and OCR text. Recordings and items without text get placeholders.", "仅按显示顺序将勾选项复制为 Markdown，包含文件名、UTC 时间、标签、收藏状态和 OCR 文字。录屏和无文字项会保留并标明原因。", "僅依顯示順序將勾選項目複製為 Markdown，包含檔名、UTC 時間、標籤、最愛狀態和 OCR 文字。錄影和無文字項目會保留並標明原因。";
+    HistorySelectedOcrNone => "Check at least one item to copy an OCR list.", "请至少勾选一项以复制 OCR 清单。", "請至少勾選一個項目以複製 OCR 清單。";
+    HistorySelectedOcrCopied => "OCR list copied for checked items", "已复制勾选项的 OCR 清单", "已複製勾選項目的 OCR 清單";
+    HistoryOcrFavorite => "★ Favorite", "★ 已收藏", "★ 已加入最愛";
+    HistoryOcrNotFavorite => "☆ Not in Favorites", "☆ 未收藏", "☆ 未加入最愛";
+    HistoryOcrTags => "Tags", "标签", "標籤";
+    HistoryOcrRecording => "_Recording. OCR is unavailable._", "_录屏不支持 OCR。_", "_錄影不支援 OCR。_";
     HistoryOverviewCopied => "History summary copied", "已复制历史摘要", "已複製歷史摘要";
     HistoryOverviewNoLibrary => "No captures in the library", "全库暂无项目", "全庫暫無項目";
     HistoryOverviewNoResults => "No captures match the current filters", "当前筛选没有匹配项目", "目前篩選沒有符合項目";

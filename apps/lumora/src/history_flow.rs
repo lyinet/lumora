@@ -613,6 +613,7 @@ impl App {
             HistoryAction::CopyFavoriteList(list, lang) => self.history_copy_favorite_list(list, lang),
             HistoryAction::CopyOverview(overview, lang) => self.history_copy_overview(overview, lang),
             HistoryAction::CopyFilteredOcr(list, lang) => self.history_copy_filtered_ocr(list, lang),
+            HistoryAction::CopySelectedOcr(list, lang) => self.history_copy_selected_ocr(list, lang),
             HistoryAction::CopyOcrMarkdown(paths) => self.history_copy_ocr_markdown(paths),
             HistoryAction::ExportOcrMarkdown(paths) => self.history_export_ocr_markdown(paths),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
@@ -744,19 +745,25 @@ impl App {
     }
 
     fn history_copy_filtered_ocr(&self, list: history::FilteredOcrList, lang: Language) {
-        // Even a request with no matches supersedes a pending copy.
+        self.history_copy_ocr_list(Msg::HistoryFilteredOcrCopied, move || list.markdown(lang, local_capture_dates()));
+    }
+
+    fn history_copy_selected_ocr(&self, list: history::SelectedOcrList, lang: Language) {
+        self.history_copy_ocr_list(Msg::HistorySelectedOcrCopied, move || list.markdown(lang));
+    }
+
+    fn history_copy_ocr_list(&self, copied: Msg, render: impl FnOnce() -> Result<String, Msg> + Send + 'static) {
+        // Even an empty selection or empty filter supersedes a pending copy.
         let can_copy = self.history_copy_guard();
         user_initiated().exec_async(move || {
-            let result = list.markdown(lang, local_capture_dates());
+            let result = render();
             on_main(move |app| {
                 if !can_copy(app) {
                     return;
                 }
                 let notice = match result {
                     Err(reason) => Notice::Warning(reason),
-                    Ok(markdown) if lumora_capture::clipboard::copy_text(&markdown) => {
-                        Notice::Success(Msg::HistoryFilteredOcrCopied)
-                    }
+                    Ok(markdown) if lumora_capture::clipboard::copy_text(&markdown) => Notice::Success(copied),
                     Ok(_) => Notice::Warning(Msg::TextCopyFailed),
                 };
                 app.notify(notice, None);

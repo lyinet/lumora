@@ -180,6 +180,7 @@ struct State {
     tag_event: RefCell<Option<HistoryAction>>,
     copy_list: Control,
     ocr_copy_selected: Control,
+    selected_ocr_list_copy: Control,
     ocr_export_selected: Control,
     ocr_export_busy: Cell<bool>,
     export_selected: Control,
@@ -188,6 +189,7 @@ struct State {
     clicked: Cell<Language>,
     list: RefCell<Option<history::FavoriteList>>,
     filtered_ocr: RefCell<Option<history::FilteredOcrList>>,
+    selected_ocr: RefCell<Option<history::SelectedOcrList>>,
     ocr: RefCell<Option<HashSet<PathBuf>>>,
     focus: Cell<Option<usize>>,
     redraws: Cell<usize>,
@@ -214,6 +216,10 @@ impl State {
             HistoryAction::CopyFilteredOcr(list, lang) => {
                 self.clicked.set(lang);
                 self.filtered_ocr.replace(Some(list));
+            }
+            HistoryAction::CopySelectedOcr(list, lang) => {
+                self.clicked.set(lang);
+                self.selected_ocr.replace(Some(list));
             }
             HistoryAction::CopyFavoriteList(list, lang) => {
                 self.clicked.set(lang);
@@ -1627,6 +1633,12 @@ fn relabel_open_window_before_next_scan_including_no_results() {
             for (action, title, help, empty) in [
                 (&state.copy_list, Msg::HistoryCopyList, Msg::HistoryCopyListHelp, Msg::HistoryCopyListNone),
                 (&state.ocr_copy_selected, Msg::HistoryCopyOcr, Msg::HistoryCopyOcrHelp, Msg::HistoryOcrNone),
+                (
+                    &state.selected_ocr_list_copy,
+                    Msg::HistoryCopySelectedOcr,
+                    Msg::HistoryCopySelectedOcrHelp,
+                    Msg::HistorySelectedOcrNone,
+                ),
                 (&state.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
             ] {
                 let expected = tr(if query.is_empty() { help } else { empty });
@@ -1747,6 +1759,184 @@ fn failed_latest_write_cannot_be_replaced_by_an_older_success() {
     assert_eq!(app.warnings.take(), vec![Msg::TextCopyFailed.text(Language::ZhHant)]);
     assert_eq!(lumora_capture::clipboard::change_count(), 0);
     assert!(app.notices.borrow().is_empty());
+}
+
+#[test]
+fn checked_ocr_click_freezes_only_checked_hits_across_pages_and_relabels_feedback() {
+    let app = Rc::new(App::default());
+    let mut data = rows(&(0..PAGE + 2).map(|i| APRIL - i as u64).collect::<Vec<_>>());
+    for (i, item) in data.iter_mut().enumerate() {
+        item.path = format!("virtual/plan-{i}.png").into();
+        item.ocr_text = Some(format!("body {i}"));
+    }
+    data[1].tags.insert("first".into());
+    data[PAGE].favorite = true;
+    data[PAGE].kind = ItemKind::Recording;
+    data[PAGE].path = "virtual/plan-clip.mov".into();
+    data[PAGE + 1].path = "virtual/unmatched.png".into();
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    w.set_snapshot(Rc::new(data), 0, 0);
+    for (click, delivery) in
+        [(Language::En, Language::ZhHans), (Language::ZhHans, Language::ZhHant), (Language::ZhHant, Language::En)]
+    {
+        set_language(click);
+        s.update_query("plan");
+        assert_eq!(s.search.borrow().len(), PAGE + 1);
+        s.search.borrow_mut().set_selected(PAGE, true);
+        s.search.borrow_mut().set_selected(1, true);
+        w.relabel();
+        assert_eq!(s.limit.get(), PAGE);
+        assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&2]));
+        let button = &s.selected_ocr_list_copy;
+        assert!(button.enabled.get());
+        assert_eq!(*button.title.borrow(), tr(Msg::HistoryCopySelectedOcr));
+        assert_ne!(*button.title.borrow(), *s.filtered_ocr_copy.title.borrow());
+        assert_eq!(*button.tip.borrow(), tr(Msg::HistoryCopySelectedOcrHelp));
+        assert_eq!(*button.help.borrow(), tr(Msg::HistoryCopySelectedOcrHelp));
+        s.copy_selected_ocr();
+        assert_eq!(s.search.borrow().selected().len(), 2);
+        s.update_query("absent");
+        set_language(delivery);
+        app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+        finish_work();
+        deliver(&app, 0);
+        let writes = WRITES.with(|w| w.take());
+        assert_eq!(writes.len(), 1);
+        let md = &writes[0];
+        let names: Vec<_> = md.lines().filter_map(|l| l.strip_prefix("## ")?.split_once(" · ").map(|p| p.1)).collect();
+        assert_eq!(names, ["plan-1.png", "plan-clip.mov"]);
+        assert!(md.contains("body 1\n") && md.contains("`first`"));
+        assert_eq!(md.matches("body ").count(), 1);
+        assert!(md.contains(Msg::HistoryOcrFavorite.text(click)));
+        assert!(md.contains(Msg::HistoryOcrRecording.text(click)));
+        assert_eq!(app.notices.take(), vec![(tr(Msg::HistorySelectedOcrCopied), String::new())]);
+        assert!(app.warnings.borrow().is_empty());
+    }
+}
+
+#[test]
+fn checked_ocr_tracks_offscreen_reordering_then_clears_even_when_the_query_keeps_every_hit() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let app = Rc::new(App::default());
+        let s = window(HistoryTimeRange::All, &[]);
+        let w = HistoryWindow { state: s.clone() };
+        let times: Vec<_> = (0..PAGE + 3).map(|i| MIDNIGHT - 1 - i as u64).collect();
+        let mut data = rows(&times);
+        for (i, name) in ["z", "unchecked", "a"].iter().enumerate() {
+            data[PAGE + i].path = format!("virtual/{name}.png").into();
+            data[PAGE + i].ocr_text = Some(format!("text {name}"));
+        }
+        w.set_snapshot(Rc::new(data.clone()), 0, 0);
+        s.search.borrow_mut().set_selected(PAGE, true);
+        s.search.borrow_mut().set_selected(PAGE + 2, true);
+        s.update_selection_controls(&s.search.borrow());
+        let redraws = s.redraws.get();
+        data.swap(PAGE, PAGE + 2);
+        data[PAGE].created_at = times[PAGE];
+        data[PAGE + 2].created_at = times[PAGE + 2];
+        data[PAGE].ocr_text = Some("updated".into());
+        w.set_snapshot(Rc::new(data), 0, 0);
+        assert_eq!(s.redraws.get(), redraws);
+        assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&2]));
+        assert_eq!(*s.selection_label.tip.borrow(), s.selection_label.stringValue());
+        s.copy_selected_ocr();
+        app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+        finish_work();
+        deliver(&app, 0);
+        WRITES.with(|w| {
+            let writes = w.borrow();
+            assert_eq!(writes.len(), 1);
+            let md = &writes[0];
+            assert_eq!(md.matches("## ").count(), 2);
+            assert!(md.find("a.png").unwrap() < md.find("z.png").unwrap());
+            assert!(md.contains("updated") && md.contains("text z"));
+            assert!(!md.contains("unchecked") && !md.contains("text a"));
+        });
+
+        s.update_query("png");
+        assert_eq!(s.search.borrow().len(), PAGE + 3);
+        assert!(!s.selection_bar.hidden.get());
+        assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&0]));
+        assert_eq!(*s.selection_label.tip.borrow(), tr(Msg::HistoryOcrSelectHint));
+        s.copy_selected_ocr();
+        app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+        finish_work();
+        deliver(&app, 0);
+        assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedOcrNone)]);
+        assert_eq!(WRITES.with(|w| w.take().len()), 1);
+    }
+}
+
+#[test]
+fn checked_ocr_empty_click_warns_and_supersedes_older_work_even_if_selection_just_expired() {
+    let app = Rc::new(App::default());
+    assert!(lumora_capture::clipboard::copy_text("keep me"));
+    for lang in Language::ALL {
+        set_language(lang);
+        for expire in [false, true] {
+            NOW.with(|n| n.set(MIDNIGHT - 1));
+            let s = window(HistoryTimeRange::Today, &[MIDNIGHT - 1]);
+            s.copy_selected_ocr();
+            app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+            if expire {
+                NOW.with(|n| n.set(MIDNIGHT));
+            } else {
+                s.search.borrow_mut().set_all_selected(false);
+                s.update_selection_controls(&s.search.borrow());
+                assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&0]));
+                assert!(s.selected_ocr_list_copy.enabled.get());
+                assert!(!s.ocr_copy_selected.enabled.get());
+            }
+            s.copy_selected_ocr();
+            assert!(s.search.borrow().selected().is_empty());
+            assert_eq!(*s.selected_ocr_list_copy.help.borrow(), tr(Msg::HistorySelectedOcrNone));
+            assert_eq!(*s.selected_ocr_list_copy.tip.borrow(), tr(Msg::HistorySelectedOcrNone));
+            app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+            finish_work();
+            finish_work();
+            deliver(&app, 1);
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), vec![tr(Msg::HistorySelectedOcrNone)]);
+            assert!(app.notices.borrow().is_empty());
+            WRITES.with(|w| assert_eq!(w.borrow().as_slice(), ["keep me"]));
+        }
+    }
+}
+
+#[test]
+fn checked_ocr_can_copy_only_placeholders_and_respects_clipboard_and_window_changes() {
+    let app = Rc::new(App::default());
+    let state = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
+    let list = state.search.borrow().selected_ocr_list();
+    for change in ["external", "closed", "failed", "success"] {
+        app.history_copy_selected_ocr(list.clone(), language());
+        finish_work();
+        match change {
+            "external" => assert!(lumora_capture::clipboard::copy_text("external")),
+            "closed" => drop(app.history.borrow_mut().close_window()),
+            "failed" => FAIL_WRITE.with(|f| f.set(true)),
+            _ => {}
+        }
+        deliver(&app, 0);
+        FAIL_WRITE.with(|f| f.set(false));
+        let writes = WRITES.with(|w| w.take());
+        match change {
+            "external" => assert_eq!(writes, ["external"]),
+            "failed" => {
+                assert_eq!(app.warnings.take(), vec![tr(Msg::TextCopyFailed)]);
+                assert!(writes.is_empty());
+            }
+            "success" => {
+                assert_eq!(writes.len(), 1);
+                assert!(writes[0].contains(tr(Msg::HistoryFilteredOcrMissing)));
+                assert_eq!(app.notices.take(), vec![(tr(Msg::HistorySelectedOcrCopied), String::new())]);
+            }
+            _ => assert!(writes.is_empty()),
+        }
+        assert!(app.notices.borrow().is_empty() && app.warnings.borrow().is_empty());
+    }
 }
 
 #[test]
@@ -1929,6 +2119,7 @@ fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
     for action in [
         HistoryAction::CopyOverview(overview, language()),
         HistoryAction::CopyFilteredOcr(state.search.borrow().filtered_ocr_list(), language()),
+        HistoryAction::CopySelectedOcr(state.search.borrow().selected_ocr_list(), language()),
         HistoryAction::CopyFavoriteList(list, language()),
         HistoryAction::CopyOcrMarkdown(state.search.borrow().selected().clone()),
         HistoryAction::CopyText("virtual/text.png".into()),
