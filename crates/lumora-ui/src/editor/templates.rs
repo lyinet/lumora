@@ -9,7 +9,7 @@ use lumora_core::i18n::{tr, trf, Msg};
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAccessibility, NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn,
-    NSPopUpButton, NSTextField,
+    NSPopUpButton, NSTextField, NSWindow,
 };
 use objc2_foundation::NSString;
 
@@ -144,6 +144,16 @@ fn name(
         field.setAccessibilityHelp(Some(&NSString::from_str(&error)));
     }
     None
+}
+
+/// A delayed menu action belongs to the editor that opened it, even if
+/// another window has since become key.
+pub(super) fn show_stale(mtm: MainThreadMarker, window: &NSWindow) {
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(tr(Msg::TemplateMenuStale)));
+    alert.setInformativeText(&NSString::from_str(tr(Msg::TemplateMenuStaleHint)));
+    let _ = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::TemplateLimitOK)));
+    alert.beginSheetModalForWindow_completionHandler(window, None);
 }
 
 fn show_limit(mtm: MainThreadMarker) {

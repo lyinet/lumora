@@ -690,15 +690,13 @@ impl Toolbar {
                 | ToolbarAction::ImportTemplates
                 | ToolbarAction::ExportTemplates
         ) {
-            let templates = self.templates.clone();
-            let still_current = self.template_session.action_guard(&templates.borrow(), action);
-            ActionTarget::new(mtm, move |_| {
-                // Release the library borrow before dispatch, which can update every editor.
-                let valid = still_current(&templates.borrow());
-                if valid {
-                    on(action);
+            let anchor = self.shape_style.clone();
+            let dispatch = self.template_session.action_handler(self.templates.clone(), action, on, move || {
+                if let Some(window) = anchor.window() {
+                    templates::show_stale(mtm, &window);
                 }
-            })
+            });
+            ActionTarget::new(mtm, move |_| dispatch())
         } else {
             ActionTarget::new(mtm, move |_| on(action))
         };
@@ -712,6 +710,9 @@ impl Toolbar {
             )
         };
         unsafe { item.setTarget(Some(&target)) };
+        if matches!(action, ToolbarAction::EditTemplate(TemplateAction::Duplicate(_))) {
+            item.setToolTip(Some(&NSString::from_str(tr(Msg::TemplateDuplicateHelp))));
+        }
         if let Some(image) = image {
             item.setImage(Some(&image));
         }
@@ -1298,6 +1299,25 @@ impl TemplateMenuSession {
         move || session.upgrade().is_some()
     }
 
+    fn action_handler(
+        &self,
+        templates: Rc<RefCell<TemplateLibrary>>,
+        action: ToolbarAction,
+        on: ToolbarHandler,
+        stale: impl Fn() + 'static,
+    ) -> impl Fn() + 'static {
+        let still_current = self.action_guard(&templates.borrow(), action);
+        move || {
+            // Release the borrow before dispatch, which can update every editor.
+            let valid = still_current(&templates.borrow());
+            if valid {
+                on(action);
+            } else if matches!(action, ToolbarAction::EditTemplate(TemplateAction::Duplicate(_))) {
+                stale();
+            }
+        }
+    }
+
     fn action_guard(
         &self,
         saved: &TemplateLibrary,
@@ -1847,6 +1867,126 @@ mod tests {
         assert!(new_row() && other_row());
         drop(first);
         assert!(!new_row() && other_row());
+    }
+
+    #[test]
+    fn duplicate_from_filtered_menu_skips_hidden_case_conflicts_and_resets_usage() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(saved.add("i\u{307}RIS (2)", AnnotationTemplate::blue_box()));
+        assert!(saved.add("İris", arrow));
+        assert!(saved.toggle_pinned(1));
+        assert!(saved.mark_used_at(1, 12));
+        saved.set_sort_order(TemplateSort::MostUsed);
+        let session = TemplateMenuSession::default();
+        session.tool.set(Some(Tool::Arrow));
+        let groups = session.groups(&saved);
+        let (_, rows) = style_sections(Tool::Select, Style::default(), None, &saved)
+            .into_iter()
+            .find(|(msg, _)| *msg == Msg::TemplatePersonal)
+            .unwrap();
+        let copies: Vec<_> = rows
+            .into_iter()
+            .filter(|(_, _, action)| {
+                matches!(action, ToolbarAction::EditTemplate(TemplateAction::Duplicate(_)))
+                    && template_action_visible(*action, &groups, &saved)
+            })
+            .collect();
+        let action = ToolbarAction::EditTemplate(TemplateAction::Duplicate(1));
+        assert_eq!(copies, [(lumora_core::i18n::trf(Msg::TemplateDuplicate, &[&"İris"]), false, action)]);
+        let saved = Rc::new(RefCell::new(saved));
+        let target = saved.clone();
+        let click = session.action_handler(
+            saved.clone(),
+            action,
+            Rc::new(move |selected| {
+                assert_eq!(selected, action);
+                assert!(target.borrow_mut().duplicate(1));
+            }),
+            || panic!("current row rejected"),
+        );
+        click();
+        let saved = saved.borrow();
+        assert_eq!(saved.entries()[2].name, "İris (3)");
+        assert_eq!(saved.entries()[2].template, arrow);
+        assert_eq!((saved.use_count(1), saved.use_count(2)), (1, 0));
+        assert_eq!(session.groups(&saved), TemplateMenuGroups { pinned: vec![1], unpinned: vec![2] });
+    }
+
+    #[test]
+    fn stale_duplicate_reports_renamed_replaced_shifted_or_missing_target_without_dispatch() {
+        let mut original = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        assert!(original.add("Draft", arrow));
+        assert!(original.add("Next", arrow));
+        let session = TemplateMenuSession::default();
+        let saved = Rc::new(RefCell::new(original.clone()));
+        let warnings = Rc::new(Cell::new(0));
+        let count = warnings.clone();
+        let click = session.action_handler(
+            saved.clone(),
+            ToolbarAction::EditTemplate(TemplateAction::Duplicate(0)),
+            Rc::new(|_| panic!("stale action reached the editor")),
+            move || count.set(count.get() + 1),
+        );
+        // Check slot identity independently of session invalidation on refresh.
+        let mut renamed = original.clone();
+        assert!(renamed.rename(0, "DRAFT"));
+        let mut replaced = original.clone();
+        assert!(replaced.replace(0, AnnotationTemplate::blue_box()));
+        let mut shifted = original;
+        assert!(shifted.remove(0));
+        for changed in [renamed, replaced, shifted, TemplateLibrary::default()] {
+            saved.replace(changed.clone());
+            click();
+            assert_eq!(*saved.borrow(), changed);
+        }
+        assert_eq!(warnings.get(), 4);
+    }
+
+    #[test]
+    fn expired_duplicate_warns_only_in_its_window_and_leaves_the_other_menu_live() {
+        let mut original = TemplateLibrary::default();
+        assert!(original.add("Ink", AnnotationTemplate::red_arrow()));
+        assert!(original.add("Box", AnnotationTemplate::blue_box()));
+        let first = TemplateMenuSession::default();
+        let second = TemplateMenuSession::default();
+        first.query.replace("ink".into());
+        second.tool.set(Some(Tool::Rect));
+        let a = Rc::new(RefCell::new(original.clone()));
+        let b = Rc::new(RefCell::new(original.clone()));
+        let warned = Rc::new(Cell::new(false));
+        let flag = warned.clone();
+        let late = first.action_handler(
+            a.clone(),
+            ToolbarAction::EditTemplate(TemplateAction::Duplicate(0)),
+            Rc::new(|_| panic!("dismissed menu dispatched")),
+            move || flag.set(true),
+        );
+        let target = b.clone();
+        let click = second.action_handler(
+            b.clone(),
+            ToolbarAction::EditTemplate(TemplateAction::Duplicate(1)),
+            Rc::new(move |action| {
+                let ToolbarAction::EditTemplate(TemplateAction::Duplicate(index)) = action else {
+                    panic!("unexpected command");
+                };
+                assert!(target.borrow_mut().duplicate(index));
+            }),
+            || panic!("other window expired"),
+        );
+        first.track(|| {});
+        late();
+        assert!(warned.get());
+        assert_eq!(*a.borrow(), original);
+        assert_eq!(*b.borrow(), original);
+        click();
+        let updated = b.borrow();
+        assert_eq!(updated.entries()[2].name, "Box (2)");
+        first.refresh(&original, &updated);
+        second.refresh(&original, &updated);
+        assert_eq!(first.groups(&updated).only_index(), Some(0));
+        assert_eq!(second.groups(&updated).unpinned, [1, 2]);
     }
 
     #[test]

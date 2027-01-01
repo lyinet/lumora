@@ -51,8 +51,8 @@ impl App {
 
     pub fn on_editor(self: &Rc<Self>, id: u64, action: EditorAction) {
         match action {
-            EditorAction::StoreTemplates { previous, updated } => self.store_templates(previous, updated, true),
-            EditorAction::StoreTemplateUsage { previous, updated } => self.store_templates(previous, updated, false),
+            EditorAction::StoreTemplates { previous, updated } => self.store_templates(previous, updated, Some(id)),
+            EditorAction::StoreTemplateUsage { previous, updated } => self.store_templates(previous, updated, None),
             EditorAction::ExportTemplates { library } => self.export_templates(library),
             EditorAction::ImportTemplates { previous } => self.import_templates(previous),
             EditorAction::Copied(_) => self.notify(Notice::Success(Msg::ToastCopied), None),
@@ -74,7 +74,14 @@ impl App {
         }
     }
 
-    fn store_templates(self: &Rc<Self>, previous: TemplateLibrary, updated: TemplateLibrary, notify_success: bool) {
+    // Only explicit edits have a source window for save feedback. Usage and
+    // sort changes never raise a sheet in the middle of drawing.
+    fn store_templates(
+        self: &Rc<Self>,
+        previous: TemplateLibrary,
+        updated: TemplateLibrary,
+        source_window: Option<u64>,
+    ) {
         let Some(path) = self.settings_path.as_ref().map(|p| p.with_file_name(TEMPLATE_FILE)) else {
             self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
             return;
@@ -83,14 +90,19 @@ impl App {
             self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
             return;
         };
-        // Another editor may have saved while the naming dialog was open.
-        let stored = current == previous && updated.store(&path).is_ok();
+        // A menu command can reach the app after another editor has saved.
+        let stale = current != previous;
+        let stored = !stale && updated.store(&path).is_ok();
         let saved = if stored { &updated } else { &current };
         for editor in self.editors.borrow().values() {
             editor.set_annotation_templates(saved.clone());
         }
-        if stored {
-            if notify_success {
+        if let (true, Some(id)) = (stale, source_window) {
+            if let Some(editor) = self.editors.borrow().get(&id) {
+                editor.show_stale_template_alert();
+            }
+        } else if stored {
+            if source_window.is_some() {
                 let removed = updated.entries().len() < previous.entries().len();
                 self.notify(Notice::Success(if removed { Msg::TemplateRemoved } else { Msg::TemplateSaved }), None);
             }

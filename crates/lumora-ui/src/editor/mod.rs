@@ -213,6 +213,11 @@ impl EditorWindow {
         self.state.toolbar.set_annotation_templates(saved);
     }
 
+    /// Explain a rejected edit in the window that requested it.
+    pub fn show_stale_template_alert(&self) {
+        templates::show_stale(self.state.mtm, &self.state.window);
+    }
+
     /// Adopt a beautify style changed elsewhere (Settings, another
     /// editor): updates the panel, the live preview and later exports.
     /// Emits nothing.

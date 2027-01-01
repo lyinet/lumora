@@ -400,7 +400,10 @@ messages! {
     TemplateNoMatches => "No matching templates", "没有匹配的模板", "沒有符合的範本";
     TemplateSizeOpacity => "{0} pt · {1}% opacity", "{0} 磅 · 不透明度 {1}%", "{0} 點 · 不透明度 {1}%";
     TemplateSave => "Save New Template…", "保存新模板…", "儲存新範本…";
-    TemplateDuplicate => "Duplicate “{0}”", "复制「{0}」", "複製「{0}」";
+    TemplateDuplicate => "Duplicate “{0}”", "复制一份「{0}」", "複製一份「{0}」";
+    TemplateDuplicateHelp => "Copy the tool and style. The copy starts unpinned with zero uses.", "保留工具和样式。副本未置顶，使用次数从 0 开始。", "保留工具和樣式。副本未置頂，使用次數從 0 開始。";
+    TemplateMenuStale => "This template menu is out of date", "模板菜单已过期", "範本選單已過期";
+    TemplateMenuStaleHint => "No changes were saved. Reopen Personal Templates and try again.", "未保存更改。请重新打开「个人模板」再试。", "未儲存變更。請重新開啟「個人範本」再試。";
     TemplateLimit => "You’ve reached the limit of {0} personal templates", "个人模板已达上限（{0} 个）", "個人範本已達上限（{0} 個）";
     TemplateLimitHint => "Delete a personal template to make room for a new one or a copy.", "请先删除一个个人模板，再新建或复制模板。", "請先刪除一個個人範本，再新增或複製範本。";
     TemplateLimitOK => "OK", "好", "好";
@@ -1132,6 +1135,20 @@ mod tests {
             assert_ne!(Msg::TemplateClearSearch.text(lang), expected);
             assert_ne!(Msg::TemplateShowAllTools.text(lang), expected);
             assert_ne!(Msg::TemplateClearFiltersHelp.text(lang), Msg::TemplateClearSearchHelp.text(lang));
+        }
+    }
+
+    #[test]
+    fn duplicate_template_names_and_feedback_are_localized() {
+        for (lang, title, personal) in [
+            (Language::En, "Duplicate “Ink {0}”", "Personal Templates"),
+            (Language::ZhHans, "复制一份「Ink {0}」", "个人模板"),
+            (Language::ZhHant, "複製一份「Ink {0}」", "個人範本"),
+        ] {
+            assert_eq!(format_args_into(Msg::TemplateDuplicate.text(lang), &[&"Ink {0}"]), title);
+            assert!(Msg::TemplateMenuStaleHint.text(lang).contains(personal));
+            assert_ne!(Msg::TemplateDuplicateHelp.text(lang), Msg::TemplateLimitHint.text(lang));
+            assert_ne!(Msg::TemplateMenuStale.text(lang), Msg::TemplateStoreFailed.text(lang));
         }
     }
 

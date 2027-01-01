@@ -1037,6 +1037,40 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_preserves_custom_styles_for_all_tools_and_resets_metadata() {
+        let mut ed = editor();
+        ed.set_options(ToolOptions {
+            curved_arrow: true,
+            rounded_rect: true,
+            text_background: true,
+            ..Default::default()
+        });
+        ed.set_fill(Fill::Solid);
+        ed.set_heads(ArrowHeads::Both);
+        ed.set_dash(Dash::Dotted);
+        ed.set_width(StrokeWidth::Thick);
+        ed.set_opacity(57);
+        for tool in Tool::ALL {
+            if !tool.uses_color() {
+                continue;
+            }
+            ed.set_tool(tool);
+            let style = ed.annotation_template().unwrap();
+            let mut saved = TemplateLibrary::default();
+            assert!(saved.add("Ink", style));
+            assert!(saved.toggle_pinned(0));
+            assert!(saved.mark_used_at(0, 10));
+            assert!(saved.mark_used_at(0, 20));
+            assert!(saved.duplicate(0));
+            assert_eq!(saved.entries()[0], NamedTemplate { name: "Ink".into(), template: style });
+            assert_eq!(saved.metadata[0], TemplateMetadata { pinned: true, last_used: Some(20), use_count: 2 });
+            assert_eq!(saved.entries()[1], NamedTemplate { name: "Ink (2)".into(), template: style });
+            assert_eq!(saved.entries()[1].template.tool(), tool);
+            assert_eq!(saved.metadata[1], TemplateMetadata { pinned: false, last_used: None, use_count: 0 });
+        }
+    }
+
+    #[test]
     fn duplicate_appends_the_requested_style_with_the_first_free_number() {
         let mut library = TemplateLibrary::default();
         let arrow = AnnotationTemplate::red_arrow();
