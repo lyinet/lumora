@@ -314,6 +314,8 @@ pub enum HistoryAction {
     CopySelectedTsv(lumora_core::history::SelectedOcrList, isize),
     /// Checked rows with full indexed text and the pasteboard change count at click time.
     CopySelectedCsv(lumora_core::history::SelectedOcrList, isize),
+    /// Only the checked paths and pasteboard change count at click time.
+    CopySelectedPaths(lumora_core::history::SelectedPaths, isize),
     /// Checked screenshots and pasteboard change count at click time. Skip empty text.
     CopyOcrMarkdown(lumora_core::history::CheckedOcr, isize),
     /// Export OCR text from selected rows into one Markdown file.

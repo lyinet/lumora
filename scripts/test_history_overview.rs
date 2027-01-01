@@ -209,6 +209,7 @@ struct State {
     selected_json_copy: Control,
     selected_tsv_copy: Control,
     selected_csv_copy: Control,
+    selected_paths_copy: Control,
     ocr_export_selected: Control,
     ocr_export_busy: Cell<bool>,
     export_selected: Control,
@@ -221,6 +222,7 @@ struct State {
     json_event: RefCell<Option<HistoryAction>>,
     tsv_event: RefCell<Option<HistoryAction>>,
     csv_event: RefCell<Option<HistoryAction>>,
+    paths_event: RefCell<Option<HistoryAction>>,
     ocr_event: RefCell<Option<HistoryAction>>,
     ocr_export: RefCell<Option<history::CheckedOcr>>,
     file_export: RefCell<Option<HistoryAction>>,
@@ -255,6 +257,7 @@ impl State {
             HistoryAction::CopySelectedJson(..) => *self.json_event.borrow_mut() = Some(action),
             HistoryAction::CopySelectedTsv(..) => *self.tsv_event.borrow_mut() = Some(action),
             HistoryAction::CopySelectedCsv(..) => *self.csv_event.borrow_mut() = Some(action),
+            HistoryAction::CopySelectedPaths(..) => *self.paths_event.borrow_mut() = Some(action),
             HistoryAction::CopyFavoriteList(list, lang) => {
                 self.clicked.set(lang);
                 *self.list.borrow_mut() = Some(list);
@@ -2190,6 +2193,12 @@ fn relabel_open_window_before_next_scan_including_no_results() {
                     Msg::HistoryCopySelectedCsvHelp,
                     Msg::HistorySelectedCsvNoMatches,
                 ),
+                (
+                    &state.selected_paths_copy,
+                    Msg::HistoryCopySelectedPaths,
+                    Msg::HistoryCopySelectedPathsHelp,
+                    Msg::HistorySelectedPathsNoMatches,
+                ),
                 (&state.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
             ] {
                 let expected = tr(if query.is_empty() { help } else { empty });
@@ -2325,6 +2334,212 @@ fn click_tsv(app: &App, state: &Rc<State>) {
 fn click_csv(app: &App, state: &Rc<State>) {
     state.copy_selected_csv();
     app.dispatch_checked_copy(state.csv_event.take().unwrap());
+}
+
+fn click_paths(app: &App, state: &Rc<State>) {
+    state.copy_selected_paths();
+    app.dispatch_checked_copy(state.paths_event.take().unwrap());
+}
+
+#[test]
+fn checked_paths_freeze_filtered_pages_and_escape_only_inside_each_path() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[]);
+    let mut data = rows(&(0..=PAGE as u64 + 2).rev().collect::<Vec<_>>());
+    data[0].path = "virtual/excluded.png".into();
+    data[1].path = "/virtual/选中/last\nrow\t\\n.png".into();
+    data[PAGE + 2].path = "/virtual/选中/first\r\n\u{85}\u{2028}\u{2029}.mov".into();
+    data[PAGE + 2].kind = ItemKind::Recording;
+    for item in &mut data[1..] {
+        item.tags.insert("keep".into());
+    }
+    HistoryWindow { state: s.clone() }.set_snapshot(Rc::new(data), 0, 0);
+    s.search.borrow_mut().set_tag_filter(Some("keep"));
+    s.rebuild();
+    assert_eq!(s.search.borrow().len(), PAGE + 2);
+    s.select_all(true);
+    choose_sort(&s, HistorySort::OldestFirst);
+    s.toggle_selection(1, false);
+    let checked = s.search.borrow().selected().clone();
+    assert_eq!(checked.len(), PAGE + 1);
+    assert_eq!(s.limit.get(), PAGE);
+    s.copy_selected_paths();
+    assert_eq!(s.search.borrow().selected(), &checked);
+    choose_sort(&s, HistorySort::NewestFirst);
+    s.update_query("absent");
+    app.dispatch_checked_copy(s.paths_event.take().unwrap());
+    finish_work();
+    set_language(Language::ZhHant);
+    deliver(&app, 0);
+    let mut expected = vec![r"/virtual/选中/first\r\n\u0085\u2028\u2029.mov".to_string()];
+    expected.extend((2..=PAGE).map(|i| format!("virtual/{i}.png")));
+    expected.push(r"/virtual/选中/last\nrow\t\\n.png".to_string());
+    assert_eq!(WRITES.with(|w| w.take()), [expected.join("\n")]);
+    assert_eq!(app.notices.take(), [(tr(Msg::HistorySelectedPathsCopied), trf(Msg::HistoryCount, &[&checked.len()]))]);
+    assert!(app.warnings.borrow().is_empty());
+}
+
+#[test]
+fn checked_paths_recount_distinct_paths_when_only_some_results_expire_before_click() {
+    let app = Rc::new(App::default());
+    let mut data = rows(&(1..=PAGE as u64 + 2).map(|i| MIDNIGHT - i).collect::<Vec<_>>());
+    data[0].path = "virtual/z/same.png".into();
+    data[PAGE].path = data[0].path.clone();
+    data[PAGE + 1].path = "virtual/a/same.png".into();
+    // At midnight only this checked result leaves the seven-day window.
+    data.extend(rows(&[MIDNIGHT - 6 * 86400 - 1]));
+    let data = Rc::new(data);
+    for lang in Language::ALL {
+        set_language(lang);
+        for keep_pair in [true, false] {
+            NOW.with(|now| now.set(MIDNIGHT - 1));
+            let s = window(HistoryTimeRange::Last7Days, &[]);
+            HistoryWindow { state: s.clone() }.set_snapshot(data.clone(), 0, 0);
+            s.show_more(s.grid_revision.get());
+            assert!(s.limit.get() > PAGE);
+            if keep_pair {
+                s.toggle_selection(PAGE + 1, true);
+                s.toggle_selection(PAGE, true);
+            }
+            s.toggle_selection(PAGE + 2, true);
+            let count = if keep_pair { 2 } else { 0 };
+            assert_eq!(s.search.borrow().selected().len(), count + 1);
+            NOW.with(|now| now.set(MIDNIGHT));
+            click_paths(&app, &s);
+            assert_eq!(s.search.borrow().len(), PAGE + 2);
+            assert_eq!(s.search.borrow().selected().len(), count);
+            assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&count]));
+            finish_work();
+            deliver(&app, 0);
+            if keep_pair {
+                // Display order differs from both the checkbox order and the full-path sort.
+                assert_eq!(WRITES.with(|w| w.take()), ["virtual/z/same.png\nvirtual/a/same.png"]);
+                assert_eq!(
+                    app.notices.take(),
+                    [(tr(Msg::HistorySelectedPathsCopied), trf(Msg::HistoryCount, &[&count]))]
+                );
+                assert!(app.warnings.borrow().is_empty());
+            } else {
+                assert!(WRITES.with(|w| w.borrow().is_empty()));
+                assert!(app.notices.borrow().is_empty());
+                assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedPathsNone)]);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn checked_paths_reject_empty_or_non_utf8_paths_without_writing_a_valid_prefix() {
+    use std::os::unix::ffi::OsStringExt;
+    let app = Rc::new(App::default());
+    assert!(lumora_capture::clipboard::copy_text("unchanged"));
+    let invalid = std::ffi::OsString::from_vec(b"virtual/\xff.png".to_vec());
+    for path in [PathBuf::new(), PathBuf::from(invalid)] {
+        let mut data = rows(&[3, 2, 1]);
+        data[1].path = path;
+        let s = window(HistoryTimeRange::All, &[]);
+        HistoryWindow { state: s.clone() }.set_snapshot(Rc::new(data), 0, 0);
+        s.select_all(true);
+        assert_eq!(s.search.borrow().selected().len(), 3);
+        click_paths(&app, &s);
+        finish_work();
+        deliver(&app, 0);
+        assert_eq!(app.warnings.take(), [tr(Msg::TextCopyFailed)]);
+        assert!(app.notices.borrow().is_empty());
+        WRITES.with(|w| assert_eq!(w.borrow().as_slice(), ["unchanged"]));
+    }
+}
+
+#[test]
+fn checked_paths_explain_unchecked_or_expired_results_and_cancel_older_writes() {
+    let app = Rc::new(App::default());
+    assert!(lumora_capture::clipboard::copy_text("unchanged"));
+    for lang in Language::ALL {
+        set_language(lang);
+        for expired in [false, true] {
+            NOW.with(|now| now.set(MIDNIGHT - 1));
+            let s = window(HistoryTimeRange::Today, &[MIDNIGHT - 1]);
+            s.loading.set(true);
+            s.update_selection_controls(&s.search.borrow());
+            assert!(!s.selected_paths_copy.enabled.get());
+            s.copy_selected_paths();
+            assert!(s.paths_event.borrow().is_none());
+            s.loading.set(false);
+            click_csv(&app, &s);
+            finish_work();
+            let expected = if expired {
+                NOW.with(|now| now.set(MIDNIGHT));
+                Msg::HistorySelectedPathsNoMatches
+            } else {
+                s.select_all(false);
+                Msg::HistorySelectedPathsNone
+            };
+            click_paths(&app, &s);
+            assert!(s.selected_paths_copy.enabled.get());
+            assert_eq!(*s.selected_paths_copy.tip.borrow(), tr(expected));
+            assert_eq!(*s.selected_paths_copy.help.borrow(), tr(expected));
+            finish_work();
+            deliver(&app, 0);
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), [tr(expected)]);
+            assert!(app.notices.borrow().is_empty());
+            WRITES.with(|w| assert_eq!(w.borrow().as_slice(), ["unchanged"]));
+        }
+    }
+}
+
+#[test]
+fn checked_paths_respect_intervening_clipboard_changes_newer_requests_and_write_failure() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[1]);
+    s.copy_selected_paths();
+    assert!(lumora_capture::clipboard::copy_text("external"));
+    app.dispatch_checked_copy(s.paths_event.take().unwrap());
+    finish_work();
+    deliver(&app, 0);
+    click_paths(&app, &s);
+    finish_work();
+    click_paths(&app, &s);
+    finish_work();
+    FAIL_WRITE.with(|f| f.set(true));
+    deliver(&app, 1);
+    FAIL_WRITE.with(|f| f.set(false));
+    deliver(&app, 0);
+    assert_eq!(WRITES.with(|w| w.take()), ["external"]);
+    assert_eq!(app.warnings.take(), [tr(Msg::TextCopyFailed)]);
+    assert!(app.notices.borrow().is_empty());
+    click_paths(&app, &s);
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(WRITES.with(|w| w.take()), ["virtual/1.png"]);
+    assert_eq!(app.notices.take(), [(tr(Msg::HistorySelectedPathsCopied), trf(Msg::HistoryCountOne, &[&1]))]);
+}
+
+#[test]
+fn checked_paths_messages_and_readmes_explain_line_escapes() {
+    use std::io::{BufRead, BufReader};
+    for msg in [
+        Msg::HistoryCopySelectedPaths,
+        Msg::HistoryCopySelectedPathsHelp,
+        Msg::HistorySelectedPathsNone,
+        Msg::HistorySelectedPathsNoMatches,
+        Msg::HistorySelectedPathsCopied,
+    ] {
+        let translations: HashSet<_> = Language::ALL.iter().map(|&lang| msg.text(lang)).collect();
+        assert_eq!(translations.len(), Language::ALL.len());
+    }
+    for lang in Language::ALL {
+        assert_ne!(Msg::HistorySelectedPathsNone.text(lang), Msg::HistorySelectedPathsNoMatches.text(lang));
+    }
+    for (path, lang) in [("README.md", Language::En), ("README.zh-CN.md", Language::ZhHans)] {
+        let title = format!("**{}**", Msg::HistoryCopySelectedPaths.text(lang));
+        let mut lines = BufReader::new(std::fs::File::open(path).unwrap()).lines().map(Result::unwrap);
+        let row = lines.find(|line| line.contains(&title)).unwrap();
+        for escape in [r"\\", r"\t", r"\r", r"\n", r"\u2028"] {
+            assert!(row.contains(escape));
+        }
+    }
 }
 
 #[test]
@@ -3201,6 +3416,10 @@ fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
             state.search.borrow().selected_ocr_list(),
             lumora_capture::clipboard::change_count(),
         ),
+        HistoryAction::CopySelectedPaths(
+            state.search.borrow().selected_path_list(),
+            lumora_capture::clipboard::change_count(),
+        ),
         HistoryAction::CopyFavoriteList(list, language()),
         HistoryAction::CopyOcrMarkdown(
             state.search.borrow().checked_ocr().unwrap(),
@@ -3302,6 +3521,13 @@ fn history_sort_menu_keeps_loading_empty_and_zero_matches_in_every_language() {
                 finish_work();
                 deliver(&app, 0);
                 assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedCsvNoMatches)]);
+                assert!(!s.overview_bar.hidden.get());
+                assert!(s.selected_paths_copy.enabled.get());
+                assert_eq!(*s.selected_paths_copy.help.borrow(), tr(Msg::HistorySelectedPathsNoMatches));
+                click_paths(&app, &s);
+                finish_work();
+                deliver(&app, 0);
+                assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedPathsNoMatches)]);
                 assert_eq!(lumora_capture::clipboard::change_count(), 0);
                 assert!(!s.overview_copy.enabled.get());
                 s.export_selection();
@@ -3397,6 +3623,7 @@ fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order(
         s.copy_selected_json();
         s.copy_selected_tsv();
         s.copy_selected_csv();
+        s.copy_selected_paths();
         s.copy_filtered_ocr();
         s.copy_ocr_markdown();
         s.export_ocr_selection();
@@ -3406,6 +3633,7 @@ fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order(
         let HistoryAction::CopySelectedJson(list, _) = s.json_event.take().unwrap() else { panic!() };
         let HistoryAction::CopySelectedTsv(tsv, _) = s.tsv_event.take().unwrap() else { panic!() };
         let HistoryAction::CopySelectedCsv(csv, _) = s.csv_event.take().unwrap() else { panic!() };
+        let HistoryAction::CopySelectedPaths(checked_paths, _) = s.paths_event.take().unwrap() else { panic!() };
         let HistoryAction::ExportMany { skipped, sources } = s.file_export.take().unwrap() else { panic!() };
         assert_eq!(skipped, 0);
         let paths: Vec<_> = sources.iter().map(|s| s.path().file_name().unwrap().to_str().unwrap()).collect();
@@ -3416,6 +3644,7 @@ fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order(
             list.json().unwrap(),
             tsv.tsv().unwrap(),
             csv.csv().unwrap(),
+            checked_paths.text().unwrap(),
             selected.markdown(lang).unwrap(),
             rows.copy().unwrap().markdown,
             s.ocr_export.take().unwrap().export(language()).unwrap().markdown,

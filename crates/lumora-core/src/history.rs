@@ -41,7 +41,7 @@ pub use browse::{
 pub use cleanup::CleanupPreview;
 pub use markdown::{
     ocr_markdown, ocr_markdown_copy, ocr_markdown_export, CheckedOcr, FavoriteList, FilteredOcrList, OcrMarkdown,
-    SelectedOcrList,
+    SelectedOcrList, SelectedPaths,
 };
 pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};
 pub use thumbnails::{visit_thumbnails, write_thumbnail};

@@ -732,6 +732,7 @@ impl App {
                         | HistoryAction::CopySelectedJson(..)
                         | HistoryAction::CopySelectedTsv(..)
                         | HistoryAction::CopySelectedCsv(..)
+                        | HistoryAction::CopySelectedPaths(..)
                         | HistoryAction::CopyFavoriteList(..)
                         | HistoryAction::CopyOcrMarkdown(..)
                         | HistoryAction::Closed

@@ -52,7 +52,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     methods "$window" selected_paths toggle_cell toggle_selection show_more select_all set_favorites export_selection export_ocr_selection
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
-        copy_overview copy_filtered_ocr copy_selected_ocr copy_selected_json copy_selected_tsv copy_selected_csv selected_list_action \
+        copy_overview copy_filtered_ocr copy_selected_ocr copy_selected_json copy_selected_tsv copy_selected_csv copy_selected_paths selected_list_action \
         copy_favorite_list copy_ocr_markdown ocr_selection_action update_selection_summary update_selection_controls
     echo '}'
     echo 'impl HistoryWindow {'
@@ -76,7 +76,8 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo '_ => panic!("unexpected tag action"), } }'
     methods "$flow" history_open history_edit_tag history_save_preferences history_loaded publish_history show_history_snapshot finish_history_ocr
     methods "$flow" relabel_history history_copy_guard history_copy_guard_at history_copy_overview history_copy_filtered_ocr history_copy_selected_ocr \
-        history_copy_selected_json history_copy_selected_tsv history_copy_selected_csv history_copy_ocr_list history_copy_favorite_list history_copy_ocr_markdown history_export_ocr_markdown
+        history_copy_selected_json history_copy_selected_tsv history_copy_selected_csv history_copy_selected_paths \
+        history_copy_list history_copy_favorite_list history_copy_ocr_markdown history_export_ocr_markdown
     echo '}'
 } >> "$out/tests.rs"
 rustc --edition=2021 --test -C codegen-units=1 -L "dependency=$deps" --extern "lumora_core=$core" \

@@ -227,6 +227,7 @@ struct State {
     selected_json_copy: Retained<NSButton>,
     selected_tsv_copy: Retained<NSButton>,
     selected_csv_copy: Retained<NSButton>,
+    selected_paths_copy: Retained<NSButton>,
     ocr_export_selected: Retained<NSButton>,
     ocr_export_busy: Cell<bool>,
     export_selected: Retained<NSButton>,
@@ -409,6 +410,12 @@ impl State {
                 Msg::HistoryCopySelectedCsvHelp,
                 if visible.is_empty() { Msg::HistorySelectedCsvNoMatches } else { Msg::HistorySelectedCsvNone },
             ),
+            (
+                &self.selected_paths_copy,
+                Msg::HistoryCopySelectedPaths,
+                Msg::HistoryCopySelectedPathsHelp,
+                if visible.is_empty() { Msg::HistorySelectedPathsNoMatches } else { Msg::HistorySelectedPathsNone },
+            ),
             (&self.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
         ] {
             button.setTitle(&NSString::from_str(tr(title)));
@@ -440,6 +447,7 @@ impl State {
         self.selected_json_copy.setEnabled(!self.loading.get());
         self.selected_tsv_copy.setEnabled(!self.loading.get());
         self.selected_csv_copy.setEnabled(!self.loading.get());
+        self.selected_paths_copy.setEnabled(!self.loading.get());
         self.ocr_export_selected.setEnabled(has_selection && !self.ocr_export_busy.get());
         self.export_selected.setTitle(&NSString::from_str(tr(Msg::HistoryExport)));
         self.trash_selected.setTitle(&NSString::from_str(tr(Msg::HistoryTrashSelected)));
@@ -936,33 +944,44 @@ impl State {
     }
 
     fn copy_selected_ocr(self: &Rc<Self>) {
-        self.selected_list_action(|list, clipboard| HistoryAction::CopySelectedOcr(list, language(), clipboard));
+        self.selected_list_action(|search, clipboard| {
+            HistoryAction::CopySelectedOcr(search.selected_ocr_list(), language(), clipboard)
+        });
     }
 
     fn copy_selected_json(self: &Rc<Self>) {
-        self.selected_list_action(HistoryAction::CopySelectedJson);
+        self.selected_list_action(|search, clipboard| {
+            HistoryAction::CopySelectedJson(search.selected_ocr_list(), clipboard)
+        });
     }
 
     fn copy_selected_tsv(self: &Rc<Self>) {
-        self.selected_list_action(HistoryAction::CopySelectedTsv);
+        self.selected_list_action(|search, clipboard| {
+            HistoryAction::CopySelectedTsv(search.selected_ocr_list(), clipboard)
+        });
     }
 
     fn copy_selected_csv(self: &Rc<Self>) {
-        self.selected_list_action(HistoryAction::CopySelectedCsv);
+        self.selected_list_action(|search, clipboard| {
+            HistoryAction::CopySelectedCsv(search.selected_ocr_list(), clipboard)
+        });
     }
 
-    fn selected_list_action(
-        self: &Rc<Self>,
-        action: impl FnOnce(lumora_core::history::SelectedOcrList, isize) -> HistoryAction,
-    ) {
+    fn copy_selected_paths(self: &Rc<Self>) {
+        self.selected_list_action(|search, clipboard| {
+            HistoryAction::CopySelectedPaths(search.selected_path_list(), clipboard)
+        });
+    }
+
+    fn selected_list_action(self: &Rc<Self>, action: impl FnOnce(&HistorySearch, isize) -> HistoryAction) {
         if self.loading.get() {
             return;
         }
         // Snapshot before both the selection walk and the queued UI event.
         let clipboard = lumora_capture::clipboard::change_count();
         self.refresh_overview();
-        let list = self.search.borrow().selected_ocr_list();
-        self.emit(action(list, clipboard));
+        let event = action(&self.search.borrow(), clipboard);
+        self.emit(event);
     }
 
     fn copy_ocr_markdown(self: &Rc<Self>) {
@@ -1626,6 +1645,14 @@ impl HistoryWindow {
         filtered_ocr_copy.setFrame(cg_rect(Rect::new(filtered_ocr_x, 7.0, filtered_ocr_w, 30.0)));
         filtered_ocr_copy.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         overview_bar.addSubview(&filtered_ocr_copy);
+        // Keep this command reachable when zero matches hide the selection bar.
+        let (selected_paths_copy, selected_paths_target) =
+            list_button(Msg::HistoryCopySelectedPaths, State::copy_selected_paths);
+        let paths_w = localized_button_width(&selected_paths_copy, Msg::HistoryCopySelectedPaths);
+        let paths_x = filtered_ocr_x - 8.0 - paths_w;
+        selected_paths_copy.setFrame(cg_rect(Rect::new(paths_x, 7.0, paths_w, 30.0)));
+        selected_paths_copy.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        overview_bar.addSubview(&selected_paths_copy);
         let slot = filter_target_slot.clone();
         let reset_target = ActionTarget::new(mtm, move |_| {
             if let Some(s) = slot.borrow().upgrade() {
@@ -1645,7 +1672,7 @@ impl HistoryWindow {
         };
         clear_filters.setBezelStyle(NSBezelStyle::Push);
         let clear_w = localized_button_width(&clear_filters, Msg::HistoryClearFilters);
-        let clear_x = filtered_ocr_x - 8.0 - clear_w;
+        let clear_x = paths_x - 8.0 - clear_w;
         clear_filters.setFrame(cg_rect(Rect::new(clear_x, 7.0, clear_w, 30.0)));
         clear_filters.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         clear_filters.setHidden(true);
@@ -1967,6 +1994,7 @@ impl HistoryWindow {
             selected_json_copy,
             selected_tsv_copy,
             selected_csv_copy,
+            selected_paths_copy,
             ocr_export_selected,
             ocr_export_busy: Cell::new(false),
             export_selected,
@@ -2005,6 +2033,7 @@ impl HistoryWindow {
                 search_target,
                 overview_copy_target,
                 filtered_ocr_target,
+                selected_paths_target,
                 select_all_target,
                 favorite_target,
                 copy_list_target,

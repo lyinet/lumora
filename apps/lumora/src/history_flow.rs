@@ -639,6 +639,7 @@ impl App {
             HistoryAction::CopySelectedJson(list, clipboard) => self.history_copy_selected_json(list, clipboard),
             HistoryAction::CopySelectedTsv(list, clipboard) => self.history_copy_selected_tsv(list, clipboard),
             HistoryAction::CopySelectedCsv(list, clipboard) => self.history_copy_selected_csv(list, clipboard),
+            HistoryAction::CopySelectedPaths(list, clipboard) => self.history_copy_selected_paths(list, clipboard),
             HistoryAction::CopyOcrMarkdown(rows, clipboard) => self.history_copy_ocr_markdown(rows, clipboard),
             HistoryAction::ExportOcrMarkdown(rows) => self.history_export_ocr_markdown(rows),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
@@ -815,13 +816,13 @@ impl App {
     }
 
     fn history_copy_filtered_ocr(&self, list: history::FilteredOcrList, lang: Language) {
-        Self::history_copy_ocr_list(Msg::HistoryFilteredOcrCopied, None, self.history_copy_guard(), move || {
+        Self::history_copy_list(Msg::HistoryFilteredOcrCopied, None, self.history_copy_guard(), move || {
             list.markdown(lang, local_capture_dates())
         });
     }
 
     fn history_copy_selected_ocr(&self, list: history::SelectedOcrList, lang: Language, clipboard: isize) {
-        Self::history_copy_ocr_list(
+        Self::history_copy_list(
             Msg::HistorySelectedOcrCopied,
             None,
             self.history_copy_guard_at(clipboard),
@@ -830,7 +831,7 @@ impl App {
     }
 
     fn history_copy_selected_json(&self, list: history::SelectedOcrList, clipboard: isize) {
-        Self::history_copy_ocr_list(
+        Self::history_copy_list(
             Msg::HistorySelectedJsonCopied,
             Some(list.item_count()),
             self.history_copy_guard_at(clipboard),
@@ -839,7 +840,7 @@ impl App {
     }
 
     fn history_copy_selected_tsv(&self, list: history::SelectedOcrList, clipboard: isize) {
-        Self::history_copy_ocr_list(
+        Self::history_copy_list(
             Msg::HistorySelectedTsvCopied,
             Some(list.item_count()),
             self.history_copy_guard_at(clipboard),
@@ -848,7 +849,7 @@ impl App {
     }
 
     fn history_copy_selected_csv(&self, list: history::SelectedOcrList, clipboard: isize) {
-        Self::history_copy_ocr_list(
+        Self::history_copy_list(
             Msg::HistorySelectedCsvCopied,
             Some(list.item_count()),
             self.history_copy_guard_at(clipboard),
@@ -856,7 +857,16 @@ impl App {
         );
     }
 
-    fn history_copy_ocr_list(
+    fn history_copy_selected_paths(&self, list: history::SelectedPaths, clipboard: isize) {
+        Self::history_copy_list(
+            Msg::HistorySelectedPathsCopied,
+            Some(list.item_count()),
+            self.history_copy_guard_at(clipboard),
+            move || list.text(),
+        );
+    }
+
+    fn history_copy_list(
         copied: Msg,
         count: Option<usize>,
         can_copy: impl FnOnce(&App) -> bool + Send + 'static,

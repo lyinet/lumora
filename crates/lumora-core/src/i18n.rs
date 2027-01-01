@@ -899,6 +899,11 @@ messages! {
     HistorySelectedCsvNone => "Check at least one item to copy as CSV. The clipboard is unchanged.", "请至少勾选一项再复制为 CSV。剪贴板内容未变。", "請至少勾選一個項目再複製為 CSV。剪貼簿內容未變。";
     HistorySelectedCsvNoMatches => "No items match the current filters. No CSV was copied. The clipboard is unchanged.", "当前筛选无匹配项，未复制 CSV，剪贴板内容未变。", "目前沒有符合篩選條件的項目，未複製 CSV，剪貼簿內容未變。";
     HistorySelectedCsvCopied => "CSV list copied", "已复制 CSV 清单", "已複製 CSV 清單";
+    HistoryCopySelectedPaths => "Copy Checked File Paths", "复制勾选项文件路径", "複製勾選項目檔案路徑";
+    HistoryCopySelectedPathsHelp => "Copy full paths for checked items across all filtered pages in display order, one per line. Backslashes, tabs and line breaks are escaped.", "按显示顺序复制筛选后各页勾选项的完整文件路径，每行一条。反斜杠、制表符和换行符会转义。", "依顯示順序複製篩選後各頁勾選項目的完整檔案路徑，每行一條。反斜線、定位字元和換行字元會逸出。";
+    HistorySelectedPathsNone => "Check at least one item to copy file paths. The clipboard is unchanged.", "请至少勾选一项再复制文件路径。剪贴板内容未变。", "請至少勾選一個項目再複製檔案路徑。剪貼簿內容未變。";
+    HistorySelectedPathsNoMatches => "No items match the current filters. No file paths were copied. The clipboard is unchanged.", "当前筛选无匹配项，未复制文件路径，剪贴板内容未变。", "目前沒有符合篩選條件的項目，未複製檔案路徑，剪貼簿內容未變。";
+    HistorySelectedPathsCopied => "File paths copied", "已复制文件路径", "已複製檔案路徑";
     HistoryOcrFavorite => "★ Favorite", "★ 已收藏", "★ 已加入最愛";
     HistoryOcrNotFavorite => "☆ Not in Favorites", "☆ 未收藏", "☆ 未加入最愛";
     HistoryOcrTags => "Tags", "标签", "標籤";

@@ -1,4 +1,4 @@
-//! History clipboard lists (Markdown, JSON, TSV and CSV) and Markdown exports.
+//! History clipboard lists (paths, Markdown, JSON, TSV and CSV) and Markdown exports.
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -48,7 +48,20 @@ pub struct SelectedOcrList {
     no_matches: bool,
 }
 
+/// Checked paths in display order, without OCR text or other capture metadata.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SelectedPaths {
+    paths: Vec<PathBuf>,
+    no_matches: bool,
+}
+
 // UI events are debug-logged. Keep paths and recognized text out of logs.
+impl std::fmt::Debug for SelectedPaths {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SelectedPaths").field("count", &self.item_count()).finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for FilteredOcrList {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FilteredOcrList").field("count", &self.0.len()).finish_non_exhaustive()
@@ -133,6 +146,13 @@ impl HistorySearch {
         checked(self.iter(), self.selected())
     }
 
+    pub fn selected_path_list(&self) -> SelectedPaths {
+        SelectedPaths {
+            paths: self.checked_items().map(|item| item.path.clone()).collect(),
+            no_matches: self.is_empty(),
+        }
+    }
+
     pub fn checked_ocr(&self) -> Option<CheckedOcr> {
         self.ocr_selection()?;
         Some(CheckedOcr(self.checked_items().cloned().collect()))
@@ -167,6 +187,43 @@ impl FilteredOcrList {
             }
         }
         has_text.then_some(out).ok_or(Msg::HistoryFilteredOcrEmpty)
+    }
+}
+
+impl SelectedPaths {
+    pub fn item_count(&self) -> usize {
+        self.paths.len()
+    }
+
+    /// One physical line per stored path. Escape the escape character too,
+    /// so a literal "\n" in a file name stays distinct from a line feed.
+    pub fn text(&self) -> Result<String, Msg> {
+        if self.paths.is_empty() {
+            return Err(if self.no_matches {
+                Msg::HistorySelectedPathsNoMatches
+            } else {
+                Msg::HistorySelectedPathsNone
+            });
+        }
+        let mut out = String::new();
+        for (i, path) in self.paths.iter().enumerate() {
+            // Lossy conversion could silently identify a different file.
+            let path = path.to_str().filter(|s| !s.is_empty()).ok_or(Msg::TextCopyFailed)?;
+            if i > 0 {
+                out.push('\n');
+            }
+            for ch in path.chars() {
+                match ch {
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c if inline_control(c) => write!(out, "\\u{:04x}", c as u32).unwrap(),
+                    _ => out.push(ch),
+                }
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -684,6 +741,63 @@ mod tests {
         }
         search.set_all_selected(false);
         assert!(search.favorite_list().is_none());
+    }
+
+    #[test]
+    fn selected_paths_keep_full_names_and_escape_line_breaks_without_ambiguity() {
+        let names = [
+            "/virtual/目录 with spaces/\"a,b\"\n.png",
+            r#"/virtual/目录 with spaces/"a,b"\n.png"#,
+            "/virtual/\r\n\t\0\u{b}\u{c}\u{1b}\u{7f}\u{85}\u{2028}\u{2029}.png",
+        ];
+        let rows = names.map(|name| shot(name, Some("private text")));
+        let mut search = HistorySearch::new(Rc::new(rows.into()), Filter::All, "");
+        search.set_all_selected(true);
+        let list = search.selected_path_list();
+        assert_eq!(format!("{list:?}"), "SelectedPaths { count: 3, .. }");
+        assert_eq!(
+            list.text().unwrap(),
+            [
+                r#"/virtual/目录 with spaces/"a,b"\n.png"#,
+                r#"/virtual/目录 with spaces/"a,b"\\n.png"#,
+                r"/virtual/\r\n\t\u0000\u000b\u000c\u001b\u007f\u0085\u2028\u2029.png",
+            ]
+            .join("\n")
+        );
+    }
+
+    #[test]
+    fn selected_paths_freeze_checked_hits_once_per_path_and_distinguish_empty_states() {
+        let mut movie = shot("other/clip.mov", None);
+        movie.kind = ItemKind::Recording;
+        let rows = Rc::new(vec![
+            shot("first/clip.mov", Some("one")),
+            shot("unchecked.png", None),
+            shot("first/clip.mov", Some("two")),
+            movie,
+        ]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        let unchecked = search.selected_path_list();
+        search.set_selected(3, true);
+        search.set_selected(0, true);
+        let checked = search.selected_path_list();
+        search.set_query("absent");
+        assert_eq!(search.selected_path_list().text(), Err(Msg::HistorySelectedPathsNoMatches));
+        assert_eq!(unchecked.text(), Err(Msg::HistorySelectedPathsNone));
+        assert_eq!(checked.item_count(), 2);
+        assert_eq!(checked.text().unwrap(), "virtual/first/clip.mov\nvirtual/other/clip.mov");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn selected_paths_never_substitute_or_copy_a_partial_invalid_path_list() {
+        use std::os::unix::ffi::OsStringExt;
+        let mut invalid = shot("invalid.png", None);
+        invalid.path = std::ffi::OsString::from_vec(b"virtual/\xff.png".to_vec()).into();
+        let rows = Rc::new(vec![shot("valid.png", None), invalid]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        search.set_all_selected(true);
+        assert_eq!(search.selected_path_list().text(), Err(Msg::TextCopyFailed));
     }
 
     #[test]
