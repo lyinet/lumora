@@ -29,6 +29,7 @@ use crate::i18n::Msg;
 
 mod browse;
 mod cleanup;
+pub mod duplicates;
 mod markdown;
 mod text;
 mod thumbnails;
@@ -104,9 +105,12 @@ pub struct SourceFile {
 
 impl SourceFile {
     pub fn of(path: &Path) -> Option<Self> {
+        Self::from_metadata(&std::fs::metadata(path).ok()?)
+    }
+
+    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path).ok()?;
         if !meta.is_file() {
             return None;
         }

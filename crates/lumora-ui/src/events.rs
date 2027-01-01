@@ -290,6 +290,8 @@ pub enum HistoryAction {
     /// Move everything older than the retention setting to the Trash (the
     /// app confirms first).
     TrashExpired,
+    /// Review duplicate groups across the whole history.
+    FindDuplicates,
     NeedThumbnails(Vec<ThumbRequest>),
     Closed,
 }

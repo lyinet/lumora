@@ -12,6 +12,7 @@
 //! Cells are built a page at a time ([`PAGE`] per "Show More") so a folder
 //! with thousands of captures still opens at once.
 
+pub mod duplicates;
 mod keyboard;
 mod tags;
 
@@ -169,6 +170,7 @@ struct State {
     scroll: Retained<NSScrollView>,
     grid: Retained<FlippedView>,
     count: Retained<NSTextField>,
+    duplicates: Retained<NSButton>,
     selection_bar: Retained<NSView>,
     selection_label: Retained<NSTextField>,
     select_all: Retained<NSButton>,
@@ -800,10 +802,33 @@ impl HistoryWindow {
         text_only.sizeToFit();
         let text_w = text_only.frame().size.width;
 
+        let slot = filter_target_slot.clone();
+        let duplicates_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = slot.borrow().upgrade() {
+                s.emit(HistoryAction::FindDuplicates);
+            }
+        });
+        // SAFETY: the window retains this target in _bar_targets.
+        let duplicates = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryDuplicates)),
+                Some(&duplicates_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        duplicates.setBezelStyle(NSBezelStyle::Push);
+        duplicates.sizeToFit();
+        duplicates.setEnabled(false);
+        let duplicates_w = duplicates.frame().size.width.ceil();
+        let help = NSString::from_str(tr(Msg::HistoryDuplicatesHelp));
+        duplicates.setToolTip(Some(&help));
+        duplicates.setAccessibilityHelp(Some(&help));
+
         // Measure translated controls before creating or restoring the window.
         // Reserve at least 60 points for the result count.
         let count_x = PAD + seg_w + 12.0;
-        let controls_w = favorites_w + 10.0 + text_w + 10.0 + PAD;
+        let controls_w = duplicates_w + 10.0 + favorites_w + 10.0 + text_w + 10.0 + PAD;
         let search_w = SEARCH_W.min((WIDTH - count_x - 70.0 - controls_w).max(160.0));
         let right_width = controls_w + search_w;
         let min_w = MIN_W.max(count_x + 60.0 + 10.0 + right_width);
@@ -832,7 +857,12 @@ impl HistoryWindow {
         seg.setAutoresizingMask(top_pin);
         content.addSubview(&seg);
 
-        let favorites_x = w - right_width;
+        let duplicates_x = w - right_width;
+        duplicates.setFrame(cg_rect(Rect::new(duplicates_x, h - BAR + 11.0, duplicates_w, 30.0)));
+        duplicates.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
+        content.addSubview(&duplicates);
+
+        let favorites_x = duplicates_x + duplicates_w + 10.0;
         favorites_only.setFrame(cg_rect(Rect::new(favorites_x, h - BAR + 13.0, favorites_w, 26.0)));
         favorites_only.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
         let favorites_help = NSString::from_str(tr(Msg::HistoryFavoritesHelp));
@@ -851,7 +881,7 @@ impl HistoryWindow {
         let count = NSTextField::labelWithString(&NSString::from_str(""), mtm);
         count.setFont(Some(&NSFont::systemFontOfSize_weight(typography::CAPTION, weight::MEDIUM)));
         count.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        let count_w = favorites_x - count_x - 10.0;
+        let count_w = duplicates_x - count_x - 10.0;
         count.setFrame(cg_rect(Rect::new(count_x, h - BAR + 17.0, count_w, 18.0)));
         count.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
         content.addSubview(&count);
@@ -1116,6 +1146,7 @@ impl HistoryWindow {
             scroll: scroll.clone(),
             grid,
             count,
+            duplicates,
             selection_bar,
             selection_label,
             select_all,
@@ -1145,6 +1176,7 @@ impl HistoryWindow {
                 filter_target,
                 favorites_target,
                 text_target,
+                duplicates_target,
                 search_target,
                 select_all_target,
                 favorite_target,
@@ -1178,6 +1210,11 @@ impl HistoryWindow {
         self.state.window.makeKeyAndOrderFront(None);
     }
 
+    /// Disable reentry while scanning or applying a confirmed review.
+    pub fn set_duplicate_busy(&self, busy: bool) {
+        self.state.duplicates.setEnabled(!busy && !self.state.loading.get());
+    }
+
     /// The selection can change while a Markdown save is pending.
     pub fn set_ocr_export_busy(&self, busy: bool) {
         self.state.ocr_export_busy.set(busy);
@@ -1205,6 +1242,9 @@ impl HistoryWindow {
     pub fn set_snapshot(&self, items: Rc<Vec<HistoryItem>>, expired: usize, days: u64) {
         let s = &self.state;
         let initial = s.loading.replace(false);
+        if initial {
+            s.duplicates.setEnabled(true);
+        }
         let previous = s
             .focused_index()
             .and_then(|index| s.search.borrow().get_before_ocr(index).map(|item| (index, item.path.clone())));

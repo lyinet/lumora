@@ -31,6 +31,7 @@ use objc2_core_graphics::CGImage;
 use crate::app::{on_main, App, CaptureRecord, Editable, Notice};
 use crate::system;
 
+mod duplicates;
 mod retention;
 mod trash;
 
@@ -545,6 +546,7 @@ impl App {
                 }
             }
             HistoryAction::TrashExpired => self.history_trash_expired(),
+            HistoryAction::FindDuplicates => self.history_find_duplicates(),
         }
     }
 
