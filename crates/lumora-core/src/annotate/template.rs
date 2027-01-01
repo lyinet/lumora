@@ -191,6 +191,83 @@ impl TemplateSort {
     }
 }
 
+/// The date of the last manual application. Never-used templates only match All.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum TemplateUsageRange {
+    #[default]
+    All,
+    Today,
+    Last7Days,
+    Earlier,
+}
+
+impl TemplateUsageRange {
+    pub const ALL: [Self; 4] = [Self::All, Self::Today, Self::Last7Days, Self::Earlier];
+}
+
+/// One local-calendar snapshot for the whole menu, including its edit dialogs.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TemplateUsageFilter {
+    pub range: TemplateUsageRange,
+    today_start_ms: u64,
+    seven_days_start_ms: u64,
+    now_ms: u64,
+}
+
+impl TemplateUsageFilter {
+    /// Template timestamps are Unix milliseconds. The history calendar takes
+    /// Unix seconds and walks local midnights, including 23- and 25-hour days.
+    pub fn new(
+        range: TemplateUsageRange,
+        now: SystemTime,
+        local_day: impl Fn(u64) -> crate::history::HistoryDay,
+    ) -> Self {
+        let now_ms = unix_millis(now);
+        let seconds = now_ms / 1000;
+        let today = local_day(seconds).start;
+        let start =
+            crate::history::HistoryTimeRange::Last7Days.bounds(seconds, local_day).map_or(0, |(start, _)| start);
+        Self { range, today_start_ms: today * 1000, seven_days_start_ms: start * 1000, now_ms }
+    }
+
+    pub fn with_range(self, range: TemplateUsageRange) -> Self {
+        Self { range, ..self }
+    }
+
+    pub fn matches(self, last_used: Option<u64>) -> bool {
+        match self.range {
+            TemplateUsageRange::All => true,
+            TemplateUsageRange::Today => last_used.is_some_and(|t| (self.today_start_ms..=self.now_ms).contains(&t)),
+            TemplateUsageRange::Last7Days => {
+                last_used.is_some_and(|t| (self.seven_days_start_ms..=self.now_ms).contains(&t))
+            }
+            TemplateUsageRange::Earlier => last_used.is_some_and(|t| t < self.seven_days_start_ms),
+        }
+    }
+
+    /// Counts follow `TemplateUsageRange::ALL`, independent of the selected range.
+    /// Only count the supplied name, tool and pin matches. Retaining source
+    /// slots preserves their order and identity.
+    pub fn apply(self, saved: &TemplateLibrary, groups: &mut TemplateMenuGroups) -> [usize; 4] {
+        let mut counts = [0; 4];
+        let mut keep = |&index: &usize| {
+            let Some(metadata) = saved.metadata.get(index) else { return false };
+            let last_used = metadata.last_used;
+            for (count, range) in counts.iter_mut().zip(TemplateUsageRange::ALL) {
+                *count += usize::from(self.with_range(range).matches(last_used));
+            }
+            self.matches(last_used)
+        };
+        groups.pinned.retain(&mut keep);
+        groups.unpinned.retain(keep);
+        counts
+    }
+}
+
+fn unix_millis(time: SystemTime) -> u64 {
+    u64::try_from(time.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()).unwrap_or(u64::MAX)
+}
+
 /// Entries stay in storage order even when a menu is sorted or filtered.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TemplateLibrary {
@@ -512,7 +589,7 @@ impl TemplateLibrary {
             match self.sort_order {
                 TemplateSort::Original => {}
                 TemplateSort::Name => group.sort_by_cached_key(|&i| self.entries[i].name.to_lowercase()),
-                TemplateSort::Recent => group.sort_by_key(|&i| Reverse(self.metadata.get(i).and_then(|m| m.last_used))),
+                TemplateSort::Recent => group.sort_by_key(|&i| Reverse(self.last_used_ms(i))),
                 TemplateSort::MostUsed => group.sort_by_key(|&i| Reverse(self.use_count(i))),
             }
         }
@@ -521,6 +598,11 @@ impl TemplateLibrary {
 
     pub fn is_pinned(&self, index: usize) -> bool {
         self.metadata.get(index).is_some_and(|metadata| metadata.pinned)
+    }
+
+    /// Unix milliseconds of the last manual use, if one has been recorded.
+    pub fn last_used_ms(&self, index: usize) -> Option<u64> {
+        self.metadata.get(index).and_then(|metadata| metadata.last_used)
     }
 
     pub fn use_count(&self, index: usize) -> u64 {
@@ -542,9 +624,7 @@ impl TemplateLibrary {
     }
 
     pub fn mark_used(&mut self, index: usize) -> bool {
-        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let timestamp = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
-        self.mark_used_at(index, timestamp)
+        self.mark_used_at(index, unix_millis(SystemTime::now()))
     }
 
     /// Return the stored spelling of a conflicting name, including entries
@@ -1001,6 +1081,81 @@ mod tests {
         assert!(!tmp.exists());
         fs::remove_dir(path).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn usage_ranges_count_local_dates_and_keep_sorted_source_slots() {
+        use TemplateUsageRange::{All, Earlier, Last7Days, Today};
+        const DAY: u64 = 86_400;
+        for hours in [23, 24, 25] {
+            // Yesterday was a short, normal or long local day. Midnight is not UTC midnight.
+            let yesterday = 10 * DAY + 12_600;
+            let today = yesterday + hours * 3600;
+            let week = yesterday - 5 * DAY;
+            let now_ms = today * 1000 + 567;
+            let local_day = |s| crate::history::HistoryDay {
+                start: if s >= today {
+                    today
+                } else if s >= yesterday {
+                    yesterday
+                } else {
+                    s - (s - 12_600) % DAY
+                },
+                weekday: 1,
+                day_of_month: 10,
+            };
+            let mut saved = TemplateLibrary::default();
+            for (index, timestamp) in [
+                None,
+                Some(week * 1000 - 1),
+                Some(week * 1000),
+                Some(today * 1000 - 1),
+                Some(today * 1000),
+                Some(now_ms),
+                Some(now_ms + 1),
+                Some(u64::MAX),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert!(saved.add(&format!("QA {index}"), AnnotationTemplate::red_arrow()));
+                if let Some(t) = timestamp {
+                    assert!(saved.mark_used_at(index, t));
+                }
+            }
+            assert!(saved.toggle_pinned(2));
+            assert!(saved.toggle_pinned(4));
+            saved.set_sort_order(TemplateSort::Recent);
+            let before = saved.clone();
+            for (range, slots) in
+                [(All, &[4, 2, 7, 6, 5, 3, 1, 0][..]), (Today, &[4, 5]), (Last7Days, &[4, 2, 5, 3]), (Earlier, &[1])]
+            {
+                let filter =
+                    TemplateUsageFilter::new(range, UNIX_EPOCH + std::time::Duration::from_millis(now_ms), local_day);
+                let mut groups = saved.menu_groups("  qa  ");
+                assert_eq!(filter.apply(&saved, &mut groups), [8, 2, 4, 1]);
+                assert_eq!(groups.indices().collect::<Vec<_>>(), slots);
+            }
+            assert_eq!(saved, before);
+        }
+    }
+
+    #[test]
+    fn earlier_is_empty_at_the_epoch_and_a_missing_timestamp_is_not_epoch_zero() {
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.add("Old", AnnotationTemplate::blue_box()));
+        assert!(saved.add("New", AnnotationTemplate::blue_box()));
+        assert!(saved.mark_used_at(0, 0));
+        let day = |_| crate::history::HistoryDay { start: 0, weekday: 5, day_of_month: 1 };
+        for range in TemplateUsageRange::ALL {
+            let filter = TemplateUsageFilter::new(range, UNIX_EPOCH, day);
+            let mut groups = saved.menu_groups("Old");
+            assert_eq!(filter.apply(&saved, &mut groups), [1, 1, 1, 0]);
+            assert_eq!(groups.is_empty(), range == TemplateUsageRange::Earlier);
+            let mut groups = saved.menu_groups("New");
+            assert_eq!(filter.apply(&saved, &mut groups), [1, 0, 0, 0]);
+            assert_eq!(groups.is_empty(), range != TemplateUsageRange::All);
+        }
     }
 
     #[test]

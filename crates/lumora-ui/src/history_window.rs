@@ -71,15 +71,19 @@ const BUTTON: f64 = 24.0;
 /// Subtracting wall-clock hours from now would be wrong on a DST transition.
 fn local_clock() -> (u64, impl Fn(u64) -> HistoryDay) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    (now, local_calendar())
+}
+
+pub(crate) fn local_calendar() -> impl Fn(u64) -> HistoryDay {
     let calendar = NSCalendar::currentCalendar();
-    (now, move |instant| {
+    move |instant| {
         let date = NSDate::dateWithTimeIntervalSince1970(instant as f64);
         HistoryDay {
             start: calendar.startOfDayForDate(&date).timeIntervalSince1970() as u64,
             weekday: calendar.component_fromDate(NSCalendarUnit::Weekday, &date) as u8,
             day_of_month: calendar.component_fromDate(NSCalendarUnit::Day, &date) as u8,
         }
-    })
+    }
 }
 
 define_class!(

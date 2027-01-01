@@ -257,6 +257,36 @@ mod tests {
     }
 
     #[test]
+    fn last_use_dialog_choices_follow_visible_tool_order_and_keep_the_original_slots() {
+        use lumora_core::annotate::template::{TemplateUsageFilter, TemplateUsageRange};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.add("QA old", AnnotationTemplate::red_arrow()));
+        assert!(saved.add("QA box", AnnotationTemplate::blue_box()));
+        assert!(saved.add("QA unused", AnnotationTemplate::red_arrow()));
+        assert!(saved.add("QA arrow", AnnotationTemplate::red_arrow()));
+        assert!(saved.mark_used_at(0, 1));
+        assert!(saved.mark_used_at(1, 86_400_000));
+        assert!(saved.mark_used_at(3, 86_400_001));
+        assert!(saved.toggle_pinned(1));
+        assert!(saved.set_default_index(Some(3)));
+        let today =
+            TemplateUsageFilter::new(TemplateUsageRange::Today, UNIX_EPOCH + Duration::from_secs(86_401), |t| {
+                lumora_core::history::HistoryDay { start: t - t % 86_400, weekday: 6, day_of_month: 2 }
+            });
+        let mut shown = saved.menu_groups(" qa ");
+        assert_eq!(today.apply(&saved, &mut shown), [4, 2, 3, 0]);
+        let choices = choice_indices(TemplateAction::Remove, &saved, &shown).unwrap();
+        assert_eq!(choices, [3, 1]);
+        assert_eq!(choice_indices(TemplateAction::SetDefault, &saved, &shown), Some(vec![1]));
+        assert!(saved.remove(choices[1]));
+        assert_eq!(saved.default_template().unwrap().name, "QA arrow");
+        assert_eq!(saved.entries()[1].name, "QA unused");
+        assert_eq!(choice_indices(TemplateAction::Remove, &saved, &shown), None);
+    }
+
+    #[test]
     fn edit_choices_reject_a_partially_stale_tool_group_list() {
         let mut saved = TemplateLibrary::default();
         assert!(saved.add("QA box", AnnotationTemplate::blue_box()));

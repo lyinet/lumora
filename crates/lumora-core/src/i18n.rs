@@ -385,10 +385,17 @@ messages! {
     TemplateFilterByTool => "Filter by Tool", "按工具筛选", "依工具篩選";
     TemplateAllTools => "All Tools", "全部工具", "全部工具";
     TemplateShowAllTools => "Show All Tools", "显示全部工具", "顯示全部工具";
+    TemplateLastUsed => "Last used", "上次使用", "上次使用";
+    TemplateUsageAll => "All ({0})", "全部（{0}）", "全部（{0}）";
+    TemplateUsageToday => "Today ({0})", "今天（{0}）", "今天（{0}）";
+    TemplateUsageLast7Days => "Last 7 days ({0})", "最近 7 天（{0}）", "最近 7 天（{0}）";
+    TemplateUsageEarlier => "Earlier ({0})", "更早（{0}）", "更早（{0}）";
+    TemplateUsageHelp => "Filter by the last manual use. Last 7 days includes today. Choose All to include templates you’ve never used.", "按上次手动套用的时间筛选。最近 7 天包含今天。选择“全部”可查看从未套用的模板。", "依上次手動套用的時間篩選。最近 7 天包含今天。選擇「全部」可查看從未套用的範本。";
+    TemplateNoUsageMatches => "No matching templates in this time range", "此时段没有匹配的模板", "此時段沒有符合的範本";
     TemplatePinnedOnly => "Pinned Only", "仅看置顶", "僅看置頂";
-    TemplatePinnedOnlyHelp => "Show only pinned templates that match the name and tool filters.", "只显示符合名称和工具筛选条件的置顶模板。", "只顯示符合名稱和工具篩選條件的置頂範本。";
+    TemplatePinnedOnlyHelp => "Show only pinned templates that match the other filters.", "只显示符合其他筛选条件的置顶模板。", "只顯示符合其他篩選條件的置頂範本。";
     TemplateClearFilters => "Clear Filters", "清除筛选", "清除篩選";
-    TemplateClearFiltersHelp => "Clear the search, show all tools and turn off Pinned Only in this window.", "清空当前窗口的搜索词，显示全部工具并关闭“仅看置顶”。", "清空目前視窗的搜尋字詞，顯示全部工具並關閉「僅看置頂」。";
+    TemplateClearFiltersHelp => "Clear the search, show all tools and time ranges, and turn off Pinned Only in this window.", "清空当前窗口的搜索词，显示全部工具和时间范围，并关闭“仅看置顶”。", "清空目前視窗的搜尋字詞，顯示全部工具和時間範圍，並關閉「僅看置頂」。";
     TemplateResultCount => "Showing {0} of {1}", "显示 {0} 个，共 {1} 个", "顯示 {0} 個，共 {1} 個";
     TemplateNoToolMatches => "No matching templates for this tool", "此工具没有匹配的模板", "此工具沒有符合的範本";
     TemplateNoPinnedMatches => "No matching pinned templates", "没有匹配的置顶模板", "沒有符合的置頂範本";
@@ -1194,6 +1201,26 @@ mod tests {
         assert_eq!(s, "“A” and “2”");
         assert_eq!(Msg::CopiedHex.text(Language::ZhHans), "已复制 {0}");
         assert_eq!(Msg::CopiedHex.text(Language::ZhHant), "已複製 {0}");
+    }
+
+    #[test]
+    fn template_usage_ranges_include_counts_and_a_distinct_empty_state_in_all_languages() {
+        let ranges =
+            [Msg::TemplateUsageAll, Msg::TemplateUsageToday, Msg::TemplateUsageLast7Days, Msg::TemplateUsageEarlier];
+        for (lang, labels) in [
+            (Language::En, ["All (3)", "Today (3)", "Last 7 days (3)", "Earlier (3)"]),
+            (Language::ZhHans, ["全部（3）", "今天（3）", "最近 7 天（3）", "更早（3）"]),
+            (Language::ZhHant, ["全部（3）", "今天（3）", "最近 7 天（3）", "更早（3）"]),
+        ] {
+            for (msg, expected) in ranges.into_iter().zip(labels) {
+                assert_eq!(format_args_into(msg.text(lang), &[&3]), expected);
+            }
+            for other in
+                [Msg::TemplateEmpty, Msg::TemplateNoMatches, Msg::TemplateNoPinnedMatches, Msg::TemplateNoToolMatches]
+            {
+                assert_ne!(Msg::TemplateNoUsageMatches.text(lang), other.text(lang));
+            }
+        }
     }
 
     #[test]

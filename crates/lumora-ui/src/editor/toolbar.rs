@@ -17,7 +17,8 @@ use lumora_core::annotate::editor::{Tool, ToolOptions};
 use lumora_core::annotate::shape::RedactMode;
 use lumora_core::annotate::style::{ArrowHeads, Dash, Fill, StrokeWidth, Style, OPACITY_MAX, OPACITY_MIN, PALETTE};
 use lumora_core::annotate::template::{
-    AnnotationTemplate, TemplateLibrary, TemplateMenuGroups, TemplateSort, MAX_TEMPLATES,
+    AnnotationTemplate, TemplateLibrary, TemplateMenuGroups, TemplateSort, TemplateUsageFilter, TemplateUsageRange,
+    MAX_TEMPLATES,
 };
 use lumora_core::color::Rgb8;
 use lumora_core::geometry::Rect;
@@ -672,6 +673,14 @@ impl Toolbar {
 
     fn begin_menu(&self) {
         self.template_session.invalidate();
+        // Keep the same civil-day boundaries through tracking and any modal,
+        // then refresh them on every open (including the overflow menu).
+        let usage = &self.template_session.usage;
+        usage.set(TemplateUsageFilter::new(
+            usage.get().range,
+            std::time::SystemTime::now(),
+            crate::history_window::local_calendar(),
+        ));
         self.menu_targets.borrow_mut().clear();
     }
 
@@ -778,22 +787,16 @@ impl Toolbar {
 
         // Hide rows in place so typing never replaces the active field or
         // rebinds an action to a position in the filtered list.
-        let controls = self.template_search_items(mtm, saved.menu_tools(), move |text, tool, pinned_only| {
-            let (groups, count) = template_results(&saved, text, tool, pinned_only);
+        let controls = self.template_search_items(mtm, saved.menu_tools(), move |text, tool, pinned_only, usage| {
+            let (groups, count, range_counts) = template_results(&saved, text, tool, pinned_only, usage);
             // A search can hide the first row without hiding the entire tool.
             for (kind, header) in &headers {
                 header.setHidden(groups.indices_for_tool(&saved, *kind).next().is_none());
             }
-            let message = if saved.entries().is_empty() {
-                Msg::TemplateEmpty
-            } else if pinned_only {
-                Msg::TemplateNoPinnedMatches
-            } else if tool.is_some() {
-                Msg::TemplateNoToolMatches
-            } else {
-                Msg::TemplateNoMatches
-            };
-            empty.setTitle(&NSString::from_str(tr(message)));
+            if groups.is_empty() {
+                let message = template_empty_message(&saved, tool, pinned_only, range_counts[0]);
+                empty.setTitle(&NSString::from_str(tr(message)));
+            }
             empty.setHidden(!groups.is_empty());
             for (action, item) in &rows {
                 if *action == ToolbarAction::EditTemplate(TemplateAction::Rename) {
@@ -801,7 +804,7 @@ impl Toolbar {
                 }
                 item.setHidden(!template_action_visible(*action, &groups, &saved));
             }
-            count
+            (count, range_counts)
         });
         items.splice(0..0, controls);
         items
@@ -811,7 +814,7 @@ impl Toolbar {
         &self,
         mtm: MainThreadMarker,
         tools: Vec<Tool>,
-        filter: impl Fn(&str, Option<Tool>, bool) -> Option<String> + 'static,
+        filter: impl Fn(&str, Option<Tool>, bool, TemplateUsageFilter) -> (Option<String>, [usize; 4]) + 'static,
     ) -> [Retained<NSMenuItem>; 2] {
         let margin = 10.0;
         // Keep the checkbox available even with no pins, and size the row for
@@ -829,7 +832,7 @@ impl Toolbar {
         let count = NSTextField::labelWithString(&NSString::from_str(&longest), mtm);
         count.sizeToFit();
         let field_width = 210.0_f64.max(count_x - margin + count.frame().size.width);
-        let frame = Rect::new(margin, 36.0, field_width, 24.0);
+        let frame = Rect::new(margin, 68.0, field_width, 24.0);
         let field = NSSearchField::initWithFrame(NSSearchField::alloc(mtm), cg_rect(frame));
         let label = NSString::from_str(tr(Msg::TemplateSearch));
         let help = NSString::from_str(tr(Msg::TemplateSearchHelp));
@@ -845,7 +848,7 @@ impl Toolbar {
 
         let popup = NSPopUpButton::initWithFrame_pullsDown(
             NSPopUpButton::alloc(mtm),
-            cg_rect(Rect::new(margin, 3.0, field_width, 26.0)),
+            cg_rect(Rect::new(margin, 35.0, field_width, 26.0)),
             false,
         );
         let label = NSString::from_str(tr(Msg::TemplateFilterByTool));
@@ -878,17 +881,36 @@ impl Toolbar {
         let clear_all = filter_button(Msg::TemplateClearFilters, Some(Msg::TemplateClearFiltersHelp));
         let x = margin + field_width + 6.0;
         let width = clear.frame().size.width.max(reset.frame().size.width).max(clear_all.frame().size.width);
-        for (button, y) in [(&clear, 32.0), (&reset, 0.0), (&clear_all, 0.0)] {
+        for (button, y) in [(&clear, 64.0), (&reset, 32.0), (&clear_all, 0.0)] {
             let height = button.frame().size.height;
             button.setFrame(cg_rect(Rect::new(x, y + (32.0 - height) / 2.0, width, height)));
             button.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         }
-        let frame = Rect::new(0.0, 0.0, x + width + margin, 64.0);
+        let label = NSString::from_str(tr(Msg::TemplateLastUsed));
+        let help = NSString::from_str(tr(Msg::TemplateUsageHelp));
+        let usage_label = NSTextField::labelWithString(&label, mtm);
+        usage_label.sizeToFit();
+        let size = usage_label.frame().size;
+        usage_label.setFrame(cg_rect(Rect::new(margin, (32.0 - size.height) / 2.0, size.width, size.height)));
+        let left = margin + size.width + 12.0;
+        let usage_popup = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(mtm),
+            cg_rect(Rect::new(left, 3.0, x + width - left, 26.0)),
+            false,
+        );
+        usage_popup.setAccessibilityLabel(Some(&label));
+        usage_popup.setAccessibilityHelp(Some(&help));
+        usage_popup.setToolTip(Some(&help));
+        usage_popup.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+
+        let frame = Rect::new(0.0, 0.0, x + width + margin, 96.0);
         let view = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(frame));
         view.addSubview(&field);
         view.addSubview(&clear);
         view.addSubview(&popup);
         view.addSubview(&reset);
+        view.addSubview(&usage_label);
+        view.addSubview(&usage_popup);
         let search = NSMenuItem::new(mtm);
         search.setView(Some(&view));
 
@@ -914,7 +936,9 @@ impl Toolbar {
         let reset_button = reset.clone();
         let clear_filters = clear_all.clone();
         let pin_filter = pins.clone();
-        let update = self.template_session.filter_handler(move |text, selected, pinned_only| {
+        let usage_picker = usage_popup.clone();
+        let previous_counts = Cell::new(None);
+        let update = self.template_session.filter_handler(move |text, selected, pinned_only, usage| {
             // Avoid rewriting a live search field while the user is typing.
             if text.is_empty() && !input.stringValue().is_empty() {
                 input.setStringValue(&NSString::new());
@@ -925,7 +949,19 @@ impl Toolbar {
             clear_button.setEnabled(!text.is_empty());
             reset_button.setHidden(selected.is_none());
             pin_filter.setState(if pinned_only { NSControlStateValueOn } else { NSControlStateValueOff });
-            let title = filter(text, selected, pinned_only);
+            let (title, counts) = filter(text, selected, pinned_only, usage);
+            // Only other filters change these counts. Leave the popup intact
+            // while processing a selection from its own menu.
+            if previous_counts.replace(Some(counts)) != Some(counts) {
+                usage_picker.removeAllItems();
+                for (range, n) in TemplateUsageRange::ALL.into_iter().zip(counts) {
+                    usage_picker.addItemWithTitle(&NSString::from_str(&template_usage_title(range, n)));
+                }
+            }
+            let index = TemplateUsageRange::ALL.iter().position(|&r| r == usage.range).unwrap_or(0) as isize;
+            if usage_picker.indexOfSelectedItem() != index {
+                usage_picker.selectItemAtIndex(index);
+            }
             count.setStringValue(&NSString::from_str(title.as_deref().unwrap_or_default()));
             count.setHidden(title.is_none());
             clear_filters.setHidden(title.is_none());
@@ -934,11 +970,17 @@ impl Toolbar {
         let clear_tool = reset.clone();
         let clear_filters = clear_all.clone();
         let pin_filter = pins.clone();
+        let usage_control = usage_popup.clone();
         let target = ActionTarget::new(mtm, move |sender| {
             if let Some(input) = sender.downcast_ref::<NSSearchField>() {
                 update(TemplateFilterChange::Search(input.stringValue().to_string()));
             } else if let Some(picker) = sender.downcast_ref::<NSPopUpButton>() {
-                if let Some(&tool) = choices.get(picker.indexOfSelectedItem() as usize) {
+                let index = picker.indexOfSelectedItem() as usize;
+                if std::ptr::eq(picker, &*usage_control) {
+                    if let Some(&range) = TemplateUsageRange::ALL.get(index) {
+                        update(TemplateFilterChange::Usage(range));
+                    }
+                } else if let Some(&tool) = choices.get(index) {
                     update(TemplateFilterChange::SelectTool(tool));
                 }
             } else if let Some(button) = sender.downcast_ref::<NSButton>() {
@@ -957,8 +999,10 @@ impl Toolbar {
         unsafe {
             field.setTarget(Some(&target));
             field.setAction(Some(ActionTarget::action()));
-            popup.setTarget(Some(&target));
-            popup.setAction(Some(ActionTarget::action()));
+            for picker in [&popup, &usage_popup] {
+                picker.setTarget(Some(&target));
+                picker.setAction(Some(ActionTarget::action()));
+            }
             for button in [&clear, &reset, &pins, &clear_all] {
                 button.setTarget(Some(&target));
                 button.setAction(Some(ActionTarget::action()));
@@ -1271,6 +1315,7 @@ enum TemplateFilterChange {
     Search(String),
     SelectTool(Option<Tool>),
     PinnedOnly(bool),
+    Usage(TemplateUsageRange),
     Clear,
 }
 
@@ -1281,26 +1326,29 @@ struct TemplateMenuSession {
     query: Rc<RefCell<String>>,
     tool: Rc<Cell<Option<Tool>>>,
     pinned_only: Rc<Cell<bool>>,
+    usage: Rc<Cell<TemplateUsageFilter>>,
     lifetime: RefCell<Rc<()>>,
-    // A pin change can expire the displayed rows while the menu itself stays open.
+    // A pin or usage change can expire the rows while the menu stays open.
     results_lifetime: RefCell<Rc<()>>,
 }
 
 impl TemplateMenuSession {
     fn groups(&self, saved: &TemplateLibrary) -> TemplateMenuGroups {
-        filtered_template_groups(saved, &self.query.borrow(), self.tool.get(), self.pinned_only.get())
+        filtered_template_groups(saved, &self.query.borrow(), self.tool.get(), self.pinned_only.get(), self.usage.get())
+            .0
     }
 
     /// Render once per change, including when clearing all filters together.
     fn filter_handler(
         &self,
-        render: impl Fn(&str, Option<Tool>, bool) + 'static,
+        render: impl Fn(&str, Option<Tool>, bool, TemplateUsageFilter) + 'static,
     ) -> impl Fn(TemplateFilterChange) + 'static {
         let active = self.guard();
         let query = self.query.clone();
         let tool = self.tool.clone();
         let pinned_only = self.pinned_only.clone();
-        render(&query.borrow(), tool.get(), pinned_only.get());
+        let usage = self.usage.clone();
+        render(&query.borrow(), tool.get(), pinned_only.get(), usage.get());
         move |change| {
             if !active() {
                 return;
@@ -1309,25 +1357,32 @@ impl TemplateMenuSession {
                 TemplateFilterChange::Search(text) => *query.borrow_mut() = text,
                 TemplateFilterChange::SelectTool(selected) => tool.set(selected),
                 TemplateFilterChange::PinnedOnly(only) => pinned_only.set(only),
+                TemplateFilterChange::Usage(range) => usage.set(usage.get().with_range(range)),
                 TemplateFilterChange::Clear => {
-                    if !template_filters_active(&query.borrow(), tool.get(), pinned_only.get()) {
+                    if !template_filters_active(&query.borrow(), tool.get(), pinned_only.get(), usage.get()) {
                         return;
                     }
                     query.borrow_mut().clear();
                     tool.set(None);
                     pinned_only.set(false);
+                    usage.set(usage.get().with_range(TemplateUsageRange::All));
                 }
             }
             // Release the borrow before updating live AppKit controls.
             let text = query.borrow().clone();
-            render(&text, tool.get(), pinned_only.get());
+            render(&text, tool.get(), pinned_only.get(), usage.get());
         }
     }
 
     fn refresh(&self, previous: &TemplateLibrary, saved: &TemplateLibrary) {
         if previous.entries() == saved.entries() {
-            if self.pinned_only.get() && template_pin_states(previous) != template_pin_states(saved) {
-                // The filter controls and edit targets refer to the old pinned rows.
+            if template_membership_changed(
+                template_filter_states(previous),
+                saved,
+                self.pinned_only.get(),
+                self.usage.get(),
+            ) {
+                // The filter controls and edit targets refer to the old rows.
                 // Sorting and exporting still operate on the entire current library.
                 self.results_lifetime.replace(Rc::new(()));
             }
@@ -1388,6 +1443,7 @@ impl TemplateMenuSession {
         let query = self.query.clone();
         let tool = self.tool.clone();
         let pinned_only = self.pinned_only.clone();
+        let usage = self.usage.clone();
         // Imports and changes to the single default affect the whole library,
         // including a previous default that may be hidden by the filters.
         let snapshot = matches!(
@@ -1398,14 +1454,14 @@ impl TemplateMenuSession {
         .then(|| saved.clone());
         // Only sort commands depend on which order this menu showed as checked.
         let shown_order = matches!(action, ToolbarAction::SortTemplates(_)).then_some(saved.sort_order());
-        // Pinned Only can be enabled *after* another window changes the pins.
-        // Compare by source slot so changes to usage or sort order are harmless.
-        let (lifetime, shown_pins) = match action {
+        // A filter can be enabled *after* a different window changes a pin
+        // or applies a template. Compare membership by source slot at dispatch.
+        let (lifetime, shown_filters) = match action {
             ToolbarAction::SortTemplates(_)
             | ToolbarAction::ExportTemplates
             | ToolbarAction::ImportTemplates
             | ToolbarAction::EditTemplate(TemplateAction::Save(_)) => (&self.lifetime, None),
-            _ => (&self.results_lifetime, Some(template_pin_states(saved))),
+            _ => (&self.results_lifetime, Some(template_filter_states(saved))),
         };
         let active = Rc::downgrade(&lifetime.borrow());
         let slot = match action {
@@ -1421,7 +1477,8 @@ impl TemplateMenuSession {
         };
         move |current| {
             if active.upgrade().is_none()
-                || (pinned_only.get() && shown_pins.is_some_and(|pins| template_pin_states(current) != pins))
+                || shown_filters
+                    .is_some_and(|shown| template_membership_changed(shown, current, pinned_only.get(), usage.get()))
                 || snapshot.as_ref().is_some_and(|saved| saved != current)
                 || shown_order.is_some_and(|order| current.sort_order() != order)
                 || slot.as_ref().is_some_and(|valid| !valid(current))
@@ -1429,7 +1486,8 @@ impl TemplateMenuSession {
             {
                 return false;
             }
-            let groups = filtered_template_groups(current, &query.borrow(), tool.get(), pinned_only.get());
+            let (groups, _) =
+                filtered_template_groups(current, &query.borrow(), tool.get(), pinned_only.get(), usage.get());
             template_action_visible(action, &groups, current)
         }
     }
@@ -1442,12 +1500,24 @@ fn template_slot_guard(saved: &TemplateLibrary, index: usize) -> impl Fn(&Templa
     move |current| shown.is_some() && current.entries().get(index) == shown.as_ref()
 }
 
-fn template_pin_states(saved: &TemplateLibrary) -> [bool; MAX_TEMPLATES] {
-    std::array::from_fn(|index| saved.is_pinned(index))
+fn template_filter_states(saved: &TemplateLibrary) -> [(bool, Option<u64>); MAX_TEMPLATES] {
+    std::array::from_fn(|index| (saved.is_pinned(index), saved.last_used_ms(index)))
 }
 
-fn template_filters_active(query: &str, tool: Option<Tool>, pinned_only: bool) -> bool {
-    pinned_only || tool.is_some() || !query.trim().is_empty()
+fn template_membership_changed(
+    shown: [(bool, Option<u64>); MAX_TEMPLATES],
+    current: &TemplateLibrary,
+    pinned_only: bool,
+    usage: TemplateUsageFilter,
+) -> bool {
+    shown.into_iter().enumerate().any(|(i, (pin, last_used))| {
+        (pinned_only && current.is_pinned(i) != pin)
+            || usage.matches(last_used) != usage.matches(current.last_used_ms(i))
+    })
+}
+
+fn template_filters_active(query: &str, tool: Option<Tool>, pinned_only: bool, usage: TemplateUsageFilter) -> bool {
+    usage.range != TemplateUsageRange::All || pinned_only || tool.is_some() || !query.trim().is_empty()
 }
 
 /// Rows, dialogs and delayed commands must agree on the original source slots.
@@ -1456,12 +1526,14 @@ fn filtered_template_groups(
     query: &str,
     tool: Option<Tool>,
     pinned_only: bool,
-) -> TemplateMenuGroups {
+    usage: TemplateUsageFilter,
+) -> (TemplateMenuGroups, [usize; 4]) {
     let mut groups = saved.menu_groups_for_tool(query, tool);
     if pinned_only {
         groups.unpinned.clear();
     }
-    groups
+    let counts = usage.apply(saved, &mut groups);
+    (groups, counts)
 }
 
 /// Count the same source slots used for the rows, even when every template matches.
@@ -1470,12 +1542,39 @@ fn template_results(
     query: &str,
     tool: Option<Tool>,
     pinned_only: bool,
-) -> (TemplateMenuGroups, Option<String>) {
-    let groups = filtered_template_groups(saved, query, tool, pinned_only);
-    let count = template_filters_active(query, tool, pinned_only).then(|| {
+    usage: TemplateUsageFilter,
+) -> (TemplateMenuGroups, Option<String>, [usize; 4]) {
+    let (groups, counts) = filtered_template_groups(saved, query, tool, pinned_only, usage);
+    let count = template_filters_active(query, tool, pinned_only, usage).then(|| {
         lumora_core::i18n::trf(Msg::TemplateResultCount, &[&groups.indices().count(), &saved.entries().len()])
     });
-    (groups, count)
+    (groups, count, counts)
+}
+
+/// Called only when no rows remain. If All has hits, only the time
+/// range needs to be reset. Otherwise show the underlying filter hint.
+fn template_empty_message(saved: &TemplateLibrary, tool: Option<Tool>, pinned_only: bool, all_times: usize) -> Msg {
+    if saved.entries().is_empty() {
+        Msg::TemplateEmpty
+    } else if all_times > 0 {
+        Msg::TemplateNoUsageMatches
+    } else if pinned_only {
+        Msg::TemplateNoPinnedMatches
+    } else if tool.is_some() {
+        Msg::TemplateNoToolMatches
+    } else {
+        Msg::TemplateNoMatches
+    }
+}
+
+fn template_usage_title(range: TemplateUsageRange, count: usize) -> String {
+    let msg = match range {
+        TemplateUsageRange::All => Msg::TemplateUsageAll,
+        TemplateUsageRange::Today => Msg::TemplateUsageToday,
+        TemplateUsageRange::Last7Days => Msg::TemplateUsageLast7Days,
+        TemplateUsageRange::Earlier => Msg::TemplateUsageEarlier,
+    };
+    lumora_core::i18n::trf(msg, &[&count])
 }
 
 fn template_rename_title(groups: &TemplateMenuGroups, saved: &TemplateLibrary) -> String {
@@ -1750,7 +1849,7 @@ mod tests {
                 .find(|(title, _)| *title == Msg::TemplatePersonal)
                 .unwrap();
             let check = |query, tool, only, headers: &[Tool], slots: &[usize]| {
-                let (groups, count) = template_results(&saved, query, tool, only);
+                let (groups, count, _) = template_results(&saved, query, tool, only, TemplateUsageFilter::default());
                 let visible: Vec<_> = saved
                     .menu_tools()
                     .into_iter()
@@ -1920,7 +2019,7 @@ mod tests {
                 ("box", Some(Tool::Arrow), Some(0)),
                 ("missing", None, Some(0)),
             ] {
-                let (_, title) = template_results(&saved, query, tool, false);
+                let (_, title, _) = template_results(&saved, query, tool, false, TemplateUsageFilter::default());
                 let expected = expected.map(|n| lumora_core::i18n::trf(Msg::TemplateResultCount, &[&n, &4]));
                 assert_eq!(title, expected, "{sort:?}, {query:?}, {tool:?}");
             }
@@ -1958,14 +2057,15 @@ mod tests {
             saved.set_sort_order(sort);
             let before = saved.clone();
             let session = TemplateMenuSession::default();
-            let update = session.filter_handler(|_, _, _| {});
+            let update = session.filter_handler(|_, _, _, _| {});
             update(TemplateFilterChange::PinnedOnly(true));
             update(TemplateFilterChange::Search("  ReViEW ".into()));
             update(TemplateFilterChange::SelectTool(Some(Tool::Arrow)));
             let groups = session.groups(&saved);
             assert_eq!(groups.pinned, expected);
             assert!(groups.unpinned.is_empty());
-            let (rows, count) = template_results(&saved, "  ReViEW ", Some(Tool::Arrow), true);
+            let (rows, count, _) =
+                template_results(&saved, "  ReViEW ", Some(Tool::Arrow), true, TemplateUsageFilter::default());
             assert_eq!(groups, rows);
             assert_eq!(count, Some(lumora_core::i18n::trf(Msg::TemplateResultCount, &[&3, &6])));
             for index in 0..saved.entries().len() {
@@ -1985,6 +2085,169 @@ mod tests {
         }
     }
 
+    fn usage_at_day(day: u64, range: TemplateUsageRange) -> TemplateUsageFilter {
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(day * 86_400 + 3600);
+        TemplateUsageFilter::new(range, now, |t| lumora_core::history::HistoryDay {
+            start: t - t % 86_400,
+            weekday: 1,
+            day_of_month: 1,
+        })
+    }
+
+    #[test]
+    fn usage_counts_follow_filters_and_commands_keep_source_slots_in_every_sort() {
+        use TemplateFilterChange::{Clear, PinnedOnly, Search, SelectTool, Usage};
+        use TemplateUsageRange::{All, Earlier, Last7Days, Today};
+        use ToolbarAction::{EditTemplate, UsePersonalTemplate};
+
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        for (i, (name, style, day)) in [
+            ("QA Old", arrow, 3),
+            ("QA Box", AnnotationTemplate::blue_box(), 10),
+            ("Other", arrow, 10),
+            ("QA Week", arrow, 4),
+            ("QA Today", arrow, 10),
+            ("QA New", arrow, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(saved.add(name, style));
+            if day != 0 {
+                assert!(saved.mark_used_at(i, day * 86_400_000));
+            }
+            if i != 3 {
+                assert!(saved.toggle_pinned(i));
+            }
+        }
+        assert!(saved.set_default_index(Some(0)));
+        for (sort, _) in TEMPLATE_SORTS {
+            saved.set_sort_order(sort);
+            let session = TemplateMenuSession::default();
+            session.usage.set(usage_at_day(10, All));
+            let library = saved.clone();
+            let displayed = Rc::new(RefCell::new(None));
+            let out = displayed.clone();
+            let update = session.filter_handler(move |text, tool, only, usage| {
+                out.replace(Some(template_results(&library, text, tool, only, usage)));
+            });
+            let check = |counts, slots: &[usize]| {
+                let view = displayed.borrow();
+                let (groups, count, totals) = view.as_ref().unwrap();
+                assert_eq!(*totals, counts);
+                assert_eq!(groups, &session.groups(&saved));
+                assert_eq!(groups.indices().collect::<Vec<_>>(), slots);
+                assert_eq!(*count, Some(lumora_core::i18n::trf(Msg::TemplateResultCount, &[&slots.len(), &6])));
+            };
+            let apply = session.action_guard(&saved, UsePersonalTemplate { index: 4, template: arrow });
+            let remove = session.action_guard(&saved, EditTemplate(TemplateAction::Remove));
+            let set = session.action_guard(&saved, EditTemplate(TemplateAction::SetDefault));
+            let clear = session.action_guard(&saved, EditTemplate(TemplateAction::ClearDefault));
+            update(Search("  qA  ".into()));
+            update(SelectTool(Some(Tool::Arrow)));
+            update(Usage(Last7Days));
+            check([4, 1, 2, 1], &[4, 3]);
+            update(PinnedOnly(true));
+            update(Usage(Today));
+            check([3, 1, 1, 1], &[4]);
+            assert!(apply(&saved) && remove(&saved) && set(&saved) && !clear(&saved));
+            update(Usage(Earlier));
+            check([3, 1, 1, 1], &[0]);
+            assert!(!apply(&saved) && remove(&saved) && !set(&saved) && clear(&saved));
+            update(Search("NEW".into()));
+            check([1, 0, 0, 0], &[]);
+            assert!(!apply(&saved) && !remove(&saved) && !set(&saved) && !clear(&saved));
+            update(Usage(All));
+            check([1, 0, 0, 0], &[5]);
+            update(Usage(Today));
+            update(Search(String::new()));
+            assert_eq!(session.groups(&saved).indices().count(), 2);
+            assert_eq!(session.usage.get().range, Today);
+            update(Clear);
+            assert_eq!(session.groups(&saved), saved.menu_groups(""));
+            assert_eq!(session.usage.get().range, All);
+            assert_eq!(displayed.borrow().as_ref().unwrap().1, None);
+            update(Usage(Earlier));
+            check([6, 3, 4, 1], &[0]);
+            update(Clear);
+            assert_eq!(session.groups(&saved), saved.menu_groups(""));
+        }
+    }
+
+    #[test]
+    fn time_range_hint_only_appears_when_all_times_would_restore_matches() {
+        let today = usage_at_day(10, TemplateUsageRange::Today);
+        let hint = |saved: &TemplateLibrary, query, tool, pinned| {
+            let (rows, count, totals) = template_results(saved, query, tool, pinned, today);
+            assert!(rows.is_empty());
+            assert_eq!(count, Some(lumora_core::i18n::trf(Msg::TemplateResultCount, &[&0, &saved.entries().len()])));
+            template_empty_message(saved, tool, pinned, totals[0])
+        };
+        let mut saved = TemplateLibrary::default();
+        assert_eq!(hint(&saved, "", None, false), Msg::TemplateEmpty);
+        assert!(saved.add("Draft", AnnotationTemplate::red_arrow()));
+        assert_eq!(hint(&saved, "other", None, false), Msg::TemplateNoMatches);
+        assert_eq!(hint(&saved, "", Some(Tool::Rect), false), Msg::TemplateNoToolMatches);
+        assert_eq!(hint(&saved, "", None, true), Msg::TemplateNoPinnedMatches);
+        assert!(saved.toggle_pinned(0));
+        assert_eq!(hint(&saved, "  dRaFt  ", Some(Tool::Arrow), true), Msg::TemplateNoUsageMatches);
+    }
+
+    #[test]
+    fn usage_selection_survives_reopen_but_refreshes_local_dates_and_rejects_late_changes() {
+        use TemplateUsageRange::{All, Earlier, Today};
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.add("A", AnnotationTemplate::red_arrow()));
+        assert!(saved.mark_used_at(0, 10 * 86_400_000));
+        let session = TemplateMenuSession::default();
+        let other = TemplateMenuSession::default();
+        session.usage.set(usage_at_day(10, All));
+        let update = session.filter_handler(|_, _, _, _| {});
+        update(TemplateFilterChange::Usage(Today));
+        assert_eq!(session.groups(&saved).only_index(), Some(0));
+        session.track(|| {});
+        session.usage.set(usage_at_day(11, session.usage.get().range));
+        update(TemplateFilterChange::Usage(Earlier));
+        assert_eq!(session.usage.get().range, Today);
+        assert!(session.groups(&saved).is_empty());
+        assert_eq!(other.usage.get().range, All);
+        assert_eq!(other.groups(&saved).only_index(), Some(0));
+    }
+
+    #[test]
+    fn usage_changes_in_another_window_cannot_redirect_an_edit_before_or_after_filtering() {
+        use TemplateUsageRange::{All, Today};
+        let mut saved = TemplateLibrary::default();
+        for (name, day) in [("A", 10), ("B", 3)] {
+            assert!(saved.add(name, AnnotationTemplate::red_arrow()));
+            assert!(saved.mark_used_at(saved.entries().len() - 1, day * 86_400_000));
+        }
+        let mut changed = saved.clone();
+        assert!(changed.mark_used_at(0, 3 * 86_400_000));
+        assert!(changed.mark_used_at(1, 10 * 86_400_000));
+        for initial in [All, Today] {
+            let session = TemplateMenuSession::default();
+            session.usage.set(usage_at_day(10, initial));
+            let update = session.filter_handler(|_, _, _, _| {});
+            let remove = session.action_guard(&saved, ToolbarAction::EditTemplate(TemplateAction::Remove));
+            let export = session.action_guard(&saved, ToolbarAction::ExportTemplates);
+            let mut same = saved.clone();
+            assert!(same.mark_used_at(0, 10 * 86_400_000 + 1));
+            session.refresh(&saved, &same);
+            assert!(remove(&same));
+            session.refresh(&same, &changed);
+            if initial == All {
+                assert!(remove(&changed));
+                update(TemplateFilterChange::Usage(Today));
+            }
+            assert_eq!(session.groups(&saved).only_index(), Some(0));
+            assert_eq!(session.groups(&changed).only_index(), Some(1));
+            assert!(!remove(&changed));
+            assert!(export(&changed));
+        }
+    }
+
     #[test]
     fn pinned_only_with_no_pins_shows_zero_and_can_be_cleared() {
         use TemplateFilterChange::{Clear, PinnedOnly};
@@ -1994,8 +2257,8 @@ mod tests {
         assert!(saved.add("Draft", arrow));
         let session = TemplateMenuSession::default();
         let library = saved.clone();
-        let update = session.filter_handler(move |query, tool, only| {
-            let (groups, count) = template_results(&library, query, tool, only);
+        let update = session.filter_handler(move |query, tool, only, usage| {
+            let (groups, count, _) = template_results(&library, query, tool, only, usage);
             assert_eq!(groups.is_empty(), only);
             assert_eq!(count, only.then(|| lumora_core::i18n::trf(Msg::TemplateResultCount, &[&0, &1])));
         });
@@ -2024,7 +2287,7 @@ mod tests {
         assert!(saved.toggle_pinned(1));
         let session = TemplateMenuSession::default();
         let other = TemplateMenuSession::default();
-        let update = session.filter_handler(|_, _, _| {});
+        let update = session.filter_handler(|_, _, _, _| {});
         update(Search("审阅".into()));
         update(SelectTool(Some(Tool::Arrow)));
         update(PinnedOnly(true));
@@ -2040,7 +2303,7 @@ mod tests {
         assert!(!rename(&changed));
         update(PinnedOnly(false));
         assert_eq!(session.groups(&changed).only_index(), Some(0));
-        let _fresh = session.filter_handler(|query, tool, only| {
+        let _fresh = session.filter_handler(|query, tool, only, _| {
             assert_eq!(query, "审阅");
             assert_eq!(tool, Some(Tool::Arrow));
             assert!(only);
@@ -2057,7 +2320,7 @@ mod tests {
         assert!(saved.add("B", arrow));
         assert!(saved.toggle_pinned(0));
         let session = TemplateMenuSession::default();
-        let update = session.filter_handler(|_, _, _| {});
+        let update = session.filter_handler(|_, _, _, _| {});
         let rename = session.action_guard(&saved, ToolbarAction::EditTemplate(TemplateAction::Rename));
         let mut changed = saved.clone();
         assert!(changed.toggle_pinned(0));
@@ -2092,7 +2355,7 @@ mod tests {
 
         for enable_first in [true, false] {
             let session = TemplateMenuSession::default();
-            let update = session.filter_handler(|_, _, _| {});
+            let update = session.filter_handler(|_, _, _, _| {});
             if enable_first {
                 update(TemplateFilterChange::PinnedOnly(true));
             }
@@ -2134,8 +2397,9 @@ mod tests {
             let renders = Rc::new(RefCell::new(Vec::new()));
             let log = renders.clone();
             let library = saved.clone();
-            let update = session.filter_handler(move |text, tool, only| {
-                log.borrow_mut().push(template_results(&library, text, tool, only));
+            let update = session.filter_handler(move |text, tool, only, usage| {
+                let (groups, count, _) = template_results(&library, text, tool, only, usage);
+                log.borrow_mut().push((groups, count));
             });
             let all = (saved.menu_groups(""), None);
             assert_eq!(renders.borrow()[0], all);
@@ -2178,8 +2442,8 @@ mod tests {
 
         let first = TemplateMenuSession::default();
         let second = TemplateMenuSession::default();
-        let stale = first.filter_handler(|_, _, _| {});
-        let other = second.filter_handler(|_, _, _| {});
+        let stale = first.filter_handler(|_, _, _, _| {});
+        let other = second.filter_handler(|_, _, _, _| {});
         first.track(|| {
             stale(Search("Box".into()));
             stale(SelectTool(Some(Tool::Arrow)));
@@ -2189,7 +2453,7 @@ mod tests {
         stale(Clear);
         assert_eq!(&*first.query.borrow(), "Box");
         assert_eq!(first.tool.get(), Some(Tool::Arrow));
-        let current = first.filter_handler(|_, _, _| {});
+        let current = first.filter_handler(|_, _, _, _| {});
         current(Clear);
         stale(Search("Box".into()));
         stale(SelectTool(Some(Tool::Arrow)));
@@ -2215,7 +2479,14 @@ mod tests {
         let first = TemplateMenuSession::default();
         let second = TemplateMenuSession::default();
         let count = |session: &TemplateMenuSession| {
-            template_results(&saved, &session.query.borrow(), session.tool.get(), session.pinned_only.get()).1
+            template_results(
+                &saved,
+                &session.query.borrow(),
+                session.tool.get(),
+                session.pinned_only.get(),
+                session.usage.get(),
+            )
+            .1
         };
         let of_three = |n| Some(lumora_core::i18n::trf(Msg::TemplateResultCount, &[&n, &3]));
         first.query.replace("Review".into());
@@ -2237,8 +2508,13 @@ mod tests {
         let mut updated = saved.clone();
         assert!(updated.remove(2));
         second.refresh(&saved, &updated);
-        let (_, title) =
-            template_results(&updated, &second.query.borrow(), second.tool.get(), second.pinned_only.get());
+        let (_, title, _) = template_results(
+            &updated,
+            &second.query.borrow(),
+            second.tool.get(),
+            second.pinned_only.get(),
+            second.usage.get(),
+        );
         assert_eq!(title, Some(lumora_core::i18n::trf(Msg::TemplateResultCount, &[&0, &2])));
     }
 
@@ -2781,7 +3057,7 @@ mod tests {
             ("Frame", true, false, true),
             ("Missing", false, false, false),
         ] {
-            let groups = filtered_template_groups(&saved, query, None, pinned);
+            let (groups, _) = filtered_template_groups(&saved, query, None, pinned, TemplateUsageFilter::default());
             assert_eq!(template_action_visible(set, &groups, &saved), can_set);
             assert_eq!(template_action_visible(clear, &groups, &saved), can_clear);
         }
