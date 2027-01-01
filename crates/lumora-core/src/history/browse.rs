@@ -17,6 +17,56 @@ pub struct TagChange {
     pub to: Option<String>,
 }
 
+/// Window-local display order. The shared snapshot stays in index order
+/// for retention, background OCR and other consumers of snapshot positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistorySort {
+    #[default]
+    NewestFirst,
+    OldestFirst,
+    FileName,
+}
+
+impl HistorySort {
+    pub const ALL: [Self; 3] = [Self::NewestFirst, Self::OldestFirst, Self::FileName];
+
+    pub fn msg(self) -> Msg {
+        match self {
+            Self::NewestFirst => Msg::HistorySortNewest,
+            Self::OldestFirst => Msg::HistorySortOldest,
+            Self::FileName => Msg::HistorySortFileName,
+        }
+    }
+
+    // Snapshot position breaks ties independently of the previous display
+    // order. Only the displayed basename participates in the name comparison.
+    fn name_key(items: &[HistoryItem], i: usize) -> (String, usize) {
+        (items[i].file_name_lossy().to_lowercase(), i)
+    }
+
+    fn order(self, hits: &mut [usize], items: &[HistoryItem]) {
+        match self {
+            Self::NewestFirst => hits.sort_unstable(),
+            Self::OldestFirst => hits.sort_unstable_by_key(|&i| (items[i].created_at, i)),
+            Self::FileName => hits.sort_by_cached_key(|&i| Self::name_key(items, i)),
+        }
+    }
+
+    // OCR changes membership, never the sort key. Insert/remove in the
+    // active order so focus can be mapped back through the batch's edits.
+    fn locate(self, hits: &[usize], items: &[HistoryItem], position: usize) -> Result<usize, usize> {
+        match self {
+            Self::NewestFirst => hits.binary_search(&position),
+            Self::OldestFirst => {
+                hits.binary_search_by_key(&(items[position].created_at, position), |&i| (items[i].created_at, i))
+            }
+            Self::FileName => {
+                hits.binary_search_by_key(&Self::name_key(items, position), |&i| Self::name_key(items, i))
+            }
+        }
+    }
+}
+
 /// A single additional restriction. Unlike Text only, With OCR keeps
 /// filename matches in the search results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -330,6 +380,7 @@ pub struct HistorySearch {
     filters: HistoryFilters,
     time_bounds: Option<(u64, u64)>,
     terms: Vec<String>,
+    sort: HistorySort,
     hits: Vec<usize>,
     ocr_changes: Vec<OcrChange>,
     // A primary path identifies one capture in HistoryIndex. Only hits can
@@ -348,6 +399,21 @@ impl HistorySearch {
         search
     }
 
+    pub fn sort(&self) -> HistorySort {
+        self.sort
+    }
+
+    /// Reorder all pages without changing filters or checked paths.
+    pub fn set_sort(&mut self, sort: HistorySort) -> bool {
+        if self.sort == sort {
+            return false;
+        }
+        self.sort = sort;
+        self.ocr_changes.clear();
+        sort.order(&mut self.hits, &self.items);
+        true
+    }
+
     fn rescan(&mut self) {
         self.ocr_changes.clear();
         self.hits.clear();
@@ -361,13 +427,14 @@ impl HistorySearch {
             && !self.has_query()
         {
             self.hits.extend(0..self.items.len());
-            return;
-        }
-        self.hits.extend(
-            self.items.iter().enumerate().filter_map(|(i, item)| {
+        } else {
+            self.hits.extend(self.items.iter().enumerate().filter_map(|(i, item)| {
                 matches_result(item, &self.filters, self.time_bounds, &self.terms).then_some(i)
-            }),
-        );
+            }));
+        }
+        if self.sort != HistorySort::NewestFirst {
+            self.sort.order(&mut self.hits, &self.items);
+        }
     }
 
     /// Count every page before applying the selected segment. Favorites can
@@ -564,12 +631,15 @@ impl HistorySearch {
         }
         // Use snapshot slots when a sparse selection fits in the cache.
         // For dense hits (0..rows.len()), row and snapshot slots coincide.
-        let by_item = rows.last().is_some_and(|&i| i >= rows.len() && i < keys.len());
+        // The packed-key optimizations below require increasing snapshot
+        // indices. Other orders cache by display slot and verify its tag.
+        let in_index_order = self.sort == HistorySort::NewestFirst;
+        let by_item = in_index_order && rows.last().is_some_and(|&i| i >= rows.len() && i < keys.len());
         drop(keys);
 
         let mut common_prefix = None;
         let mut next_packed = 0;
-        let mut can_spread = !by_item && previous_len > 0;
+        let mut can_spread = in_index_order && !by_item && previous_len > 0;
         rows.iter().enumerate().map(move |(row, &i)| {
             let item = &self.items[i];
             let mut keys = self.thumbnail_keys.borrow_mut();
@@ -583,7 +653,7 @@ impl HistorySearch {
             }
             // Sparse results can extend past the cache. Pack them in
             // grid order, reclaiming any original key before hashing.
-            if slot < i {
+            if in_index_order && slot < i {
                 if let Some(key) = cached(i) {
                     keys.swap(slot, i);
                     return (item, key);
@@ -640,10 +710,10 @@ impl HistorySearch {
             // Re-evaluate the current combination at delivery time. Backfill
             // can add a text hit or remove a previously checked blank row.
             let matches = matches_result(item, &self.filters, self.time_bounds, &self.terms);
-            match (matches, self.hits.binary_search(&position)) {
+            match (matches, self.sort.locate(&self.hits, items, position)) {
                 (false, Ok(slot)) => {
                     self.hits.remove(slot);
-                    self.selected.remove(&item.path);
+                    self.selected.remove(&items[position].path);
                     self.ocr_changes.push(OcrChange::Remove { slot, position });
                 }
                 (true, Err(slot)) => {
@@ -929,6 +999,7 @@ impl HistorySearch {
         }
         let mut next = Self {
             items,
+            sort: self.sort,
             filters: std::mem::take(&mut self.filters),
             time_bounds,
             terms: std::mem::take(&mut self.terms),
@@ -950,7 +1021,7 @@ impl HistorySearch {
     fn same_visible_cells(&self, next: &Self, limit: usize) -> bool {
         // When both result sets include every item, compare the snapshots
         // directly instead of resolving two indices per cell.
-        if self.len() == self.items.len() && next.len() == next.items.len() {
+        if self.sort == HistorySort::NewestFirst && self.len() == self.items.len() && next.len() == next.items.len() {
             self.items.iter().zip(next.items.iter()).take(limit).all(|(a, b)| same_cell(a, b))
         } else {
             self.iter().zip(next.iter()).take(limit).all(|(a, b)| same_cell(a, b))
@@ -970,6 +1041,10 @@ impl HistorySearch {
 
     // Use the hit count only to guess the alignment, never to identify a key.
     fn reuse_thumbnail_keys(&mut self, previous: &mut Self, limit: usize, same_cells: bool) {
+        // Prefix alignment and binary search assume newest-first snapshots.
+        if self.sort != HistorySort::NewestFirst {
+            return;
+        }
         let mut keys = std::mem::take(previous.thumbnail_keys.get_mut());
         let count = keys.len().min(limit).min(self.len());
         if count == 0 {
@@ -1399,6 +1474,114 @@ mod tests {
     // Synthetic UTC+05:30 dates keep local midnight distinct from UTC midnight.
     fn local_midnight(t: u64) -> HistoryDay {
         HistoryDay::fixed_offset(t, 19_800)
+    }
+
+    #[test]
+    fn sort_keeps_snapshot_ties_and_thumbnail_identities_across_filter_changes() {
+        let items = Rc::new(vec![
+            timed_item("z/alpha.png", ItemKind::Screenshot, 40),
+            timed_item("a/Zebra.png", ItemKind::Screenshot, 30),
+            timed_item("y/Alpha.png", ItemKind::Screenshot, 30),
+            timed_item("x/alpha.png", ItemKind::Screenshot, 20),
+            timed_item("b/Beta.png", ItemKind::Screenshot, 10),
+        ]);
+        let original = items.as_ref().clone();
+        let mut search = HistorySearch::new(items.clone(), Filter::All, "");
+        search.set_selected(3, true);
+        let checked = search.selected().clone();
+        assert_eq!(search.sort(), HistorySort::NewestFirst);
+        for (sort, expected) in [
+            (HistorySort::OldestFirst, [4, 3, 1, 2, 0]),
+            (HistorySort::FileName, [0, 2, 3, 4, 1]),
+            (HistorySort::NewestFirst, [0, 1, 2, 3, 4]),
+        ] {
+            assert!(search.set_sort(sort));
+            assert!(!search.set_sort(sort));
+            assert_eq!(search.selected(), &checked);
+            assert_eq!(items.as_ref(), &original);
+            assert!(search.can_patch_ocr(&items));
+            assert_eq!(search.hits, expected);
+            for limit in [2, 5, 1, 4] {
+                for (row, (item, key)) in search.thumbnail_rows(limit).enumerate() {
+                    assert_eq!(item, &items[expected[row]]);
+                    assert_eq!(key.as_ref(), item.thumb_key());
+                    assert_eq!(search.get(row), Some(item));
+                }
+            }
+            search.set_query("alpha");
+            assert_eq!(search.hits, expected.into_iter().filter(|&i| [0, 2, 3].contains(&i)).collect::<Vec<_>>());
+            assert!(search.thumbnail_rows(3).all(|(row, key)| key.as_ref() == row.thumb_key()));
+            search.set_query("a");
+            assert_eq!(search.hits, expected);
+            search.reset_filters();
+            assert_eq!(search.hits, expected);
+            assert_eq!(search.sort(), sort);
+            search.set_selected(expected.iter().position(|&i| i == 3).unwrap(), true);
+        }
+    }
+
+    #[test]
+    fn sorted_refresh_compares_the_displayed_page_even_when_all_items_match() {
+        let mut data = vec![
+            timed_item("z.png", ItemKind::Screenshot, 30),
+            timed_item("q.png", ItemKind::Screenshot, 20),
+            timed_item("a.png", ItemKind::Screenshot, 10),
+        ];
+        for sort in [HistorySort::FileName, HistorySort::OldestFirst] {
+            let mut search = HistorySearch::new(Rc::new(data.clone()), Filter::All, "");
+            search.set_sort(sort);
+            search.set_selected(0, true);
+            search.set_selected(2, true);
+            assert_eq!(search.thumbnail_rows(1).next().unwrap().0, &data[2]);
+            data[2].favorite = !data[2].favorite;
+            assert!(search.replace_items(Rc::new(data.clone()), 1));
+            assert_eq!(search.get(0), Some(&data[2]));
+            data[0].favorite = !data[0].favorite;
+            assert!(!search.replace_items(Rc::new(data.clone()), 1));
+            assert_eq!(search.get(2), Some(&data[0]));
+            assert_eq!(search.selected().len(), 2);
+            assert_eq!(search.sort(), sort);
+            assert!(search.thumbnail_rows(3).all(|(row, key)| key.as_ref() == row.thumb_key()));
+        }
+    }
+
+    #[test]
+    fn sorted_ocr_patches_match_fresh_results_and_restore_pre_batch_focus() {
+        for sort in HistorySort::ALL {
+            for status in [HistoryStatus::WithOcr, HistoryStatus::WithoutOcr] {
+                let mut index = HistoryIndex::default();
+                for (i, name) in ["z.png", "a.png", "mid.png", "b.png", "y.png"].iter().enumerate() {
+                    let mut row = timed_item(name, ItemKind::Screenshot, 100 - i as u64);
+                    if i == 2 {
+                        row.ocr_text = Some("existing".into());
+                    }
+                    index.items.push(row);
+                }
+                let mut snapshot = Rc::new(index.items.clone());
+                let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "");
+                search.set_status(status);
+                search.set_all_selected(true);
+                let updates = [4, 0, 1].map(|i| (i, index.items[i].clone(), "new".to_owned())).to_vec();
+                let (_, patch) = index.backfill_ocr_batch(updates, search.can_patch_ocr(&snapshot));
+                // The worker started before the user changed the order.
+                search.set_sort(sort);
+                let before: Vec<_> = search.iter().map(|row| row.path.clone()).collect();
+                assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+                for (i, path) in before.iter().enumerate() {
+                    assert_eq!(&search.get_before_ocr(i).unwrap().path, path);
+                }
+                let mut fresh = HistorySearch::new(snapshot.clone(), Filter::All, "");
+                fresh.set_sort(sort);
+                fresh.set_status(status);
+                assert!(search.iter().eq(fresh.iter()));
+                assert_eq!(search.quick_filter_counts(), fresh.quick_filter_counts());
+                let survivor = if status == HistoryStatus::WithOcr { "mid.png" } else { "b.png" };
+                assert_eq!(search.selected(), &HashSet::from([PathBuf::from(survivor)]));
+                assert!(search.replace_items(snapshot.clone(), 2));
+                assert_eq!(search.sort(), sort);
+                assert_eq!(search.get_before_ocr(0), search.get(0));
+            }
+        }
     }
 
     #[test]

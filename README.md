@@ -62,6 +62,8 @@ Press **⌥⇧H** to browse saved screenshots, recordings and editable documents
 
 Counts for **Quick filter**, **Tag status** and **OCR length** cover every page and honor the other filters. For a weekly review, combine **This week** with **Long text** and choose **Saved Filters → Save Current Filters…**. Lumora saves the query and filters and recalculates the dates each time you apply them. You can rename or delete a saved filter, or use **Clear Filters** to reset the current view.
 
+Use **Sort by** beside **Tag status** to switch from **Newest first** (the default) to **Oldest first** or **File name A–Z**. File names are compared without directories or case differences. Sorting applies across all pages and keeps filter counts and checked items intact. Checked Markdown and JSON lists, copied OCR text, Markdown exports and the file export queue follow the order shown when you click. Clearing or applying filters keeps the current sort order.
+
 ### Copy text or export files
 
 | What you need | Action |

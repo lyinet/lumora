@@ -25,7 +25,8 @@ use std::rc::{Rc, Weak};
 use lumora_core::geometry::Rect;
 use lumora_core::history::{
     Filter, Grid, HistoryDay, HistoryFilters, HistoryItem, HistoryOcrLength, HistoryOverview, HistorySearch,
-    HistoryStats, HistoryStatus, HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch, TagChange, ThumbnailCache,
+    HistorySort, HistoryStats, HistoryStatus, HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch, TagChange,
+    ThumbnailCache,
 };
 use lumora_core::i18n::{language, tr, trf, Language, Msg};
 use objc2::rc::Retained;
@@ -194,6 +195,8 @@ struct State {
     count: Retained<NSTextField>,
     type_filter: Retained<NSSegmentedControl>,
     time_range: Retained<NSPopUpButton>,
+    sort_label: Retained<NSTextField>,
+    sort_menu: Retained<NSPopUpButton>,
     status_label: Retained<NSTextField>,
     status_filter: Retained<NSSegmentedControl>,
     tag_status_label: Retained<NSTextField>,
@@ -235,6 +238,8 @@ struct State {
     tiles: RefCell<Vec<Tile>>,
     /// Cells shown (a multiple of [`PAGE`]).
     limit: Cell<usize>,
+    /// Callbacks that address a row by position belong to one grid only.
+    grid_revision: Cell<u64>,
     loading: Cell<bool>,
     /// Eligible items after retention protections, and the age threshold in days.
     expired: Cell<(usize, u64)>,
@@ -762,6 +767,34 @@ impl State {
         popup.setAccessibilityHelp(Some(&help));
     }
 
+    fn configure_sort(&self) {
+        let label = NSString::from_str(tr(Msg::HistorySortLabel));
+        self.sort_label.setStringValue(&label);
+        self.sort_menu.setAccessibilityLabel(Some(&label));
+        let help = NSString::from_str(tr(Msg::HistorySortHelp));
+        self.sort_menu.setToolTip(Some(&help));
+        self.sort_menu.setAccessibilityHelp(Some(&help));
+        self.sort_menu.removeAllItems();
+        let selected = self.search.borrow().sort();
+        for (index, sort) in HistorySort::ALL.into_iter().enumerate() {
+            self.sort_menu.addItemWithTitle(&NSString::from_str(tr(sort.msg())));
+            if sort == selected {
+                self.sort_menu.selectItemAtIndex(index as isize);
+            }
+        }
+    }
+
+    fn update_sort(self: &Rc<Self>) {
+        // Read the live menu, never a queued index from a previous choice.
+        let index = self.sort_menu.indexOfSelectedItem();
+        let Some(&sort) = HistorySort::ALL.get(index as usize) else { return };
+        let previous = self.item_at(self.focused_index());
+        if self.search.borrow_mut().set_sort(sort) {
+            // No filter or date refresh. Keep counts, loaded pages and checked paths.
+            self.rebuild_grid(previous.map(|(index, path)| self.restored_index(index, &path)));
+        }
+    }
+
     fn update_time_range(self: &Rc<Self>, range: HistoryTimeRange) {
         let previous = self.item_at(self.focused_index());
         let (now, local_day) = local_clock();
@@ -780,6 +813,19 @@ impl State {
         let overview = self.search.borrow().overview(now, local_day);
         self.show_overview(overview);
         self.rebuild_grid(previous.map(|(index, path)| self.restored_index(index, &path)));
+    }
+
+    fn toggle_cell(&self, revision: u64, index: usize, selected: bool) {
+        if self.grid_revision.get() == revision {
+            self.toggle_selection(index, selected);
+        }
+    }
+
+    fn show_more(self: &Rc<Self>, revision: u64) {
+        if self.grid_revision.get() == revision && self.limit.get() < self.search.borrow().len() {
+            self.limit.set(self.limit.get().saturating_add(PAGE));
+            self.rebuild();
+        }
     }
 
     fn toggle_selection(&self, index: usize, selected: bool) {
@@ -822,11 +868,16 @@ impl State {
         self.update_selection_summary(&visible);
     }
 
-    fn export_selection(&self) {
-        let paths = self.search.borrow().selected().clone();
-        if !paths.is_empty() {
-            self.emit(HistoryAction::ExportMany(paths));
+    fn export_selection(self: &Rc<Self>) {
+        self.refresh_overview();
+        let search = self.search.borrow();
+        let count = search.selected().len();
+        if count == 0 {
+            return;
         }
+        let sources: Vec<_> = search.checked_items().filter_map(lumora_core::export::ExportSource::from_item).collect();
+        drop(search);
+        self.emit(HistoryAction::ExportMany { skipped: count - sources.len(), sources });
     }
 
     fn set_favorites(self: &Rc<Self>) {
@@ -865,9 +916,10 @@ impl State {
     }
 
     fn copy_selected_ocr(self: &Rc<Self>) {
+        let clipboard = lumora_capture::clipboard::change_count();
         self.refresh_overview();
         let list = self.search.borrow().selected_ocr_list();
-        self.emit(HistoryAction::CopySelectedOcr(list, language()));
+        self.emit(HistoryAction::CopySelectedOcr(list, language(), clipboard));
     }
 
     fn copy_selected_json(self: &Rc<Self>) {
@@ -881,17 +933,22 @@ impl State {
         self.emit(HistoryAction::CopySelectedJson(list, clipboard));
     }
 
+    fn copy_ocr_markdown(self: &Rc<Self>) {
+        let clipboard = lumora_capture::clipboard::change_count();
+        self.ocr_selection_action(|rows| HistoryAction::CopyOcrMarkdown(rows, clipboard));
+    }
+
     fn export_ocr_selection(self: &Rc<Self>) {
         if !self.ocr_export_busy.get() {
             self.ocr_selection_action(HistoryAction::ExportOcrMarkdown);
         }
     }
 
-    fn ocr_selection_action(self: &Rc<Self>, action: fn(HashSet<PathBuf>) -> HistoryAction) {
+    fn ocr_selection_action(self: &Rc<Self>, action: impl FnOnce(lumora_core::history::CheckedOcr) -> HistoryAction) {
         self.refresh_overview();
-        let paths = self.search.borrow().ocr_selection().cloned();
-        if let Some(paths) = paths {
-            self.emit(action(paths));
+        let rows = self.search.borrow().checked_ocr();
+        if let Some(rows) = rows {
+            self.emit(action(rows));
         }
     }
 
@@ -934,6 +991,8 @@ impl State {
 
     // The caller has already refreshed the overview and its time bounds.
     fn rebuild_grid(self: &Rc<Self>, focus: Option<usize>) {
+        let revision = self.grid_revision.get().wrapping_add(1);
+        self.grid_revision.set(revision);
         let visible = self.search.borrow();
         self.update_selection_controls(&visible);
         let mtm = self.mtm;
@@ -974,10 +1033,9 @@ impl State {
             let file_name = item.file_name_lossy();
             let weak = Rc::downgrade(self);
             let selection_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
-                let checked =
-                    sender.downcast_ref::<NSButton>().is_some_and(|button| button.state() == NSControlStateValueOn);
+                let Some(button) = sender.downcast_ref::<NSButton>() else { return };
                 if let Some(s) = weak.upgrade() {
-                    s.toggle_selection(i, checked);
+                    s.toggle_cell(revision, i, button.state() == NSControlStateValueOn);
                 }
             });
             // SAFETY: the target is kept alive by `cell_targets`.
@@ -1150,15 +1208,15 @@ impl State {
         if more {
             let weak = Rc::downgrade(self);
             let t = ActionTarget::new(mtm, move |_| {
-                if let Some(s) = weak.upgrade() {
-                    // Defer: the button is removed while rebuilding.
-                    let s2 = s.clone();
-                    crate::util::schedule_timer(0.0, false, move || {
-                        s2.limit.set(s2.limit.get() + PAGE);
-                        s2.rebuild();
-                        false
-                    });
-                }
+                // The button disappears during rebuild. Ignore repeated clicks
+                // and timers from a grid that has since been sorted or replaced.
+                let weak = weak.clone();
+                crate::util::schedule_timer(0.0, false, move || {
+                    if let Some(s) = weak.upgrade() {
+                        s.show_more(revision);
+                    }
+                    false
+                });
             });
             // SAFETY: target kept alive in `cell_targets`.
             let b = unsafe {
@@ -1401,29 +1459,31 @@ impl HistoryWindow {
         }
         content.addSubview(&search);
 
-        // Give each status row the full width for localized counts.
-        let add_status_row = |y: f64, title: Msg, labels: &[Retained<NSString>], target: &ActionTarget| {
-            let label = NSTextField::labelWithString(&NSString::from_str(tr(title)), mtm);
-            label.setFrame(cg_rect(Rect::new(PAD, y + 9.0, 90.0, 18.0)));
-            label.setAutoresizingMask(top_pin);
-            content.addSubview(&label);
-            // SAFETY: the window retains the action targets in _bar_targets.
-            let control = unsafe {
-                NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
-                    &NSArray::from_retained_slice(labels),
-                    NSSegmentSwitchTracking::SelectOne,
-                    Some(target),
-                    Some(ActionTarget::action()),
-                    mtm,
-                )
+        // The three-segment tag row leaves space for sorting without
+        // widening the top toolbar or reducing the height of the grid.
+        let add_status_row =
+            |y: f64, title: Msg, labels: &[Retained<NSString>], target: &ActionTarget, trailing: f64| {
+                let label = NSTextField::labelWithString(&NSString::from_str(tr(title)), mtm);
+                label.setFrame(cg_rect(Rect::new(PAD, y + 9.0, 90.0, 18.0)));
+                label.setAutoresizingMask(top_pin);
+                content.addSubview(&label);
+                // SAFETY: the window retains the action targets in _bar_targets.
+                let control = unsafe {
+                    NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                        &NSArray::from_retained_slice(labels),
+                        NSSegmentSwitchTracking::SelectOne,
+                        Some(target),
+                        Some(ActionTarget::action()),
+                        mtm,
+                    )
+                };
+                let x = PAD + 100.0;
+                control.setSegmentDistribution(NSSegmentDistribution::FillEqually);
+                control.setFrame(cg_rect(Rect::new(x, y + 5.0, w - x - PAD - trailing, 26.0)));
+                control.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
+                content.addSubview(&control);
+                (label, control)
             };
-            let x = PAD + 100.0;
-            control.setSegmentDistribution(NSSegmentDistribution::FillEqually);
-            control.setFrame(cg_rect(Rect::new(x, y + 5.0, w - x - PAD, 26.0)));
-            control.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
-            content.addSubview(&control);
-            (label, control)
-        };
         let slot = filter_target_slot.clone();
         let status_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
             let Some(s) = slot.borrow().upgrade() else { return };
@@ -1434,7 +1494,8 @@ impl HistoryWindow {
         });
         let status_y = h - BAR - OVERVIEW_H - STATUS_H;
         let labels = HistoryStatus::ALL.map(|status| NSString::from_str(&trf(status.msg(), &[&0])));
-        let (status_label, status_filter) = add_status_row(status_y, Msg::HistoryStatusLabel, &labels, &status_target);
+        let (status_label, status_filter) =
+            add_status_row(status_y, Msg::HistoryStatusLabel, &labels, &status_target, 0.0);
 
         let slot = filter_target_slot.clone();
         let tag_status_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
@@ -1445,8 +1506,35 @@ impl HistoryWindow {
             }
         });
         let labels = HistoryTagStatus::ALL.map(|status| NSString::from_str(&trf(status.msg(), &[&0])));
+        let tag_y = status_y - STATUS_H;
+        let sort_w = 152.0;
+        let label_w = 68.0;
         let (tag_status_label, tag_status_filter) =
-            add_status_row(status_y - STATUS_H, Msg::HistoryTagStatusLabel, &labels, &tag_status_target);
+            add_status_row(tag_y, Msg::HistoryTagStatusLabel, &labels, &tag_status_target, 12.0 + label_w + sort_w);
+
+        let slot = filter_target_slot.clone();
+        let sort_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = slot.borrow().upgrade() {
+                s.update_sort();
+            }
+        });
+        let sort_x = w - PAD - sort_w;
+        let sort_label = NSTextField::labelWithString(&NSString::from_str(tr(Msg::HistorySortLabel)), mtm);
+        sort_label.setFrame(cg_rect(Rect::new(sort_x - label_w, tag_y + 9.0, label_w, 18.0)));
+        sort_label.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
+        content.addSubview(&sort_label);
+        let sort_menu = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(mtm),
+            cg_rect(Rect::new(sort_x, tag_y + 3.0, sort_w, 30.0)),
+            false,
+        );
+        // SAFETY: the window retains this target in _bar_targets.
+        unsafe {
+            sort_menu.setTarget(Some(&sort_target));
+            sort_menu.setAction(Some(ActionTarget::action()));
+        }
+        sort_menu.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
+        content.addSubview(&sort_menu);
 
         let slot = filter_target_slot.clone();
         let ocr_length_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
@@ -1458,7 +1546,7 @@ impl HistoryWindow {
         });
         let labels = HistoryOcrLength::ALL.map(|length| NSString::from_str(&trf(length.msg(), &[&0])));
         let (ocr_length_label, ocr_length_filter) =
-            add_status_row(status_y - 2.0 * STATUS_H, Msg::HistoryOcrLengthLabel, &labels, &ocr_length_target);
+            add_status_row(status_y - 2.0 * STATUS_H, Msg::HistoryOcrLengthLabel, &labels, &ocr_length_target, 0.0);
 
         // The tag filter stays reachable even if a search returns no rows.
         let saved_filters = saved_filters::SavedFilterControls::new(mtm, &filter_target_slot, &content, h - TOOLBAR);
@@ -1600,9 +1688,7 @@ impl HistoryWindow {
 
         let (copy_list, copy_list_target) = list_button(Msg::HistoryCopyList, State::copy_favorite_list);
         let list_w = localized_button_width(&copy_list, Msg::HistoryCopyList);
-        let (ocr_copy_selected, ocr_copy_target) = list_button(Msg::HistoryCopyOcr, |s| {
-            s.ocr_selection_action(HistoryAction::CopyOcrMarkdown);
-        });
+        let (ocr_copy_selected, ocr_copy_target) = list_button(Msg::HistoryCopyOcr, State::copy_ocr_markdown);
         let ocr_copy_w = localized_button_width(&ocr_copy_selected, Msg::HistoryCopyOcr);
         let (selected_ocr_list_copy, selected_ocr_target) =
             list_button(Msg::HistoryCopySelectedOcr, State::copy_selected_ocr);
@@ -1813,6 +1899,8 @@ impl HistoryWindow {
             count,
             type_filter: seg,
             time_range,
+            sort_label,
+            sort_menu,
             status_label,
             status_filter,
             tag_status_label,
@@ -1852,6 +1940,7 @@ impl HistoryWindow {
             saved_filters,
             tiles: RefCell::new(Vec::new()),
             limit: Cell::new(PAGE),
+            grid_revision: Cell::new(0),
             loading: Cell::new(true),
             expired: Cell::new((0, 0)),
             grid_content: Cell::new(CGSize::new(0.0, 0.0)),
@@ -1863,6 +1952,7 @@ impl HistoryWindow {
             _bar_targets: RefCell::new(vec![
                 filter_target,
                 time_range_target,
+                sort_target,
                 status_target,
                 tag_status_target,
                 ocr_length_target,
@@ -1889,6 +1979,7 @@ impl HistoryWindow {
             dates,
         });
         state.sync_filter_checkboxes();
+        state.configure_sort();
         *content.ivars().borrow_mut() = Rc::downgrade(&state);
         *filter_target_slot.borrow_mut() = Rc::downgrade(&state);
         *delegate.ivars().state.borrow_mut() = Rc::downgrade(&state);
@@ -1916,6 +2007,7 @@ impl HistoryWindow {
     pub fn relabel(&self) {
         self.state.tags.relabel(&self.state.search.borrow());
         self.state.sync_filter_checkboxes();
+        self.state.configure_sort();
         State::configure_time_range(&self.state.time_range, self.state.search.borrow().time_range());
         self.state.empty_reset.setTitle(&NSString::from_str(tr(Msg::HistoryShowAllCaptures)));
         self.state.empty_reset.sizeToFit();

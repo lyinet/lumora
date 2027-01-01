@@ -3,7 +3,7 @@
 
 use lumora_core::history::{
     self, FileMeta, Filter, HistoryDay, HistoryFilters, HistoryItem, HistoryOcrLength, HistoryOverview, HistorySearch,
-    HistoryStats, HistoryStatus, HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch,
+    HistorySort, HistoryStats, HistoryStatus, HistoryTagStatus, HistoryTimeRange, ItemKind, OcrPatch,
 };
 use lumora_core::i18n::{language, set_language, tr, trf, Language, Msg};
 use std::cell::{Cell, RefCell};
@@ -99,6 +99,9 @@ struct Control {
 }
 impl Control {
     fn sizeToFit(&self) {}
+    fn indexOfSelectedItem(&self) -> isize {
+        self.selected.get()
+    }
     fn setLabel_forSegment(&self, title: &NSString, index: isize) {
         let mut labels = self.items.borrow_mut();
         if labels.len() <= index as usize {
@@ -172,6 +175,9 @@ struct State {
     search_field: Control,
     type_filter: Control,
     time_range: Control,
+    sort_label: Control,
+    sort_menu: Control,
+    grid_revision: Cell<u64>,
     status_label: Control,
     status_filter: Control,
     tag_status_label: Control,
@@ -209,9 +215,11 @@ struct State {
     clicked: Cell<Language>,
     list: RefCell<Option<history::FavoriteList>>,
     filtered_ocr: RefCell<Option<history::FilteredOcrList>>,
-    selected_ocr: RefCell<Option<history::SelectedOcrList>>,
+    selected_ocr_event: RefCell<Option<HistoryAction>>,
     json_event: RefCell<Option<HistoryAction>>,
-    ocr: RefCell<Option<HashSet<PathBuf>>>,
+    ocr_event: RefCell<Option<HistoryAction>>,
+    ocr_export: RefCell<Option<history::CheckedOcr>>,
+    file_export: RefCell<Option<HistoryAction>>,
     focus: Cell<Option<usize>>,
     redraws: Cell<usize>,
 }
@@ -223,6 +231,7 @@ impl State {
         self.focus.get()
     }
     fn rebuild_grid(&self, focus: Option<usize>) {
+        self.grid_revision.set(self.grid_revision.get().wrapping_add(1));
         self.redraws.set(self.redraws.get() + 1);
         self.focus.set(focus);
         self.update_selection_controls(&self.search.borrow());
@@ -238,16 +247,15 @@ impl State {
                 self.clicked.set(lang);
                 self.filtered_ocr.replace(Some(list));
             }
-            HistoryAction::CopySelectedOcr(list, lang) => {
-                self.clicked.set(lang);
-                self.selected_ocr.replace(Some(list));
-            }
+            HistoryAction::CopySelectedOcr(..) => *self.selected_ocr_event.borrow_mut() = Some(action),
             HistoryAction::CopySelectedJson(..) => *self.json_event.borrow_mut() = Some(action),
             HistoryAction::CopyFavoriteList(list, lang) => {
                 self.clicked.set(lang);
                 *self.list.borrow_mut() = Some(list);
             }
-            HistoryAction::CopyOcrMarkdown(paths) => *self.ocr.borrow_mut() = Some(paths),
+            HistoryAction::CopyOcrMarkdown(..) => *self.ocr_event.borrow_mut() = Some(action),
+            HistoryAction::ExportOcrMarkdown(rows) => *self.ocr_export.borrow_mut() = Some(rows),
+            HistoryAction::ExportMany { .. } => *self.file_export.borrow_mut() = Some(action),
             HistoryAction::StoreFilters { previous, updated } => {
                 assert_eq!(*self.saved_filters.saved.borrow(), previous);
                 self.saved_filters.saved.replace(updated);
@@ -284,6 +292,7 @@ fn window(range: HistoryTimeRange, times: &[u64]) -> Rc<State> {
     search.set_all_selected(true);
     let state = Rc::new(State { search: RefCell::new(search), limit: Cell::new(PAGE), ..Default::default() });
     State::configure_time_range(&state.time_range, range);
+    state.configure_sort();
     state.tags.relabel(&state.search.borrow());
     state.refresh_overview();
     state
@@ -1088,8 +1097,8 @@ fn calendar_rollover_replaces_equal_counts_and_rechecks_actions_before_the_next_
         NOW.with(|n| n.set(APRIL - 1));
         let s = window(range, &[APRIL - 1]);
         NOW.with(|n| n.set(APRIL));
-        s.ocr_selection_action(HistoryAction::CopyOcrMarkdown);
-        assert!(s.ocr.borrow().is_none());
+        s.copy_ocr_markdown();
+        assert!(s.ocr_event.borrow().is_none());
         assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoFilterMatches));
         assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&0]));
         assert!(s.clear_filters.hidden.get() && !s.empty_reset.hidden.get());
@@ -1138,9 +1147,11 @@ fn list_copy_does_not_use_yesterdays_selection_before_the_timer_ticks() {
 fn ocr_copy_only_keeps_selected_paths_that_still_match_before_the_timer_ticks() {
     let state = window(HistoryTimeRange::Last7Days, &[MIDNIGHT - 1, MIDNIGHT - 7 * 86400]);
     NOW.with(|n| n.set(MIDNIGHT));
-    state.ocr_selection_action(HistoryAction::CopyOcrMarkdown);
-    let remaining = state.search.borrow().get(0).unwrap().path.clone();
-    assert_eq!(state.ocr.take().unwrap(), HashSet::from([remaining]));
+    state.copy_ocr_markdown();
+    let HistoryAction::CopyOcrMarkdown(rows, _) = state.ocr_event.take().unwrap() else { panic!() };
+    let report = rows.export(Language::En).unwrap();
+    assert_eq!((report.exported, report.skipped), (0, 1));
+    assert!(report.markdown.contains(&format!("{}.png", MIDNIGHT - 1)));
     assert!(state.ocr_copy_selected.enabled.get());
 }
 
@@ -1310,6 +1321,7 @@ struct History {
     window: Option<HistoryWindow>,
     copy_request: u64,
     ocr_export_request: u64,
+    pending_ocr_export: Option<u64>,
     generation: Arc<AtomicU64>,
     ocr_running: bool,
     snapshot: Rc<Vec<HistoryItem>>,
@@ -1326,6 +1338,8 @@ fn with_index<R>(shared: &SharedIndex, _: &Path, f: impl FnOnce(&mut HistoryInde
 }
 #[derive(Default)]
 struct App {
+    home: PathBuf,
+    mtm: (),
     settings: RefCell<Settings>,
     index_path: PathBuf,
     history: RefCell<History>,
@@ -1339,6 +1353,10 @@ enum Notice {
     Error(Msg),
 }
 impl App {
+    fn notify_text(&self, _: lumora_ui::toast::ToastKind, title: &'static str, detail: Option<&str>) {
+        self.notices.borrow_mut().push((title, detail.unwrap_or_default().to_owned()));
+    }
+
     fn refresh_history(&self) {
         panic!("unexpected scan in synthetic OCR test");
     }
@@ -1348,6 +1366,35 @@ impl App {
             Notice::Success(msg) => self.notices.borrow_mut().push((tr(msg), detail.unwrap_or_default())),
             Notice::Warning(msg) | Notice::Error(msg) => self.warnings.borrow_mut().push(tr(msg)),
         }
+    }
+}
+// The real export worker and request guards run against an in-memory file.
+thread_local! {
+    static EXPORTS: RefCell<Vec<String>> = RefCell::new(Vec::new());
+}
+impl Settings {
+    fn save_folder(&self, _: &Path) -> PathBuf {
+        "virtual".into()
+    }
+}
+mod lumora_ui {
+    pub mod toast {
+        pub enum ToastKind {
+            Success,
+        }
+    }
+    pub mod util {
+        use std::path::{Path, PathBuf};
+        pub fn choose_save_path(_: (), dir: &Path, _: &str, ext: &str) -> Option<PathBuf> {
+            Some(dir.join("history").with_extension(ext))
+        }
+    }
+}
+mod lumora_doc {
+    pub fn write_atomic(path: &std::path::Path, text: &[u8]) -> Result<(), ()> {
+        assert_eq!(path, std::path::Path::new("virtual/history.md"));
+        super::EXPORTS.with(|files| files.borrow_mut().push(String::from_utf8(text.to_vec()).unwrap()));
+        Ok(())
     }
 }
 mod lumora_capture {
@@ -2249,7 +2296,7 @@ fn failed_latest_write_cannot_be_replaced_by_an_older_success() {
 
 fn click_json(app: &App, state: &Rc<State>) {
     state.copy_selected_json();
-    app.dispatch_json(state.json_event.take().unwrap());
+    app.dispatch_checked_copy(state.json_event.take().unwrap());
 }
 
 #[test]
@@ -2281,7 +2328,7 @@ fn checked_json_freezes_distinct_paths_across_pages_and_counts_at_delivery() {
         s.copy_selected_json();
         assert_eq!(s.search.borrow().selected().len(), 2);
         s.update_query("absent");
-        app.dispatch_json(s.json_event.take().unwrap());
+        app.dispatch_checked_copy(s.json_event.take().unwrap());
         finish_work();
         set_language(delivery);
         deliver(&app, 0);
@@ -2395,7 +2442,7 @@ fn checked_json_respects_clipboard_changes_while_the_click_is_queued() {
         s.copy_selected_json();
         // The event sink queues the click. Another app can copy before drain_events.
         assert!(lumora_capture::clipboard::copy_text("external"));
-        app.dispatch_json(s.json_event.take().unwrap());
+        app.dispatch_checked_copy(s.json_event.take().unwrap());
         finish_work();
         deliver(&app, 0);
         assert_eq!(WRITES.with(|w| w.take()), ["external"]);
@@ -2514,7 +2561,7 @@ fn checked_ocr_click_freezes_only_checked_hits_across_pages_and_relabels_feedbac
         assert_eq!(s.search.borrow().selected().len(), 2);
         s.update_query("absent");
         set_language(delivery);
-        app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+        app.dispatch_checked_copy(s.selected_ocr_event.take().unwrap());
         finish_work();
         deliver(&app, 0);
         let writes = WRITES.with(|w| w.take());
@@ -2558,7 +2605,7 @@ fn checked_ocr_tracks_offscreen_reordering_then_clears_even_when_the_query_keeps
         assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&2]));
         assert_eq!(*s.selection_label.tip.borrow(), s.selection_label.stringValue());
         s.copy_selected_ocr();
-        app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+        app.dispatch_checked_copy(s.selected_ocr_event.take().unwrap());
         finish_work();
         deliver(&app, 0);
         WRITES.with(|w| {
@@ -2577,7 +2624,7 @@ fn checked_ocr_tracks_offscreen_reordering_then_clears_even_when_the_query_keeps
         assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&0]));
         assert_eq!(*s.selection_label.tip.borrow(), tr(Msg::HistoryOcrSelectHint));
         s.copy_selected_ocr();
-        app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+        app.dispatch_checked_copy(s.selected_ocr_event.take().unwrap());
         finish_work();
         deliver(&app, 0);
         assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedOcrNone)]);
@@ -2595,7 +2642,7 @@ fn checked_ocr_empty_click_warns_and_supersedes_older_work_even_if_selection_jus
             NOW.with(|n| n.set(MIDNIGHT - 1));
             let s = window(HistoryTimeRange::Today, &[MIDNIGHT - 1]);
             s.copy_selected_ocr();
-            app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+            app.dispatch_checked_copy(s.selected_ocr_event.take().unwrap());
             if expire {
                 NOW.with(|n| n.set(MIDNIGHT));
             } else {
@@ -2609,7 +2656,7 @@ fn checked_ocr_empty_click_warns_and_supersedes_older_work_even_if_selection_jus
             assert!(s.search.borrow().selected().is_empty());
             assert_eq!(*s.selected_ocr_list_copy.help.borrow(), tr(Msg::HistorySelectedOcrNone));
             assert_eq!(*s.selected_ocr_list_copy.tip.borrow(), tr(Msg::HistorySelectedOcrNone));
-            app.history_copy_selected_ocr(s.selected_ocr.take().unwrap(), s.clicked.get());
+            app.dispatch_checked_copy(s.selected_ocr_event.take().unwrap());
             finish_work();
             finish_work();
             deliver(&app, 1);
@@ -2627,7 +2674,7 @@ fn checked_ocr_can_copy_only_placeholders_and_respects_clipboard_and_window_chan
     let state = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
     let list = state.search.borrow().selected_ocr_list();
     for change in ["external", "closed", "failed", "success"] {
-        app.history_copy_selected_ocr(list.clone(), language());
+        app.history_copy_selected_ocr(list.clone(), language(), lumora_capture::clipboard::change_count());
         finish_work();
         match change {
             "external" => assert!(lumora_capture::clipboard::copy_text("external")),
@@ -2802,16 +2849,17 @@ fn ocr_and_overview_share_the_same_copy_guard() {
     let app = Rc::new(App::default());
     let mut data = rows(&[MIDNIGHT - 1]);
     data[0].ocr_text = Some("sample".into());
-    let paths = HashSet::from([data[0].path.clone()]);
-    app.history.borrow_mut().snapshot = Rc::new(data);
+    let mut search = HistorySearch::new(Rc::new(data), Filter::All, "");
+    search.set_all_selected(true);
+    let checked = search.checked_ocr().unwrap();
     let state = window(HistoryTimeRange::All, &[MIDNIGHT - 1]);
     let overview = state.refresh_overview();
     for latest_is_ocr in [true, false] {
         if latest_is_ocr {
             app.history_copy_overview(overview, language());
-            app.history_copy_ocr_markdown(paths.clone());
+            app.history_copy_ocr_markdown(checked.clone(), lumora_capture::clipboard::change_count());
         } else {
-            app.history_copy_ocr_markdown(paths.clone());
+            app.history_copy_ocr_markdown(checked.clone(), lumora_capture::clipboard::change_count());
             app.history_copy_overview(overview, language());
         }
         finish_work();
@@ -2835,13 +2883,20 @@ fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
     for action in [
         HistoryAction::CopyOverview(overview, language()),
         HistoryAction::CopyFilteredOcr(state.search.borrow().filtered_ocr_list(), language()),
-        HistoryAction::CopySelectedOcr(state.search.borrow().selected_ocr_list(), language()),
+        HistoryAction::CopySelectedOcr(
+            state.search.borrow().selected_ocr_list(),
+            language(),
+            lumora_capture::clipboard::change_count(),
+        ),
         HistoryAction::CopySelectedJson(
             state.search.borrow().selected_ocr_list(),
             lumora_capture::clipboard::change_count(),
         ),
         HistoryAction::CopyFavoriteList(list, language()),
-        HistoryAction::CopyOcrMarkdown(state.search.borrow().selected().clone()),
+        HistoryAction::CopyOcrMarkdown(
+            state.search.borrow().checked_ocr().unwrap(),
+            lumora_capture::clipboard::change_count(),
+        ),
         HistoryAction::CopyText("virtual/text.png".into()),
         HistoryAction::Copy("virtual/image.png".into()),
         HistoryAction::Closed,
@@ -2859,4 +2914,367 @@ fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
     app.events.borrow_mut().push(UiEvent::History(HistoryAction::NeedThumbnails(vec![])));
     deliver(&app, 0);
     assert_eq!(lumora_capture::clipboard::change_count(), 1);
+}
+
+fn choose_sort(s: &Rc<State>, sort: HistorySort) {
+    let index = HistorySort::ALL.iter().position(|&choice| choice == sort).unwrap();
+    s.sort_menu.selectItemAtIndex(index as isize);
+    s.update_sort();
+    assert_eq!(s.search.borrow().sort(), sort);
+}
+
+fn assert_name_order(text: &str, names: &[&str]) {
+    let mut rest = text;
+    for name in names {
+        rest = rest.split_once(name).unwrap_or_else(|| panic!("missing or out of order: {name}")).1;
+    }
+}
+
+#[test]
+fn history_sort_menu_keeps_loading_empty_and_zero_matches_in_every_language() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    assert_eq!(s.search.borrow().sort(), HistorySort::NewestFirst);
+    assert_eq!(s.sort_menu.indexOfSelectedItem(), 0);
+    s.loading.set(true);
+    w.relabel();
+    choose_sort(&s, HistorySort::OldestFirst);
+    assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryLoading));
+    for (lang, labels) in [
+        (Language::En, ["Newest first", "Oldest first", "File name A–Z"]),
+        (Language::ZhHans, ["最新优先", "最早优先", "文件名 A–Z"]),
+        (Language::ZhHant, ["最新優先", "最早優先", "檔名 A–Z"]),
+    ] {
+        set_language(lang);
+        w.set_snapshot(Rc::new(Vec::new()), 0, 0);
+        choose_sort(&s, HistorySort::OldestFirst);
+        w.relabel();
+        assert_eq!(*s.sort_menu.items.borrow(), labels);
+        assert_eq!(s.sort_menu.indexOfSelectedItem(), 1);
+        assert_eq!(s.sort_label.stringValue(), tr(Msg::HistorySortLabel));
+        assert_eq!(*s.sort_menu.label.borrow(), tr(Msg::HistorySortLabel));
+        assert_eq!(*s.sort_menu.help.borrow(), tr(Msg::HistorySortHelp));
+        assert_eq!(*s.sort_menu.tip.borrow(), tr(Msg::HistorySortHelp));
+        if lang != Language::ZhHant {
+            let path = if lang == Language::En { "README.md" } else { "README.zh-CN.md" };
+            let readme = std::fs::read_to_string(path).unwrap();
+            for label in labels.into_iter().chain([tr(Msg::HistorySortLabel)]) {
+                assert!(readme.contains(&format!("**{label}**")));
+            }
+        }
+        for empty_library in [true, false] {
+            if !empty_library {
+                w.set_snapshot(Rc::new(rows(&[5, 4])), 0, 0);
+                s.update_query("absent");
+            }
+            let title = if empty_library { Msg::HistoryEmptyTitle } else { Msg::HistoryNoMatches };
+            let detail = s.empty_detail.stringValue();
+            for sort in HistorySort::ALL {
+                choose_sort(&s, sort);
+                assert_eq!(s.empty_title.stringValue(), tr(title));
+                assert_eq!(s.empty_detail.stringValue(), detail);
+                assert_eq!(s.empty_reset.hidden.get(), empty_library);
+                assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&0]));
+                assert!(s.selection_bar.hidden.get());
+                // The hidden selection bar still supports an explanatory empty click.
+                assert_eq!(*s.selected_json_copy.help.borrow(), tr(Msg::HistorySelectedJsonNone));
+                click_json(&app, &s);
+                finish_work();
+                deliver(&app, 0);
+                assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedJsonNone)]);
+                assert_eq!(lumora_capture::clipboard::change_count(), 0);
+                assert!(!s.overview_copy.enabled.get());
+                s.export_selection();
+                s.export_ocr_selection();
+                assert!(s.file_export.borrow().is_none() && s.ocr_export.borrow().is_none());
+                let redraws = s.redraws.get();
+                s.update_sort();
+                for invalid in [-1, 3] {
+                    s.sort_menu.selected.set(invalid);
+                    s.update_sort();
+                    assert_eq!(s.search.borrow().sort(), sort);
+                }
+                assert_eq!(s.redraws.get(), redraws);
+            }
+        }
+        s.show_all_captures();
+        assert_eq!(s.search.borrow().sort(), HistorySort::FileName);
+        assert_eq!(s.search.borrow().len(), 2);
+    }
+}
+
+#[test]
+fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order() {
+    let now = APRIL + 3600;
+    NOW.with(|n| n.set(now));
+    let hits = PAGE * 2 + 1;
+    let mut data = rows(&(0..hits + 6).map(|i| now - i as u64).collect::<Vec<_>>());
+    for (i, row) in data.iter_mut().enumerate() {
+        row.path = format!("virtual/p{i:03}.png").into();
+        row.ocr_text = Some(format!("needle {i}"));
+        row.tags.insert("work".into());
+        row.favorite = true;
+    }
+    data[0].path = "virtual/a/zulu.png".into();
+    data[PAGE].path = "virtual/z/alpha.png".into();
+    data[2 * PAGE].path = "virtual/q/Mike.png".into();
+    data[hits].favorite = false;
+    data[hits + 1].tags.clear();
+    data[hits + 2].kind = ItemKind::Recording;
+    data[hits + 3].ocr_text = Some("other".into());
+    data[hits + 4].ocr_text = Some("needle".repeat(20));
+    data[hits + 5].created_at = APRIL - 1;
+    let s = window(HistoryTimeRange::Today, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    w.set_snapshot(Rc::new(data), 0, 0);
+    s.search.borrow_mut().set_filter(Filter::Screenshots);
+    s.search.borrow_mut().set_tag_filter(Some("work"));
+    s.update_query("NEEDLE");
+    s.update_status(HistoryStatus::Favorites);
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    s.update_ocr_length(HistoryOcrLength::Short);
+    s.copy_overview();
+    let summary = s.copied.get().unwrap();
+    assert_eq!((summary.library.total, summary.filtered.total), (hits + 6, hits));
+    let counts = s.search.borrow().quick_filter_counts();
+    let filters = s.search.borrow().filters().clone();
+    let original = s.grid_revision.get();
+    s.toggle_cell(original, 0, true);
+    s.show_more(original);
+    s.show_more(original);
+    assert_eq!(s.limit.get(), PAGE * 2);
+    s.toggle_selection(PAGE, true);
+    let old_grid = s.grid_revision.get();
+    choose_sort(&s, HistorySort::OldestFirst);
+    s.show_more(old_grid);
+    s.toggle_cell(old_grid, PAGE, false);
+    assert_eq!(s.limit.get(), 2 * PAGE);
+    assert_eq!(s.search.borrow().selected().len(), 2);
+    s.show_more(s.grid_revision.get());
+    s.toggle_selection(0, true);
+    s.focus.set(Some(PAGE));
+    let checked = s.search.borrow().selected().clone();
+    assert_eq!(checked.len(), 3);
+    for (sort, names) in [
+        (HistorySort::FileName, ["alpha.png", "Mike.png", "zulu.png"]),
+        (HistorySort::NewestFirst, ["zulu.png", "alpha.png", "Mike.png"]),
+        (HistorySort::OldestFirst, ["Mike.png", "alpha.png", "zulu.png"]),
+    ] {
+        choose_sort(&s, sort);
+        let redraws = s.redraws.get();
+        choose_sort(&s, sort);
+        assert_eq!(s.redraws.get(), redraws);
+        assert_eq!(s.limit.get(), 3 * PAGE);
+        assert_eq!(s.search.borrow().get(s.focus.get().unwrap()).unwrap().file_name(), "alpha.png");
+        assert_eq!(s.search.borrow().selected(), &checked);
+        assert_eq!(s.search.borrow().filters(), &filters);
+        assert_eq!(s.search.borrow().quick_filter_counts(), counts);
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&hits]));
+        assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&3]));
+        s.copy_overview();
+        assert_eq!(s.copied.get(), Some(summary));
+        s.copy_selected_ocr();
+        s.copy_selected_json();
+        s.copy_filtered_ocr();
+        s.copy_ocr_markdown();
+        s.export_ocr_selection();
+        s.export_selection();
+        // A later choice must not reorder any queued copy or export.
+        choose_sort(&s, if sort == HistorySort::FileName { HistorySort::NewestFirst } else { HistorySort::FileName });
+        let HistoryAction::CopySelectedJson(list, _) = s.json_event.take().unwrap() else { panic!() };
+        let HistoryAction::ExportMany { skipped, sources } = s.file_export.take().unwrap() else { panic!() };
+        assert_eq!(skipped, 0);
+        let paths: Vec<_> = sources.iter().map(|s| s.path().file_name().unwrap().to_str().unwrap()).collect();
+        assert_eq!(paths, names);
+        let HistoryAction::CopySelectedOcr(selected, lang, _) = s.selected_ocr_event.take().unwrap() else { panic!() };
+        let HistoryAction::CopyOcrMarkdown(rows, _) = s.ocr_event.take().unwrap() else { panic!() };
+        for text in [
+            list.json().unwrap(),
+            selected.markdown(lang).unwrap(),
+            rows.copy().unwrap().markdown,
+            s.ocr_export.take().unwrap().export(language()).unwrap().markdown,
+        ] {
+            assert_name_order(&text, &names);
+            assert_eq!(text.matches(".png").count(), 3);
+        }
+        let filtered = s.filtered_ocr.take().unwrap().markdown(language(), local_capture_dates()).unwrap();
+        assert_name_order(&filtered, &names);
+        assert_eq!(filtered.matches("## ").count(), hits);
+    }
+    s.show_all_captures();
+    s.search.borrow_mut().apply_filters(&filters, now, local_clock().1);
+    assert_eq!(s.search.borrow().sort(), HistorySort::FileName);
+    assert_eq!(s.search.borrow().get(0).unwrap().file_name(), "alpha.png");
+    assert_eq!(s.search.borrow().quick_filter_counts(), counts);
+}
+
+#[test]
+fn history_sort_select_all_includes_unloaded_pages_and_keeps_same_names_from_different_folders() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&(0..=PAGE * 2).map(|i| MIDNIGHT - 1 - i as u64).collect::<Vec<_>>());
+    for (i, row) in data.iter_mut().enumerate() {
+        row.path = format!("virtual/{i:03}/same.png").into();
+        row.ocr_text = Some(format!("text{i:03}"));
+    }
+    let expected: Vec<_> = data.iter().rev().map(|r| r.path.clone()).collect();
+    w.set_snapshot(Rc::new(data), 0, 0);
+    s.select_all(true);
+    choose_sort(&s, HistorySort::OldestFirst);
+    assert_eq!(s.limit.get(), PAGE);
+    assert_eq!(s.search.borrow().selected().len(), 2 * PAGE + 1);
+    s.export_selection();
+    s.copy_selected_json();
+    s.copy_selected_ocr();
+    choose_sort(&s, HistorySort::FileName);
+    assert!(s.search.borrow().all_selected());
+    let HistoryAction::ExportMany { skipped, sources } = s.file_export.take().unwrap() else { panic!() };
+    assert_eq!(skipped, 0);
+    assert!(sources.iter().map(|source| source.path()).eq(expected.iter().map(|path| path.as_path())));
+    let HistoryAction::CopySelectedJson(list, _) = s.json_event.take().unwrap() else { panic!() };
+    let first = format!("text{:03}", PAGE * 2);
+    let middle = format!("text{PAGE:03}");
+    let HistoryAction::CopySelectedOcr(selected, lang, _) = s.selected_ocr_event.take().unwrap() else { panic!() };
+    for text in [list.json().unwrap(), selected.markdown(lang).unwrap()] {
+        assert_eq!(text.matches("same.png").count(), expected.len());
+        assert_name_order(&text, &[&first, &middle, "text000"]);
+    }
+}
+
+#[test]
+fn history_sort_ignores_stale_copies_and_export_callbacks_after_reordering() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&[8, 7, 6, 5]);
+    for (row, name) in data.iter_mut().zip(["z.png", "a.png", "b.lumora", "z.png"]) {
+        row.path = Path::new("virtual").join(name);
+        row.ocr_text = Some("indexed".into());
+    }
+    data[2].kind = ItemKind::Document;
+    w.set_snapshot(Rc::new(data), 0, 0);
+    app.history.borrow_mut().window = Some(w);
+    s.select_all(true);
+    click_json(&app, &s);
+    finish_work();
+    choose_sort(&s, HistorySort::FileName);
+    s.copy_selected_ocr();
+    app.dispatch_checked_copy(s.selected_ocr_event.take().unwrap());
+    finish_work();
+    choose_sort(&s, HistorySort::NewestFirst);
+    deliver(&app, 1);
+    deliver(&app, 0);
+    let writes = WRITES.with(|w| w.take());
+    assert_eq!(writes.len(), 1);
+    assert_name_order(&writes[0], &["a.png", "b.lumora", "z.png"]);
+    assert_eq!(writes[0].matches("z.png").count(), 1);
+    assert_eq!(app.notices.take().len(), 1);
+
+    choose_sort(&s, HistorySort::FileName);
+    s.export_selection();
+    let HistoryAction::ExportMany { skipped, sources } = s.file_export.take().unwrap() else { panic!() };
+    assert_eq!(skipped, 1);
+    assert_eq!(
+        sources.iter().map(|r| r.path()).collect::<Vec<_>>(),
+        [Path::new("virtual/a.png"), Path::new("virtual/z.png")]
+    );
+    s.export_ocr_selection();
+    let rows = s.ocr_export.take().unwrap();
+    assert!(!format!("{rows:?}").contains("indexed"));
+    app.history_export_ocr_markdown(rows.clone());
+    app.history_export_ocr_markdown(rows);
+    let old = app.history.borrow().pending_ocr_export.unwrap();
+    choose_sort(&s, HistorySort::NewestFirst);
+    assert!(!s.ocr_export_selected.enabled.get());
+    s.export_ocr_selection();
+    assert!(s.ocr_export.borrow().is_none());
+    assert_eq!(WORK.with(|q| q.borrow().len()), 1);
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(app.notices.take().len(), 1);
+    assert!(s.ocr_export_selected.enabled.get());
+    let exports = EXPORTS.with(|e| e.take());
+    assert_eq!(exports.len(), 1);
+    assert_name_order(&exports[0], &["a.png", "b.lumora", "z.png"]);
+    assert_eq!(exports[0].matches("z.png").count(), 1);
+
+    s.export_ocr_selection();
+    app.history_export_ocr_markdown(s.ocr_export.take().unwrap());
+    assert!(!app.history.borrow_mut().finish_ocr_export(old));
+    assert!(s.ocr_export_busy.get());
+    finish_work();
+    app.history.borrow_mut().close_window();
+    deliver(&app, 0);
+    assert!(app.notices.borrow().is_empty() && app.warnings.borrow().is_empty());
+}
+
+#[test]
+fn history_sort_follows_only_current_ocr_and_date_updates() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::Today, &[]);
+    app.history.borrow_mut().window = Some(HistoryWindow { state: s.clone() });
+    let mut data = rows(&[MIDNIGHT - 1, MIDNIGHT - 2, MIDNIGHT - 3]);
+    for (item, name) in data.iter_mut().zip(["m.png", "z.png", "a.png"]) {
+        item.path = Path::new("virtual").join(name);
+    }
+    data[0].ocr_text = Some("ready".into());
+    app.history_loaded((data.clone(), 1));
+    s.update_status(HistoryStatus::WithOcr);
+    s.select_all(true);
+    s.focus.set(Some(0));
+    let generation = app.history.borrow().generation.load(Ordering::SeqCst);
+    let mut index = HistoryIndex::default();
+    index.items = data.clone();
+    let updates = vec![(1, data[1].clone(), "second".into()), (2, data[2].clone(), "third".into())];
+    let patch = index.backfill_ocr_batch(updates, true).1.unwrap();
+    choose_sort(&s, HistorySort::FileName);
+    app.finish_history_ocr(generation, (Some(OcrUpdate::Patch(patch)), 2));
+    assert_eq!(s.focus.get(), Some(1));
+    assert_eq!(s.search.borrow().get(1).unwrap().path, data[0].path);
+    assert_eq!(s.search.borrow().selected(), &HashSet::from([data[0].path.clone()]));
+    let redraws = s.redraws.get();
+    app.finish_history_ocr(generation, (Some(OcrUpdate::Full(data)), 1));
+    app.finish_history_ocr(generation.wrapping_add(1), (Some(OcrUpdate::Full(Vec::new())), 3));
+    assert_eq!(s.redraws.get(), redraws);
+    assert_eq!(s.search.borrow().iter().map(HistoryItem::file_name).collect::<Vec<_>>(), ["a.png", "m.png", "z.png"]);
+    s.watch_clock();
+    NOW.with(|now| now.set(MIDNIGHT));
+    assert!(tick());
+    assert_eq!(s.search.borrow().sort(), HistorySort::FileName);
+    assert!(s.search.borrow().selected().is_empty());
+    assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoFilterMatches));
+    s.show_all_captures();
+    assert_eq!(s.search.borrow().get(0).unwrap().file_name(), "a.png");
+}
+
+#[test]
+fn history_sort_queued_checked_copies_never_replace_a_newer_clipboard() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&[3, 2, 1]);
+    for (row, name) in data.iter_mut().zip(["z.png", "a.png", "m.png"]) {
+        row.path = Path::new("virtual").join(name);
+        row.ocr_text = Some("indexed".into());
+    }
+    w.set_snapshot(Rc::new(data), 0, 0);
+    s.select_all(true);
+    for sort in HistorySort::ALL {
+        choose_sort(&s, sort);
+        s.copy_selected_ocr();
+        s.copy_selected_json();
+        s.copy_ocr_markdown();
+        // Another app writes after the clicks but before drain_events assigns request numbers.
+        assert!(lumora_capture::clipboard::copy_text("newer clipboard"));
+        choose_sort(&s, if sort == HistorySort::FileName { HistorySort::NewestFirst } else { HistorySort::FileName });
+        for event in [s.selected_ocr_event.take(), s.json_event.take(), s.ocr_event.take()] {
+            app.dispatch_checked_copy(event.unwrap());
+            finish_work();
+            deliver(&app, 0);
+            assert!(app.notices.borrow().is_empty() && app.warnings.borrow().is_empty());
+            assert_eq!(lumora_capture::clipboard::change_count(), 1);
+        }
+        assert_eq!(WRITES.with(|w| w.take()), ["newer clipboard"]);
+    }
 }

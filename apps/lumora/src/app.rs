@@ -731,7 +731,7 @@ impl App {
                         | HistoryAction::CopySelectedOcr(..)
                         | HistoryAction::CopySelectedJson(..)
                         | HistoryAction::CopyFavoriteList(..)
-                        | HistoryAction::CopyOcrMarkdown(_)
+                        | HistoryAction::CopyOcrMarkdown(..)
                         | HistoryAction::Closed
                 )
             )

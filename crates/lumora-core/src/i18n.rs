@@ -740,6 +740,11 @@ messages! {
     HistoryFilterNameDuplicate => "A filter with this name already exists. Choose another name.", "已有同名筛选组合，请换个名称。", "已有同名篩選組合，請換個名稱。";
     HistoryFiltersUpdated => "Saved filters updated", "已更新常用筛选", "已更新常用篩選";
     HistoryFiltersSaveFailed => "Couldn’t update saved filters", "无法更新常用筛选", "無法更新常用篩選";
+    HistorySortLabel => "Sort by", "排序方式", "排序方式";
+    HistorySortNewest => "Newest first", "最新优先", "最新優先";
+    HistorySortOldest => "Oldest first", "最早优先", "最早優先";
+    HistorySortFileName => "File name A–Z", "文件名 A–Z", "檔名 A–Z";
+    HistorySortHelp => "Sort all results across pages without changing counts or checked items. Checked OCR lists and exports follow this order.", "对所有匹配项跨页排序，计数和勾选项保持不变。勾选的 OCR 清单和导出内容按显示顺序排列。", "為所有符合條件的項目跨頁排序，計數和勾選項目保持不變。勾選的 OCR 清單和匯出內容依顯示順序排列。";
     HistoryTimeRangeLabel => "Capture time", "截图时间", "截圖時間";
     HistoryStatusLabel => "Quick filter", "快速筛选", "快速篩選";
     HistoryStatusAll => "All ({0})", "全部（{0}）", "全部（{0}）";

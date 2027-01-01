@@ -35,12 +35,13 @@ mod saved_filters;
 mod text;
 mod thumbnails;
 pub use browse::{
-    HistoryDay, HistoryFilterCounts, HistoryOcrLength, HistoryOverview, HistorySearch, HistoryStats, HistoryStatus,
-    HistoryTagStatus, HistoryTimeRange, TagChange, ThumbnailCache,
+    HistoryDay, HistoryFilterCounts, HistoryOcrLength, HistoryOverview, HistorySearch, HistorySort, HistoryStats,
+    HistoryStatus, HistoryTagStatus, HistoryTimeRange, TagChange, ThumbnailCache,
 };
 pub use cleanup::CleanupPreview;
 pub use markdown::{
-    ocr_markdown, ocr_markdown_copy, ocr_markdown_export, FavoriteList, FilteredOcrList, OcrMarkdown, SelectedOcrList,
+    ocr_markdown, ocr_markdown_copy, ocr_markdown_export, CheckedOcr, FavoriteList, FilteredOcrList, OcrMarkdown,
+    SelectedOcrList,
 };
 pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};
 pub use thumbnails::{visit_thumbnails, write_thumbnail};
@@ -173,7 +174,7 @@ impl CaptureSource {
 }
 
 /// One past capture.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryItem {
     /// The primary file: the PNG, the movie, or an orphaned `.lumora`.
     pub path: PathBuf,

@@ -16,6 +16,27 @@ pub struct FavoriteList {
     others: Vec<String>,
 }
 
+/// Distinct checked rows frozen before a copy or save dialog can be
+/// overtaken by a different sort, selection or library revision.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CheckedOcr(Vec<HistoryItem>);
+
+impl std::fmt::Debug for CheckedOcr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckedOcr").field("count", &self.0.len()).finish_non_exhaustive()
+    }
+}
+
+impl CheckedOcr {
+    pub fn copy(&self) -> Option<OcrMarkdown> {
+        render(self.0.iter(), Destination::Clipboard)
+    }
+
+    pub fn export(&self, lang: Language) -> Option<OcrMarkdown> {
+        render(self.0.iter(), Destination::File(lang))
+    }
+}
+
 /// All hits at click time, independent of the selection and loaded pages.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FilteredOcrList(Vec<OcrRow>);
@@ -95,9 +116,13 @@ impl HistorySearch {
 
     /// Walk the filtered results, including pages not yet drawn. A path is
     /// counted once, but distinct captures with the same name both belong.
-    fn checked_items(&self) -> impl Iterator<Item = &HistoryItem> {
-        let mut remaining: HashSet<_> = self.selected().iter().collect();
-        self.iter().filter(move |item| remaining.remove(&item.path)).take(self.selected().len())
+    pub fn checked_items(&self) -> impl Iterator<Item = &HistoryItem> {
+        checked(self.iter(), self.selected())
+    }
+
+    pub fn checked_ocr(&self) -> Option<CheckedOcr> {
+        self.ocr_selection()?;
+        Some(CheckedOcr(self.checked_items().cloned().collect()))
     }
 
     pub fn favorite_list(&self) -> Option<FavoriteList> {
@@ -319,11 +344,11 @@ pub fn ocr_markdown(items: &[HistoryItem], selected: &HashSet<PathBuf>, lang: La
 /// Clipboard text contains only screenshot headings and literal OCR. An empty
 /// report still carries the skipped count and must not replace the clipboard.
 pub fn ocr_markdown_copy(items: &[HistoryItem], selected: &HashSet<PathBuf>) -> Option<OcrMarkdown> {
-    render(items, selected, Destination::Clipboard)
+    render(checked(items.iter(), selected), Destination::Clipboard)
 }
 
 pub fn ocr_markdown_export(items: &[HistoryItem], selected: &HashSet<PathBuf>, lang: Language) -> Option<OcrMarkdown> {
-    render(items, selected, Destination::File(lang))
+    render(checked(items.iter(), selected), Destination::File(lang))
 }
 
 enum Destination {
@@ -331,22 +356,22 @@ enum Destination {
     File(Language),
 }
 
-/// Count each matched path once, in snapshot order. Check the snapshot's
-/// window and OCR against the same file on the worker queue.
-fn render(items: &[HistoryItem], selected: &HashSet<PathBuf>, destination: Destination) -> Option<OcrMarkdown> {
-    let mut remaining = selected.clone();
+fn checked<'a>(
+    items: impl Iterator<Item = &'a HistoryItem>,
+    selected: &'a HashSet<PathBuf>,
+) -> impl Iterator<Item = &'a HistoryItem> {
+    let mut remaining: HashSet<_> = selected.iter().collect();
+    items.filter(move |item| remaining.remove(&item.path)).take(selected.len())
+}
+
+/// Check the snapshot's window and OCR against the same file on the worker queue.
+fn render<'a>(items: impl Iterator<Item = &'a HistoryItem>, destination: Destination) -> Option<OcrMarkdown> {
     let mut out = match destination {
         Destination::Clipboard => String::new(),
         Destination::File(lang) => format!("# {}\n\n", Msg::HistoryOcrMarkdownTitle.text(lang)),
     };
     let (mut exported, mut skipped) = (0, 0);
     for item in items {
-        if remaining.is_empty() {
-            break;
-        }
-        if !remaining.remove(&item.path) {
-            continue;
-        }
         let file = item.file_on_disk();
         let text = item.ocr_text.as_deref().filter(|text| item.file_identity == file && !text.trim().is_empty());
         if matches!(destination, Destination::Clipboard) && (!Filter::Screenshots.accepts(item) || text.is_none()) {

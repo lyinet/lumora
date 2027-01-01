@@ -295,22 +295,25 @@ pub enum HistoryAction {
     Reveal(std::path::PathBuf),
     /// Move to the Trash (the app confirms first).
     Delete(std::path::PathBuf),
-    /// Export the selected history rows, including paged-out matches.
-    ExportMany(std::collections::HashSet<std::path::PathBuf>),
+    /// Eligible checked files in display order, frozen before queuing.
+    ExportMany {
+        skipped: usize,
+        sources: Vec<lumora_core::export::ExportSource>,
+    },
     /// Freeze the list and language before this event enters the main queue.
     CopyFavoriteList(lumora_core::history::FavoriteList, lumora_core::i18n::Language),
     /// Both scopes and the language visible when the user clicked Copy Summary.
     CopyOverview(lumora_core::history::HistoryOverview, lumora_core::i18n::Language),
     /// All filtered rows and the language at click time, including unloaded pages.
     CopyFilteredOcr(lumora_core::history::FilteredOcrList, lumora_core::i18n::Language),
-    /// Checked rows in display order, including recordings and rows without text.
-    CopySelectedOcr(lumora_core::history::SelectedOcrList, lumora_core::i18n::Language),
+    /// Checked rows in display order, language and pasteboard change count at click time.
+    CopySelectedOcr(lumora_core::history::SelectedOcrList, lumora_core::i18n::Language, isize),
     /// Checked rows and the pasteboard change count at click time.
     CopySelectedJson(lumora_core::history::SelectedOcrList, isize),
-    /// Copy indexed screenshot text in display order, skipping empty entries.
-    CopyOcrMarkdown(std::collections::HashSet<std::path::PathBuf>),
+    /// Checked screenshots and pasteboard change count at click time. Skip empty text.
+    CopyOcrMarkdown(lumora_core::history::CheckedOcr, isize),
     /// Export OCR text from selected rows into one Markdown file.
-    ExportOcrMarkdown(std::collections::HashSet<std::path::PathBuf>),
+    ExportOcrMarkdown(lumora_core::history::CheckedOcr),
     /// Move several selected items to the Trash (the app confirms first).
     DeleteMany(Vec<std::path::PathBuf>),
     /// Open the trim / GIF window (recordings).

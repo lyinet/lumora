@@ -97,7 +97,7 @@ enum OcrUpdate {
 #[derive(Default)]
 pub struct HistoryState {
     window: Option<HistoryWindow>,
-    /// What the window shows (newest first).
+    /// Shared index snapshot, always newest first regardless of the window sort.
     snapshot: Rc<Vec<HistoryItem>>,
     snapshot_revision: u64,
     index: SharedIndex,
@@ -123,11 +123,6 @@ pub struct HistoryState {
 }
 
 impl HistoryState {
-    /// Freeze the selection in display order, including matches beyond the current page.
-    fn selected_ocr_items(&self, paths: &HashSet<PathBuf>) -> Vec<HistoryItem> {
-        self.snapshot.iter().filter(|row| paths.contains(&row.path)).cloned().collect()
-    }
-
     fn close_window(&mut self) -> Option<HistoryWindow> {
         self.copy_request += 1;
         self.ocr_export_request += 1;
@@ -634,18 +629,16 @@ impl App {
                 }
             }
             HistoryAction::Delete(path) => self.history_delete(&path),
-            HistoryAction::ExportMany(paths) => {
-                let count = paths.len();
-                let sources = lumora_core::export::selected_sources(&self.history.borrow().snapshot, paths);
-                self.choose_export_folder(count - sources.len(), sources);
-            }
+            HistoryAction::ExportMany { skipped, sources } => self.choose_export_folder(skipped, sources),
             HistoryAction::CopyFavoriteList(list, lang) => self.history_copy_favorite_list(list, lang),
             HistoryAction::CopyOverview(overview, lang) => self.history_copy_overview(overview, lang),
             HistoryAction::CopyFilteredOcr(list, lang) => self.history_copy_filtered_ocr(list, lang),
-            HistoryAction::CopySelectedOcr(list, lang) => self.history_copy_selected_ocr(list, lang),
+            HistoryAction::CopySelectedOcr(list, lang, clipboard) => {
+                self.history_copy_selected_ocr(list, lang, clipboard)
+            }
             HistoryAction::CopySelectedJson(list, clipboard) => self.history_copy_selected_json(list, clipboard),
-            HistoryAction::CopyOcrMarkdown(paths) => self.history_copy_ocr_markdown(paths),
-            HistoryAction::ExportOcrMarkdown(paths) => self.history_export_ocr_markdown(paths),
+            HistoryAction::CopyOcrMarkdown(rows, clipboard) => self.history_copy_ocr_markdown(rows, clipboard),
+            HistoryAction::ExportOcrMarkdown(rows) => self.history_export_ocr_markdown(rows),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
             HistoryAction::Trim(path) => {
                 if self.history_check_exists(&path) {
@@ -825,10 +818,13 @@ impl App {
         });
     }
 
-    fn history_copy_selected_ocr(&self, list: history::SelectedOcrList, lang: Language) {
-        Self::history_copy_ocr_list(Msg::HistorySelectedOcrCopied, None, self.history_copy_guard(), move || {
-            list.markdown(lang)
-        });
+    fn history_copy_selected_ocr(&self, list: history::SelectedOcrList, lang: Language, clipboard: isize) {
+        Self::history_copy_ocr_list(
+            Msg::HistorySelectedOcrCopied,
+            None,
+            self.history_copy_guard_at(clipboard),
+            move || list.markdown(lang),
+        );
     }
 
     fn history_copy_selected_json(&self, list: history::SelectedOcrList, clipboard: isize) {
@@ -867,15 +863,10 @@ impl App {
         });
     }
 
-    fn history_copy_ocr_markdown(&self, paths: HashSet<PathBuf>) {
-        let items = self.history.borrow().selected_ocr_items(&paths);
-        if items.is_empty() {
-            self.notify(Notice::Warning(Msg::HistoryOcrNone), None);
-            return;
-        }
-        let can_copy = self.history_copy_guard();
+    fn history_copy_ocr_markdown(&self, rows: history::CheckedOcr, clipboard: isize) {
+        let can_copy = self.history_copy_guard_at(clipboard);
         user_initiated().exec_async(move || {
-            let result = history::ocr_markdown_copy(&items, &paths);
+            let result = rows.copy();
             on_main(move |app| {
                 if !can_copy(app) {
                     return;
@@ -897,20 +888,9 @@ impl App {
         });
     }
 
-    fn history_export_ocr_markdown(self: &Rc<Self>, paths: HashSet<PathBuf>) {
-        // Reserve before the modal panel's nested event loop. Freeze only
-        // the selected rows, in history order, without holding a borrow.
-        let (request, items) = {
-            let mut h = self.history.borrow_mut();
-            let Some(request) = h.begin_ocr_export() else { return };
-            (request, h.selected_ocr_items(&paths))
-        };
-        if items.is_empty() {
-            if self.history.borrow_mut().finish_ocr_export(request) {
-                self.notify(Notice::Warning(Msg::HistoryOcrNone), None);
-            }
-            return;
-        }
+    fn history_export_ocr_markdown(self: &Rc<Self>, rows: history::CheckedOcr) {
+        // Reserve before the modal panel's nested event loop.
+        let Some(request) = self.history.borrow_mut().begin_ocr_export() else { return };
         let lang = language();
         let dir = self.settings.borrow().save_folder(&self.home);
         let Some(path) = lumora_ui::util::choose_save_path(self.mtm, &dir, tr(Msg::HistoryOcrDefaultName), "md") else {
@@ -920,7 +900,7 @@ impl App {
         utility().exec_async(move || {
             // The image may have been replaced while the panel was open.
             // Check its source on the writer queue, just before saving.
-            let result = history::ocr_markdown_export(&items, &paths, lang).and_then(|export| {
+            let result = rows.export(lang).and_then(|export| {
                 lumora_doc::write_atomic(&path, export.markdown.as_bytes()).ok()?;
                 Some(export)
             });
