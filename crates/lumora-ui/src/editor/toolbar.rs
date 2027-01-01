@@ -174,7 +174,7 @@ pub struct Toolbar {
     last_has_selection: Cell<bool>,
     /// What the style bar styles: the selection's kind, else the tool.
     last_target: Cell<Tool>,
-    templates: RefCell<TemplateLibrary>,
+    templates: Rc<RefCell<TemplateLibrary>>,
     /// Survives menu rebuilds in this editor only. Never part of the saved library.
     template_query: Rc<RefCell<String>>,
     menu_targets: RefCell<Vec<Retained<ActionTarget>>>,
@@ -598,7 +598,7 @@ impl Toolbar {
             last: Cell::new(None),
             last_has_selection: Cell::new(false),
             last_target: Cell::new(Tool::default()),
-            templates: RefCell::default(),
+            templates: Rc::default(),
             template_query: Rc::default(),
             menu_targets: RefCell::new(Vec::new()),
         };
@@ -676,7 +676,17 @@ impl Toolbar {
         action: ToolbarAction,
     ) -> Retained<NSMenuItem> {
         let on = self.on.clone();
-        let target = ActionTarget::new(mtm, move |_| on(action));
+        let target = if let ToolbarAction::UsePersonalTemplate { index, .. } = action {
+            let templates = self.templates.clone();
+            let still_current = template_slot_guard(&templates.borrow(), index);
+            ActionTarget::new(mtm, move |_| {
+                if still_current(&templates.borrow()) {
+                    on(action);
+                }
+            })
+        } else {
+            ActionTarget::new(mtm, move |_| on(action))
+        };
         // SAFETY: menu_targets keeps the target alive throughout menu tracking.
         let item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -718,9 +728,11 @@ impl Toolbar {
         let empty = menu_label(mtm, Msg::TemplateNoMatches, indent);
         // Keep sorting available even when the search has no matches.
         let mut items = vec![menu_label(mtm, Msg::TemplateSortBy, indent)];
-        for (order, label) in
-            [(TemplateSort::Recent, Msg::TemplateSortRecent), (TemplateSort::Name, Msg::TemplateSortName)]
-        {
+        for (order, label) in [
+            (TemplateSort::Recent, Msg::TemplateSortRecent),
+            (TemplateSort::Name, Msg::TemplateSortName),
+            (TemplateSort::MostUsed, Msg::TemplateSortMostUsed),
+        ] {
             let item =
                 self.menu_item(mtm, tr(label), None, saved.sort_order() == order, ToolbarAction::SortTemplates(order));
             item.setIndentationLevel(indent + 1);
@@ -1115,6 +1127,13 @@ impl Toolbar {
 /// action) entries.
 type StyleSection = (Msg, Vec<(String, bool, ToolbarAction)>);
 
+/// Another window can replace or remove a row while this menu is open.
+/// Compare both the name and style since adjacent templates may look identical.
+fn template_slot_guard(saved: &TemplateLibrary, index: usize) -> impl Fn(&TemplateLibrary) -> bool + 'static {
+    let shown = saved.entries().get(index).cloned();
+    move |current| shown.is_some() && current.entries().get(index) == shown.as_ref()
+}
+
 fn template_rename_title(groups: &TemplateMenuGroups, saved: &TemplateLibrary) -> String {
     match groups.only_index() {
         Some(index) => lumora_core::i18n::trf(Msg::TemplateRenameNamed, &[&saved.entries()[index].name]),
@@ -1213,8 +1232,13 @@ fn style_sections(
             let template = named.template;
             let size =
                 lumora_core::i18n::trf(Msg::TemplateSizeOpacity, &[&template.size_points(), &template.opacity()]);
-            let title =
+            let mut title =
                 format!("{} · {} · {size} · {}", named.name, tr(tool_tip(template.tool())), template.color().hex());
+            let count = saved.use_count(index);
+            if count > 0 {
+                title.push_str(" · ");
+                title.push_str(&lumora_core::i18n::trf(Msg::TemplateUseCount, &[&count]));
+            }
             personal.push((title, current == Some(template), ToolbarAction::UsePersonalTemplate { index, template }));
         }
         let mut edit = |msg, action| personal.push((tr(msg).to_owned(), false, ToolbarAction::EditTemplate(action)));
@@ -1324,6 +1348,50 @@ mod tests {
     }
 
     #[test]
+    fn stale_menu_action_cannot_apply_a_replacement_or_a_shifted_identical_style() {
+        let mut saved = TemplateLibrary::default();
+        let style = AnnotationTemplate::red_arrow();
+        assert!(saved.add("Review", style));
+        assert!(saved.add("Other", style));
+        let first = template_slot_guard(&saved, 0);
+        let second = template_slot_guard(&saved, 1);
+        saved.set_sort_order(TemplateSort::MostUsed);
+        assert!(saved.mark_used_at(1, 42));
+        assert_eq!(saved.menu_indices(), [1, 0]);
+        assert!(first(&saved) && second(&saved));
+        let mut replaced = saved.clone();
+        assert!(replaced.replace(0, AnnotationTemplate::blue_box()));
+        assert!(!first(&replaced));
+        assert!(saved.remove(0));
+        assert!(!first(&saved));
+        assert!(!second(&saved));
+    }
+
+    #[test]
+    fn personal_template_usage_is_shown_only_on_the_used_source_row() {
+        let template = AnnotationTemplate::red_arrow();
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.add("Other", template));
+        assert!(saved.add("QA {0}", template));
+        let rows = |library: &TemplateLibrary| {
+            style_sections(Tool::Select, Style::default(), None, library)
+                .into_iter()
+                .find(|(title, _)| *title == Msg::TemplatePersonal)
+                .unwrap()
+                .1
+        };
+        let unused = rows(&saved);
+        assert!(saved.mark_used_at(1, 10));
+        assert!(saved.mark_used_at(1, 10));
+        let used = rows(&saved);
+        let count = lumora_core::i18n::trf(Msg::TemplateUseCount, &[&2]);
+        assert_eq!(used[0].0, format!("{} · {count}", unused[1].0));
+        assert_eq!(used[0].2, ToolbarAction::UsePersonalTemplate { index: 1, template });
+        assert_eq!(used[1], unused[0]);
+        assert!(saved.menu_groups("Used").is_empty());
+    }
+
+    #[test]
     fn rename_targets_the_only_match_and_tracks_the_new_name_and_check_mark() {
         let mut saved = TemplateLibrary::default();
         let current = AnnotationTemplate::blue_box();
@@ -1334,7 +1402,7 @@ mod tests {
         assert!(saved.toggle_pinned(2));
         assert!(saved.mark_used_at(1, 10));
         let action = ToolbarAction::EditTemplate(TemplateAction::Rename);
-        for order in [TemplateSort::Recent, TemplateSort::Name] {
+        for order in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
             let mut library = saved.clone();
             library.set_sort_order(order);
             assert_eq!(template_rename_title(&library.menu_groups("QA"), &library), tr(Msg::TemplateRename));
@@ -1363,7 +1431,7 @@ mod tests {
     }
 
     #[test]
-    fn clearing_search_restores_the_checked_template_in_either_sort_order() {
+    fn clearing_search_restores_the_checked_template_in_every_sort_order() {
         use lumora_core::{annotate::Editor, Size};
 
         let mut editor = Editor::new(Size::new(400.0, 240.0));
@@ -1375,10 +1443,13 @@ mod tests {
         assert!(saved.add("A 审阅", AnnotationTemplate::yellow_highlighter()));
         assert!(saved.mark_used_at(0, 20));
         assert!(saved.mark_used_at(1, 10));
+        assert!(saved.mark_used_at(1, 10));
 
-        for (order, matches, all) in
-            [(TemplateSort::Recent, [0, 2], [0, 1, 2]), (TemplateSort::Name, [2, 0], [2, 1, 0])]
-        {
+        for (order, matches, all) in [
+            (TemplateSort::Recent, [0, 2], [0, 1, 2]),
+            (TemplateSort::Name, [2, 0], [2, 1, 0]),
+            (TemplateSort::MostUsed, [0, 2], [1, 0, 2]),
+        ] {
             saved.set_sort_order(order);
             let (_, rows) = style_sections(editor.tool(), Style::default(), editor.annotation_template(), &saved)
                 .into_iter()

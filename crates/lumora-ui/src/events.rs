@@ -135,7 +135,7 @@ pub enum EditorAction {
         previous: lumora_core::annotate::template::TemplateLibrary,
         updated: lumora_core::annotate::template::TemplateLibrary,
     },
-    /// Persist template usage timestamps or the menu sort preference without a save toast.
+    /// Persist template usage counts and timestamps or the menu sort preference without a save toast.
     StoreTemplateUsage {
         previous: lumora_core::annotate::template::TemplateLibrary,
         updated: lumora_core::annotate::template::TemplateLibrary,

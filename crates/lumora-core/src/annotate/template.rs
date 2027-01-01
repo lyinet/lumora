@@ -1,6 +1,7 @@
 //! Reusable drawing defaults. A template has no annotation ID, geometry,
 //! image or text. Its local file is independent of editable documents.
 
+use std::cmp::Reverse;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -177,6 +178,7 @@ pub enum TemplateSort {
     #[default]
     Recent,
     Name,
+    MostUsed,
 }
 
 impl TemplateSort {
@@ -222,6 +224,7 @@ impl TemplateMenuGroups {
 struct TemplateMetadata {
     pinned: bool,
     last_used: Option<u64>,
+    use_count: u64,
 }
 
 /// Counts the rows accepted from one template export and the rows discarded
@@ -255,6 +258,8 @@ enum StoredEntry {
         pinned: bool,
         #[serde(default)]
         last_used: Option<u64>,
+        #[serde(default)]
+        use_count: u64,
     },
     Invalid(serde::de::IgnoredAny),
 }
@@ -266,12 +271,18 @@ struct StoredEntryExport<'a> {
     pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_used: Option<u64>,
+    #[serde(skip_serializing_if = "is_zero")]
+    use_count: u64,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 #[derive(Serialize)]
 struct StoredLibrary<'a> {
     entries: Vec<StoredEntryExport<'a>>,
-    // Older readers reject unknown fields. Keep their format for the default order.
+    // Keep the default order implicit, as in libraries without sort preferences.
     #[serde(skip_serializing_if = "TemplateSort::is_recent")]
     sort_order: TemplateSort,
 }
@@ -289,6 +300,7 @@ impl Serialize for TemplateLibrary {
                     template: entry.template,
                     pinned: metadata.pinned,
                     last_used: metadata.last_used,
+                    use_count: metadata.use_count,
                 }
             })
             .collect();
@@ -400,9 +412,10 @@ impl TemplateLibrary {
     pub fn menu_indices(&self) -> Vec<usize> {
         let mut indices: Vec<_> = (0..self.entries.len()).collect();
         match self.sort_order {
-            TemplateSort::Recent => indices.sort_by_key(|&i| {
+            TemplateSort::Recent | TemplateSort::MostUsed => indices.sort_by_key(|&i| {
                 let meta = self.metadata.get(i).copied().unwrap_or_default();
-                (!meta.pinned, std::cmp::Reverse(meta.last_used))
+                let count = if self.sort_order == TemplateSort::MostUsed { meta.use_count } else { 0 };
+                (!meta.pinned, Reverse(count), Reverse(meta.last_used))
             }),
             TemplateSort::Name => {
                 indices.sort_by_cached_key(|&i| (!self.is_pinned(i), self.entries[i].name.to_lowercase()));
@@ -427,21 +440,26 @@ impl TemplateLibrary {
         self.metadata.get(index).is_some_and(|metadata| metadata.pinned)
     }
 
+    pub fn use_count(&self, index: usize) -> u64 {
+        self.metadata.get(index).map_or(0, |metadata| metadata.use_count)
+    }
+
     pub fn toggle_pinned(&mut self, index: usize) -> bool {
         let Some(metadata) = self.metadata.get_mut(index) else { return false };
         metadata.pinned = !metadata.pinned;
         true
     }
 
-    /// Record an explicit timestamp so callers and offline tests can avoid a clock dependency.
+    /// Count each application, even if two uses share a timestamp.
     pub fn mark_used_at(&mut self, index: usize, timestamp: u64) -> bool {
         let Some(metadata) = self.metadata.get_mut(index) else { return false };
+        metadata.use_count = metadata.use_count.saturating_add(1);
         metadata.last_used = Some(timestamp);
         true
     }
 
     pub fn mark_used(&mut self, index: usize) -> bool {
-        let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) else { return false };
+        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let timestamp = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
         self.mark_used_at(index, timestamp)
     }
@@ -467,19 +485,25 @@ impl TemplateLibrary {
         self.conflicting_name(name, except).is_none()
     }
 
-    fn add_stored(&mut self, name: &str, template: AnnotationTemplate, pinned: bool, last_used: Option<u64>) -> bool {
+    fn add_stored(&mut self, entry: StoredEntry) -> bool {
+        let StoredEntry::Named { name, template, pinned, last_used, use_count } = entry else { return false };
+        let Some(template) = AnnotationTemplate::from_config(template) else { return false };
+        self.add_with_metadata(&name, template, TemplateMetadata { pinned, last_used, use_count })
+    }
+
+    fn add_with_metadata(&mut self, name: &str, template: AnnotationTemplate, metadata: TemplateMetadata) -> bool {
         let name = name.trim();
         if self.is_full() || !template.is_valid() || !self.name_available(name, None) {
             return false;
         }
         self.entries.push(NamedTemplate { name: name.to_owned(), template });
-        self.metadata.push(TemplateMetadata { pinned, last_used });
+        self.metadata.push(metadata);
         true
     }
 
     /// Trim surrounding whitespace and reject duplicate names without replacing a slot.
     pub fn add(&mut self, name: &str, template: AnnotationTemplate) -> bool {
-        self.add_stored(name, template, false, None)
+        self.add_with_metadata(name, template, TemplateMetadata::default())
     }
 
     fn has_copy_base(&self, index: usize, stem: &str, suffix_len: usize) -> bool {
@@ -582,9 +606,7 @@ impl TemplateLibrary {
             StoredTemplates::Library { entries, sort_order } => {
                 library.sort_order = sort_order;
                 for entry in entries {
-                    let StoredEntry::Named { name, template, pinned, last_used } = entry else { continue };
-                    let Some(style) = AnnotationTemplate::from_config(template) else { continue };
-                    library.add_stored(&name, style, pinned, last_used);
+                    library.add_stored(entry);
                     if library.is_full() {
                         break;
                     }
@@ -623,12 +645,7 @@ impl TemplateLibrary {
         let mut imported = self.clone();
         let mut report = TemplateImportReport::default();
         for entry in entries {
-            let accepted = match entry {
-                StoredEntry::Named { name, template, pinned, last_used } => AnnotationTemplate::from_config(template)
-                    .is_some_and(|style| imported.add_stored(&name, style, pinned, last_used)),
-                StoredEntry::Invalid(_) => false,
-            };
-            if accepted {
+            if imported.add_stored(entry) {
                 report.imported += 1;
             } else {
                 report.skipped += 1;
@@ -1512,7 +1529,7 @@ mod tests {
             assert!(library.toggle_pinned(index));
             assert!(library.mark_used_at(index, time));
         }
-        for order in [TemplateSort::Recent, TemplateSort::Name] {
+        for order in [TemplateSort::Recent, TemplateSort::Name, TemplateSort::MostUsed] {
             let mut renamed = library.clone();
             renamed.set_sort_order(order);
             let before = renamed.clone();
@@ -1638,8 +1655,11 @@ mod tests {
         library.set_sort_order(TemplateSort::Name);
         assert!(library.remove(1));
         assert!(library.remove(0));
-        library.store(&path).unwrap();
-        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), library);
+        for order in [TemplateSort::Name, TemplateSort::MostUsed] {
+            library.set_sort_order(order);
+            library.store(&path).unwrap();
+            assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), library);
+        }
         library.set_sort_order(TemplateSort::Recent);
         library.store(&path).unwrap();
         assert!(!path.exists());
@@ -1666,6 +1686,109 @@ mod tests {
         assert_eq!(library.entries()[0].name, "Keep");
         assert_eq!(library.entries()[1].name, "QA renamed");
         assert_eq!(library.menu_groups("qa").unpinned, vec![1, 2]);
+    }
+
+    #[test]
+    fn usage_counts_every_application_and_stays_with_the_saved_slot() {
+        let mut library = TemplateLibrary::default();
+        assert!(library.add("Other", AnnotationTemplate::blue_box()));
+        assert!(library.add("Review", AnnotationTemplate::red_arrow()));
+        assert!(!library.mark_used_at(2, 1));
+        assert!(library.mark_used_at(1, 42));
+        assert!(library.mark_used_at(1, 42));
+        assert!(library.rename(1, "QA"));
+        assert!(library.replace(1, AnnotationTemplate::yellow_highlighter()));
+        assert!(library.toggle_pinned(1));
+        assert!(library.duplicate(1));
+        assert!(library.remove(0));
+        assert_eq!(library.entries()[0].name, "QA");
+        assert_eq!(library.use_count(0), 2);
+        assert_eq!(library.metadata[0].last_used, Some(42));
+        assert_eq!(library.entries()[1].name, "QA (2)");
+        assert_eq!(library.metadata[1], TemplateMetadata::default());
+    }
+
+    #[test]
+    fn most_used_ranks_each_group_by_count_then_recency_then_storage_order() {
+        let mut library = TemplateLibrary::default();
+        for name in ["Z QA", "B QA", "Pinned", "A QA", "Other", "Y QA", "X QA", "New"] {
+            assert!(library.add(name, AnnotationTemplate::red_arrow()));
+        }
+        for i in [0, 2, 5, 6] {
+            assert!(library.toggle_pinned(i));
+        }
+        for (i, time) in [(0, 80), (1, 50), (2, 90), (3, 50), (4, 10), (5, 80), (6, 20)] {
+            assert!(library.mark_used_at(i, time));
+        }
+        for i in [4, 4, 6] {
+            assert!(library.mark_used_at(i, 30));
+        }
+        library.set_sort_order(TemplateSort::MostUsed);
+        assert_eq!(library.menu_indices(), [6, 2, 0, 5, 4, 1, 3, 7]);
+        let matches = library.menu_groups(" qa ");
+        assert_eq!(matches, TemplateMenuGroups { pinned: vec![6, 0, 5], unpinned: vec![1, 3] });
+        assert!(library.mark_used_at(matches.unpinned[1], 60));
+        assert_eq!(library.menu_indices(), [6, 2, 0, 5, 4, 3, 1, 7]);
+        library.set_sort_order(TemplateSort::Recent);
+        assert_eq!(library.menu_indices(), [2, 0, 5, 6, 3, 1, 4, 7]);
+    }
+
+    #[test]
+    fn usage_and_sort_round_trip_and_import_preserves_the_local_match() {
+        let dir = std::env::temp_dir().join(format!("template-counts-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(TEMPLATE_FILE);
+        let export = dir.join("export.json");
+        let mut source = TemplateLibrary::default();
+        for name in ["REVIEW", "New"] {
+            assert!(source.add(name, AnnotationTemplate::red_arrow()));
+        }
+        for i in [0, 1, 0, 1, 1] {
+            assert!(source.mark_used_at(i, 20));
+        }
+        source.set_sort_order(TemplateSort::MostUsed);
+        source.store(&path).unwrap();
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), source);
+        source.export_json(&export).unwrap();
+        let raw: Value = serde_json::from_slice(&fs::read(&export).unwrap()).unwrap();
+        assert_eq!(raw["sort_order"], "most_used");
+        assert_eq!(raw["entries"][0]["use_count"], 2);
+        assert_eq!(raw["entries"][1]["use_count"], 3);
+
+        let mut local = TemplateLibrary::default();
+        assert!(local.add("Review", AnnotationTemplate::blue_box()));
+        assert!(local.mark_used_at(0, 10));
+        local.set_sort_order(TemplateSort::Name);
+        let (merged, report) = local.import_json(&export).unwrap();
+        assert_eq!(report, TemplateImportReport { imported: 1, skipped: 1 });
+        assert_eq!(merged.sort_order(), TemplateSort::Name);
+        assert_eq!(merged.entries()[0], local.entries()[0]);
+        assert_eq!(merged.metadata[0], local.metadata[0]);
+        assert_eq!(merged.metadata[1], source.metadata[1]);
+        merged.store(&path).unwrap();
+        assert_eq!(TemplateLibrary::load(&path, "Legacy").unwrap(), merged);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_counts_only_skip_the_bad_row_and_large_counts_never_wrap() {
+        let path = std::env::temp_dir().join(format!("template-count-limit-{}.json", std::process::id()));
+        let style = AnnotationTemplate::blue_box();
+        let data = serde_json::json!({"entries": [
+            {"name":"Bad", "template":style, "use_count":-1},
+            {"name":"Max", "template":style, "use_count":u64::MAX},
+            {"name":"Old", "template":style, "last_used":5}
+        ]});
+        fs::write(&path, data.to_string()).unwrap();
+        let (mut loaded, report) = TemplateLibrary::default().import_json(&path).unwrap();
+        assert_eq!(report, TemplateImportReport { imported: 2, skipped: 1 });
+        assert_eq!(loaded, TemplateLibrary::load(&path, "Legacy").unwrap());
+        assert!(loaded.mark_used_at(0, 90));
+        assert!(loaded.mark_used_at(1, 100));
+        assert_eq!(loaded.use_count(0), u64::MAX);
+        assert_eq!(loaded.metadata[0].last_used, Some(90));
+        assert_eq!(loaded.use_count(1), 1);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -1721,15 +1844,21 @@ mod tests {
         assert_eq!(imported.menu_groups("second"), loaded.menu_groups("second"));
         assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(&old).unwrap());
 
-        // The previous list format already stored pin and use metadata.
+        // A timestamp from an older release cannot tell us how many times it was used.
         let mut previous = old;
         previous["entries"][1]["last_used"] = json!(123);
         previous["entries"][0]["pinned"] = json!(false);
-        fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
-        let loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
-        assert_eq!(loaded.sort_order(), TemplateSort::Recent);
-        assert_eq!(loaded.menu_indices(), [1, 0]);
-        assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(&previous).unwrap());
+        for (key, order, expected) in [("recent", TemplateSort::Recent, [1, 0]), ("name", TemplateSort::Name, [0, 1])] {
+            previous["sort_order"] = json!(key);
+            fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+            let mut loaded = TemplateLibrary::load(&path, "Legacy").unwrap();
+            assert_eq!(loaded.sort_order(), order);
+            assert_eq!(loaded.menu_indices(), expected);
+            assert_eq!(loaded.use_count(1), 0);
+            loaded.set_sort_order(TemplateSort::MostUsed);
+            assert_eq!(loaded.menu_indices(), [1, 0]);
+            assert_eq!(fs::read(&path).unwrap(), serde_json::to_vec(&previous).unwrap());
+        }
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }

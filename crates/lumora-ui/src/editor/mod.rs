@@ -826,10 +826,12 @@ impl State {
                 ToolbarAction::UsePersonalTemplate { index, template } => {
                     let effect = ed.use_template(template);
                     drop(ed);
-                    let previous = this.toolbar.annotation_templates();
-                    let mut updated = previous.clone();
-                    if updated.mark_used(index) {
-                        send(EditorAction::StoreTemplateUsage { previous, updated });
+                    if effect == Effect::Redraw {
+                        let previous = this.toolbar.annotation_templates();
+                        let mut updated = previous.clone();
+                        if updated.mark_used(index) {
+                            send(EditorAction::StoreTemplateUsage { previous, updated });
+                        }
                     }
                     effect
                 }
