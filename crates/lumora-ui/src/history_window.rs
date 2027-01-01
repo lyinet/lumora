@@ -226,6 +226,7 @@ struct State {
     selected_ocr_list_copy: Retained<NSButton>,
     selected_json_copy: Retained<NSButton>,
     selected_tsv_copy: Retained<NSButton>,
+    selected_csv_copy: Retained<NSButton>,
     ocr_export_selected: Retained<NSButton>,
     ocr_export_busy: Cell<bool>,
     export_selected: Retained<NSButton>,
@@ -402,6 +403,12 @@ impl State {
                 Msg::HistoryCopySelectedTsvHelp,
                 if visible.is_empty() { Msg::HistorySelectedTsvNoMatches } else { Msg::HistorySelectedTsvNone },
             ),
+            (
+                &self.selected_csv_copy,
+                Msg::HistoryCopySelectedCsv,
+                Msg::HistoryCopySelectedCsvHelp,
+                if visible.is_empty() { Msg::HistorySelectedCsvNoMatches } else { Msg::HistorySelectedCsvNone },
+            ),
             (&self.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
         ] {
             button.setTitle(&NSString::from_str(tr(title)));
@@ -432,6 +439,7 @@ impl State {
         self.selected_ocr_list_copy.setEnabled(!self.loading.get());
         self.selected_json_copy.setEnabled(!self.loading.get());
         self.selected_tsv_copy.setEnabled(!self.loading.get());
+        self.selected_csv_copy.setEnabled(!self.loading.get());
         self.ocr_export_selected.setEnabled(has_selection && !self.ocr_export_busy.get());
         self.export_selected.setTitle(&NSString::from_str(tr(Msg::HistoryExport)));
         self.trash_selected.setTitle(&NSString::from_str(tr(Msg::HistoryTrashSelected)));
@@ -937,6 +945,10 @@ impl State {
 
     fn copy_selected_tsv(self: &Rc<Self>) {
         self.selected_list_action(HistoryAction::CopySelectedTsv);
+    }
+
+    fn copy_selected_csv(self: &Rc<Self>) {
+        self.selected_list_action(HistoryAction::CopySelectedCsv);
     }
 
     fn selected_list_action(
@@ -1719,6 +1731,9 @@ impl HistoryWindow {
         let (selected_tsv_copy, selected_tsv_target) =
             list_button(Msg::HistoryCopySelectedTsv, State::copy_selected_tsv);
         let selected_tsv_w = localized_button_width(&selected_tsv_copy, Msg::HistoryCopySelectedTsv);
+        let (selected_csv_copy, selected_csv_target) =
+            list_button(Msg::HistoryCopySelectedCsv, State::copy_selected_csv);
+        let selected_csv_w = localized_button_width(&selected_csv_copy, Msg::HistoryCopySelectedCsv);
         let (ocr_export_selected, ocr_export_target) = list_button(Msg::HistoryExportOcr, State::export_ocr_selection);
         let ocr_export_w = localized_button_width(&ocr_export_selected, Msg::HistoryExportOcr).max(132.0);
 
@@ -1777,10 +1792,11 @@ impl HistoryWindow {
             (&ocr_copy_selected, ocr_copy_w),
             (&selected_ocr_list_copy, selected_ocr_w),
         ];
-        // Keep JSON and TSV together on the second row when space is tight.
+        // Keep JSON, TSV and CSV together on the second row when space is tight.
         let trailing_actions = [
             (&selected_json_copy, selected_json_w),
             (&selected_tsv_copy, selected_tsv_w),
+            (&selected_csv_copy, selected_csv_w),
             (&ocr_export_selected, ocr_export_w),
             (&export_selected, export_w),
             (&trash_selected, trash_w),
@@ -1950,6 +1966,7 @@ impl HistoryWindow {
             selected_ocr_list_copy,
             selected_json_copy,
             selected_tsv_copy,
+            selected_csv_copy,
             ocr_export_selected,
             ocr_export_busy: Cell::new(false),
             export_selected,
@@ -1995,6 +2012,7 @@ impl HistoryWindow {
                 selected_ocr_target,
                 selected_json_target,
                 selected_tsv_target,
+                selected_csv_target,
                 ocr_export_target,
                 export_target,
                 trash_selected_target,

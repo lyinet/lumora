@@ -312,6 +312,8 @@ pub enum HistoryAction {
     CopySelectedJson(lumora_core::history::SelectedOcrList, isize),
     /// Same checked snapshot and pasteboard guard as JSON, with full indexed text.
     CopySelectedTsv(lumora_core::history::SelectedOcrList, isize),
+    /// Checked rows with full indexed text and the pasteboard change count at click time.
+    CopySelectedCsv(lumora_core::history::SelectedOcrList, isize),
     /// Checked screenshots and pasteboard change count at click time. Skip empty text.
     CopyOcrMarkdown(lumora_core::history::CheckedOcr, isize),
     /// Export OCR text from selected rows into one Markdown file.

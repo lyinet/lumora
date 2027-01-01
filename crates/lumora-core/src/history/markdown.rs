@@ -1,4 +1,4 @@
-//! History clipboard lists (Markdown, JSON and TSV) and Markdown exports.
+//! History clipboard lists (Markdown, JSON, TSV and CSV) and Markdown exports.
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -223,6 +223,27 @@ impl SelectedOcrList {
         Ok(out)
     }
 
+    /// Same columns as TSV. Separate CSV records with CRLF and preserve
+    /// literal line breaks inside quoted cells.
+    pub fn csv(&self) -> Result<String, Msg> {
+        if self.rows.is_empty() {
+            return Err(if self.no_matches { Msg::HistorySelectedCsvNoMatches } else { Msg::HistorySelectedCsvNone });
+        }
+        let mut out = String::from("file_name,created_at_utc,tags,favorite,ocr_text");
+        for row in &self.rows {
+            out.push_str("\r\n");
+            csv_field(&mut out, &row.capture.file_name());
+            write!(out, ",{},", row.capture.created_at_utc()).unwrap();
+            let tags = serde_json::to_string(&row.tags).map_err(|_| Msg::TextCopyFailed)?;
+            csv_field(&mut out, &tags);
+            write!(out, ",{},", row.favorite).unwrap();
+            if let Some(text) = row.capture.current_text() {
+                csv_field(&mut out, text);
+            }
+        }
+        Ok(out)
+    }
+
     /// Render every checked row on the worker queue, even if all need placeholders.
     pub fn markdown(&self, lang: Language) -> Result<String, Msg> {
         if self.rows.is_empty() {
@@ -267,6 +288,30 @@ fn tsv_field(out: &mut String, value: impl serde::Serialize) -> Result<(), Msg> 
         }
     }
     Ok(())
+}
+
+/// Quoting protects cell boundaries, but spreadsheets can still evaluate the
+/// decoded value. Put the text marker inside the quotes, before any whitespace.
+fn csv_field(out: &mut String, value: &str) {
+    let quoted = value.contains([',', '"', '\r', '\n', '\t', '\u{85}', '\u{2028}', '\u{2029}']);
+    if quoted {
+        out.push('"');
+    }
+    let significant =
+        value.trim_start_matches(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '\u{feff}' | '\u{200b}'));
+    let formula = significant.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']);
+    if formula || value.starts_with(['\t', '\r', '\n']) {
+        out.push('\'');
+    }
+    for part in value.split_inclusive('"') {
+        out.push_str(part);
+        if part.ends_with('"') {
+            out.push('"');
+        }
+    }
+    if quoted {
+        out.push('"');
+    }
 }
 
 /// A single line of at most 160 Unicode scalar values, including the ellipsis.
@@ -824,6 +869,82 @@ mod tests {
     }
 
     #[test]
+    fn selected_csv_quotes_multiline_fields_without_truncating_or_exposing_paths() {
+        let long = "字🐈".repeat(100);
+        let mut first = shot("one/图,\"a\"\n.png", Some(&format!("  {long},\"A\"\r\nB\rC\nD\t\\n\"")));
+        first.tags.extend(["a,b".into(), "c\n\"d".into()]);
+        first.source = CaptureSource::from_window("hidden app".into(), "hidden window".into());
+        let mut second = shot("two/图,\"a\"\n.png", Some("document"));
+        second.kind = ItemKind::Document;
+        second.created_at = 0;
+        second.favorite = true;
+        let mut search = HistorySearch::new(Rc::new(vec![first, shot("omit.png", None), second]), Filter::All, "");
+        search.set_selected(2, true);
+        search.set_selected(0, true);
+        let name = "\"图,\"\"a\"\"\n.png\"";
+        let tags = r#""[""a,b"",""c\n\""d""]""#;
+        assert_eq!(
+            search.selected_ocr_list().csv().unwrap(),
+            format!(
+                "file_name,created_at_utc,tags,favorite,ocr_text\r\n\
+                 {name},2000-02-29T00:00:00Z,{tags},false,\"  {long},\"\"A\"\"\r\nB\rC\nD\t\\n\"\"\"\r\n\
+                 {name},1970-01-01T00:00:00Z,[],true,document"
+            )
+        );
+        assert_eq!(search.selected().len(), 2);
+        for separator in ['\u{85}', '\u{2028}', '\u{2029}'] {
+            let mut field = String::new();
+            csv_field(&mut field, &format!("A{separator}B"));
+            assert_eq!(field, format!("\"A{separator}B\""));
+        }
+    }
+
+    #[test]
+    fn selected_csv_guards_formulas_inside_the_cell_and_preserves_ordinary_text() {
+        for prefix in
+            ["=", "+", "-", "@", "＝", "＋", "－", "＠", "\t", "\r", "\n", " \t=", "\u{feff} +", "\u{200b}　@"]
+        {
+            let value = format!("{prefix}a,\"b\"");
+            let mut row = shot(&format!("{value}.png"), Some(&value));
+            row.tags.insert("=tag".into());
+            let mut search = HistorySearch::new(Rc::new(vec![row]), Filter::All, "");
+            search.set_all_selected(true);
+            assert_eq!(
+                search.selected_ocr_list().csv().unwrap(),
+                format!(
+                    "file_name,created_at_utc,tags,favorite,ocr_text\r\n\
+                     \"'{prefix}a,\"\"b\"\".png\",2000-02-29T00:00:00Z,\"[\"\"=tag\"\"]\",false,\"'{prefix}a,\"\"b\"\"\""
+                )
+            );
+        }
+        for (input, expected) in [("  -1", "'  -1"), ("'=1", "'=1"), ("a+b", "a+b"), ("a,=b", "\"a,=b\"")] {
+            let mut field = String::new();
+            csv_field(&mut field, input);
+            assert_eq!(field, expected);
+        }
+    }
+
+    #[test]
+    fn selected_csv_omits_duplicates_and_distinguishes_empty_requests_from_empty_text() {
+        let mut movie = shot("clip.mov", Some("transcript"));
+        movie.kind = ItemKind::Recording;
+        let rows = Rc::new(vec![shot("a.png", Some("\t \n")), shot("a.png", Some("duplicate")), movie]);
+        let mut search = HistorySearch::new(rows, Filter::All, "");
+        assert_eq!(search.selected_ocr_list().csv(), Err(Msg::HistorySelectedCsvNone));
+        search.set_all_selected(true);
+        let selected = search.selected_ocr_list();
+        search.set_query("absent");
+        assert_eq!(search.selected_ocr_list().csv(), Err(Msg::HistorySelectedCsvNoMatches));
+        assert_eq!(selected.item_count(), 2);
+        assert_eq!(
+            selected.csv().unwrap(),
+            "file_name,created_at_utc,tags,favorite,ocr_text\r\n\
+             a.png,2000-02-29T00:00:00Z,[],false,\r\n\
+             clip.mov,2000-02-29T00:00:00Z,[],false,"
+        );
+    }
+
+    #[test]
     fn selected_ocr_rechecks_file_identity_after_the_click() {
         let dir = std::env::temp_dir().join(format!("lumora-checked-ocr-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -839,15 +960,18 @@ mod tests {
             || serde_json::from_str::<serde_json::Value>(&list.json().unwrap()).unwrap()[0]["ocr_summary"].clone();
         assert_eq!(summary(), "old text");
         assert!(list.tsv().unwrap().ends_with("\told text"));
+        assert!(list.csv().unwrap().ends_with(",old text"));
         std::fs::write(&path, b"replacement").unwrap();
         let replaced = list.markdown(Language::En).unwrap();
         assert!(summary().is_null());
         assert!(list.tsv().unwrap().ends_with("\tfalse\t"));
+        assert!(list.csv().unwrap().ends_with(",false,"));
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
         let removed = list.markdown(Language::En).unwrap();
         assert!(summary().is_null());
         assert!(list.tsv().unwrap().ends_with("\tfalse\t"));
+        assert!(list.csv().unwrap().ends_with(",false,"));
         for md in [replaced, removed] {
             assert!(md.contains("synthetic.png") && md.contains(Msg::HistoryFilteredOcrMissing.text(Language::En)));
             assert!(!md.contains("old text"));

@@ -208,6 +208,7 @@ struct State {
     selected_ocr_list_copy: Control,
     selected_json_copy: Control,
     selected_tsv_copy: Control,
+    selected_csv_copy: Control,
     ocr_export_selected: Control,
     ocr_export_busy: Cell<bool>,
     export_selected: Control,
@@ -219,6 +220,7 @@ struct State {
     selected_ocr_event: RefCell<Option<HistoryAction>>,
     json_event: RefCell<Option<HistoryAction>>,
     tsv_event: RefCell<Option<HistoryAction>>,
+    csv_event: RefCell<Option<HistoryAction>>,
     ocr_event: RefCell<Option<HistoryAction>>,
     ocr_export: RefCell<Option<history::CheckedOcr>>,
     file_export: RefCell<Option<HistoryAction>>,
@@ -252,6 +254,7 @@ impl State {
             HistoryAction::CopySelectedOcr(..) => *self.selected_ocr_event.borrow_mut() = Some(action),
             HistoryAction::CopySelectedJson(..) => *self.json_event.borrow_mut() = Some(action),
             HistoryAction::CopySelectedTsv(..) => *self.tsv_event.borrow_mut() = Some(action),
+            HistoryAction::CopySelectedCsv(..) => *self.csv_event.borrow_mut() = Some(action),
             HistoryAction::CopyFavoriteList(list, lang) => {
                 self.clicked.set(lang);
                 *self.list.borrow_mut() = Some(list);
@@ -2181,6 +2184,12 @@ fn relabel_open_window_before_next_scan_including_no_results() {
                     Msg::HistoryCopySelectedTsvHelp,
                     Msg::HistorySelectedTsvNoMatches,
                 ),
+                (
+                    &state.selected_csv_copy,
+                    Msg::HistoryCopySelectedCsv,
+                    Msg::HistoryCopySelectedCsvHelp,
+                    Msg::HistorySelectedCsvNoMatches,
+                ),
                 (&state.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
             ] {
                 let expected = tr(if query.is_empty() { help } else { empty });
@@ -2311,6 +2320,148 @@ fn click_json(app: &App, state: &Rc<State>) {
 fn click_tsv(app: &App, state: &Rc<State>) {
     state.copy_selected_tsv();
     app.dispatch_checked_copy(state.tsv_event.take().unwrap());
+}
+
+fn click_csv(app: &App, state: &Rc<State>) {
+    state.copy_selected_csv();
+    app.dispatch_checked_copy(state.csv_event.take().unwrap());
+}
+
+#[test]
+fn checked_csv_freezes_filtered_pages_before_dispatch_and_reports_the_count_at_delivery() {
+    use std::fmt::Write;
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[]);
+    let mut data = rows(&(0..=PAGE as u64).rev().collect::<Vec<_>>());
+    for item in &mut data {
+        item.ocr_text = Some(" =keep,\"A\"\r\n字".into());
+    }
+    data[0].tags.insert("a,b".into());
+    data[PAGE].favorite = true;
+    data.extend(rows(&[999]));
+    HistoryWindow { state: s.clone() }.set_snapshot(Rc::new(data), 0, 0);
+    for (lang, count) in [(Language::En, 1), (Language::ZhHans, PAGE + 1), (Language::ZhHant, PAGE + 1)] {
+        s.update_query("keep");
+        choose_sort(&s, HistorySort::OldestFirst);
+        if count == 1 {
+            s.toggle_selection(0, true);
+        } else {
+            s.select_all(true);
+        }
+        assert_eq!(s.limit.get(), PAGE);
+        let checked = s.search.borrow().selected().clone();
+        s.copy_selected_csv();
+        assert_eq!(s.search.borrow().selected(), &checked);
+        s.update_query("absent");
+        app.dispatch_checked_copy(s.csv_event.take().unwrap());
+        finish_work();
+        set_language(lang);
+        deliver(&app, 0);
+        let mut expected = String::from("file_name,created_at_utc,tags,favorite,ocr_text");
+        for i in 0..count {
+            let date = lumora_core::format::format_utc(i as u64).replace(' ', "T");
+            let tags = if i == PAGE { r#""[""a,b""]""# } else { "[]" };
+            write!(expected, "\r\n{i}.png,{date},{tags},{},\"' =keep,\"\"A\"\"\r\n字\"", i == 0).unwrap();
+        }
+        assert_eq!(WRITES.with(|w| w.take()), [expected]);
+        let unit = if count == 1 { Msg::HistoryCountOne } else { Msg::HistoryCount };
+        assert_eq!(app.notices.take(), [(tr(Msg::HistorySelectedCsvCopied), trf(unit, &[&count]))]);
+        assert!(app.warnings.borrow().is_empty());
+    }
+}
+
+#[test]
+fn checked_csv_handles_loading_unchecked_and_expired_results_without_overwriting_the_clipboard() {
+    let app = Rc::new(App::default());
+    assert!(lumora_capture::clipboard::copy_text("unchanged"));
+    for lang in Language::ALL {
+        set_language(lang);
+        for expired in [false, true] {
+            NOW.with(|now| now.set(MIDNIGHT - 1));
+            let s = window(HistoryTimeRange::Today, &[MIDNIGHT - 1]);
+            s.loading.set(true);
+            s.update_selection_controls(&s.search.borrow());
+            assert!(!s.selected_csv_copy.enabled.get());
+            s.copy_selected_csv();
+            assert!(s.csv_event.borrow().is_none());
+            s.loading.set(false);
+            click_tsv(&app, &s);
+            finish_work();
+            let expected = if expired {
+                NOW.with(|now| now.set(MIDNIGHT));
+                Msg::HistorySelectedCsvNoMatches
+            } else {
+                s.select_all(false);
+                Msg::HistorySelectedCsvNone
+            };
+            click_csv(&app, &s);
+            assert!(s.selected_csv_copy.enabled.get());
+            assert_eq!(*s.selected_csv_copy.help.borrow(), tr(expected));
+            assert_eq!(*s.selected_csv_copy.tip.borrow(), tr(expected));
+            finish_work();
+            deliver(&app, 0);
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), [tr(expected)]);
+            assert!(app.notices.borrow().is_empty());
+            WRITES.with(|w| assert_eq!(w.borrow().as_slice(), ["unchanged"]));
+        }
+    }
+}
+
+#[test]
+fn checked_csv_protects_newer_copies_and_reports_write_failure() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[1]);
+    s.copy_selected_csv();
+    assert!(lumora_capture::clipboard::copy_text("external"));
+    app.dispatch_checked_copy(s.csv_event.take().unwrap());
+    finish_work();
+    deliver(&app, 0);
+    assert!(app.warnings.borrow().is_empty());
+    click_csv(&app, &s);
+    finish_work();
+    click_csv(&app, &s);
+    finish_work();
+    FAIL_WRITE.with(|f| f.set(true));
+    deliver(&app, 1);
+    FAIL_WRITE.with(|f| f.set(false));
+    deliver(&app, 0);
+    assert_eq!(WRITES.with(|w| w.take()), ["external"]);
+    assert!(app.notices.borrow().is_empty());
+    assert_eq!(app.warnings.take(), [tr(Msg::TextCopyFailed)]);
+}
+
+#[test]
+fn checked_csv_messages_and_readmes_cover_the_format_and_formula_guard() {
+    use std::io::{BufRead, BufReader};
+    for msg in [
+        Msg::HistoryCopySelectedCsv,
+        Msg::HistoryCopySelectedCsvHelp,
+        Msg::HistorySelectedCsvCopied,
+        Msg::HistorySelectedCsvNone,
+        Msg::HistorySelectedCsvNoMatches,
+    ] {
+        let translations: HashSet<_> = Language::ALL.iter().map(|&lang| msg.text(lang)).collect();
+        assert_eq!(translations.len(), Language::ALL.len());
+        assert!(translations.iter().all(|text| text.contains("CSV")));
+    }
+    for lang in Language::ALL {
+        let help = Msg::HistoryCopySelectedCsvHelp.text(lang);
+        assert!(help.contains("UTC") && help.contains("OCR"));
+        assert_ne!(Msg::HistorySelectedCsvNone.text(lang), Msg::HistorySelectedCsvNoMatches.text(lang));
+    }
+    for (path, lang) in [("README.md", Language::En), ("README.zh-CN.md", Language::ZhHans)] {
+        let title = format!("**{}**", Msg::HistoryCopySelectedCsv.text(lang));
+        let mut lines = BufReader::new(std::fs::File::open(path).unwrap()).lines().map(Result::unwrap);
+        let row = lines.find(|line| line.contains(&title)).unwrap();
+        let mut rest = row.as_str();
+        for field in ["file_name", "created_at_utc", "tags", "favorite", "ocr_text"] {
+            rest = rest.split_once(&format!("`{field}`")).unwrap().1;
+        }
+        for term in ["ISO 8601", "JSON", "`=`", "`+`", "`-`", "`@`"] {
+            assert!(row.contains(term), "{path} missing {term}");
+        }
+    }
 }
 
 #[test]
@@ -3046,6 +3197,10 @@ fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
             state.search.borrow().selected_ocr_list(),
             lumora_capture::clipboard::change_count(),
         ),
+        HistoryAction::CopySelectedCsv(
+            state.search.borrow().selected_ocr_list(),
+            lumora_capture::clipboard::change_count(),
+        ),
         HistoryAction::CopyFavoriteList(list, language()),
         HistoryAction::CopyOcrMarkdown(
             state.search.borrow().checked_ocr().unwrap(),
@@ -3142,6 +3297,11 @@ fn history_sort_menu_keeps_loading_empty_and_zero_matches_in_every_language() {
                 finish_work();
                 deliver(&app, 0);
                 assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedTsvNoMatches)]);
+                assert_eq!(*s.selected_csv_copy.help.borrow(), tr(Msg::HistorySelectedCsvNoMatches));
+                click_csv(&app, &s);
+                finish_work();
+                deliver(&app, 0);
+                assert_eq!(app.warnings.take(), [tr(Msg::HistorySelectedCsvNoMatches)]);
                 assert_eq!(lumora_capture::clipboard::change_count(), 0);
                 assert!(!s.overview_copy.enabled.get());
                 s.export_selection();
@@ -3236,6 +3396,7 @@ fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order(
         s.copy_selected_ocr();
         s.copy_selected_json();
         s.copy_selected_tsv();
+        s.copy_selected_csv();
         s.copy_filtered_ocr();
         s.copy_ocr_markdown();
         s.export_ocr_selection();
@@ -3244,6 +3405,7 @@ fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order(
         choose_sort(&s, if sort == HistorySort::FileName { HistorySort::NewestFirst } else { HistorySort::FileName });
         let HistoryAction::CopySelectedJson(list, _) = s.json_event.take().unwrap() else { panic!() };
         let HistoryAction::CopySelectedTsv(tsv, _) = s.tsv_event.take().unwrap() else { panic!() };
+        let HistoryAction::CopySelectedCsv(csv, _) = s.csv_event.take().unwrap() else { panic!() };
         let HistoryAction::ExportMany { skipped, sources } = s.file_export.take().unwrap() else { panic!() };
         assert_eq!(skipped, 0);
         let paths: Vec<_> = sources.iter().map(|s| s.path().file_name().unwrap().to_str().unwrap()).collect();
@@ -3253,6 +3415,7 @@ fn history_sort_combines_filters_preserves_pages_and_freezes_every_output_order(
         for text in [
             list.json().unwrap(),
             tsv.tsv().unwrap(),
+            csv.csv().unwrap(),
             selected.markdown(lang).unwrap(),
             rows.copy().unwrap().markdown,
             s.ocr_export.take().unwrap().export(language()).unwrap().markdown,

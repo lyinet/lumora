@@ -894,6 +894,11 @@ messages! {
     HistorySelectedTsvNone => "Check at least one item to copy as TSV. The clipboard is unchanged.", "请至少勾选一项再复制为 TSV。剪贴板内容未变。", "請至少勾選一個項目再複製為 TSV。剪貼簿內容未變。";
     HistorySelectedTsvNoMatches => "No items match the current filters. Nothing was copied as TSV.", "当前筛选无匹配项，未复制 TSV，剪贴板内容未变。", "目前沒有符合篩選條件的項目，未複製 TSV，剪貼簿內容未變。";
     HistorySelectedTsvCopied => "TSV list copied", "已复制 TSV 清单", "已複製 TSV 清單";
+    HistoryCopySelectedCsv => "Copy Checked Items as CSV", "将勾选项复制为 CSV", "將勾選項目複製為 CSV";
+    HistoryCopySelectedCsvHelp => "Copy checked items across all filtered pages in display order as CSV with a header, file names, UTC times, tags, favorite status and full indexed OCR text. Line breaks stay in their cells. A leading apostrophe guards against formulas.", "按显示顺序将筛选后各页的勾选项复制为带表头的 CSV，包含文件名、UTC 时间、标签、收藏状态和完整的已索引 OCR 文字。单元格内保留换行，可能被识别为公式的内容会在开头加单引号。", "依顯示順序將篩選後各頁勾選的項目複製為含欄名的 CSV，包含檔名、UTC 時間、標籤、最愛狀態和完整的已索引 OCR 文字。儲存格內保留換行，可能被辨識為公式的內容會在開頭加單引號。";
+    HistorySelectedCsvNone => "Check at least one item to copy as CSV. The clipboard is unchanged.", "请至少勾选一项再复制为 CSV。剪贴板内容未变。", "請至少勾選一個項目再複製為 CSV。剪貼簿內容未變。";
+    HistorySelectedCsvNoMatches => "No items match the current filters. No CSV was copied. The clipboard is unchanged.", "当前筛选无匹配项，未复制 CSV，剪贴板内容未变。", "目前沒有符合篩選條件的項目，未複製 CSV，剪貼簿內容未變。";
+    HistorySelectedCsvCopied => "CSV list copied", "已复制 CSV 清单", "已複製 CSV 清單";
     HistoryOcrFavorite => "★ Favorite", "★ 已收藏", "★ 已加入最愛";
     HistoryOcrNotFavorite => "☆ Not in Favorites", "☆ 未收藏", "☆ 未加入最愛";
     HistoryOcrTags => "Tags", "标签", "標籤";
