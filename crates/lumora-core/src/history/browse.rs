@@ -502,17 +502,37 @@ impl HistorySearch {
         (!self.selected.is_empty()).then_some(&self.selected)
     }
 
-    /// Selection is always a subset of the results. Avoid walking the entire
-    /// prefix on every Space press near the end of a large selection.
+    /// A path can occur in more than one result. Check from the end so
+    /// selecting a prefix doesn't require walking it again on every Space.
     pub fn all_selected(&self) -> bool {
-        !self.is_empty() && self.selected.len() == self.len()
+        !self.selected.is_empty()
+            && (self.selected.len() == self.len()
+                || self.hits.iter().rev().all(|&i| self.selected.contains(&self.items[i].path)))
     }
 
     /// Whether every currently selected row is already a favorite. The
     /// selection bar uses this to make one batch button toggle both states.
     pub fn selected_are_favorite(&self) -> bool {
-        !self.selected.is_empty()
-            && self.items.iter().filter(|item| self.selected.contains(&item.path)).all(|item| item.favorite)
+        !self.selected_favorite_change().0
+    }
+
+    /// Target state and preview count across all checked pages. Mixed
+    /// selections add missing stars. Only an entirely starred set removes them.
+    pub fn selected_favorite_change(&self) -> (bool, usize) {
+        if self.selected.is_empty() {
+            return (true, 0);
+        }
+        // The checkboxes and the committed count both identify captures by path.
+        let missing: HashSet<_> = self
+            .iter()
+            .filter(|row| !row.favorite && self.selected.contains(&row.path))
+            .map(|row| row.path.as_path())
+            .collect();
+        if missing.is_empty() {
+            (false, self.selected.len())
+        } else {
+            (true, missing.len())
+        }
     }
 
     pub fn set_selected(&mut self, index: usize, selected: bool) {
@@ -2495,6 +2515,26 @@ mod tests {
         assert!(search.iter().eq(&items[..2]));
         search.set_query("");
         assert_eq!(search.len(), 2);
+    }
+
+    #[test]
+    fn favorite_preview_tracks_checked_paths_beyond_the_reused_page() {
+        let mut items = sample();
+        items[0].favorite = true;
+        let mut search = HistorySearch::new(Rc::new(items.clone()), Filter::All, "");
+        assert_eq!(search.selected_favorite_change(), (true, 0));
+        search.set_selected(0, true);
+        search.set_selected(2, true); // recording on a later page
+        assert_eq!(search.selected_favorite_change(), (true, 1));
+        items[2].favorite = true;
+        items.swap(1, 2);
+        assert!(!search.replace_items(Rc::new(items.clone()), 1));
+        assert_eq!(search.selected_favorite_change(), (false, 2));
+        items.remove(1);
+        search.replace_items(Rc::new(items), 1);
+        assert_eq!(search.selected_favorite_change(), (false, 1));
+        search.set_filter(Filter::Recordings);
+        assert_eq!(search.selected_favorite_change(), (true, 0));
     }
 
     #[test]

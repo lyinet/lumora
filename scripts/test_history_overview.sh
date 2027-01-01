@@ -31,10 +31,13 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo 'mod history_keys { use super::*;'
     sed -n '/^pub(crate) fn restore(/,/^}$/p' crates/lumora-ui/src/history_keys.rs
     echo '}'
+    echo '#[allow(dead_code)] mod history_labels {'
+    sed '/^#\[cfg(test)\]/,$d' crates/lumora-ui/src/history_labels.rs
+    echo '} use history_labels::HistoryLabels;'
     echo 'include!("tags.rs");'
     echo '#[derive(Default)]'
     sed -n '/^struct VersionedIndex {/,/^}/p; /^type SharedIndex = /p; /^impl VersionedIndex {/,/^}/p' "$flow"
-    sed -n '/^enum OcrUpdate {/,/^}/p' "$flow"
+    sed -n '/^enum OcrUpdate {/,/^}/p; /^enum PreferenceEdit {/,/^}/p' "$flow"
     sed -n '/^fn local_capture_dates(/,/^}/p' "$flow"
     sed -n '/^fn tag_commands(/,/^}/p; /^fn rename_action(/,/^}/p' "$tags"
     echo 'impl TagControls {'
@@ -46,7 +49,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     methods "$window" select_time_range configure_time_range sync_reset_controls
     methods "$window" update_status update_tag_status update_ocr_length sync_status
     methods "$window" update_result_status show_all_captures sync_filters sync_filter_checkboxes update_text_filter update_query
-    methods "$window" selected_paths
+    methods "$window" selected_paths toggle_selection select_all set_favorites
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
         copy_overview copy_filtered_ocr copy_selected_ocr copy_favorite_list ocr_selection_action update_selection_summary update_selection_controls
@@ -58,7 +61,10 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     methods "$flow" close_window selected_ocr_items
     echo '}'
     echo 'impl App {'
-    methods apps/lumora/src/app.rs pending_history_copy_or_close
+    methods apps/lumora/src/app.rs pending_history_copy_or_close pending_history_favorite_or_close
+    echo 'fn dispatch_favorite(self: &Rc<Self>, action: HistoryAction) { match action {'
+    sed -n '/^            HistoryAction::SetFavorite {/,/^            HistoryAction::SetTag {/ { /HistoryAction::SetTag {/!p; }' "$flow"
+    echo '_ => panic!("unexpected favorite action"), } }'
     echo 'fn dispatch_tag(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::SetTag {/,/^            HistoryAction::DeleteTag /p' "$flow"
     echo '_ => panic!("unexpected tag action"), } }'

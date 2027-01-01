@@ -737,6 +737,18 @@ impl App {
         })
     }
 
+    // A queued click or close can precede its main-thread event handler.
+    pub(crate) fn pending_history_favorite_or_close(&self) -> bool {
+        self.events.borrow().iter().any(|event| {
+            matches!(
+                event,
+                UiEvent::History(
+                    HistoryAction::SetFavorite { .. } | HistoryAction::SetFavorites { .. } | HistoryAction::Closed
+                )
+            )
+        })
+    }
+
     fn drain_events(self: &Rc<Self>) {
         self.drain_scheduled.set(false);
         loop {

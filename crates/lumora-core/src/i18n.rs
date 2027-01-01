@@ -823,8 +823,15 @@ messages! {
     HistoryDeselectAll => "Deselect All", "取消全选", "取消全選";
     HistorySelectItem => "Select this capture", "选择此项目", "選擇此項目";
     HistoryExport => "Export…", "导出…", "匯出…";
-    HistoryFavoriteSelected => "Favorite Selected", "收藏所选", "加入所選最愛";
-    HistoryUnfavoriteSelected => "Unfavorite Selected", "取消所选收藏", "取消所選最愛";
+    HistoryFavoriteSelected => "Favorite Selected ({0})", "收藏所选（{0}）", "加入所選最愛（{0}）";
+    HistoryUnfavoriteSelected => "Unfavorite Selected ({0})", "取消所选收藏（{0}）", "取消所選最愛（{0}）";
+    HistoryFavoriteSelectedHelp => "Add checked items on all pages to Favorites. The count excludes items already in Favorites.", "收藏所有页面的勾选项。计数不含已收藏的项目。", "將所有頁面勾選的項目加入最愛。計數不含已加入最愛的項目。";
+    HistoryUnfavoriteSelectedHelp => "Remove checked items on all pages from Favorites.", "取消收藏所有页面的勾选项。", "從最愛移除所有頁面勾選的項目。";
+    HistoryFavoriteNone => "Check at least one item to change Favorites.", "请至少勾选一项再更改收藏状态。", "請至少勾選一個項目再變更最愛狀態。";
+    HistoryFavoritesAdded => "Added to Favorites", "已收藏", "已加入最愛";
+    HistoryFavoritesRemoved => "Removed from Favorites", "已取消收藏", "已從最愛移除";
+    HistoryFavoritesUnchanged => "Favorites unchanged", "收藏状态未变", "最愛狀態未變";
+    HistoryFavoritesChangedCount => "Items changed: {0}", "实际更改了 {0} 项", "實際變更了 {0} 項";
     HistoryCopyList => "Copy List", "复制清单", "複製清單";
     HistoryCopyListHelp => "Copy selected file names as a Markdown list grouped by favorite status.", "将所选文件名按是否收藏分组，复制为 Markdown 清单。", "將所選檔案名稱依是否加入最愛分組，複製為 Markdown 清單。";
     HistoryCopyListNone => "Select captures to copy a Markdown list grouped by favorite status.", "请勾选项目以复制按收藏状态分组的 Markdown 清单。", "請勾選項目以複製依最愛狀態分組的 Markdown 清單。";

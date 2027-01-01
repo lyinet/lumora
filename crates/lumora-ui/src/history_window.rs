@@ -391,12 +391,17 @@ impl State {
         } else {
             Msg::HistorySelectAll
         })));
-        self.favorite_selected.setTitle(&NSString::from_str(tr(if visible.selected_are_favorite() {
-            Msg::HistoryUnfavoriteSelected
+        let (favorite, affected) = visible.selected_favorite_change();
+        let (title, help) = if favorite {
+            (Msg::HistoryFavoriteSelected, Msg::HistoryFavoriteSelectedHelp)
         } else {
-            Msg::HistoryFavoriteSelected
-        })));
-        self.favorite_selected.setEnabled(has_selection);
+            (Msg::HistoryUnfavoriteSelected, Msg::HistoryUnfavoriteSelectedHelp)
+        };
+        self.favorite_selected.setTitle(&NSString::from_str(&trf(title, &[&affected])));
+        let help = NSString::from_str(tr(if has_selection { help } else { Msg::HistoryFavoriteNone }));
+        self.favorite_selected.setToolTip(Some(&help));
+        self.favorite_selected.setAccessibilityHelp(Some(&help));
+        self.favorite_selected.setEnabled(!self.loading.get());
         self.tags.set_editable(has_selection);
         self.copy_list.setEnabled(has_selection);
         self.ocr_copy_selected.setEnabled(has_selection);
@@ -772,13 +777,19 @@ impl State {
     fn toggle_selection(&self, index: usize, selected: bool) {
         self.search.borrow_mut().set_selected(index, selected);
         let visible = self.search.borrow();
-        if let (Some(tile), Some(item)) = (self.tiles.borrow().get(index), visible.get(index)) {
+        if let Some(checked) = visible.get(index) {
+            // A checked path can appear on multiple loaded pages. Keep every
+            // matching checkbox and its accessibility label in sync.
+            let focus = self.focused_index();
             let lang = language();
-            tile.sync_selection(lang, selected, || {
-                NSString::from_str(HistoryLabels::new(lang).thumbnail(item, selected))
-            });
-            if self.focused_index() == Some(index) {
-                tile.notify_selection();
+            let mut labels = HistoryLabels::new(lang);
+            for (i, (tile, item)) in self.tiles.borrow().iter().zip(visible.iter()).enumerate() {
+                if item.path == checked.path {
+                    tile.sync_selection(lang, selected, || NSString::from_str(labels.thumbnail(item, selected)));
+                    if focus == Some(i) {
+                        tile.notify_selection();
+                    }
+                }
             }
         }
         self.update_selection_summary(&visible);
@@ -810,14 +821,18 @@ impl State {
         }
     }
 
-    fn set_favorites(&self) {
-        let search = self.search.borrow();
-        let paths: Vec<_> = search.selected().iter().cloned().collect();
-        let favorite = !search.selected_are_favorite();
-        drop(search);
-        if !paths.is_empty() {
-            self.emit(HistoryAction::SetFavorites { favorite, paths });
+    fn set_favorites(self: &Rc<Self>) {
+        if self.loading.get() {
+            return;
         }
+        // A relative date filter can expire between the last timer tick and the click.
+        self.refresh_overview();
+        let search = self.search.borrow();
+        let paths = search.selected().iter().cloned().collect();
+        let (favorite, _) = search.selected_favorite_change();
+        drop(search);
+        // An empty click still supersedes pending feedback and explains how to select.
+        self.emit(HistoryAction::SetFavorites { favorite, paths });
     }
 
     fn copy_favorite_list(self: &Rc<Self>) {
@@ -1586,14 +1601,24 @@ impl HistoryWindow {
         // SAFETY: the target is retained in _bar_targets.
         let favorite_selected = unsafe {
             NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(tr(Msg::HistoryFavoriteSelected)),
+                &NSString::from_str(&trf(Msg::HistoryFavoriteSelected, &[&0])),
                 Some(&favorite_target),
                 Some(ActionTarget::action()),
                 mtm,
             )
         };
         favorite_selected.setBezelStyle(NSBezelStyle::Push);
-        let favorite_w = toggle_width(&favorite_selected, Msg::HistoryFavoriteSelected, Msg::HistoryUnfavoriteSelected);
+        // Measure both actions with room for a multi-page count in every language.
+        let mut favorite_w: f64 = 0.0;
+        for lang in Language::ALL {
+            for msg in [Msg::HistoryFavoriteSelected, Msg::HistoryUnfavoriteSelected] {
+                let sample = lumora_core::i18n::format_args_into(msg.text(lang), &[&999_999]);
+                favorite_selected.setTitle(&NSString::from_str(&sample));
+                favorite_selected.sizeToFit();
+                favorite_w = favorite_w.max(favorite_selected.frame().size.width.ceil());
+            }
+        }
+        favorite_selected.setTitle(&NSString::from_str(&trf(Msg::HistoryFavoriteSelected, &[&0])));
 
         let slot = filter_target_slot.clone();
         let trash_selected_target = ActionTarget::new(mtm, move |_| {

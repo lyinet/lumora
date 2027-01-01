@@ -66,18 +66,27 @@ fn local_capture_dates() -> impl Fn(u64) -> String {
 
 impl VersionedIndex {
     /// Stars and tags must reach disk before their revision becomes visible.
-    /// Run the atomic update under the same lock as scans and OCR.
+    /// Run the atomic update under the same lock as scans and OCR. Zero
+    /// means no change. Batch stars count distinct changed paths.
     fn save_preferences(
         &mut self,
-        update: impl FnOnce(&mut HistoryIndex) -> std::io::Result<bool>,
-    ) -> std::io::Result<(Vec<HistoryItem>, u64)> {
+        update: impl FnOnce(&mut HistoryIndex) -> std::io::Result<usize>,
+    ) -> std::io::Result<usize> {
         // A tile can only exist after the first index load.
         let index = self.index.as_mut().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-        if update(index)? {
+        let changed = update(index)?;
+        if changed != 0 {
             self.revision += 1;
         }
-        Ok((index.items.clone(), self.revision))
+        Ok(changed)
     }
+}
+
+enum PreferenceEdit {
+    Favorite,
+    BatchFavorites { favorite: bool },
+    Tag,
+    LibraryTag(history::TagChange, Msg),
 }
 
 enum OcrUpdate {
@@ -107,6 +116,8 @@ pub struct HistoryState {
     refresh_again: bool,
     cleanup_running: bool,
     pending_preferences: usize,
+    /// A newer star action, including an empty click, supersedes earlier feedback.
+    favorite_request: u64,
     editing_library_tag: bool,
     deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
 }
@@ -155,6 +166,13 @@ fn utility() -> dispatch2::DispatchRetained<DispatchQueue> {
 
 fn user_initiated() -> dispatch2::DispatchRetained<DispatchQueue> {
     DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::UserInitiated))
+}
+
+/// Star and tag writes share an index lock. Acquire it in click order too,
+/// so a delayed older write can't undo a more recent choice.
+fn preference_queue() -> &'static DispatchQueue {
+    static QUEUE: std::sync::OnceLock<dispatch2::DispatchRetained<DispatchQueue>> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| DispatchQueue::new("com.lumora.history.preferences", None))
 }
 
 /// Run `f` on the loaded index (loading it first), then save it when `f`
@@ -578,18 +596,29 @@ impl App {
             HistoryAction::Copy(path) => self.history_copy(&path),
             HistoryAction::CopyText(path) => self.history_copy_text(&path),
             HistoryAction::SetFavorite { path, favorite } => {
-                self.history_save_preferences(Msg::HistoryFavoriteFailed, None, move |index, file| {
-                    index.save_favorite(file, &path, favorite)
-                });
+                self.history_save_preferences(
+                    Msg::HistoryFavoriteFailed,
+                    PreferenceEdit::Favorite,
+                    move |index, file| index.save_favorite(file, &path, favorite).map(usize::from),
+                );
             }
             HistoryAction::SetFavorites { paths, favorite } => {
-                self.history_save_preferences(Msg::HistoryFavoriteFailed, None, move |index, file| {
-                    index.save_favorites(file, &paths, favorite)
-                });
+                if paths.is_empty() {
+                    self.history.borrow_mut().favorite_request += 1;
+                    if self.history_open() && !self.pending_history_favorite_or_close() {
+                        self.notify(Notice::Warning(Msg::HistoryFavoriteNone), None);
+                    }
+                    return;
+                }
+                self.history_save_preferences(
+                    Msg::HistoryFavoriteFailed,
+                    PreferenceEdit::BatchFavorites { favorite },
+                    move |index, file| index.save_favorites_count(file, &paths, favorite),
+                );
             }
             HistoryAction::SetTag { paths, name, present } => {
-                self.history_save_preferences(Msg::HistoryTagFailed, None, move |index, file| {
-                    index.save_tag(file, &paths, &name, present)
+                self.history_save_preferences(Msg::HistoryTagFailed, PreferenceEdit::Tag, move |index, file| {
+                    index.save_tag(file, &paths, &name, present).map(usize::from)
                 });
             }
             HistoryAction::RenameTag { from, to, merge } => self.history_edit_tag(from, Some((to, merge))),
@@ -639,7 +668,7 @@ impl App {
             return;
         }
         let change = history::TagChange { from: from.clone(), to: destination.as_ref().map(|(to, _)| to.clone()) };
-        self.history_save_preferences(failure, Some((change, success)), move |index, file| {
+        self.history_save_preferences(failure, PreferenceEdit::LibraryTag(change, success), move |index, file| {
             let changed = match destination {
                 Some((to, merge)) => index.rename_tag(file, &from, &to, merge)?,
                 None => index.delete_tag(file, &from)?,
@@ -647,58 +676,103 @@ impl App {
             if !changed {
                 return Err(std::io::ErrorKind::NotFound.into());
             }
-            Ok(true)
+            Ok(1)
         });
     }
 
     fn history_save_preferences(
         &self,
         failure: Msg,
-        tag_edit: Option<(history::TagChange, Msg)>,
-        update: impl FnOnce(&mut HistoryIndex, &Path) -> std::io::Result<bool> + Send + 'static,
+        edit: PreferenceEdit,
+        update: impl FnOnce(&mut HistoryIndex, &Path) -> std::io::Result<usize> + Send + 'static,
     ) {
-        let (shared, generation) = {
+        let (shared, generation, favorite_request) = {
             let mut h = self.history.borrow_mut();
+            let request = match edit {
+                PreferenceEdit::Favorite | PreferenceEdit::BatchFavorites { .. } => {
+                    if h.window.is_none() {
+                        return;
+                    }
+                    h.favorite_request += 1;
+                    Some((h.favorite_request, h.snapshot_revision))
+                }
+                PreferenceEdit::LibraryTag(..) => {
+                    h.editing_library_tag = true;
+                    None
+                }
+                PreferenceEdit::Tag => None,
+            };
             h.pending_preferences += 1;
-            if tag_edit.is_some() {
-                h.editing_library_tag = true;
-            }
-            (h.index.clone(), h.generation.load(Ordering::SeqCst))
+            (h.index.clone(), h.generation.load(Ordering::SeqCst), request)
         };
         let index_path = self.history_index_path();
-        user_initiated().exec_async(move || {
-            let result =
-                shared.lock().unwrap_or_else(|p| p.into_inner()).save_preferences(|index| update(index, &index_path));
+        preference_queue().exec_async(move || {
+            let (result, revision, snapshot) = {
+                let mut state = shared.lock().unwrap_or_else(|p| p.into_inner());
+                let result = state.save_preferences(|index| update(index, &index_path));
+                let revision = state.revision;
+                // A superseded write may already have committed. Even if the
+                // latest star request failed or changed nothing, its locked
+                // post-rollback view can be newer than the window's snapshot.
+                let publish = match favorite_request {
+                    Some((_, shown)) => revision > shown,
+                    None => result.is_ok(),
+                };
+                let snapshot = state.index.as_ref().filter(|_| publish).map(|index| (index.items.clone(), revision));
+                (result, revision, snapshot)
+            };
             on_main(move |app| {
-                let (same_window, deferred) = {
+                let (same_window, newest) = {
                     let mut h = app.history.borrow_mut();
                     h.pending_preferences -= 1;
-                    let deferred = if tag_edit.is_some() {
-                        h.editing_library_tag = false;
-                        h.deferred_snapshot.take()
-                    } else {
-                        None
-                    };
-                    (h.generation.load(Ordering::SeqCst) == generation, deferred)
-                };
-                let (saved, committed) = match result {
-                    Ok(snapshot) => (Some(snapshot), tag_edit.filter(|_| same_window)),
-                    Err(_) => {
-                        // All edit feedback belongs to the window that requested it.
-                        if same_window {
-                            app.notify(Notice::Error(failure), None);
+                    let same_window = h.generation.load(Ordering::SeqCst) == generation;
+                    let newest = if let Some((request, _)) = favorite_request {
+                        // Discard the entire stale callback, including its snapshot.
+                        // A click or close may already be queued but not yet handled.
+                        if !same_window
+                            || h.favorite_request != request
+                            || app.pending_history_favorite_or_close()
+                            || revision < h.snapshot_revision
+                            || h.deferred_snapshot.as_ref().is_some_and(|(_, rev)| revision < *rev)
+                        {
+                            return;
                         }
-                        (None, None)
-                    }
+                        snapshot.filter(|_| revision > h.snapshot_revision)
+                    } else if matches!(edit, PreferenceEdit::LibraryTag(..)) {
+                        h.editing_library_tag = false;
+                        snapshot.into_iter().chain(h.deferred_snapshot.take()).max_by_key(|(_, rev)| *rev)
+                    } else {
+                        snapshot
+                    };
+                    (same_window, newest)
                 };
-                if app.history_open() {
-                    // Even on failure release a newer scan, without redirecting its filter.
-                    if let Some(snapshot) = saved.into_iter().chain(deferred).max_by_key(|(_, rev)| *rev) {
-                        app.publish_history(snapshot, committed.as_ref().map(|(change, _)| change));
+                if !app.history_open() {
+                    return;
+                }
+                if let Some(snapshot) = newest {
+                    // Release a deferred scan on failure without redirecting its filter.
+                    let change = match &edit {
+                        PreferenceEdit::LibraryTag(change, _) if same_window && result.is_ok() => Some(change),
+                        _ => None,
+                    };
+                    app.publish_history(snapshot, change);
+                }
+                if !same_window {
+                    return;
+                }
+                match (result, edit) {
+                    (Err(_), _) => app.notify(Notice::Error(failure), None),
+                    (Ok(_), PreferenceEdit::LibraryTag(_, success)) => app.notify(Notice::Success(success), None),
+                    (Ok(changed), PreferenceEdit::BatchFavorites { favorite }) => {
+                        let title = match (favorite, changed) {
+                            (_, 0) => Msg::HistoryFavoritesUnchanged,
+                            (true, _) => Msg::HistoryFavoritesAdded,
+                            (false, _) => Msg::HistoryFavoritesRemoved,
+                        };
+                        let detail = trf(Msg::HistoryFavoritesChangedCount, &[&changed]);
+                        app.notify(Notice::Success(title), Some(detail));
                     }
-                    if let Some((_, success)) = committed {
-                        app.notify(Notice::Success(success), None);
-                    }
+                    _ => {}
                 }
             });
         });

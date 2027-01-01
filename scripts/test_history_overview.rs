@@ -121,6 +121,9 @@ impl Control {
     fn setEnabled(&self, enabled: bool) {
         self.enabled.set(enabled);
     }
+    fn state(&self) -> isize {
+        self.selected.get()
+    }
     fn setHidden(&self, hidden: bool) {
         self.hidden.set(hidden);
     }
@@ -139,6 +142,20 @@ impl Responder {
 
 enum UiEvent {
     History(HistoryAction),
+}
+#[derive(Default)]
+struct Tile {
+    check: Control,
+    notifications: Cell<usize>,
+}
+impl Tile {
+    fn sync_selection(&self, _: Language, selected: bool, make: impl FnOnce() -> NSString) {
+        self.check.setState(if selected { NSControlStateValueOn } else { NSControlStateValueOff });
+        self.check.label.replace(make().0);
+    }
+    fn notify_selection(&self) {
+        self.notifications.set(self.notifications.get() + 1);
+    }
 }
 #[derive(Default)]
 struct State {
@@ -176,6 +193,8 @@ struct State {
     selection_label: Control,
     select_all: Control,
     favorite_selected: Control,
+    favorite_event: RefCell<Option<HistoryAction>>,
+    tiles: RefCell<Vec<Tile>>,
     tags: TagControls,
     tag_event: RefCell<Option<HistoryAction>>,
     copy_list: Control,
@@ -230,6 +249,7 @@ impl State {
                 assert_eq!(*self.saved_filters.saved.borrow(), previous);
                 self.saved_filters.saved.replace(updated);
             }
+            HistoryAction::SetFavorites { .. } => *self.favorite_event.borrow_mut() = Some(action),
             HistoryAction::SetTag { .. } | HistoryAction::DeleteTag { .. } => {
                 *self.tag_event.borrow_mut() = Some(action)
             }
@@ -1281,6 +1301,7 @@ struct History {
     index: SharedIndex,
     snapshot_revision: u64,
     pending_preferences: usize,
+    favorite_request: u64,
     editing_library_tag: bool,
     deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
     window: Option<HistoryWindow>,
@@ -1348,6 +1369,16 @@ fn utility() -> Queue {
 fn user_initiated() -> Queue {
     Queue
 }
+struct PreferenceQueue;
+fn preference_queue() -> PreferenceQueue {
+    PreferenceQueue
+}
+impl PreferenceQueue {
+    fn exec_async(&self, work: impl FnOnce() + Send + 'static) {
+        // finish_work pops from the end. Preferences execute in click order.
+        WORK.with(|w| w.borrow_mut().insert(0, Box::new(work)));
+    }
+}
 impl Queue {
     fn exec_async(&self, work: impl FnOnce() + Send + 'static) {
         WORK.with(|w| w.borrow_mut().push(Box::new(work)));
@@ -1361,6 +1392,452 @@ fn finish_work() {
 }
 fn deliver(app: &Rc<App>, index: usize) {
     MAIN.with(|m| m.borrow_mut().remove(index))(app);
+}
+
+fn click_favorites(app: &Rc<App>, s: &Rc<State>) {
+    s.set_favorites();
+    app.dispatch_favorite(s.favorite_event.take().unwrap());
+}
+
+#[test]
+fn checked_favorites_preview_and_commit_mixed_pages_in_all_languages() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let (app, s) = tag_window(PAGE * 2 + 3, false);
+        let before = app.history.borrow().snapshot.clone();
+        let checked = [0, 1, PAGE + 1, PAGE * 2];
+        for i in checked {
+            s.search.borrow_mut().set_selected(i, true);
+        }
+        s.update_selection_summary(&s.search.borrow());
+        assert_eq!(s.limit.get(), PAGE);
+        assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&4]));
+        for (title, help, result, count, favorite) in [
+            (Msg::HistoryFavoriteSelected, Msg::HistoryFavoriteSelectedHelp, Msg::HistoryFavoritesAdded, 2, true),
+            (
+                Msg::HistoryUnfavoriteSelected,
+                Msg::HistoryUnfavoriteSelectedHelp,
+                Msg::HistoryFavoritesRemoved,
+                4,
+                false,
+            ),
+        ] {
+            assert_eq!(s.favorite_selected.stringValue(), trf(title, &[&count]));
+            assert_eq!(*s.favorite_selected.help.borrow(), tr(help));
+            assert_eq!(*s.favorite_selected.tip.borrow(), tr(help));
+            assert!(s.favorite_selected.enabled.get());
+            click_favorites(&app, &s);
+            assert_eq!(app.history.borrow().pending_preferences, 1);
+            finish_work();
+            assert!(app.notices.borrow().is_empty());
+            deliver(&app, 0);
+            assert_eq!(app.notices.take(), [(tr(result), trf(Msg::HistoryFavoritesChangedCount, &[&count]))]);
+            assert!(app.warnings.borrow().is_empty());
+            let saved = HistoryIndex::load(&app.index_path).unwrap();
+            assert_eq!(saved.items, *app.history.borrow().snapshot);
+            assert_eq!(s.search.borrow().selected().len(), checked.len());
+            for (i, original) in before.iter().enumerate() {
+                let mut expected = original.clone();
+                if checked.contains(&i) {
+                    expected.favorite = favorite;
+                }
+                assert_eq!(saved.items[i], expected);
+            }
+        }
+        assert_eq!(app.history.borrow().snapshot_revision, 3);
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn checked_favorites_count_a_repeated_path_once_across_pages() {
+    let last = PAGE * 2 + 1;
+    let (app, s) = tag_window(last + 1, false);
+    let mut rows = (*app.history.borrow().snapshot).clone();
+    rows[PAGE + 1].path = rows[1].path.clone();
+    // A different folder with the same filename is a separate capture.
+    rows[last].path = PathBuf::from("other").join(rows[1].path.file_name().unwrap());
+    {
+        let h = app.history.borrow();
+        let mut shared = h.index.lock().unwrap();
+        shared.index.as_mut().unwrap().items = rows.clone();
+        shared.revision = 2;
+    }
+    app.history_loaded((rows, 2));
+    for i in [0, 1, PAGE + 1, last] {
+        s.search.borrow_mut().set_selected(i, true);
+    }
+    s.update_selection_summary(&s.search.borrow());
+    for (title, result, count, favorite) in [
+        (Msg::HistoryFavoriteSelected, Msg::HistoryFavoritesAdded, 2, true),
+        (Msg::HistoryUnfavoriteSelected, Msg::HistoryFavoritesRemoved, 3, false),
+    ] {
+        assert_eq!(s.search.borrow().selected().len(), 3);
+        assert_eq!(s.favorite_selected.stringValue(), trf(title, &[&count]));
+        click_favorites(&app, &s);
+        finish_work();
+        deliver(&app, 0);
+        assert_eq!(app.notices.take(), [(tr(result), trf(Msg::HistoryFavoritesChangedCount, &[&count]))]);
+        let saved = HistoryIndex::load(&app.index_path).unwrap();
+        assert_eq!(*app.history.borrow().snapshot, saved.items);
+        for i in [0, 1, PAGE + 1, last] {
+            assert_eq!(saved.items[i].favorite, favorite);
+        }
+    }
+    s.select_all(true);
+    assert_eq!(s.search.borrow().selected().len(), last);
+    assert_eq!(s.select_all.stringValue(), tr(Msg::HistoryDeselectAll));
+    let all = s.search.borrow().all_selected();
+    s.select_all(!all);
+    assert_eq!(s.favorite_selected.stringValue(), trf(Msg::HistoryFavoriteSelected, &[&0]));
+    assert!(s.search.borrow().selected().is_empty());
+    finish_tag_test(&app);
+}
+
+#[test]
+fn checked_favorites_repeated_tiles_share_checks_and_accessibility_labels() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let (app, s) = tag_window(PAGE + 2, false);
+        let mut rows = (*app.history.borrow().snapshot).clone();
+        rows[PAGE + 1].path = rows[1].path.clone();
+        rows[3].path = PathBuf::from("other").join(rows[1].path.file_name().unwrap());
+        s.tiles.replace((0..rows.len()).map(|_| Tile::default()).collect());
+        s.limit.set(PAGE * 2);
+        app.history_loaded((rows, 2));
+        s.focus.set(Some(PAGE + 1));
+        for (index, checked, count) in [(1, true, 1), (PAGE + 1, false, 0)] {
+            s.toggle_selection(index, checked);
+            let tiles = s.tiles.borrow();
+            for i in [1, PAGE + 1] {
+                assert_eq!(tiles[i].check.state() == NSControlStateValueOn, checked);
+                let search = s.search.borrow();
+                let mut labels = HistoryLabels::new(lang);
+                assert_eq!(*tiles[i].check.label.borrow(), labels.thumbnail(search.get(i).unwrap(), checked));
+            }
+            assert_eq!(tiles[3].check.state(), NSControlStateValueOff);
+            assert_eq!(tiles[1].notifications.get(), 0);
+            assert_eq!(tiles[PAGE + 1].notifications.get(), if checked { 1 } else { 2 });
+            assert_eq!(s.favorite_selected.stringValue(), trf(Msg::HistoryFavoriteSelected, &[&count]));
+        }
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn checked_favorites_select_all_across_pages_then_leave_the_favorites_filter() {
+    let (app, s) = tag_window(PAGE * 2 + 5, false);
+    s.search.borrow_mut().set_favorites_only(true);
+    s.rebuild();
+    s.search.borrow_mut().set_all_selected(true);
+    s.update_selection_summary(&s.search.borrow());
+    let count = s.search.borrow().len();
+    assert!(count > PAGE);
+    assert_eq!(s.favorite_selected.stringValue(), trf(Msg::HistoryUnfavoriteSelected, &[&count]));
+    click_favorites(&app, &s);
+    finish_work();
+    deliver(&app, 0);
+    assert!(s.search.borrow().is_empty());
+    assert!(s.search.borrow().selected().is_empty());
+    assert!(s.selection_bar.hidden.get());
+    assert_eq!(
+        app.notices.take(),
+        [(tr(Msg::HistoryFavoritesRemoved), trf(Msg::HistoryFavoritesChangedCount, &[&count]))]
+    );
+    finish_tag_test(&app);
+}
+
+#[test]
+fn checked_favorites_empty_loading_and_elapsed_date_never_write() {
+    let (app, s) = tag_window(4, false);
+    s.loading.set(true);
+    s.update_selection_summary(&s.search.borrow());
+    assert!(!s.favorite_selected.enabled.get());
+    s.set_favorites();
+    assert!(s.favorite_event.borrow().is_none());
+    s.loading.set(false);
+    let before = app.history.borrow().snapshot.clone();
+    for lang in Language::ALL {
+        set_language(lang);
+        app.relabel_history();
+        assert!(s.favorite_selected.enabled.get());
+        assert_eq!(s.favorite_selected.stringValue(), trf(Msg::HistoryFavoriteSelected, &[&0]));
+        assert_eq!(*s.favorite_selected.tip.borrow(), tr(Msg::HistoryFavoriteNone));
+        assert_eq!(*s.favorite_selected.help.borrow(), tr(Msg::HistoryFavoriteNone));
+        click_favorites(&app, &s);
+        assert_eq!(app.warnings.take(), [tr(Msg::HistoryFavoriteNone)]);
+    }
+    s.update_time_range(HistoryTimeRange::Today);
+    s.search.borrow_mut().set_all_selected(true);
+    assert_eq!(s.search.borrow().selected().len(), 4);
+    NOW.with(|now| now.set(MIDNIGHT));
+    click_favorites(&app, &s);
+    assert_eq!(app.warnings.take(), [tr(Msg::HistoryFavoriteNone)]);
+    assert!(s.search.borrow().selected().is_empty());
+    assert!(WORK.with(|work| work.borrow().is_empty()));
+    assert!(MAIN.with(|work| work.borrow().is_empty()));
+    assert!(!app.index_path.exists());
+    assert_eq!(app.history.borrow().snapshot_revision, 1);
+    assert_eq!(*app.history.borrow().snapshot, *before);
+    assert!(app.notices.borrow().is_empty());
+    finish_tag_test(&app);
+}
+
+#[test]
+fn checked_favorites_empty_library_distinguishes_empty_click_from_zero_changes() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let (app, s) = tag_window(0, false);
+        let initial = app.history.borrow().snapshot.clone();
+        let redraws = s.redraws.get();
+        assert!(s.selection_bar.hidden.get());
+        assert_eq!(s.favorite_selected.stringValue(), trf(Msg::HistoryFavoriteSelected, &[&0]));
+        click_favorites(&app, &s);
+        assert_eq!(app.warnings.take(), [tr(Msg::HistoryFavoriteNone)]);
+        assert!(WORK.with(|work| work.borrow().is_empty()));
+        // A nonempty selection may disappear while the worker waits for the index.
+        for favorite in [true, false] {
+            app.dispatch_favorite(HistoryAction::SetFavorites { paths: vec!["virtual/gone.png".into()], favorite });
+            finish_work();
+            deliver(&app, 0);
+            assert_eq!(
+                app.notices.take(),
+                [(tr(Msg::HistoryFavoritesUnchanged), trf(Msg::HistoryFavoritesChangedCount, &[&0]))]
+            );
+            assert!(Rc::ptr_eq(&initial, &app.history.borrow().snapshot));
+            assert_eq!(s.redraws.get(), redraws);
+            assert_eq!(app.history.borrow().snapshot_revision, 1);
+            assert!(!app.index_path.exists());
+        }
+        assert!(app.warnings.borrow().is_empty());
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn checked_favorites_rapid_repeat_publishes_the_commit_once_and_only_the_latest_count() {
+    for first_callback in [0, 1] {
+        let (app, s) = tag_window(PAGE + 13, false);
+        s.search.borrow_mut().set_all_selected(true);
+        click_favorites(&app, &s);
+        click_favorites(&app, &s);
+        finish_work();
+        finish_work();
+        deliver(&app, first_callback);
+        assert_eq!(app.history.borrow().pending_preferences, 1);
+        deliver(&app, 0);
+        let saved = HistoryIndex::load(&app.index_path).unwrap();
+        assert!(saved.items.iter().all(|row| row.favorite));
+        assert_eq!(*app.history.borrow().snapshot, saved.items);
+        assert_eq!(app.history.borrow().snapshot_revision, 2);
+        assert_eq!(s.favorite_selected.stringValue(), trf(Msg::HistoryUnfavoriteSelected, &[&saved.items.len()]));
+        assert_eq!(
+            app.notices.take(),
+            [(tr(Msg::HistoryFavoritesUnchanged), trf(Msg::HistoryFavoritesChangedCount, &[&0]))]
+        );
+        assert!(app.warnings.borrow().is_empty());
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn checked_favorites_latest_failure_keeps_a_superseded_commit_visible() {
+    for first_callback in [0, 1] {
+        for batch in [false, true] {
+            let (app, s) = tag_window(PAGE + 17, false);
+            s.search.borrow_mut().set_all_selected(true);
+            click_favorites(&app, &s);
+            finish_work();
+            let saved = HistoryIndex::load(&app.index_path).unwrap();
+            if batch {
+                // A directory as the destination forces a rollback of the second write.
+                let paths = s.selected_paths();
+                app.history_save_preferences(
+                    Msg::HistoryFavoriteFailed,
+                    PreferenceEdit::BatchFavorites { favorite: false },
+                    move |index, file| index.save_favorites_count(file.parent().unwrap(), &paths, false),
+                );
+            } else {
+                app.dispatch_favorite(HistoryAction::SetFavorite { path: "virtual/gone.png".into(), favorite: true });
+            }
+            finish_work();
+            deliver(&app, first_callback);
+            if first_callback == 0 {
+                // The old callback must not publish its own snapshot or toast.
+                assert_eq!(app.history.borrow().snapshot_revision, 1);
+                assert!(app.warnings.borrow().is_empty());
+            }
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), [tr(Msg::HistoryFavoriteFailed)]);
+            assert!(app.notices.borrow().is_empty());
+            assert_eq!(HistoryIndex::load(&app.index_path).unwrap(), saved);
+            assert_eq!(app.history.borrow().snapshot_revision, 2);
+            assert_eq!(*app.history.borrow().snapshot, saved.items);
+            assert_eq!(s.search.borrow().selected_favorite_change(), (false, saved.items.len()));
+            finish_tag_test(&app);
+        }
+    }
+}
+
+#[test]
+fn checked_favorites_report_actual_changes_after_a_rescan_and_a_repeat() {
+    let (app, s) = tag_window(PAGE + 4, false);
+    s.search.borrow_mut().set_all_selected(true);
+    let paths = s.selected_paths();
+    click_favorites(&app, &s);
+    s.search.borrow_mut().set_all_selected(false);
+    // One row disappeared, and all but one of the survivors are now starred.
+    {
+        let h = app.history.borrow();
+        let mut shared = h.index.lock().unwrap();
+        let rows = &mut shared.index.as_mut().unwrap().items;
+        rows.pop();
+        for row in rows.iter_mut() {
+            row.favorite = true;
+        }
+        rows[PAGE + 1].favorite = false;
+        shared.revision += 1;
+    }
+    finish_work();
+    set_language(Language::ZhHant);
+    deliver(&app, 0);
+    assert_eq!(app.notices.take(), [(tr(Msg::HistoryFavoritesAdded), trf(Msg::HistoryFavoritesChangedCount, &[&1]))]);
+    assert!(s.search.borrow().selected().is_empty());
+    let saved = HistoryIndex::load(&app.index_path).unwrap();
+    assert_eq!(saved.items.len(), PAGE + 3);
+    assert!(saved.items.iter().all(|item| item.favorite));
+    app.dispatch_favorite(HistoryAction::SetFavorites { paths, favorite: true });
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(
+        app.notices.take(),
+        [(tr(Msg::HistoryFavoritesUnchanged), trf(Msg::HistoryFavoritesChangedCount, &[&0]))]
+    );
+    assert_eq!(app.history.borrow().snapshot_revision, 3);
+    assert_eq!(HistoryIndex::load(&app.index_path).unwrap(), saved);
+    finish_tag_test(&app);
+}
+
+#[test]
+fn checked_favorites_reversed_callbacks_and_newer_snapshots_do_not_replay_feedback() {
+    let (app, s) = tag_window(10, false);
+    s.search.borrow_mut().set_selected(1, true);
+    click_favorites(&app, &s);
+    finish_work();
+    s.search.borrow_mut().set_all_selected(true);
+    click_favorites(&app, &s);
+    finish_work();
+    deliver(&app, 1);
+    deliver(&app, 0);
+    assert_eq!(app.notices.take(), [(tr(Msg::HistoryFavoritesAdded), trf(Msg::HistoryFavoritesChangedCount, &[&4]))]);
+    assert!(app.history.borrow().snapshot.iter().all(|row| row.favorite));
+    assert_eq!(app.history.borrow().snapshot_revision, 3);
+    click_favorites(&app, &s);
+    finish_work();
+    let newer = (*app.history.borrow().snapshot).clone();
+    app.history_loaded((newer.clone(), 5));
+    deliver(&app, 0);
+    assert_eq!(*app.history.borrow().snapshot, newer);
+    assert!(app.notices.borrow().is_empty());
+    finish_tag_test(&app);
+}
+
+#[test]
+fn checked_favorites_ignore_a_callback_older_than_a_deferred_scan() {
+    let (app, s) = tag_window(7, false);
+    s.choose_tag(3);
+    s.search.borrow_mut().set_all_selected(true);
+    click_favorites(&app, &s);
+    finish_work();
+    app.dispatch_tag(rename(&s, "fresh", false).unwrap());
+    finish_work();
+    // The scan already sees both writes. The tag callback must redirect the
+    // filter before the window can reconcile its checked paths.
+    let newest = HistoryIndex::load(&app.index_path).unwrap().items;
+    app.history_loaded((newest.clone(), 3));
+    deliver(&app, 0);
+    assert!(app.notices.borrow().is_empty());
+    assert_eq!(app.history.borrow().snapshot_revision, 1);
+    assert_eq!(app.history.borrow().pending_preferences, 1);
+    deliver(&app, 0);
+    assert_eq!(app.notices.take(), [(tr(Msg::HistoryTagRenamed), String::new())]);
+    assert_eq!(*app.history.borrow().snapshot, newest);
+    assert_eq!(s.search.borrow().tag_filter(), Some("fresh"));
+    assert_eq!(s.search.borrow().selected_favorite_change(), (false, 6));
+    finish_tag_test(&app);
+}
+
+#[test]
+fn checked_favorites_keep_writes_in_order_when_a_single_star_supersedes_the_batch() {
+    let (app, s) = tag_window(5, false);
+    let path = app.history.borrow().snapshot[0].path.clone();
+    s.search.borrow_mut().set_all_selected(true);
+    click_favorites(&app, &s);
+    app.dispatch_favorite(HistoryAction::SetFavorite { path, favorite: false });
+    finish_work();
+    finish_work();
+    deliver(&app, 1);
+    deliver(&app, 0);
+    let saved = HistoryIndex::load(&app.index_path).unwrap();
+    assert!(!saved.items[0].favorite);
+    assert!(saved.items[1..].iter().all(|item| item.favorite));
+    assert_eq!(*app.history.borrow().snapshot, saved.items);
+    assert!(app.notices.borrow().is_empty());
+    assert!(app.warnings.borrow().is_empty());
+    finish_tag_test(&app);
+}
+
+#[test]
+fn checked_favorites_reject_stale_success_and_failure_on_empty_close_or_queued_click() {
+    for fail in [false, true] {
+        for interrupt in ["empty", "reopen", "rescan", "queued close", "queued star", "queued batch", "current"] {
+            let (app, s) = tag_window(4, fail);
+            s.search.borrow_mut().set_all_selected(true);
+            let before = app.history.borrow().snapshot.clone();
+            click_favorites(&app, &s);
+            finish_work();
+            match interrupt {
+                "empty" => {
+                    s.search.borrow_mut().set_all_selected(false);
+                    click_favorites(&app, &s);
+                    assert_eq!(app.warnings.take(), [tr(Msg::HistoryFavoriteNone)]);
+                }
+                "reopen" => {
+                    app.history.borrow_mut().close_window();
+                    app.history.borrow_mut().window = Some(HistoryWindow { state: window(HistoryTimeRange::All, &[]) });
+                }
+                "rescan" => app.history_loaded(((*before).clone(), 3)),
+                "current" => {}
+                kind => {
+                    let action = match kind {
+                        "queued close" => HistoryAction::Closed,
+                        "queued star" => HistoryAction::SetFavorite { path: before[0].path.clone(), favorite: false },
+                        _ => HistoryAction::SetFavorites { paths: vec![], favorite: true },
+                    };
+                    app.events.borrow_mut().push(UiEvent::History(action));
+                }
+            }
+            deliver(&app, 0);
+            if fail {
+                assert_eq!(*app.history.borrow().snapshot, *before);
+                let h = app.history.borrow();
+                let shared = h.index.lock().unwrap();
+                assert_eq!(shared.revision, 1);
+                assert_eq!(shared.index.as_ref().unwrap().items, *before);
+            }
+            if interrupt != "current" {
+                let h = app.history.borrow();
+                assert_eq!(h.snapshot_revision, if interrupt == "rescan" { 3 } else { 1 }, "{interrupt}");
+                assert_eq!(*h.snapshot, *before);
+            }
+            if interrupt == "current" && fail {
+                assert_eq!(app.warnings.take(), [tr(Msg::HistoryFavoriteFailed)]);
+            }
+            assert!(app.warnings.borrow().is_empty(), "{interrupt}");
+            assert_eq!(app.notices.borrow().len(), usize::from(interrupt == "current" && !fail), "{interrupt}");
+            finish_tag_test(&app);
+        }
+    }
 }
 
 #[test]

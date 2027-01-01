@@ -269,7 +269,8 @@ pub enum HistoryAction {
         path: std::path::PathBuf,
         favorite: bool,
     },
-    /// Set one favorite state for all selected history rows.
+    /// Set one favorite state for checked rows across all pages. An empty
+    /// click requests selection guidance and supersedes earlier feedback.
     SetFavorites {
         paths: Vec<std::path::PathBuf>,
         favorite: bool,

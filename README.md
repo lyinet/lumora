@@ -75,7 +75,13 @@ Counts for **Quick filter**, **Tag status** and **OCR length** cover every page 
 
 ### Organize and clean up
 
-Star individual captures as you browse. To work in bulk, check several items or use **Select All** for every filtered match across pages. Add or remove stars and case-sensitive tags, or move the selection to the Trash after confirmation. Renaming, merging or deleting a tag affects the **entire library**, including hidden results. Saved filters keep the original tag name.
+Star individual captures as you browse, check items across pages, or use **Select All** for every filtered match. If two of four checked items already have stars, **Favorite Selected (2)** adds the two missing stars. Once all four are starred, **Unfavorite Selected (4)** removes all four stars.
+
+After saving, Lumora reports how many items actually changed. If a previous click already made the change, the latest result shows **Favorites unchanged** and a count of **0**. If you change Favorites again or close the window, earlier saves won't trigger late notifications.
+
+With nothing checked, **Favorite Selected (0)** prompts you to select an item and leaves Favorites unchanged. The selection bar is hidden when there are no results.
+
+You can also add or remove case-sensitive tags or move checked items to the Trash after confirmation. Renaming, merging or deleting a tag affects the **entire library**, including hidden results. Saved filters keep the original tag name.
 
 - **Find Duplicates…** groups identical and similar screenshots for review. Choose one to keep or skip the group. Favorites and tagged screenshots are protected. Check editable documents before confirming removal, since identical PNGs can have different edits.
 - **Settings → General → Keep history** defaults to **Keep everything**. Choose 30, 90 or 180 days to review older items. Favorites and tagged items are protected by default. **Preview Cleanup…** shows the count and size across the entire library, including associated files. Only confirmation moves files to the Trash.

@@ -1755,19 +1755,34 @@ impl HistoryIndex {
     /// selection that raced with a refresh cannot prevent the other rows from
     /// being updated.
     pub fn save_favorites(&mut self, index_path: &Path, paths: &[PathBuf], favorite: bool) -> std::io::Result<bool> {
+        self.save_favorites_count(index_path, paths, favorite).map(|count| count != 0)
+    }
+
+    /// Count checked paths that changed in the committed index. If the index
+    /// repeats a path, update all its rows but count the capture only once.
+    pub fn save_favorites_count(
+        &mut self,
+        index_path: &Path,
+        paths: &[PathBuf],
+        favorite: bool,
+    ) -> std::io::Result<usize> {
         if paths.is_empty() {
-            return Ok(false);
+            return Ok(0);
         }
-        let selected: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let mut affected_by_path: HashMap<&Path, bool> = paths.iter().map(|path| (path.as_path(), false)).collect();
         let mut changed = Vec::new();
         for (position, item) in self.items.iter_mut().enumerate() {
-            if selected.contains(item.path.as_path()) && item.favorite != favorite {
+            if item.favorite == favorite {
+                continue;
+            }
+            if let Some(affected) = affected_by_path.get_mut(item.path.as_path()) {
+                *affected = true;
                 changed.push((position, item.favorite));
                 item.favorite = favorite;
             }
         }
         if changed.is_empty() {
-            return Ok(false);
+            return Ok(0);
         }
         if let Err(error) = self.save(index_path) {
             for (position, previous) in changed {
@@ -1775,7 +1790,7 @@ impl HistoryIndex {
             }
             return Err(error);
         }
-        Ok(true)
+        Ok(affected_by_path.values().filter(|&&affected| affected).count())
     }
 
     /// Add or remove one tag across a selection in one atomic write. Only
@@ -4068,6 +4083,36 @@ mod tests {
         assert!(index.save_favorites(&dir, &[PathBuf::from("shots/one.png")], false).is_err());
         assert!(index.items[0].favorite);
         assert!(HistoryIndex::load(&file).unwrap().items[..3].iter().all(|item| item.favorite));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn batch_favorites_count_only_committed_transitions() {
+        let dir = temp_dir("batch-favorites-count");
+        let file = dir.join(INDEX_FILE_NAME);
+        let mut index = HistoryIndex::default();
+        index.items = vec![
+            item("star.png", ItemKind::Screenshot, 3),
+            item("movie.mov", ItemKind::Recording, 2),
+            item("untouched.png", ItemKind::Screenshot, 1),
+            item("movie.mov", ItemKind::Recording, 0), // Same checked path in a second index row.
+        ];
+        index.items[0].favorite = true;
+        let paths = ["star.png", "movie.mov", "movie.mov", "missing.png"].map(PathBuf::from);
+        assert_eq!(index.save_favorites_count(&file, &[], true).unwrap(), 0);
+        assert_eq!(index.save_favorites_count(&file, &paths[3..], false).unwrap(), 0);
+        assert!(!file.exists());
+        assert_eq!(index.save_favorites_count(&file, &paths, true).unwrap(), 1);
+        assert!(index.items[1].favorite && index.items[3].favorite);
+        assert!(!index.items[2].favorite);
+        let committed = HistoryIndex::load(&file).unwrap();
+        assert_eq!(committed, index);
+        // The directory cannot be replaced. A no-op must skip the write entirely.
+        assert_eq!(index.save_favorites_count(&dir, &paths, true).unwrap(), 0);
+        assert!(index.save_favorites_count(&dir, &paths, false).is_err());
+        assert_eq!(index, committed);
+        assert_eq!(index.save_favorites_count(&file, &paths, false).unwrap(), 2);
+        assert!(HistoryIndex::load(&file).unwrap().items.iter().all(|row| !row.favorite));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

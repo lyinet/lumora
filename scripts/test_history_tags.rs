@@ -120,7 +120,11 @@ fn tag_window(count: usize, fail: bool) -> (Rc<App>, Rc<State>) {
             row.tags.insert("beta".into());
         }
     }
-    let dir = std::env::temp_dir().join(format!("tags-{}-{count}", std::process::id()));
+    // A failed assertion can leave the directory behind for another case
+    // with the same row count, including an empty Favorites library.
+    static NEXT_CASE: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT_CASE.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("tags-{}-{id}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let index_path = if fail { dir } else { dir.join("history.json") };
     let app = Rc::new(App { index_path, ..Default::default() });
