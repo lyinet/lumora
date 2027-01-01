@@ -199,7 +199,7 @@ pub struct TemplateLibrary {
     sort_order: TemplateSort,
 }
 
-/// Source indices for the visible groups, in display order within each group.
+/// Matching source slots, sorted separately for pinned and unpinned templates.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TemplateMenuGroups {
     pub pinned: Vec<usize>,
@@ -209,6 +209,17 @@ pub struct TemplateMenuGroups {
 impl TemplateMenuGroups {
     pub fn indices(&self) -> impl Iterator<Item = usize> + '_ {
         self.pinned.iter().chain(&self.unpinned).copied()
+    }
+
+    /// Keep the existing pin priority and stable sort within a tool section.
+    pub fn indices_for_tool<'a>(&'a self, saved: &'a TemplateLibrary, tool: Tool) -> impl Iterator<Item = usize> + 'a {
+        self.indices().filter(move |&i| saved.entries.get(i).is_some_and(|entry| entry.template.tool() == tool))
+    }
+
+    /// Display order shared by the menu and its edit dialogs. Indices still
+    /// refer to the original library, even when whole sections are filtered out.
+    pub fn indices_by_tool<'a>(&'a self, saved: &'a TemplateLibrary) -> impl Iterator<Item = usize> + 'a {
+        Tool::ALL.into_iter().flat_map(move |tool| self.indices_for_tool(saved, tool))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -447,7 +458,7 @@ impl TemplateLibrary {
         self.sort_order = order;
     }
 
-    /// Use the same source slots and ordering as the filtered menu.
+    /// All source slots in pin and sort order, before grouping by tool.
     pub fn menu_indices(&self) -> Vec<usize> {
         self.menu_groups("").indices().collect()
     }
@@ -1935,6 +1946,8 @@ mod tests {
         }
         let supported: Vec<_> = Tool::ALL.into_iter().filter(|t| t.uses_color()).collect();
         assert_eq!(saved.menu_tools(), supported);
+        let display: Vec<_> = saved.menu_groups("").indices_by_tool(&saved).collect();
+        assert_eq!(display, (0..supported.len()).rev().collect::<Vec<_>>());
         for &tool in &supported {
             let index = saved.menu_groups_for_tool("", Some(tool)).only_index().unwrap();
             assert_eq!(saved.entries()[index].template.tool(), tool);
@@ -1943,6 +1956,47 @@ mod tests {
         assert_eq!(saved.menu_tools(), supported[..supported.len() - 1]);
         assert!(saved.remove(0));
         assert_eq!(saved.menu_tools(), supported[..supported.len() - 1]);
+    }
+
+    #[test]
+    fn tool_sections_keep_pins_and_stable_ties_in_their_original_slots() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        let rect = AnnotationTemplate::blue_box();
+        for (name, style, pinned, uses, time) in [
+            ("QA Box Z", rect, true, 1, 10),
+            ("QA Z", arrow, false, 2, 40),
+            ("Other", AnnotationTemplate::yellow_highlighter(), true, 4, 70),
+            ("QA Y", arrow, true, 2, 20),
+            ("QA Box A", rect, true, 3, 30),
+            ("qa A", arrow, true, 1, 50),
+            ("QA Box 0", rect, false, 4, 60),
+            ("QA B", arrow, false, 2, 40),
+        ] {
+            let index = saved.entries().len();
+            assert!(saved.add(name, style));
+            if pinned {
+                assert!(saved.toggle_pinned(index));
+            }
+            for _ in 0..uses {
+                assert!(saved.mark_used_at(index, time));
+            }
+        }
+        for (order, expected) in [
+            (TemplateSort::Original, [3, 5, 1, 7, 0, 4, 6]),
+            (TemplateSort::Name, [5, 3, 7, 1, 4, 0, 6]),
+            (TemplateSort::Recent, [5, 3, 1, 7, 4, 0, 6]),
+            (TemplateSort::MostUsed, [3, 5, 1, 7, 4, 0, 6]),
+        ] {
+            saved.set_sort_order(order);
+            let before = serde_json::to_vec(&saved).unwrap();
+            let groups = saved.menu_groups(" qA ");
+            assert_eq!(groups.indices_by_tool(&saved).collect::<Vec<_>>(), expected);
+            assert_eq!(groups.indices_for_tool(&saved, Tool::Arrow).collect::<Vec<_>>(), expected[..4]);
+            assert_eq!(groups.indices_for_tool(&saved, Tool::Rect).collect::<Vec<_>>(), expected[4..]);
+            assert_eq!(groups.indices_for_tool(&saved, Tool::Highlighter).next(), None);
+            assert_eq!(serde_json::to_vec(&saved).unwrap(), before);
+        }
     }
 
     #[test]
@@ -2091,6 +2145,7 @@ mod tests {
             let loaded = library.reload_for_edit(&path, "Legacy").unwrap();
             assert_eq!(loaded, library);
             assert_eq!(loaded.menu_indices(), indices);
+            assert_eq!(loaded.menu_groups("").indices_by_tool(&loaded).collect::<Vec<_>>(), [0, 1]);
             let (merged, report) = TemplateLibrary::default().import_json(&path).unwrap();
             assert_eq!(report.imported, 2);
             assert_eq!(merged.sort_order(), TemplateSort::Original);

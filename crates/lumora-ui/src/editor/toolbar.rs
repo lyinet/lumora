@@ -746,9 +746,7 @@ impl Toolbar {
         }
 
         let saved = self.annotation_templates();
-        let all = saved.menu_groups("");
-        let pinned = menu_label(mtm, Msg::TemplatePinned, indent);
-        let unpinned = menu_label(mtm, Msg::TemplateUnpinned, indent);
+        let mut headers = Vec::new();
         let empty = menu_label(mtm, Msg::TemplateNoMatches, indent);
         // Keep sorting available even when the search has no matches.
         let mut items = vec![menu_label(mtm, Msg::TemplateSortBy, indent)];
@@ -763,12 +761,12 @@ impl Toolbar {
         let rows: Vec<_> = rows.collect();
         let mut in_results = true;
         for (action, item) in &rows {
-            if let ToolbarAction::UsePersonalTemplate { index, .. } = action {
-                if all.pinned.first() == Some(index) {
-                    items.push(pinned.clone());
-                }
-                if all.unpinned.first() == Some(index) {
-                    items.push(unpinned.clone());
+            if let ToolbarAction::UsePersonalTemplate { template, .. } = action {
+                let tool = template.tool();
+                if headers.last().map(|(last, _)| *last) != Some(tool) {
+                    let header = menu_label(mtm, tool_tip(tool), indent);
+                    items.push(header.clone());
+                    headers.push((tool, header));
                 }
                 item.setIndentationLevel(indent + 1);
             } else if in_results {
@@ -782,8 +780,10 @@ impl Toolbar {
         // rebinds an action to a position in the filtered list.
         let controls = self.template_search_items(mtm, saved.menu_tools(), move |text, tool, pinned_only| {
             let (groups, count) = template_results(&saved, text, tool, pinned_only);
-            pinned.setHidden(groups.pinned.is_empty());
-            unpinned.setHidden(groups.unpinned.is_empty());
+            // A search can hide the first row without hiding the entire tool.
+            for (kind, header) in &headers {
+                header.setHidden(groups.indices_for_tool(&saved, *kind).next().is_none());
+            }
             let message = if pinned_only {
                 Msg::TemplateNoPinnedMatches
             } else if tool.is_some() {
@@ -1561,7 +1561,7 @@ fn style_sections(
             ],
         ));
         let mut personal = Vec::new();
-        let indices = saved.menu_indices();
+        let indices: Vec<_> = saved.menu_groups("").indices_by_tool(saved).collect();
         for &index in &indices {
             let named = &saved.entries()[index];
             let template = named.template;
@@ -1569,6 +1569,10 @@ fn style_sections(
                 lumora_core::i18n::trf(Msg::TemplateSizeOpacity, &[&template.size_points(), &template.opacity()]);
             let mut title =
                 format!("{} · {} · {size} · {}", named.name, tr(tool_tip(template.tool())), template.color().hex());
+            if saved.is_pinned(index) {
+                title.push_str(" · ");
+                title.push_str(tr(Msg::TemplatePinned));
+            }
             let count = saved.use_count(index);
             if count > 0 {
                 title.push_str(" · ");
@@ -1700,6 +1704,91 @@ mod tests {
         assert!(saved.remove(0));
         assert!(!first(&saved));
         assert!(!second(&saved));
+    }
+
+    #[test]
+    fn tool_headers_and_source_bound_rows_follow_combined_filters() {
+        let mut saved = TemplateLibrary::default();
+        let arrow = AnnotationTemplate::red_arrow();
+        let rect = AnnotationTemplate::blue_box();
+        assert!(saved.add("QA Box", rect));
+        assert!(saved.add("Other", arrow));
+        assert!(saved.add("QA Marker", AnnotationTemplate::yellow_highlighter()));
+        assert!(saved.add("QA Arrow", arrow));
+        assert!(saved.add("Draft", rect));
+        assert!(saved.toggle_pinned(0));
+        assert!(saved.toggle_pinned(1));
+        assert!(saved.mark_used_at(0, 20));
+
+        for (order, _) in TEMPLATE_SORTS {
+            saved.set_sort_order(order);
+            let (_, rows) = style_sections(Tool::Select, Style::default(), None, &saved)
+                .into_iter()
+                .find(|(title, _)| *title == Msg::TemplatePersonal)
+                .unwrap();
+            let check = |query, tool, only, headers: &[Tool], slots: &[usize]| {
+                let (groups, count) = template_results(&saved, query, tool, only);
+                let visible: Vec<_> = saved
+                    .menu_tools()
+                    .into_iter()
+                    .filter(|&kind| groups.indices_for_tool(&saved, kind).next().is_some())
+                    .collect();
+                assert_eq!(visible, headers);
+                assert_eq!(groups.indices_by_tool(&saved).collect::<Vec<_>>(), slots);
+                let count_label = lumora_core::i18n::trf(Msg::TemplateResultCount, &[&slots.len(), &5]);
+                assert_eq!(count, (!query.trim().is_empty() || tool.is_some() || only).then_some(count_label));
+                let mut applied = Vec::new();
+                let mut copied = Vec::new();
+                let mut toggled = Vec::new();
+                for (title, _, action) in &rows {
+                    if !template_action_visible(*action, &groups, &saved) {
+                        continue;
+                    }
+                    match *action {
+                        ToolbarAction::UsePersonalTemplate { index, template } => {
+                            assert_eq!(template, saved.entries()[index].template);
+                            assert_eq!(title.contains(tr(Msg::TemplatePinned)), saved.is_pinned(index));
+                            applied.push(index);
+                        }
+                        ToolbarAction::EditTemplate(TemplateAction::Duplicate(i)) => copied.push(i),
+                        ToolbarAction::EditTemplate(TemplateAction::TogglePinned(i)) => toggled.push(i),
+                        _ => {}
+                    }
+                }
+                assert_eq!(applied, slots);
+                assert_eq!(copied, slots);
+                assert_eq!(toggled, slots);
+            };
+            let tools = [Tool::Arrow, Tool::Rect, Tool::Highlighter];
+            check("", None, false, &tools, &[1, 3, 0, 4, 2]);
+            // The first arrow is hidden, but its heading must remain above the second.
+            check(" qA ", None, false, &tools, &[3, 0, 2]);
+            check("qa", None, true, &[Tool::Rect], &[0]);
+            check("qa", Some(Tool::Arrow), true, &[], &[]);
+            check("qa", Some(Tool::Arrow), false, &[Tool::Arrow], &[3]);
+            check("", None, true, &[Tool::Arrow, Tool::Rect], &[1, 0]);
+            check("missing", None, false, &[], &[]);
+            check(" 　", None, false, &tools, &[1, 3, 0, 4, 2]);
+        }
+    }
+
+    #[test]
+    fn template_headers_share_the_localized_tool_filter_labels() {
+        use lumora_core::i18n::Language;
+
+        for (tool, labels) in [
+            (Tool::Arrow, ["Arrow (A)", "箭头（A）", "箭頭（A）"]),
+            (Tool::Rect, ["Rectangle (R)", "矩形（R）", "矩形（R）"]),
+            (Tool::Ellipse, ["Ellipse (O)", "椭圆（O）", "橢圓（O）"]),
+            (Tool::Line, ["Line (L)", "直线（L）", "直線（L）"]),
+            (Tool::Pen, ["Pen (P)", "画笔（P）", "畫筆（P）"]),
+            (Tool::Highlighter, ["Highlighter (H)", "荧光笔（H）", "熒光筆（H）"]),
+            (Tool::Text, ["Text (T)", "文字（T）", "文字（T）"]),
+            (Tool::Step, ["Numbered Step (N)", "序号（N）", "序號（N）"]),
+        ] {
+            assert_eq!(Language::ALL.map(|lang| tool_tip(tool).text(lang)), labels);
+        }
+        assert_eq!(Language::ALL.map(|lang| Msg::TemplatePinned.text(lang)), ["Pinned", "已置顶", "已置頂"]);
     }
 
     #[test]
@@ -2496,7 +2585,8 @@ mod tests {
                 .into_iter()
                 .find(|(title, _)| *title == Msg::TemplatePersonal)
                 .unwrap();
-            let checked = if order == TemplateSort::Name { 0 } else { 1 };
+            // The rectangle stays between the arrow and highlighter in every order.
+            let checked = 1;
             assert!(rows[checked].0.starts_with("Alpha QA · "));
             assert!(rows[checked].1);
             assert_eq!(rows[checked].2, ToolbarAction::UsePersonalTemplate { index: 2, template: current });
@@ -2513,16 +2603,16 @@ mod tests {
         let mut saved = TemplateLibrary::default();
         assert!(saved.add("Z 审阅", AnnotationTemplate::red_arrow()));
         assert!(saved.add("Résumé 🖊", current));
-        assert!(saved.add("A 审阅", AnnotationTemplate::yellow_highlighter()));
+        assert!(saved.add("A 审阅", AnnotationTemplate::red_arrow()));
         assert!(saved.mark_used_at(0, 20));
         assert!(saved.mark_used_at(1, 10));
         assert!(saved.mark_used_at(1, 10));
 
         for (order, matches, all) in [
-            (TemplateSort::Original, [0, 2], [0, 1, 2]),
-            (TemplateSort::Recent, [0, 2], [0, 1, 2]),
-            (TemplateSort::Name, [2, 0], [2, 1, 0]),
-            (TemplateSort::MostUsed, [0, 2], [1, 0, 2]),
+            (TemplateSort::Original, [0, 2], [0, 2, 1]),
+            (TemplateSort::Recent, [0, 2], [0, 2, 1]),
+            (TemplateSort::Name, [2, 0], [2, 0, 1]),
+            (TemplateSort::MostUsed, [0, 2], [0, 2, 1]),
         ] {
             saved.set_sort_order(order);
             let (_, rows) = style_sections(editor.tool(), Style::default(), editor.annotation_template(), &saved)
@@ -2660,21 +2750,22 @@ mod tests {
         assert!(saved.add("二", two));
         assert!(style_sections(Tool::Crop, Style::default(), None, &saved).is_empty());
         let items = menu(Tool::Arrow, Some(two), &saved, Msg::TemplatePersonal);
-        assert!(items[0].0.starts_with("One {1} · ") && items[0].0.ends_with(&one.color().hex()));
-        assert_eq!(items[0].2, ToolbarAction::UsePersonalTemplate { index: 0, template: one });
-        assert!(items[1].0.starts_with("二 · ") && items[1].1);
-        assert_eq!(items[1].2, ToolbarAction::UsePersonalTemplate { index: 1, template: two });
+        assert!(items[0].0.starts_with("二 · ") && items[0].1);
+        assert_eq!(items[0].2, ToolbarAction::UsePersonalTemplate { index: 1, template: two });
+        assert!(items[1].0.starts_with("One {1} · ") && items[1].0.ends_with(&one.color().hex()));
+        assert_eq!(items[1].2, ToolbarAction::UsePersonalTemplate { index: 0, template: one });
         assert_eq!(items[2].2, edit(TemplateAction::Save(two)));
         assert_eq!(items[3].2, edit(TemplateAction::Replace(two)));
         let manage = menu(Tool::Select, None, &saved, Msg::TemplatePersonal);
         assert_eq!(manage.len(), 10);
         assert_eq!(manage[2].2, edit(TemplateAction::Rename));
         assert_eq!(manage[3].2, edit(TemplateAction::Remove));
-        for (i, named) in saved.entries().iter().enumerate() {
+        for (position, i) in [1, 0].into_iter().enumerate() {
+            let named = &saved.entries()[i];
             let title = lumora_core::i18n::trf(Msg::TemplateDuplicate, &[&named.name]);
             assert!(title.contains(&named.name));
-            assert_eq!(manage[4 + 2 * i], (title, false, edit(TemplateAction::Duplicate(i))));
-            assert_eq!(manage[5 + 2 * i].2, edit(TemplateAction::TogglePinned(i)));
+            assert_eq!(manage[4 + 2 * position], (title, false, edit(TemplateAction::Duplicate(i))));
+            assert_eq!(manage[5 + 2 * position].2, edit(TemplateAction::TogglePinned(i)));
         }
         assert_eq!(manage[8].2, ToolbarAction::ExportTemplates);
         assert_eq!(manage[9].2, ToolbarAction::ImportTemplates);

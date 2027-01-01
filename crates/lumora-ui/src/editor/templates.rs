@@ -25,6 +25,13 @@ pub enum TemplateAction {
     Remove,
 }
 
+fn choice_indices(saved: &TemplateLibrary, groups: &TemplateMenuGroups) -> Option<Vec<usize>> {
+    let indices: Vec<_> = groups.indices_by_tool(saved).collect();
+    // Grouping skips missing slots. Cancel the whole choice before a surviving
+    // template can take the position of a stale one.
+    (!indices.is_empty() && indices.len() == groups.indices().count()).then_some(indices)
+}
+
 /// Keep Cancel as the default for destructive operations. Only personal
 /// templates can be selected, never one of the built-ins.
 fn choose(
@@ -33,9 +40,7 @@ fn choose(
     saved: &TemplateLibrary,
     groups: &TemplateMenuGroups,
 ) -> Option<usize> {
-    if groups.is_empty() {
-        return None;
-    }
+    let indices = choice_indices(saved, groups)?;
     let (prompt, confirm) = match action {
         TemplateAction::Rename => (Msg::TemplateRenamePrompt, Msg::TemplateConfirmRename),
         TemplateAction::Remove => (Msg::TemplateDeletePrompt, Msg::Delete),
@@ -49,7 +54,7 @@ fn choose(
         cg_rect(Rect::new(0.0, 0.0, 300.0, 26.0)),
         false,
     );
-    for index in groups.indices() {
+    for &index in &indices {
         popup.addItemWithTitle(&NSString::from_str(&saved.entries().get(index)?.name));
     }
     alert.setAccessoryView(Some(&popup));
@@ -64,7 +69,7 @@ fn choose(
         return None;
     }
     let position = usize::try_from(popup.indexOfSelectedItem()).ok()?;
-    groups.indices().nth(position)
+    indices.get(position).copied()
 }
 
 /// Give keyboard users a first responder outside AppKit's menu tracking loop.
@@ -201,4 +206,22 @@ pub(super) fn edit(
         }
     }
     (updated != *saved).then_some(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_choices_reject_a_partially_stale_tool_group_list() {
+        let mut saved = TemplateLibrary::default();
+        assert!(saved.add("QA box", AnnotationTemplate::blue_box()));
+        assert!(saved.add("QA arrow", AnnotationTemplate::red_arrow()));
+        let shown = saved.menu_groups("QA");
+        assert_eq!(choice_indices(&saved, &shown), Some(vec![1, 0]));
+        assert!(saved.remove(1));
+        assert_eq!(choice_indices(&saved, &shown), None);
+        assert_eq!(choice_indices(&saved, &saved.menu_groups("QA")), Some(vec![0]));
+        assert_eq!(choice_indices(&saved, &saved.menu_groups("missing")), None);
+    }
 }
