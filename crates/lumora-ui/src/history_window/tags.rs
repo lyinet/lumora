@@ -116,6 +116,10 @@ impl TagControls {
     pub(super) fn sync(&self, search: &HistorySearch) {
         let names = search.tag_options();
         if *self.names.borrow() == names {
+            // Resetting the filters can clear the active tag without changing the menu.
+            if search.tag_filter().is_none() {
+                self.filter.selectItemAtIndex(0);
+            }
             return;
         }
         let draft = self.field.stringValue();

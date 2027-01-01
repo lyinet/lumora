@@ -33,7 +33,7 @@ pub mod duplicates;
 mod markdown;
 mod text;
 mod thumbnails;
-pub use browse::{HistorySearch, ThumbnailCache};
+pub use browse::{HistorySearch, HistoryTimeRange, ThumbnailCache};
 pub use cleanup::CleanupPreview;
 pub use markdown::{ocr_markdown, ocr_markdown_export, OcrMarkdown};
 pub use thumbnails::{visit_thumbnails, write_thumbnail};

@@ -700,6 +700,13 @@ messages! {
     HistoryFilterScreenshots => "Screenshots", "截图", "截圖";
     HistoryFilterRecordings => "Recordings", "录屏", "錄影";
     HistoryFilterDocuments => "Editable", "可编辑", "可編輯";
+    HistoryTimeRangeLabel => "Capture time", "截图时间", "截圖時間";
+    HistoryTimeRangeAll => "All time", "全部时间", "全部時間";
+    HistoryTimeRangeToday => "Today", "今天", "今天";
+    HistoryTimeRange7Days => "Last 7 days", "近 7 天", "近 7 天";
+    HistoryTimeRange30Days => "Last 30 days", "近 30 天", "近 30 天";
+    HistoryShowAllCaptures => "Show all captures", "显示全部截图", "顯示全部截圖";
+    HistoryNoFilterMatchesDetail => "Change a filter or show all captures.", "更改筛选条件，或显示全部截图。", "更改篩選條件，或顯示全部截圖。";
     HistorySearchPlaceholder => "Search names and text", "搜索文件名和文字", "搜尋檔案名稱和文字";
     HistoryAddFavorite => "Add to Favorites", "收藏", "加入最愛";
     HistoryRemoveFavorite => "Remove from Favorites", "取消收藏", "從最愛移除";
@@ -721,6 +728,7 @@ messages! {
     HistoryKeyboardHelp => "Use the arrow keys to browse, Space to select and Return to open. Command-F searches.", "方向键浏览，空格键选择，回车键打开，Command-F 搜索。", "方向鍵瀏覽，空白鍵選取，Return 鍵開啟，Command-F 搜尋。";
     HistoryItemAction => "{0}, {1}", "{0}，{1}", "{0}，{1}";
     HistoryItemSelected => "{0}, {1}, selected", "{0}，{1}，已选择", "{0}，{1}，已選取";
+    HistoryCountOne => "{0} item", "共 {0} 项", "共 {0} 項";
     HistoryCount => "{0} items", "共 {0} 项", "共 {0} 項";
     HistorySelectedCount => "{0} selected", "已选择 {0} 项", "已選擇 {0} 項";
     HistorySelectAll => "Select All", "全选", "全選";

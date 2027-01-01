@@ -22,7 +22,9 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use lumora_core::geometry::Rect;
-use lumora_core::history::{Filter, Grid, HistoryItem, HistorySearch, ItemKind, OcrPatch, ThumbnailCache};
+use lumora_core::history::{
+    Filter, Grid, HistoryItem, HistorySearch, HistoryTimeRange, ItemKind, OcrPatch, ThumbnailCache,
+};
 use lumora_core::i18n::{language, tr, trf, Language, Msg};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -30,14 +32,15 @@ use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, M
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityPostNotification, NSAccessibilityTitleChangedNotification, NSApplication,
     NSAutoresizingMaskOptions, NSBezelStyle, NSBorderType, NSButton, NSColor, NSControlStateValueOff,
-    NSControlStateValueOn, NSFont, NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSResponder, NSScrollView,
-    NSSearchField, NSSegmentSwitchTracking, NSSegmentedControl, NSTextAlignment, NSTextField, NSView, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask,
+    NSControlStateValueOn, NSFont, NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSPopUpButton, NSResponder,
+    NSScrollView, NSSearchField, NSSegmentSwitchTracking, NSSegmentedControl, NSTextAlignment, NSTextField, NSView,
+    NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
 use objc2_foundation::{
-    NSArray, NSDate, NSDateFormatter, NSDateFormatterStyle, NSNotification, NSObject, NSObjectProtocol, NSString,
+    NSArray, NSCalendar, NSDate, NSDateFormatter, NSDateFormatterStyle, NSNotification, NSObject, NSObjectProtocol,
+    NSString,
 };
 
 use crate::events::{EventSink, HistoryAction, ThumbRequest, UiEvent};
@@ -58,6 +61,17 @@ const SEARCH_W: f64 = 240.0;
 /// Cells built per page ("Show More" adds another).
 pub const PAGE: usize = 120;
 const BUTTON: f64 = 24.0;
+
+/// Resolve the boundaries with the same local calendar as the history cards.
+/// Subtracting wall-clock hours from now would be wrong on a DST transition.
+fn apply_time_range(search: &mut HistorySearch, range: HistoryTimeRange) -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let calendar = NSCalendar::currentCalendar();
+    search.set_time_range(range, now, |instant| {
+        let date = NSDate::dateWithTimeIntervalSince1970(instant as f64);
+        calendar.startOfDayForDate(&date).timeIntervalSince1970() as u64
+    })
+}
 
 define_class!(
     /// A top-down (flipped) view: the grid document and each cell.
@@ -170,6 +184,10 @@ struct State {
     scroll: Retained<NSScrollView>,
     grid: Retained<FlippedView>,
     count: Retained<NSTextField>,
+    type_filter: Retained<NSSegmentedControl>,
+    time_range: Retained<NSPopUpButton>,
+    favorites_only: Retained<NSButton>,
+    text_only: Retained<NSButton>,
     duplicates: Retained<NSButton>,
     selection_bar: Retained<NSView>,
     selection_label: Retained<NSTextField>,
@@ -181,6 +199,7 @@ struct State {
     trash_selected: Retained<NSButton>,
     empty_title: Retained<NSTextField>,
     empty_detail: Retained<NSTextField>,
+    empty_reset: Retained<NSButton>,
     banner: Retained<NSView>,
     banner_label: Retained<NSTextField>,
     search: RefCell<HistorySearch>,
@@ -301,6 +320,12 @@ impl State {
             (content.width - 2.0 * PAD).max(0.0),
             typography::BODY + 8.0,
         )));
+        self.empty_reset.setFrame(cg_rect(Rect::new(
+            (content.width - self.empty_reset.frame().size.width) / 2.0,
+            mid - 62.0,
+            self.empty_reset.frame().size.width,
+            30.0,
+        )));
     }
 
     fn update_selection_summary(&self, visible: &HistorySearch) {
@@ -350,6 +375,27 @@ impl State {
             self.limit.set(PAGE);
             self.rebuild();
         }
+    }
+
+    fn show_all_captures(self: &Rc<Self>) {
+        self.search.borrow_mut().reset_filters();
+        self.search_field.setStringValue(&NSString::new());
+        let hint = NSString::from_str(tr(Msg::HistorySearchPlaceholder));
+        self.search_field.setPlaceholderString(Some(&hint));
+        self.search_field.setAccessibilityLabel(Some(&hint));
+        self.type_filter.setSelectedSegment(0);
+        self.time_range.selectItemAtIndex(0);
+        self.favorites_only.setState(NSControlStateValueOff);
+        self.text_only.setState(NSControlStateValueOff);
+        self.tags.sync(&self.search.borrow());
+        self.limit.set(PAGE);
+        self.rebuild();
+    }
+
+    fn update_time_range(self: &Rc<Self>, range: HistoryTimeRange) {
+        apply_time_range(&mut self.search.borrow_mut(), range);
+        self.limit.set(PAGE);
+        self.rebuild();
     }
 
     fn toggle_selection(&self, index: usize, selected: bool) {
@@ -467,18 +513,19 @@ impl State {
         self.fit_grid();
 
         // Count and empty state.
-        self.count.setStringValue(&NSString::from_str(&trf(Msg::HistoryCount, &[&total])));
+        let count = if total == 1 { Msg::HistoryCountOne } else { Msg::HistoryCount };
+        self.count.setStringValue(&NSString::from_str(&trf(count, &[&total])));
         let empty = total == 0;
         self.empty_title.setHidden(!empty);
+        self.empty_reset.setHidden(!empty || self.loading.get() || !visible.has_items());
         if empty {
             let (title, detail) = if self.loading.get() {
                 (tr(Msg::HistoryLoading), "")
             } else if !visible.has_items() {
                 (tr(Msg::HistoryEmptyTitle), tr(Msg::HistoryEmptyDetail))
-            } else if !visible.has_query() {
-                (tr(Msg::HistoryNoFilterMatches), "")
             } else {
-                (tr(Msg::HistoryNoMatches), "")
+                let title = if visible.has_query() { Msg::HistoryNoMatches } else { Msg::HistoryNoFilterMatches };
+                (tr(title), tr(Msg::HistoryNoFilterMatchesDetail))
             };
             self.empty_title.setStringValue(&NSString::from_str(title));
             self.empty_detail.setStringValue(&NSString::from_str(detail));
@@ -730,7 +777,7 @@ impl HistoryWindow {
 
     /// Open using the same decoded-image cache as previous windows.
     pub fn show_with_cache(mtm: MainThreadMarker, sink: EventSink, cache: HistoryThumbnails) -> Self {
-        // Top bar: type · count … favorites only · text only · search.
+        // Top bar: type · time range · count … favorites only · text only · search.
         let filter_target_slot: Rc<RefCell<Weak<State>>> = Rc::new(RefCell::new(Weak::new()));
         let slot = filter_target_slot.clone();
         let filter_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
@@ -758,6 +805,30 @@ impl HistoryWindow {
         seg.setSelectedSegment(0);
         seg.sizeToFit();
         let seg_w = seg.frame().size.width;
+        let slot = filter_target_slot.clone();
+        let time_range_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+            let Some(s) = slot.borrow().upgrade() else { return };
+            let Some(popup) = sender.downcast_ref::<NSPopUpButton>() else { return };
+            let index = popup.indexOfSelectedItem().max(0) as usize;
+            s.update_time_range(HistoryTimeRange::ALL[index.min(HistoryTimeRange::ALL.len() - 1)]);
+        });
+        let time_range = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(mtm),
+            cg_rect(Rect::new(0.0, 0.0, 120.0, 30.0)),
+            false,
+        );
+        for range in HistoryTimeRange::ALL {
+            time_range.addItemWithTitle(&NSString::from_str(tr(range.msg())));
+        }
+        time_range.selectItemAtIndex(0);
+        time_range.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::HistoryTimeRangeLabel))));
+        time_range.setToolTip(Some(&NSString::from_str(tr(Msg::HistoryTimeRangeLabel))));
+        // SAFETY: the controller is retained in _bar_targets for the window lifetime.
+        unsafe {
+            time_range.setTarget(Some(&time_range_target));
+            time_range.setAction(Some(ActionTarget::action()));
+        }
+        time_range.sizeToFit();
         let slot = filter_target_slot.clone();
         let favorites_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
             let Some(s) = slot.borrow().upgrade() else { return };
@@ -827,7 +898,9 @@ impl HistoryWindow {
 
         // Measure translated controls before creating or restoring the window.
         // Reserve at least 60 points for the result count.
-        let count_x = PAD + seg_w + 12.0;
+        let range_w = time_range.frame().size.width.max(120.0);
+        let range_x = PAD + seg_w + 12.0;
+        let count_x = range_x + range_w + 12.0;
         let controls_w = duplicates_w + 10.0 + favorites_w + 10.0 + text_w + 10.0 + PAD;
         let search_w = SEARCH_W.min((WIDTH - count_x - 70.0 - controls_w).max(160.0));
         let right_width = controls_w + search_w;
@@ -856,6 +929,10 @@ impl HistoryWindow {
         seg.setFrame(cg_rect(Rect::new(PAD, h - BAR + 13.0, seg_w, 26.0)));
         seg.setAutoresizingMask(top_pin);
         content.addSubview(&seg);
+
+        time_range.setFrame(cg_rect(Rect::new(range_x, h - BAR + 11.0, range_w, 30.0)));
+        time_range.setAutoresizingMask(top_pin);
+        content.addSubview(&time_range);
 
         let duplicates_x = w - right_width;
         duplicates.setFrame(cg_rect(Rect::new(duplicates_x, h - BAR + 11.0, duplicates_w, 30.0)));
@@ -1133,6 +1210,25 @@ impl HistoryWindow {
         let empty_title = centred(tr(Msg::HistoryLoading), typography::BODY + 5.0, weight::SEMIBOLD, mid + 4.0);
         let empty_detail = centred("", typography::BODY, weight::REGULAR, mid - 22.0);
         empty_detail.setHidden(true);
+        let slot = filter_target_slot.clone();
+        let empty_reset_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = slot.borrow().upgrade() {
+                s.show_all_captures();
+            }
+        });
+        // SAFETY: the window retains the action target in _bar_targets.
+        let empty_reset = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryShowAllCaptures)),
+                Some(&empty_reset_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        empty_reset.setBezelStyle(NSBezelStyle::Push);
+        empty_reset.sizeToFit();
+        empty_reset.setHidden(true);
+        content.addSubview(&empty_reset);
 
         let dates = NSDateFormatter::new();
         dates.setDateStyle(NSDateFormatterStyle::MediumStyle);
@@ -1146,6 +1242,10 @@ impl HistoryWindow {
             scroll: scroll.clone(),
             grid,
             count,
+            type_filter: seg,
+            time_range,
+            favorites_only,
+            text_only,
             duplicates,
             selection_bar,
             selection_label,
@@ -1157,6 +1257,7 @@ impl HistoryWindow {
             trash_selected,
             empty_title,
             empty_detail,
+            empty_reset,
             banner,
             banner_label,
             search: RefCell::new(HistorySearch::default()),
@@ -1174,6 +1275,7 @@ impl HistoryWindow {
             cell_targets: RefCell::new(Vec::new()),
             _bar_targets: RefCell::new(vec![
                 filter_target,
+                time_range_target,
                 favorites_target,
                 text_target,
                 duplicates_target,
@@ -1184,6 +1286,7 @@ impl HistoryWindow {
                 export_target,
                 trash_selected_target,
                 trash_target,
+                empty_reset_target,
             ]),
             _delegate: RefCell::new(None),
             dates,
@@ -1248,7 +1351,14 @@ impl HistoryWindow {
         let previous = s
             .focused_index()
             .and_then(|index| s.search.borrow().get_before_ocr(index).map(|item| (index, item.path.clone())));
-        let changed = s.search.borrow_mut().replace_items(items, s.limit.get());
+        let changed = {
+            let mut search = s.search.borrow_mut();
+            let range = search.time_range();
+            let range_changed = range != HistoryTimeRange::All && apply_time_range(&mut search, range);
+            // Always publish the snapshot, even if the time bounds just changed.
+            let items_changed = search.replace_items(items, s.limit.get());
+            range_changed || items_changed
+        };
         // Tags can change outside the visible page even when it is reusable.
         s.tags.sync(&s.search.borrow());
         s.expired.set((expired, days));

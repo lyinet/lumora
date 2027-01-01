@@ -5,10 +5,64 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::i18n::Msg;
+
 use super::{ocr_contains, query_terms, Filter, HistoryItem, ItemKind, OcrPatch};
 
-fn matches_filters(item: &HistoryItem, filter: Filter, favorites_only: bool, tag: Option<&str>) -> bool {
-    (!favorites_only || item.favorite) && filter.accepts(item) && tag.map_or(true, |name| item.tags.contains(name))
+/// Capture History ranges count local calendar dates, including today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistoryTimeRange {
+    #[default]
+    All,
+    Today,
+    Last7Days,
+    Last30Days,
+}
+
+impl HistoryTimeRange {
+    pub const ALL: [Self; 4] = [Self::All, Self::Today, Self::Last7Days, Self::Last30Days];
+
+    pub fn msg(self) -> Msg {
+        match self {
+            Self::All => Msg::HistoryTimeRangeAll,
+            Self::Today => Msg::HistoryTimeRangeToday,
+            Self::Last7Days => Msg::HistoryTimeRange7Days,
+            Self::Last30Days => Msg::HistoryTimeRange30Days,
+        }
+    }
+
+    /// Inclusive Unix seconds. Ask the local calendar about the second
+    /// before each day starts, since a day need not contain 24 hours.
+    pub fn bounds(self, now: u64, start_of_day: impl Fn(u64) -> u64) -> Option<(u64, u64)> {
+        let previous_days = match self {
+            Self::All => return None,
+            Self::Today => 0,
+            Self::Last7Days => 6,
+            Self::Last30Days => 29,
+        };
+        let mut start = start_of_day(now);
+        for _ in 0..previous_days {
+            if start == 0 {
+                break;
+            }
+            start = start_of_day(start - 1);
+        }
+        Some((start, now))
+    }
+}
+
+fn matches_filters(
+    item: &HistoryItem,
+    filter: Filter,
+    favorites_only: bool,
+    tag: Option<&str>,
+    time_bounds: Option<(u64, u64)>,
+) -> bool {
+    let in_time = time_bounds.map_or(true, |(start, end)| item.created_at >= start && item.created_at <= end);
+    in_time
+        && (!favorites_only || item.favorite)
+        && filter.accepts(item)
+        && tag.map_or(true, |name| item.tags.contains(name))
 }
 
 fn matches_terms(item: &HistoryItem, terms: &[String], text_only: bool) -> bool {
@@ -32,6 +86,8 @@ pub struct HistorySearch {
     favorites_only: bool,
     tag_filter: Option<String>,
     text_only: bool,
+    time_range: HistoryTimeRange,
+    time_bounds: Option<(u64, u64)>,
     terms: Vec<String>,
     hits: Vec<usize>,
     // Insertion slots in application order, until the window publishes the
@@ -55,12 +111,17 @@ impl HistorySearch {
     fn rescan(&mut self) {
         self.ocr_insertions.clear();
         self.hits.clear();
-        if self.filter == Filter::All && !self.favorites_only && self.tag_filter.is_none() && !self.has_query() {
+        if self.filter == Filter::All
+            && !self.favorites_only
+            && self.tag_filter.is_none()
+            && self.time_range == HistoryTimeRange::All
+            && !self.has_query()
+        {
             self.hits.extend(0..self.items.len());
             return;
         }
         self.hits.extend(self.items.iter().enumerate().filter_map(|(i, item)| {
-            (matches_filters(item, self.filter, self.favorites_only, self.tag_filter.as_deref())
+            (matches_filters(item, self.filter, self.favorites_only, self.tag_filter.as_deref(), self.time_bounds)
                 && matches_terms(item, &self.terms, self.text_only))
             .then_some(i)
         }));
@@ -220,7 +281,13 @@ impl HistorySearch {
             // Backfill only populates missing text. It cannot remove a name
             // match or affect any other row. Use the query at delivery time.
             if (!self.text_only && self.terms.is_empty())
-                || !matches_filters(item, self.filter, self.favorites_only, self.tag_filter.as_deref())
+                || !matches_filters(
+                    item,
+                    self.filter,
+                    self.favorites_only,
+                    self.tag_filter.as_deref(),
+                    self.time_bounds,
+                )
             {
                 continue;
             }
@@ -240,6 +307,47 @@ impl HistorySearch {
             self.filter = filter;
             self.rescan();
         }
+    }
+
+    pub fn time_range(&self) -> HistoryTimeRange {
+        self.time_range
+    }
+
+    /// Change only the time range. Rows filtered out by the new range are
+    /// removed from the selection. Rows that remain visible stay selected,
+    /// and switching back never silently re-selects rows removed earlier.
+    pub fn set_time_range(&mut self, range: HistoryTimeRange, now: u64, start_of_day: impl Fn(u64) -> u64) -> bool {
+        let bounds = range.bounds(now, start_of_day);
+        if self.time_range == range && self.time_bounds == bounds {
+            return false;
+        }
+        self.time_range = range;
+        self.time_bounds = bounds;
+        self.rescan();
+        self.selected.retain(|path| self.hits.iter().any(|&i| self.items[i].path == *path));
+        true
+    }
+
+    /// Clear every history filter while keeping the loaded snapshot intact.
+    pub fn reset_filters(&mut self) -> bool {
+        let changed = self.filter != Filter::All
+            || self.favorites_only
+            || self.tag_filter.is_some()
+            || self.text_only
+            || !self.terms.is_empty()
+            || self.time_range != HistoryTimeRange::All;
+        if changed {
+            self.filter = Filter::All;
+            self.favorites_only = false;
+            self.tag_filter = None;
+            self.text_only = false;
+            self.time_range = HistoryTimeRange::All;
+            self.time_bounds = None;
+            self.terms.clear();
+            self.selected.clear();
+            self.rescan();
+        }
+        changed
     }
 
     /// Narrow the current type and search without changing either one.
@@ -331,6 +439,8 @@ impl HistorySearch {
             favorites_only: self.favorites_only,
             tag_filter: self.tag_filter.take(),
             text_only: self.text_only,
+            time_range: self.time_range,
+            time_bounds: self.time_bounds,
             terms: std::mem::take(&mut self.terms),
             ..Self::default()
         };
@@ -798,8 +908,178 @@ mod tests {
         HistoryIndex { items, ..HistoryIndex::default() }
     }
 
+    fn timed_item(name: &str, kind: ItemKind, created: u64) -> HistoryItem {
+        HistoryItem::new(name.into(), kind, FileMeta { len: 1, created, modified: created })
+    }
+
     fn results(index: &HistoryIndex) -> Vec<(usize, HistoryItem, String)> {
         vec![(0, index.items[0].clone(), "  已完成 ready  ".into()), (1, index.items[1].clone(), "   ".into())]
+    }
+
+    // Synthetic UTC+05:30 dates keep local midnight distinct from UTC midnight.
+    fn local_midnight(t: u64) -> u64 {
+        let offset = 5 * 3600 + 1800;
+        t.saturating_sub((t + offset) % 86_400)
+    }
+
+    #[test]
+    fn time_ranges_include_local_midnight_and_now_and_report_their_hit_count() {
+        let now = 1_800_000_000;
+        let today = local_midnight(now);
+        let seven = today - 6 * 86_400;
+        let thirty = today - 29 * 86_400;
+        let times = [now + 1, now, today, today - 1, seven, seven - 1, thirty, thirty - 1];
+        let rows = times.iter().map(|&t| timed_item(&format!("{t}.png"), ItemKind::Screenshot, t)).collect();
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "");
+        assert_eq!(search.time_range(), HistoryTimeRange::All);
+        assert_eq!(search.len(), times.len());
+
+        for (range, expected) in [
+            (HistoryTimeRange::Today, &times[1..3]),
+            (HistoryTimeRange::Last7Days, &times[1..5]),
+            (HistoryTimeRange::Last30Days, &times[1..7]),
+            (HistoryTimeRange::All, &times[..]),
+        ] {
+            assert!(search.set_time_range(range, now, local_midnight));
+            assert_eq!(search.len(), expected.len());
+            assert_eq!(search.iter().map(|item| item.created_at).collect::<Vec<_>>(), expected);
+            assert!(!search.set_time_range(range, now, local_midnight));
+        }
+    }
+
+    #[test]
+    fn time_ranges_follow_short_and_long_local_days_and_stop_at_the_epoch() {
+        for hours in [23, 25] {
+            // Yesterday spans a clock change. Every other date lasts 24 hours.
+            let yesterday = 50 * 86_400;
+            let today = yesterday + hours * 3600;
+            let now = today + 3600;
+            let midnight = |t| {
+                if t >= today {
+                    today
+                } else if t >= yesterday {
+                    yesterday
+                } else {
+                    t - t % 86_400
+                }
+            };
+            assert_eq!(HistoryTimeRange::Today.bounds(now, midnight), Some((today, now)));
+            assert_eq!(HistoryTimeRange::Last7Days.bounds(now, midnight), Some((yesterday - 5 * 86_400, now)));
+            assert_eq!(HistoryTimeRange::Last30Days.bounds(now, midnight), Some((yesterday - 28 * 86_400, now)));
+        }
+        assert_eq!(HistoryTimeRange::Last30Days.bounds(1, local_midnight), Some((0, 1)));
+        assert_eq!(HistoryTimeRange::All.bounds(0, |_| unreachable!()), None);
+    }
+
+    #[test]
+    fn time_range_combines_with_type_favorites_tag_and_name_or_ocr_search() {
+        let now = 1_800_000_000;
+        let mut hit = timed_item("match.png", ItemKind::Screenshot, now);
+        hit.favorite = true;
+        hit.tags.insert("review".into());
+        hit.ocr_text = Some("needle in text".into());
+        let mut rows = vec![hit.clone()];
+        for name in ["outside.png", "other.lumora", "unstarred.png", "untagged.png", "blank.png", "needle.png"] {
+            let mut row = hit.clone();
+            row.path = name.into();
+            match name {
+                "outside.png" => row.created_at = local_midnight(now) - 6 * 86_400 - 1,
+                "other.lumora" => row.kind = ItemKind::Document,
+                "unstarred.png" => row.favorite = false,
+                "untagged.png" => row.tags.clear(),
+                _ => row.ocr_text = None,
+            }
+            rows.push(row);
+        }
+
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::Screenshots, "needle");
+        search.set_favorites_only(true);
+        search.set_tag_filter(Some("review"));
+        assert_eq!(search.len(), 3);
+        search.set_time_range(HistoryTimeRange::Last7Days, now, local_midnight);
+        assert_eq!(search.len(), 2);
+        assert_eq!(search.get(1).unwrap().path, PathBuf::from("needle.png"));
+        search.set_text_only(true);
+        assert_eq!(search.len(), 1);
+        assert_eq!(search.get(0).unwrap().path, hit.path);
+        search.set_time_range(HistoryTimeRange::All, now, local_midnight);
+        assert_eq!(search.len(), 2);
+        assert_eq!(search.get(1).unwrap().path, PathBuf::from("outside.png"));
+    }
+
+    #[test]
+    fn time_range_retains_selected_paths_and_never_reselects_hidden_rows() {
+        let now = 1_800_000_000;
+        let old = timed_item("old.png", ItemKind::Screenshot, local_midnight(now) - 1);
+        let kept = timed_item("kept.png", ItemKind::Screenshot, now);
+        let other = timed_item("other.png", ItemKind::Screenshot, now);
+        let rows = vec![old.clone(), kept.clone(), other.clone()];
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "");
+        search.set_selected(0, true);
+        search.set_selected(1, true);
+        search.set_time_range(HistoryTimeRange::Today, now, local_midnight);
+        assert_eq!(search.len(), 2);
+        assert_eq!(search.selected(), &HashSet::from([kept.path.clone()]));
+        assert!(search.replace_items(Rc::new(vec![other, kept.clone(), old]), 1));
+        assert_eq!(search.len(), 2);
+        search.set_time_range(HistoryTimeRange::All, now, local_midnight);
+        assert_eq!(search.len(), 3);
+        assert_eq!(search.selected(), &HashSet::from([kept.path]));
+    }
+
+    #[test]
+    fn time_range_applies_to_live_ocr_and_advances_at_local_midnight() {
+        let now = local_midnight(1_800_000_000) - 1;
+        let mut snapshot = Rc::new(vec![
+            timed_item("before.png", ItemKind::Screenshot, now),
+            timed_item("after.png", ItemKind::Screenshot, now + 1),
+        ]);
+        let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "ready");
+        search.set_text_only(true);
+        search.set_time_range(HistoryTimeRange::Today, now, local_midnight);
+        let patch = OcrPatch(vec![(0, snapshot[0].clone(), "ready".into()), (1, snapshot[1].clone(), "ready".into())]);
+        assert!(search.try_patch_ocr(&mut snapshot, patch));
+        assert_eq!(search.len(), 1);
+        assert_eq!(search.get(0).unwrap().path, snapshot[0].path);
+        search.set_all_selected(true);
+        assert!(search.set_time_range(HistoryTimeRange::Today, now + 1, local_midnight));
+        assert_eq!(search.len(), 1);
+        assert_eq!(search.get(0).unwrap().path, snapshot[1].path);
+        assert!(search.selected().is_empty());
+    }
+
+    #[test]
+    fn empty_time_range_can_reset_all_filters_without_reloading_the_snapshot() {
+        let now = 1_800_000_000;
+        let mut old = timed_item("old.png", ItemKind::Screenshot, local_midnight(now) - 1);
+        old.favorite = true;
+        old.tags.insert("review".into());
+        old.ocr_text = Some("ready".into());
+        let rows = vec![old, timed_item("clip.mov", ItemKind::Recording, now)];
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::Screenshots, "ready");
+        search.set_favorites_only(true);
+        search.set_tag_filter(Some("review"));
+        search.set_text_only(true);
+        assert_eq!(search.len(), 1);
+        search.set_all_selected(true);
+        search.set_time_range(HistoryTimeRange::Today, now, local_midnight);
+        assert!(search.is_empty());
+        assert!(search.has_items());
+        assert_eq!(search.len(), 0);
+        assert!(search.selected().is_empty());
+        assert!(search.reset_filters());
+        assert_eq!(search.time_range(), HistoryTimeRange::All);
+        assert_eq!(search.tag_filter(), None);
+        assert!(!search.has_query());
+        assert_eq!(search.len(), 2);
+        assert!(search.selected().is_empty());
+        assert!(!search.reset_filters());
+
+        let mut empty = HistorySearch::default();
+        empty.set_time_range(HistoryTimeRange::Today, now, local_midnight);
+        assert!(!empty.has_items());
+        assert!(empty.reset_filters());
+        assert!(empty.is_empty());
     }
 
     #[test]
