@@ -703,7 +703,7 @@ mod tests {
 
     #[test]
     fn saved_history_filters_survive_restart_and_failed_writes() {
-        use crate::history::{Filter, HistoryFilters, HistoryTimeRange, Retention};
+        use crate::history::{Filter, HistoryFilters, HistoryStatus, HistoryTimeRange, Retention};
 
         let dir = std::env::temp_dir().join(format!("lumora-filter-test-{}", std::process::id()));
         let path = Settings::path_in_home(&dir);
@@ -712,6 +712,7 @@ mod tests {
         let filters = HistoryFilters {
             filter: Filter::Screenshots,
             time_range: HistoryTimeRange::Last7Days,
+            status: HistoryStatus::WithOcr,
             favorites_only: true,
             tag_filter: Some("待办".into()),
             untagged_only: false,

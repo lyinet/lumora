@@ -741,6 +741,12 @@ messages! {
     HistoryFiltersUpdated => "Saved filters updated", "已更新常用筛选", "已更新常用篩選";
     HistoryFiltersSaveFailed => "Couldn’t update saved filters", "无法更新常用筛选", "無法更新常用篩選";
     HistoryTimeRangeLabel => "Capture time", "截图时间", "截圖時間";
+    HistoryStatusLabel => "Quick filter", "快速筛选", "快速篩選";
+    HistoryStatusAll => "All ({0})", "全部（{0}）", "全部（{0}）";
+    HistoryStatusWithOcr => "With OCR text ({0})", "有 OCR 文字（{0}）", "有 OCR 文字（{0}）";
+    HistoryStatusWithoutOcr => "Without OCR text ({0})", "无 OCR 文字（{0}）", "無 OCR 文字（{0}）";
+    HistoryStatusHelp => "Counts include every page after the other filters. Both OCR groups exclude recordings. Choose All to clear only this filter.", "各档计数涵盖符合其他条件的所有页面。两种 OCR 状态都排除录屏。选择「全部」仅清除此项。", "各選項的計數涵蓋符合其他條件的所有頁面。兩種 OCR 狀態都排除錄影。選擇「全部」僅清除此項。";
+    HistoryStatusConflictHelp => "The text filters conflict. Choose All under Quick filter or uncheck the text filter above.", "两项文字条件互相冲突。请将快速筛选改为「全部」，或取消勾选上方的文字条件。", "兩項文字條件互相衝突。請將快速篩選改為「全部」，或取消勾選上方的文字條件。";
     HistoryTimeRangeAll => "All time", "全部时间", "全部時間";
     HistoryTimeRangeToday => "Today", "今天", "今天";
     HistoryTimeRangeThisWeek => "This week", "本周", "本週";

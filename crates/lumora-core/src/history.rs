@@ -35,7 +35,8 @@ mod saved_filters;
 mod text;
 mod thumbnails;
 pub use browse::{
-    HistoryDay, HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, TagChange, ThumbnailCache,
+    HistoryDay, HistoryOverview, HistorySearch, HistoryStats, HistoryStatus, HistoryTimeRange, TagChange,
+    ThumbnailCache,
 };
 pub use cleanup::CleanupPreview;
 pub use markdown::{ocr_markdown, ocr_markdown_copy, ocr_markdown_export, FavoriteList, FilteredOcrList, OcrMarkdown};

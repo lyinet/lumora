@@ -677,6 +677,7 @@ fn tag_delete_reconciles_all_pages_after_commit_and_keeps_saved_conditions() {
     let filters = history::HistoryFilters {
         filter: Filter::Screenshots,
         time_range: HistoryTimeRange::Last7Days,
+        status: HistoryStatus::WithOcr,
         favorites_only: true,
         tag_filter: Some("alpha".into()),
         untagged_only: false,

@@ -24,7 +24,7 @@ use std::rc::{Rc, Weak};
 
 use lumora_core::geometry::Rect;
 use lumora_core::history::{
-    Filter, Grid, HistoryDay, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats,
+    Filter, Grid, HistoryDay, HistoryFilters, HistoryItem, HistoryOverview, HistorySearch, HistoryStats, HistoryStatus,
     HistoryTimeRange, ItemKind, OcrPatch, TagChange, ThumbnailCache,
 };
 use lumora_core::i18n::{language, tr, trf, Language, Msg};
@@ -35,8 +35,8 @@ use objc2_app_kit::{
     NSAccessibility, NSAccessibilityPostNotification, NSAccessibilityTitleChangedNotification, NSApplication,
     NSAutoresizingMaskOptions, NSBezelStyle, NSBorderType, NSButton, NSColor, NSControlStateValueOff,
     NSControlStateValueOn, NSFont, NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSPopUpButton, NSResponder,
-    NSScrollView, NSSearchField, NSSegmentSwitchTracking, NSSegmentedControl, NSTextAlignment, NSTextField, NSView,
-    NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSScrollView, NSSearchField, NSSegmentDistribution, NSSegmentSwitchTracking, NSSegmentedControl, NSTextAlignment,
+    NSTextField, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
@@ -54,7 +54,8 @@ const WIDTH: f64 = 900.0;
 const HEIGHT: f64 = 640.0;
 const BAR: f64 = 52.0;
 const OVERVIEW_H: f64 = 44.0;
-const TOOLBAR: f64 = BAR + 36.0 + OVERVIEW_H;
+const STATUS_H: f64 = 36.0;
+const TOOLBAR: f64 = BAR + OVERVIEW_H + STATUS_H + 36.0;
 const BANNER: f64 = 40.0;
 const SELECT_BAR: f64 = 40.0;
 const PAD: f64 = 20.0;
@@ -193,6 +194,8 @@ struct State {
     count: Retained<NSTextField>,
     type_filter: Retained<NSSegmentedControl>,
     time_range: Retained<NSPopUpButton>,
+    status_label: Retained<NSTextField>,
+    status_filter: Retained<NSSegmentedControl>,
     favorites_only: Retained<NSButton>,
     text_only: Retained<NSButton>,
     no_text: Retained<NSButton>,
@@ -438,8 +441,11 @@ impl State {
         let search = self.search.borrow();
         let filters = search.filters();
         self.sync_reset_controls(&search);
+        self.sync_status(&search);
         let filtered = if overview.library.total == 0 {
             String::new()
+        } else if overview.filtered.total == 0 && filters.status != HistoryStatus::All {
+            tr(Msg::HistoryOverviewNoResults).to_owned()
         } else if filters.no_text && filters.untagged_only {
             Self::overview_line(Msg::HistoryOverviewUntaggedNoText, overview.filtered)
         } else if filters.no_text {
@@ -543,8 +549,13 @@ impl State {
             // replace them before the next clock tick.
             self.refresh_overview();
         } else {
-            // A new query may match every row, leaving the grid unchanged.
-            self.sync_reset_controls(&self.search.borrow());
+            let search = self.search.borrow();
+            self.sync_reset_controls(&search);
+            // Narrowing the query can remove candidates from other segments
+            // even when every row in the selected segment still matches.
+            if search.filters().status != HistoryStatus::All {
+                self.sync_status(&search);
+            }
         }
     }
 
@@ -569,8 +580,16 @@ impl State {
             (Msg::HistoryLoading, "")
         } else if !visible.has_items() {
             (Msg::HistoryEmptyTitle, tr(Msg::HistoryEmptyDetail))
-        } else if filters.filter == Filter::Recordings && (filters.text_only || filters.no_text) {
+        } else if filters.filter == Filter::Recordings
+            && (filters.text_only
+                || filters.no_text
+                || matches!(filters.status, HistoryStatus::WithOcr | HistoryStatus::WithoutOcr))
+        {
             (Msg::HistoryNoFilterMatches, tr(Msg::HistoryRecordingTextHelp))
+        } else if (filters.text_only && filters.status == HistoryStatus::WithoutOcr)
+            || (filters.no_text && filters.status == HistoryStatus::WithOcr)
+        {
+            (Msg::HistoryNoFilterMatches, tr(Msg::HistoryStatusConflictHelp))
         } else {
             let title = if visible.has_query() { Msg::HistoryNoMatches } else { Msg::HistoryNoFilterMatches };
             (title, tr(Msg::HistoryNoFilterMatchesDetail))
@@ -590,15 +609,10 @@ impl State {
         let search = self.search.borrow();
         let filters = search.filters();
         self.search_field.setStringValue(&NSString::from_str(&filters.query));
-        self.sync_text_controls();
+        self.sync_filter_checkboxes();
         let kind = Filter::ALL.iter().position(|&f| f == filters.filter).unwrap_or(0);
         self.type_filter.setSelectedSegment(kind as isize);
         Self::select_time_range(&self.time_range, filters.time_range);
-        self.favorites_only.setState(if filters.favorites_only {
-            NSControlStateValueOn
-        } else {
-            NSControlStateValueOff
-        });
         self.tags.sync(&search);
         drop(search);
         self.rebuild_filtered(now, local_day);
@@ -606,15 +620,40 @@ impl State {
 
     fn update_text_filter(self: &Rc<Self>, set: fn(&mut HistorySearch, bool), enabled: bool) {
         set(&mut self.search.borrow_mut(), enabled);
-        self.sync_text_controls();
+        self.sync_filter_checkboxes();
         self.limit.set(PAGE);
         self.rebuild();
     }
 
-    fn sync_text_controls(&self) {
+    fn update_status(self: &Rc<Self>, status: HistoryStatus) {
+        self.search.borrow_mut().set_status(status);
+        self.sync_filter_checkboxes();
+        self.limit.set(PAGE);
+        self.rebuild();
+    }
+
+    fn sync_status(&self, search: &HistorySearch) {
+        let label = NSString::from_str(tr(Msg::HistoryStatusLabel));
+        self.status_label.setStringValue(&label);
+        self.status_filter.setAccessibilityLabel(Some(&label));
+        let help = NSString::from_str(tr(Msg::HistoryStatusHelp));
+        self.status_filter.setToolTip(Some(&help));
+        self.status_filter.setAccessibilityHelp(Some(&help));
+        self.status_filter.setEnabled(!self.loading.get());
+        for (index, (status, total)) in search.status_counts().into_iter().enumerate() {
+            let title = NSString::from_str(&trf(status.msg(), &[&total]));
+            self.status_filter.setLabel_forSegment(&title, index as isize);
+            if status == search.filters().status {
+                self.status_filter.setSelectedSegment(index as isize);
+            }
+        }
+    }
+
+    fn sync_filter_checkboxes(&self) {
         let search = self.search.borrow();
         let filters = search.filters();
         for (button, title, help, enabled) in [
+            (&self.favorites_only, Msg::HistoryFavoritesOnly, Msg::HistoryFavoritesHelp, filters.favorites_only),
             (&self.text_only, Msg::HistoryTextOnly, Msg::HistoryTextOnlyHelp, filters.text_only),
             (&self.no_text, Msg::HistoryNoText, Msg::HistoryNoTextHelp, filters.no_text),
         ] {
@@ -626,7 +665,7 @@ impl State {
         }
         let hint = if filters.text_only {
             Msg::HistoryTextPlaceholder
-        } else if filters.no_text {
+        } else if filters.no_text || filters.status == HistoryStatus::WithoutOcr {
             Msg::HistoryNoTextPlaceholder
         } else {
             Msg::HistorySearchPlaceholder
@@ -1120,8 +1159,7 @@ impl HistoryWindow {
                 mtm,
             )
         };
-        favorites_only.sizeToFit();
-        let favorites_w = favorites_only.frame().size.width;
+        let favorites_w = localized_button_width(&favorites_only, Msg::HistoryFavoritesOnly);
         let text_checkbox = |title: Msg, set: fn(&mut HistorySearch, bool)| {
             let slot = filter_target_slot.clone();
             let target = ActionTarget::new(mtm, move |sender: &AnyObject| {
@@ -1213,9 +1251,6 @@ impl HistoryWindow {
         let favorites_x = duplicates_x + duplicates_w + 10.0;
         favorites_only.setFrame(cg_rect(Rect::new(favorites_x, h - BAR + 13.0, favorites_w, 26.0)));
         favorites_only.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
-        let favorites_help = NSString::from_str(tr(Msg::HistoryFavoritesHelp));
-        favorites_only.setToolTip(Some(&favorites_help));
-        favorites_only.setAccessibilityHelp(Some(&favorites_help));
         content.addSubview(&favorites_only);
 
         let text_x = favorites_x + favorites_w + 10.0;
@@ -1262,6 +1297,38 @@ impl HistoryWindow {
             search.setAction(Some(ActionTarget::action()));
         }
         content.addSubview(&search);
+
+        // Give all four counts their own row so the search and tag controls
+        // retain their existing minimum widths in every language.
+        let slot = filter_target_slot.clone();
+        let status_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+            let Some(s) = slot.borrow().upgrade() else { return };
+            let Some(seg) = sender.downcast_ref::<NSSegmentedControl>() else { return };
+            if let Some(&status) = HistoryStatus::ALL.get(seg.selectedSegment() as usize) {
+                s.update_status(status);
+            }
+        });
+        let status_y = h - BAR - OVERVIEW_H - STATUS_H;
+        let status_label = NSTextField::labelWithString(&NSString::from_str(tr(Msg::HistoryStatusLabel)), mtm);
+        status_label.setFrame(cg_rect(Rect::new(PAD, status_y + 9.0, 90.0, 18.0)));
+        status_label.setAutoresizingMask(top_pin);
+        content.addSubview(&status_label);
+        let labels = HistoryStatus::ALL.map(|status| NSString::from_str(&trf(status.msg(), &[&0])));
+        // SAFETY: the window retains status_target in _bar_targets.
+        let status_filter = unsafe {
+            NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                &NSArray::from_retained_slice(&labels),
+                NSSegmentSwitchTracking::SelectOne,
+                Some(&status_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        let status_x = PAD + 100.0;
+        status_filter.setSegmentDistribution(NSSegmentDistribution::FillEqually);
+        status_filter.setFrame(cg_rect(Rect::new(status_x, status_y + 5.0, w - status_x - PAD, 26.0)));
+        status_filter.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
+        content.addSubview(&status_filter);
 
         // The tag filter stays reachable even if a search returns no rows.
         let saved_filters = saved_filters::SavedFilterControls::new(mtm, &filter_target_slot, &content, h - TOOLBAR);
@@ -1591,6 +1658,8 @@ impl HistoryWindow {
             count,
             type_filter: seg,
             time_range,
+            status_label,
+            status_filter,
             favorites_only,
             text_only,
             no_text,
@@ -1633,6 +1702,7 @@ impl HistoryWindow {
             _bar_targets: RefCell::new(vec![
                 filter_target,
                 time_range_target,
+                status_target,
                 favorites_target,
                 text_target,
                 no_text_target,
@@ -1653,7 +1723,7 @@ impl HistoryWindow {
             _delegate: RefCell::new(None),
             dates,
         });
-        state.sync_text_controls();
+        state.sync_filter_checkboxes();
         *content.ivars().borrow_mut() = Rc::downgrade(&state);
         *filter_target_slot.borrow_mut() = Rc::downgrade(&state);
         *delegate.ivars().state.borrow_mut() = Rc::downgrade(&state);
@@ -1680,7 +1750,7 @@ impl HistoryWindow {
     /// background scan started before the language changed.
     pub fn relabel(&self) {
         self.state.tags.relabel(&self.state.search.borrow());
-        self.state.sync_text_controls();
+        self.state.sync_filter_checkboxes();
         State::configure_time_range(&self.state.time_range, self.state.search.borrow().time_range());
         self.state.empty_reset.setTitle(&NSString::from_str(tr(Msg::HistoryShowAllCaptures)));
         self.state.empty_reset.sizeToFit();

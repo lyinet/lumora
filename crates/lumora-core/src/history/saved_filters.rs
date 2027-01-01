@@ -3,13 +3,15 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Filter, HistoryTimeRange};
+use super::{Filter, HistoryStatus, HistoryTimeRange};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistoryFilters {
     pub filter: Filter,
     pub time_range: HistoryTimeRange,
+    #[serde(skip_serializing_if = "HistoryStatus::is_all")]
+    pub status: HistoryStatus,
     pub favorites_only: bool,
     pub tag_filter: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -157,6 +159,7 @@ mod tests {
     fn manual(search: &mut HistorySearch, filters: &HistoryFilters) {
         search.set_filter(filters.filter);
         search.set_time_range(filters.time_range, NOW, midnight);
+        search.set_status(filters.status);
         search.set_favorites_only(filters.favorites_only);
         search.set_tag_filter(filters.tag_filter.as_deref());
         search.set_untagged_only(filters.untagged_only);
@@ -191,6 +194,7 @@ mod tests {
         let filters = HistoryFilters {
             filter: Filter::Screenshots,
             time_range: HistoryTimeRange::Last7Days,
+            status: HistoryStatus::WithOcr,
             favorites_only: true,
             tag_filter: Some("review".into()),
             untagged_only: false,
@@ -228,6 +232,31 @@ mod tests {
         let remaining: SavedHistoryFilters = serde_json::from_slice(&serde_json::to_vec(&restored).unwrap()).unwrap();
         assert_eq!(remaining.entries(), &saved.entries()[1..]);
         assert_eq!(applied.len(), 125);
+    }
+
+    #[test]
+    fn status_round_trips_and_legacy_presets_clear_only_the_status_restriction() {
+        let legacy: HistoryFilters = serde_json::from_str(r#"{"query":"plan"}"#).unwrap();
+        assert_eq!(legacy.status, HistoryStatus::All);
+        assert!(!serde_json::to_string(&legacy).unwrap().contains("status"));
+        let mut search = HistorySearch::new(captures(), Filter::All, "plan");
+        search.set_all_selected(true);
+        for (status, hits, checked) in
+            [(HistoryStatus::WithoutOcr, 1, 1), (HistoryStatus::Favorites, 130, 1), (HistoryStatus::WithOcr, 130, 0)]
+        {
+            let filters = HistoryFilters { status, ..legacy.clone() };
+            let encoded = serde_json::to_string(&filters).unwrap();
+            let restored: HistoryFilters = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(restored, filters);
+            search.apply_filters(&restored, NOW, midnight);
+            assert_eq!(search.filters(), &filters);
+            assert_eq!(search.len(), hits);
+            assert_eq!(search.selected().len(), checked);
+        }
+        search.apply_filters(&legacy, NOW, midnight);
+        assert_eq!(search.filters(), &legacy);
+        assert_eq!(search.len(), 131);
+        assert!(search.selected().is_empty());
     }
 
     #[test]
