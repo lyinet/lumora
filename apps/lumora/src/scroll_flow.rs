@@ -26,6 +26,7 @@ use lumora_capture::content::ShareableContent;
 use lumora_capture::screenshot::{self, ShotTarget};
 use lumora_capture::CaptureError;
 use lumora_core::geometry::Rect;
+use lumora_core::history::CaptureSource;
 use lumora_core::i18n::{tr, Msg};
 use lumora_core::scroll_capture::{
     Frame, MatchInfo, Push, ScrollHint, ScrollStitcher, Summary, LOST_LIMIT, MAX_HEIGHT,
@@ -86,6 +87,7 @@ struct Shared {
 
 /// A running scrolling capture (lives in [`Mode::Scrolling`]).
 pub struct ScrollSession {
+    source: Option<CaptureSource>,
     control: ScrollControl,
     _border: RecordingBorder,
     timer: Retained<NSTimer>,
@@ -122,10 +124,10 @@ impl App {
 
     /// The overlay chose `target`: show the control and start taking frames.
     pub fn begin_scrolling(self: &Rc<Self>, content: &ShareableContent, target: Target) {
-        let (wanted, kind) = match target {
-            Target::Area(r) => (r, "area"),
-            Target::Window(w) => (w.frame, "window"),
-            Target::Display(frame) => (frame, "display"),
+        let (wanted, kind, source) = match target {
+            Target::Area(r) => (r, "area", None),
+            Target::Window(w) => (w.frame, "window", CaptureSource::from_window(w.app_name, w.title)),
+            Target::Display(frame) => (frame, "display", None),
         };
         // One display per capture (the frames come from one display's stream).
         let Some((area, _)) = content
@@ -159,6 +161,7 @@ impl App {
             if monitor.is_active() { "on" } else { "unavailable, timer only" }
         );
         self.set_mode(Mode::Scrolling(Box::new(ScrollSession {
+            source,
             control,
             _border: border,
             timer,
@@ -459,7 +462,7 @@ impl App {
     /// is logged.
     fn finish_scrolling_capture(self: &Rc<Self>, reason: &str, warning: Option<(Msg, Option<Msg>)>) {
         let Some(session) = self.end_scrolling(Mode::ExportingScroll) else { return };
-        let ScrollSession { shared, area, started, scheduler, .. } = *session;
+        let ScrollSession { shared, area, started, scheduler, source, .. } = *session;
         let triggers = scheduler.into_inner().counts();
         log::info!("scrolling capture finished after {:.1} s: {reason}; {triggers}", started.elapsed().as_secs_f64());
         if let Some((title, detail)) = warning {
@@ -501,7 +504,7 @@ impl App {
                         Ok((img, scale, w, h)) => {
                             let s = if scale > 0.0 { scale } else { 1.0 };
                             let frame = Rect::new(area.min_x(), area.min_y(), w as f64 / s, h as f64 / s);
-                            app.finish_capture(img, s, frame);
+                            app.finish_capture(img, s, frame, source);
                         }
                         Err(e) => app.fail(e),
                     }

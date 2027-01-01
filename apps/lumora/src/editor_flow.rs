@@ -150,7 +150,7 @@ impl App {
     /// Replace the capture's image and rewrite its file (and its `.lumora`
     /// document) in the background.
     fn write_annotated(self: &Rc<Self>, id: u64, img: EditorImage, notify: bool) {
-        let (file, job) = {
+        let (file, job, source) = {
             let mut caps = self.captures.borrow_mut();
             let Some(rec) = caps.get_mut(&id) else { return };
             let (pw, ph) = lumora_capture::image::pixel_size(&img.image);
@@ -162,7 +162,7 @@ impl App {
                 ed.document = Some(img.document);
                 ed.beautify = Some(img.beautify.clone());
             }
-            (rec.file.clone(), self.doc_job(rec))
+            (rec.file.clone(), self.doc_job(rec), rec.source.clone())
         };
         if let Some(job) = job {
             self.spawn_doc_write(job);
@@ -177,10 +177,11 @@ impl App {
             move || {
                 let image = lumora_capture::beautify_render::beautify_for_export(image, &style, scale);
                 let result = lumora_capture::image::write_png(&image, &file, scale);
+                let source = source.and_then(|s| s.for_image(&file));
                 on_main(move |app| match result {
                     Ok(()) => {
                         log::info!("saved annotated {}", file.display());
-                        app.history_note(file.clone());
+                        app.history_note_with_source(file.clone(), source);
                         if notify {
                             app.notify(Notice::Success(Msg::ToastSaved), None);
                         }

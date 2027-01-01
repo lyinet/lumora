@@ -286,6 +286,7 @@ impl App {
                 app.captures.borrow_mut().insert(
                     id,
                     CaptureRecord {
+                        source: None,
                         image: thumb.clone(),
                         scale: 2.0,
                         frame,

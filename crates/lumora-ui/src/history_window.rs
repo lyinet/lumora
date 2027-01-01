@@ -174,6 +174,7 @@ struct State {
     select_all: Retained<NSButton>,
     favorite_selected: Retained<NSButton>,
     ocr_export_selected: Retained<NSButton>,
+    ocr_export_busy: Cell<bool>,
     export_selected: Retained<NSButton>,
     trash_selected: Retained<NSButton>,
     empty_title: Retained<NSTextField>,
@@ -303,7 +304,16 @@ impl State {
     fn update_selection_summary(&self, visible: &HistorySearch) {
         let selected_count = visible.selected().len();
         let all_visible = visible.all_selected();
-        self.selection_label.setStringValue(&NSString::from_str(&trf(Msg::HistorySelectedCount, &[&selected_count])));
+        let can_export_ocr = visible.ocr_selection().is_some();
+        let (label, help) = if can_export_ocr {
+            (trf(Msg::HistorySelectedCount, &[&selected_count]), Msg::HistoryOcrHelp)
+        } else {
+            (tr(Msg::HistoryOcrSelectHint).to_owned(), Msg::HistoryOcrNone)
+        };
+        self.selection_label.setStringValue(&NSString::from_str(&label));
+        let help = NSString::from_str(tr(help));
+        self.ocr_export_selected.setToolTip(Some(&help));
+        self.ocr_export_selected.setAccessibilityHelp(Some(&help));
         self.select_all.setTitle(&NSString::from_str(tr(if all_visible {
             Msg::HistoryDeselectAll
         } else {
@@ -316,7 +326,7 @@ impl State {
         })));
         self.favorite_selected.setEnabled(selected_count > 0);
         self.tags.set_editable(selected_count > 0);
-        self.ocr_export_selected.setEnabled(selected_count > 0);
+        self.ocr_export_selected.setEnabled(can_export_ocr && !self.ocr_export_busy.get());
         self.export_selected.setEnabled(selected_count > 0);
         self.trash_selected.setEnabled(selected_count > 0);
     }
@@ -392,8 +402,11 @@ impl State {
     }
 
     fn export_ocr_selection(&self) {
-        let paths = self.search.borrow().selected().clone();
-        if !paths.is_empty() {
+        if self.ocr_export_busy.get() {
+            return;
+        }
+        let paths = self.search.borrow().ocr_selection().cloned();
+        if let Some(paths) = paths {
             self.emit(HistoryAction::ExportOcrMarkdown(paths));
         }
     }
@@ -811,8 +824,6 @@ impl HistoryWindow {
         // SAFETY: we own the window through `Retained`.
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&NSString::from_str(tr(Msg::CaptureHistory)));
-        window.setContentMinSize(CGSize::new(min_w, MIN_H));
-        window.setFrameAutosaveName(&NSString::from_str("LumoraHistoryWindow"));
 
         let content = keyboard::Content::new(mtm, CGRect::new(CGPoint::ZERO, CGSize::new(w, h)));
         let top_pin = NSAutoresizingMaskOptions::ViewMinYMargin;
@@ -883,9 +894,11 @@ impl HistoryWindow {
         if let Some(l) = selection_bar.layer() {
             l.setBackgroundColor(Some(&NSColor::controlAccentColor().colorWithAlphaComponent(0.08).CGColor()));
         }
-        let selection_label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+        let selection_label = NSTextField::labelWithString(&NSString::from_str(tr(Msg::HistoryOcrSelectHint)), mtm);
         selection_label.setFont(Some(&NSFont::systemFontOfSize_weight(typography::BODY, weight::MEDIUM)));
         selection_label.setTextColor(Some(&NSColor::labelColor()));
+        selection_label.sizeToFit();
+        let hint_w = selection_label.frame().size.width.ceil();
         selection_label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         selection_bar.addSubview(&selection_label);
 
@@ -992,6 +1005,10 @@ impl HistoryWindow {
         let ocr_export_x = export_x - 8.0 - ocr_export_w;
         let favorite_x = ocr_export_x - 8.0 - favorite_w;
         let select_x = favorite_x - 8.0 - select_w;
+        // Keep the localized empty-selection hint visible beside all five actions.
+        let bar_min_w = w - select_x + PAD + 8.0 + hint_w;
+        window.setContentMinSize(CGSize::new(min_w.max(bar_min_w), MIN_H));
+        window.setFrameAutosaveName(&NSString::from_str("LumoraHistoryWindow"));
         selection_label.setFrame(cg_rect(Rect::new(PAD, 11.0, (select_x - PAD - 8.0).max(0.0), 18.0)));
         select_all.setFrame(cg_rect(Rect::new(select_x, 5.0, select_w, 30.0)));
         favorite_selected.setFrame(cg_rect(Rect::new(favorite_x, 5.0, favorite_w, 30.0)));
@@ -1104,6 +1121,7 @@ impl HistoryWindow {
             select_all,
             favorite_selected,
             ocr_export_selected,
+            ocr_export_busy: Cell::new(false),
             export_selected,
             trash_selected,
             empty_title,
@@ -1158,6 +1176,13 @@ impl HistoryWindow {
     pub fn focus(&self) {
         NSApplication::sharedApplication(self.state.mtm).activate();
         self.state.window.makeKeyAndOrderFront(None);
+    }
+
+    /// The selection can change while a Markdown save is pending.
+    pub fn set_ocr_export_busy(&self, busy: bool) {
+        self.state.ocr_export_busy.set(busy);
+        let selected = self.state.search.borrow().ocr_selection().is_some();
+        self.state.ocr_export_selected.setEnabled(selected && !busy);
     }
 
     /// Show `items` (newest first). `expired` counts eligible captures older

@@ -1,10 +1,12 @@
 //! Text actions on saved captures, independent of Vision and AppKit.
-use super::{FileMeta, HistoryIndex, HistoryItem, ItemKind, Msg, OCR_TEXT_MAX_CHARS};
+use super::{HistoryIndex, HistoryItem, ItemKind, Msg, SourceFile, OCR_TEXT_MAX_CHARS};
 
 impl HistoryItem {
     fn check_source(&self) -> Result<(), Msg> {
-        let meta = FileMeta::of(&self.path).ok_or(Msg::HistoryMissingFile)?;
-        if (self.size_bytes, self.modified_at) != (meta.len, meta.modified) {
+        let file = SourceFile::of(&self.path).ok_or(Msg::HistoryMissingFile)?;
+        if self.file_identity != Some(file)
+            || (self.size_bytes, self.modified_at) != (file.len, file.modified_seconds())
+        {
             return Err(Msg::HistoryTextChanged);
         }
         Ok(())
@@ -38,6 +40,7 @@ impl HistoryItem {
     pub(super) fn same_source(&self, other: &Self) -> bool {
         self.path == other.path
             && self.kind == other.kind
+            && self.file_identity == other.file_identity
             && self.size_bytes == other.size_bytes
             && self.modified_at == other.modified_at
     }
@@ -78,7 +81,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
-    use crate::history::{index_path, Filter, HistorySearch};
+    use crate::history::{index_path, FileMeta, Filter, HistorySearch};
 
     struct Sandbox(PathBuf);
 

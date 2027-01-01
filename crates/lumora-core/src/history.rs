@@ -25,14 +25,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::i18n::{Language, Msg};
+use crate::i18n::Msg;
 
 mod browse;
 mod cleanup;
+mod markdown;
 mod text;
 mod thumbnails;
 pub use browse::{HistorySearch, ThumbnailCache};
 pub use cleanup::CleanupPreview;
+pub use markdown::{ocr_markdown, ocr_markdown_export, OcrMarkdown};
 pub use thumbnails::{visit_thumbnails, write_thumbnail};
 
 /// Current `history.json` schema.
@@ -88,6 +90,77 @@ pub enum ItemKind {
     Document,
 }
 
+/// FileMeta rounds times to seconds. An atomic replacement can have the
+/// same length and timestamps but a different file number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceFile {
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    modified: std::time::SystemTime,
+    len: u64,
+}
+
+impl SourceFile {
+    pub fn of(path: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        Some(Self {
+            #[cfg(unix)]
+            device: meta.dev(),
+            #[cfg(unix)]
+            inode: meta.ino(),
+            modified: meta.modified().ok()?,
+            len: meta.len(),
+        })
+    }
+
+    fn modified_seconds(self) -> u64 {
+        self.modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    }
+}
+
+/// Only the window explicitly chosen for this capture. Never infer a
+/// source from the frontmost application or a screenshot's directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureSource {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub window_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image: Option<SourceFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document: Option<SourceFile>,
+}
+
+impl CaptureSource {
+    pub fn from_window(app: String, window_title: String) -> Option<Self> {
+        (!app.trim().is_empty() || !window_title.trim().is_empty()).then_some(Self {
+            app,
+            window_title,
+            image: None,
+            document: None,
+        })
+    }
+
+    /// Bind the title to the finished PNG before dispatching the index update.
+    pub fn for_image(self, path: &Path) -> Option<Self> {
+        Some(self.for_image_file(SourceFile::of(path)?))
+    }
+
+    /// Share the saved file observation with the editor's pending OCR.
+    pub fn for_image_file(mut self, file: SourceFile) -> Self {
+        self.image = Some(file);
+        self
+    }
+}
+
 /// One past capture.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoryItem {
@@ -114,6 +187,13 @@ pub struct HistoryItem {
     /// Literal tag names, kept unique and in a stable display order.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub tags: BTreeSet<String>,
+    /// Optional window metadata, absent from older indexes and area captures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<CaptureSource>,
+    /// Primary file at the time of indexing, even for captures without a window.
+    /// A pending OCR request carries this identity before it has any text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_identity: Option<SourceFile>,
     /// Text recognised on this Mac; `Some("")` = looked, found none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ocr_text: Option<String>,
@@ -127,6 +207,7 @@ impl HistoryItem {
     /// A bare item for `path` of `kind` with `meta`.
     pub fn new(path: PathBuf, kind: ItemKind, meta: FileMeta) -> Self {
         HistoryItem {
+            file_identity: Self::identity_for(&path, kind),
             path,
             kind,
             document: None,
@@ -137,13 +218,87 @@ impl HistoryItem {
             height_px: None,
             favorite: false,
             tags: BTreeSet::new(),
+            source: None,
             ocr_text: None,
+        }
+    }
+
+    fn identity_for(path: &Path, kind: ItemKind) -> Option<SourceFile> {
+        if kind == ItemKind::Recording {
+            return None;
+        }
+        SourceFile::of(path)
+    }
+
+    fn file_on_disk(&self) -> Option<SourceFile> {
+        Self::identity_for(&self.path, self.kind)
+    }
+
+    /// A scan can finish after another file has taken over the same path.
+    /// Never rebind already recognised text to that replacement.
+    fn refresh_identity(&mut self, file: Option<SourceFile>) {
+        if self.file_identity != file {
+            self.ocr_text = None;
+            self.file_identity = file;
+            if let Some(file) = file {
+                self.size_bytes = file.len;
+                self.modified_at = file.modified_seconds();
+            }
         }
     }
 
     fn inherit_preferences(&mut self, previous: &Self) {
         self.favorite |= previous.favorite;
         self.tags.extend(previous.tags.iter().cloned());
+    }
+
+    /// A saved title is valid only for the file it was recorded against.
+    /// Check both during indexing and when exporting an older snapshot.
+    fn current_source(&self, file: Option<SourceFile>) -> Option<&CaptureSource> {
+        let source = self.source.as_ref()?;
+        let expected = match self.kind {
+            ItemKind::Screenshot => source.image,
+            ItemKind::Document => source.document,
+            ItemKind::Recording => return None,
+        };
+        (expected == file).then_some(source)
+    }
+
+    /// Keep both identities across primary file changes. A different PNG
+    /// must not claim the title simply by appearing next to the document.
+    fn verify_source(&mut self, file: Option<SourceFile>) {
+        if self.current_source(file).is_none() {
+            self.source = None;
+        } else if self.kind == ItemKind::Screenshot {
+            if let Some(source) = &mut self.source {
+                source.document = self.document.as_deref().and_then(SourceFile::of);
+            }
+        }
+    }
+
+    /// A linked document can become the primary file, or regain its PNG.
+    /// This relationship is independent of same-path cache reuse.
+    fn inherit_from_counterpart(&mut self, previous: &Self) {
+        self.inherit_preferences(previous);
+        if self.source.is_none()
+            && matches!(
+                (previous.kind, self.kind),
+                (ItemKind::Screenshot, ItemKind::Document) | (ItemKind::Document, ItemKind::Screenshot)
+            )
+            && self.editable_document().is_some()
+            && self.editable_document() == previous.editable_document()
+        {
+            self.source.clone_from(&previous.source);
+        }
+    }
+
+    /// Check the incoming file before carry_cache restores the first-seen time.
+    /// A path, or a birth time rounded to seconds, alone cannot identify a capture.
+    fn matches_capture(&self, meta: FileMeta) -> bool {
+        self.created_at != 0
+            && self.created_at == meta.created
+            && self.modified_at == meta.modified
+            && self.size_bytes == meta.len
     }
 
     fn set_tag(&mut self, name: &str, present: bool) -> bool {
@@ -1426,48 +1581,6 @@ pub fn selected_for_trash<'a>(items: &'a [HistoryItem], paths: &[PathBuf]) -> Ve
     select_slots(items, paths.len(), pending.len(), |path| pending.remove(path))
 }
 
-/// Build one Markdown document from selected history rows. The output keeps
-/// only file names and OCR text, so exporting a batch does not copy local
-/// directory names into the document. Rows without usable OCR stay visible
-/// with a translated marker instead of silently disappearing.
-pub fn ocr_markdown(items: &[HistoryItem], selected: &HashSet<PathBuf>, lang: Language) -> Option<String> {
-    let mut remaining = selected.clone();
-    let mut out = String::new();
-    let mut count = 0;
-    for item in items {
-        if !remaining.remove(&item.path) {
-            continue;
-        }
-        if count == 0 {
-            out.push_str("# ");
-            out.push_str(Msg::HistoryOcrMarkdownTitle.text(lang));
-            out.push_str("\n\n");
-        }
-        count += 1;
-        out.push_str("## ");
-        for ch in item.file_name_lossy().chars() {
-            match ch {
-                '\n' | '\r' => out.push(' '),
-                '#' => out.push_str("\\#"),
-                '\\' => out.push_str("\\\\"),
-                _ => out.push(ch),
-            }
-        }
-        out.push_str("\n\n");
-        match item.ocr_text.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-            Some(text) => {
-                out.push_str(text);
-                out.push_str("\n\n");
-            }
-            None => {
-                out.push_str(Msg::HistoryOcrMarkdownMissing.text(lang));
-                out.push_str("\n\n");
-            }
-        }
-    }
-    (count > 0).then_some(out)
-}
-
 fn select_slots(
     items: &[HistoryItem],
     slots: usize,
@@ -1691,24 +1804,66 @@ impl HistoryIndex {
 
     /// Insert or replace the item for `item.path`, keeping cached OCR text
     /// and dimensions when the file is unchanged.
-    pub fn upsert(&mut self, mut item: HistoryItem) {
+    pub fn upsert(&mut self, item: HistoryItem) {
+        self.upsert_if_current(item);
+    }
+
+    /// Called under the index lock. A delayed note can have either the old
+    /// file metadata or freshly read metadata paired with the old window.
+    /// Return false when there is no index change to save or publish.
+    pub fn upsert_if_current(&mut self, mut item: HistoryItem) -> bool {
+        let file = item.file_on_disk();
+        // Only an explicit new source may acquire an identity. Never bind
+        // inherited metadata to whatever happens to exist at the path.
+        if let Some(source) = &mut item.source {
+            if item.kind == ItemKind::Screenshot && source.image.is_none() {
+                source.image = item.file_identity;
+            }
+        }
+        // A newly bound window can accompany a reused row. Trust the verified
+        // binding for the title, but discard any text from the row's old file.
+        if file.is_some() && item.current_source(file).is_some() {
+            item.refresh_identity(file);
+        }
+        if item.file_identity != file || (item.source.is_some() && item.current_source(file).is_none()) {
+            // Reject before removing a counterpart or merging any preferences.
+            if let Some(previous) = self.get_mut(&item.path) {
+                if previous.file_identity == file {
+                    return false;
+                }
+                // Only an obsolete row exists. Invalidate it independently
+                // of the rejected note, using the current file on disk.
+                previous.refresh_identity(file);
+                previous.verify_source(file);
+                return true;
+            }
+            if item.source.is_some() {
+                return false;
+            }
+            item.refresh_identity(file);
+        }
         // Saving a document after its PNG disappears and exporting it again
-        // both change the primary path. Only user preferences follow across files.
+        // both change the primary path. Preferences and the capture source follow across files.
         let counterpart = if item.kind == ItemKind::Document {
             self.items.iter().position(|i| i.document.as_ref() == Some(&item.path))
         } else {
             item.document.as_ref().and_then(|doc| self.items.iter().position(|i| &i.path == doc))
         };
         if let Some(row) = counterpart {
-            item.inherit_preferences(&self.items.remove(row));
+            item.inherit_from_counterpart(&self.items.remove(row));
         }
-        if let Some(old) = self.get_mut(&item.path) {
-            carry_cache(old, &mut item);
+        let old = self.get_mut(&item.path);
+        if let Some(prev) = old.as_deref() {
+            carry_cache(prev, &mut item);
+        }
+        item.verify_source(file);
+        if let Some(old) = old {
             *old = item;
         } else {
             self.items.push(item);
         }
         self.sort();
+        true
     }
 
     /// Forget the item whose primary file is `path`.
@@ -1750,6 +1905,9 @@ impl HistoryIndex {
         let Some(item) = self.items.iter_mut().find(|i| i.path == path || i.document.as_deref() == Some(path)) else {
             return false;
         };
+        if item.file_identity != item.file_on_disk() {
+            return false;
+        }
         let text = ocr_excerpt(text);
         if item.ocr_text.as_deref() == Some(text) {
             return false;
@@ -1768,7 +1926,7 @@ impl HistoryIndex {
                 None => return false,
             },
         };
-        if !item.wants_ocr() || !item.same_source(source) {
+        if !item.wants_ocr() || !item.same_source(source) || item.file_identity != item.file_on_disk() {
             return false;
         }
         let excerpt = ocr_excerpt(&text);
@@ -1822,18 +1980,18 @@ impl HistoryIndex {
     /// * An old entry whose file a scanned item now owns (an orphaned
     ///   document whose PNG reappeared) is dropped as a duplicate.
     pub fn refresh(&mut self, mut scanned: Vec<HistoryItem>, stat: impl Fn(&Path) -> Option<FileMeta>) {
-        // Transfer preferences before draining the index when a document
+        // Transfer metadata before draining the index when a document
         // gains or loses its PNG. Same-path edits are covered by carry_cache.
         let documents: HashMap<_, _> = self
             .items
             .iter()
-            .filter(|i| i.favorite || !i.tags.is_empty())
+            .filter(|i| i.favorite || !i.tags.is_empty() || i.source.is_some())
             .filter_map(|i| Some((i.editable_document()?, i)))
             .collect();
         for item in &mut scanned {
             if let Some(prev) = item.editable_document().and_then(|doc| documents.get(doc)) {
                 if item.path != prev.path {
-                    item.inherit_preferences(prev);
+                    item.inherit_from_counterpart(prev);
                 }
             }
         }
@@ -1841,9 +1999,18 @@ impl HistoryIndex {
         let mut claimed: HashSet<PathBuf> = HashSet::new();
         let mut items = Vec::with_capacity(scanned.len() + old.len());
         for mut item in scanned {
+            let file = item.file_on_disk();
             if let Some(prev) = old.remove(&item.path) {
-                carry_cache(&prev, &mut item);
+                // A scan launched before a new capture was registered can
+                // reach the lock afterwards. Keep the already current row.
+                if item.file_identity != file && prev.file_identity == file {
+                    item = prev;
+                } else {
+                    carry_cache(&prev, &mut item);
+                }
             }
+            item.refresh_identity(file);
+            item.verify_source(file);
             claimed.insert(item.path.clone());
             claimed.extend(item.document.iter().cloned());
             items.push(item);
@@ -1853,6 +2020,9 @@ impl HistoryIndex {
                 continue;
             }
             let Some(meta) = stat(&path) else { continue };
+            if !item.matches_capture(meta) {
+                item.source = None;
+            }
             if (meta.len, meta.modified) != (item.size_bytes, item.modified_at) {
                 item.size_bytes = meta.len;
                 item.modified_at = meta.modified;
@@ -1869,6 +2039,9 @@ impl HistoryIndex {
             if item.document.as_ref().is_some_and(|d| claimed.contains(d)) {
                 continue;
             }
+            let file = item.file_on_disk();
+            item.refresh_identity(file);
+            item.verify_source(file);
             claimed.insert(path);
             items.push(item);
         }
@@ -1893,20 +2066,24 @@ impl HistoryIndex {
 }
 
 /// Keep `prev`'s cached values on `item` when it describes the same file
-/// contents. Always keep the first-seen creation time and user preferences.
+/// contents. User preferences survive edits even when provenance is unknown.
 fn carry_cache(prev: &HistoryItem, item: &mut HistoryItem) {
     item.inherit_preferences(prev);
-    if prev.created_at > 0 {
+    let meta = FileMeta { created: item.created_at, modified: item.modified_at, len: item.size_bytes };
+    if item.source.is_none() && item.kind == prev.kind && prev.matches_capture(meta) {
+        item.source.clone_from(&prev.source);
+    }
+    // A new window capture brings its own birth time. Keep it so its source
+    // can be verified again on the next scan.
+    if prev.created_at > 0 && (item.source.is_none() || item.created_at == 0) {
         item.created_at = prev.created_at;
     }
-    if (prev.size_bytes, prev.modified_at) == (item.size_bytes, item.modified_at) {
-        if item.ocr_text.is_none() {
-            item.ocr_text = prev.ocr_text.clone();
-        }
-        if item.dimensions().is_none() {
-            item.width_px = prev.width_px;
-            item.height_px = prev.height_px;
-        }
+    if item.ocr_text.is_none() && item.same_source(prev) {
+        item.ocr_text.clone_from(&prev.ocr_text);
+    }
+    if item.dimensions().is_none() && (prev.size_bytes, prev.modified_at) == (item.size_bytes, item.modified_at) {
+        item.width_px = prev.width_px;
+        item.height_px = prev.height_px;
     }
 }
 
@@ -3794,30 +3971,20 @@ mod tests {
     }
 
     #[test]
-    fn batch_favorites_and_ocr_markdown_use_virtual_rows() {
+    fn batch_favorites_use_virtual_rows() {
         let mut index = HistoryIndex::default();
-        let mut first = item("shots/one.png", ItemKind::Screenshot, 3);
-        first.ocr_text = Some("  ready text  \n".into());
-        let second = item("shots/two.png", ItemKind::Screenshot, 2);
-        let mut third = item("shots/three.png", ItemKind::Screenshot, 1);
-        third.ocr_text = Some("   ".into());
-        index.items = vec![first, second, third, item("shots/ignored.png", ItemKind::Screenshot, 0)];
-
+        index.items = vec![
+            item("shots/one.png", ItemKind::Screenshot, 3),
+            item("shots/two.png", ItemKind::Screenshot, 2),
+            item("shots/three.png", ItemKind::Screenshot, 1),
+            item("shots/ignored.png", ItemKind::Screenshot, 0),
+        ];
         let selected = HashSet::from([
             PathBuf::from("shots/one.png"),
             PathBuf::from("shots/two.png"),
             PathBuf::from("shots/three.png"),
             PathBuf::from("missing.png"),
         ]);
-        let markdown = ocr_markdown(&index.items, &selected, Language::En).unwrap();
-        assert_eq!(
-            markdown,
-            "# OCR Export\n\n## one.png\n\nready text\n\n## two.png\n\n_No OCR text is available for this capture._\n\n## three.png\n\n_No OCR text is available for this capture._\n\n"
-        );
-        let simplified = ocr_markdown(&index.items, &selected, Language::ZhHans).unwrap();
-        assert!(simplified.starts_with("# OCR 导出\n"));
-        assert!(simplified.contains("_此项目没有可用的 OCR 文字。_"));
-
         let dir = temp_dir("batch-favorites");
         let file = dir.join(INDEX_FILE_NAME);
         assert!(index.save_favorites(&file, &selected.clone().into_iter().collect::<Vec<_>>(), true).unwrap());
@@ -4201,6 +4368,230 @@ mod tests {
         assert_eq!(idx.wanting_ocr(5), vec![PathBuf::from("/c/b.png")]);
         assert!(idx.remove(Path::new("/c/b.png")));
         assert!(!idx.remove(Path::new("/c/b.png")));
+    }
+
+    #[cfg(unix)]
+    fn replaced_screenshot(tag: &str) -> (PathBuf, HistoryItem, HistoryItem) {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = temp_dir(tag);
+        let path = dir.join("same.png");
+        let replacement = dir.join("replacement.png");
+        let capture = |name: &str| {
+            let mut row = HistoryItem::new(path.clone(), ItemKind::Screenshot, FileMeta::of(&path).unwrap());
+            row.source = CaptureSource::from_window(name.into(), String::new()).unwrap().for_image(&path);
+            row
+        };
+        std::fs::write(&path, b"image-A").unwrap();
+        let original = std::fs::metadata(&path).unwrap();
+        let a = capture("App A");
+        std::fs::write(&replacement, b"image-B").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_modified(original.modified().unwrap())
+            .unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        let current = std::fs::metadata(&path).unwrap();
+        assert_eq!(original.dev(), current.dev());
+        assert_ne!(original.ino(), current.ino());
+        assert_eq!(original.len(), current.len());
+        assert_eq!(original.modified().unwrap(), current.modified().unwrap());
+        let mut b = capture("App B");
+        b.created_at = a.created_at;
+        (dir, a, b)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn equal_size_replacement_drops_cached_ocr_and_skips_stale_exports() {
+        let (dir, mut a, b) = replaced_screenshot("ocr-replacement");
+        a.ocr_text = Some("text from A".into());
+        a.favorite = true;
+        a.tags.insert("keep".into());
+        let selected = HashSet::from([a.path.clone()]);
+        let saved = HistoryIndex { items: vec![a.clone()], ..Default::default() }.to_json();
+        for route in ["upsert", "bound", "scan", "stat", "snapshot"] {
+            let mut index = HistoryIndex::parse(&saved).unwrap();
+            match route {
+                "upsert" => index.upsert(b.clone()),
+                "bound" => index.upsert(HistoryItem { source: b.source.clone(), ..a.clone() }),
+                "scan" => index.refresh(vec![HistoryItem { source: None, ..b.clone() }], FileMeta::of),
+                "stat" => index.refresh(vec![], FileMeta::of),
+                _ => (),
+            }
+            let row = &index.items[0];
+            assert!(row.favorite && row.tags == a.tags);
+            if route != "snapshot" {
+                assert!(row.wants_ocr(), "{route} inherited the old OCR");
+            }
+            for lang in crate::i18n::Language::ALL {
+                let report = ocr_markdown_export(&index.items, &selected, lang).unwrap();
+                assert_eq!((report.exported, report.skipped), (0, 1), "{route}");
+                assert!(!report.markdown.contains("text from A") && !report.markdown.contains("App A"));
+                assert_eq!(report.markdown.contains("App B"), matches!(route, "upsert" | "bound"));
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn equal_size_replacement_rejects_late_ocr_even_without_window_metadata() {
+        let (dir, mut a, mut b) = replaced_screenshot("ocr-late");
+        a.source = None;
+        b.source = None;
+        let mut stale = HistoryIndex { items: vec![a.clone()], ..Default::default() };
+        assert!(!stale.backfill_ocr(0, &a, "late before rescan".into()));
+        assert!(!stale.set_ocr_text(&a.path, "late before rescan"));
+        let mut index = HistoryIndex::default();
+        index.upsert(b.clone());
+        let mut index = HistoryIndex::parse(&index.to_json()).unwrap();
+        let (changed, patch) = index.backfill_ocr_batch(vec![(0, a.clone(), "late A".into())], true);
+        assert!(!changed && patch.is_none());
+        assert!(!index.cache_copy_text(&a, "late A"));
+        assert!(!index.matches_text_copy(&a, None));
+        assert_eq!(a.text_for_copy(|| panic!("stale image")), Err(Msg::HistoryTextChanged));
+        assert!(index.backfill_ocr(0, &b, "current B".into()));
+        index.refresh(vec![b.clone()], FileMeta::of);
+        assert_eq!(index.items[0].ocr_text.as_deref(), Some("current B"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn equal_size_replacement_late_registration_preserves_new_window_and_ocr() {
+        let (dir, a, mut b) = replaced_screenshot("registration-order");
+        b.ocr_text = Some("current B".into());
+        let mut index = HistoryIndex::default();
+        index.upsert(b.clone());
+        // The worker can stat the path before or after B replaces A.
+        for mut delayed in [a.clone(), b.clone()] {
+            delayed.source = a.source.clone();
+            delayed.ocr_text = None;
+            delayed.width_px = Some(999);
+            assert!(!index.upsert_if_current(delayed));
+            assert_eq!(index.items, [b.clone()]);
+        }
+        let mut early_scan = a;
+        early_scan.source = None;
+        early_scan.created_at = b.created_at.saturating_sub(1);
+        index.refresh(vec![early_scan], FileMeta::of);
+        assert_eq!(index.items, [b]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn subsecond_edit_invalidates_ocr_with_unchanged_file_number_and_length() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = temp_dir("ocr-subsecond");
+        let path = dir.join("same.png");
+        let write = |bytes: &[u8], nanos| {
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::new(1_700_000_000, nanos)).unwrap();
+            HistoryItem::new(path.clone(), ItemKind::Screenshot, FileMeta::of(&path).unwrap())
+        };
+        let a = write(b"image-A", 100_000_000);
+        let mut index = HistoryIndex::default();
+        index.upsert(a.clone());
+        assert!(index.set_ocr_text(&path, "first"));
+        let b = write(b"image-B", 900_000_000);
+        assert_eq!((a.size_bytes, a.modified_at), (b.size_bytes, b.modified_at));
+        let (old, new) = (a.file_identity.unwrap(), b.file_identity.unwrap());
+        assert_ne!(old.modified, new.modified);
+        assert_eq!(SourceFile { modified: new.modified, ..old }, new);
+        index.upsert(b.clone());
+        assert!(index.items[0].wants_ocr());
+        assert!(!index.backfill_ocr(0, &a, "late".into()));
+        assert!(index.backfill_ocr(0, &b, "second".into()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_ocr_without_a_file_identity_is_not_bound_to_the_next_file() {
+        let dir = temp_dir("ocr-legacy");
+        let path = dir.join("old.png");
+        std::fs::write(&path, b"current").unwrap();
+        let current = HistoryItem::new(path.clone(), ItemKind::Screenshot, FileMeta::of(&path).unwrap());
+        let mut old = HistoryItem { favorite: true, ocr_text: Some("unverified".into()), ..current.clone() };
+        old.file_identity = None;
+        let json = HistoryIndex { items: vec![old.clone()], ..Default::default() }.to_json();
+        assert!(!json.contains("file_identity"));
+        let mut index = HistoryIndex::parse(&json).unwrap();
+        let selected = HashSet::from([path]);
+        let report = ocr_markdown_export(&index.items, &selected, crate::i18n::Language::En).unwrap();
+        assert_eq!((report.exported, report.skipped), (0, 1));
+        assert!(!report.markdown.contains("unverified"));
+        index.refresh(vec![], FileMeta::of);
+        assert!(index.items[0].favorite && index.items[0].wants_ocr());
+        assert!(!index.backfill_ocr(0, &old, "late".into()));
+        assert!(index.backfill_ocr(0, &current, "verified".into()));
+        index.refresh(vec![current], FileMeta::of);
+        assert_eq!(index.items[0].ocr_text.as_deref(), Some("verified"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_rejects_equal_size_and_time_replacements_including_delayed_notes() {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = temp_dir("source-identity");
+        let path = dir.join("same.png");
+        let sibling = dir.join("same.lumora");
+        let replacement = dir.join("other.png");
+        std::fs::write(&path, b"image-A").unwrap();
+        std::fs::write(&sibling, b"paired-doc").unwrap();
+        let original = std::fs::metadata(&path).unwrap();
+        let meta = FileMeta::of(&path).unwrap();
+        let mut row = HistoryItem::new(path.clone(), ItemKind::Screenshot, meta);
+        row.document = Some(sibling.clone());
+        let source = CaptureSource::from_window("Virtual App".into(), "Old Window".into()).unwrap();
+        let noted = HistoryItem { source: source.for_image(&path), ..row.clone() };
+        let mut index = HistoryIndex::default();
+        index.upsert(noted.clone());
+        let saved = index.to_json();
+        let reload = || HistoryIndex::parse(&saved).unwrap();
+        let mut unchanged = reload();
+        unchanged.refresh(vec![row.clone()], FileMeta::of);
+        assert_eq!(unchanged.items[0].source.as_ref().unwrap().window_title, "Old Window");
+
+        // Hold coarse timestamps fixed even if the test crosses a second boundary.
+        std::fs::write(&replacement, b"image-B").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_modified(original.modified().unwrap())
+            .unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        assert_ne!(original.ino(), std::fs::metadata(&path).unwrap().ino());
+        let selected = HashSet::from([path.clone()]);
+        let stale = ocr_markdown(&unchanged.items, &selected, crate::i18n::Language::En).unwrap();
+        assert!(!stale.contains("Old Window") && !stale.contains("Virtual App"));
+        for route in ["upsert", "scan", "stat", "delayed", "counterpart"] {
+            let mut index = reload();
+            match route {
+                "upsert" => index.upsert(row.clone()),
+                "scan" => index.refresh(vec![row.clone()], FileMeta::of),
+                "stat" => index.refresh(vec![], |p| if p == path { Some(meta) } else { FileMeta::of(p) }),
+                "delayed" => index.upsert(noted.clone()),
+                _ => {
+                    let doc = HistoryItem::new(sibling.clone(), ItemKind::Document, FileMeta::of(&sibling).unwrap());
+                    index.refresh(vec![doc], |_| None);
+                    assert!(index.items[0].source.is_some());
+                    index.upsert(row.clone());
+                }
+            }
+            assert_eq!(index.items[0].source, None, "{route}");
+            assert!(!index.to_json().contains("Old Window"));
+            let md = ocr_markdown(&index.items, &selected, crate::i18n::Language::En).unwrap();
+            assert!(!md.contains("Virtual App") && !md.contains("Old Window"));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

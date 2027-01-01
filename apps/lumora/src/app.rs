@@ -158,6 +158,8 @@ pub enum Notice {
 
 /// A capture shown in Quick Access.
 pub struct CaptureRecord {
+    /// Retained for screenshots saved from Quick Access after a temporary capture.
+    pub source: Option<lumora_core::history::CaptureSource>,
     pub image: Option<CFRetained<CGImage>>,
     pub scale: f64,
     /// Quartz global points.
@@ -190,6 +192,9 @@ pub struct Editable {
     /// Opened from a `.lumora` file: keep that file updated regardless of
     /// the "save editable document" setting.
     pub from_file: bool,
+    /// PNG that supplied this original, or the first export of a new capture.
+    /// An editor callback must never identify its image by path alone.
+    pub history_file: Option<lumora_core::history::SourceFile>,
     /// Vision text recognised on `original`, shared by auto-redaction,
     /// Smart Redact and editor AI writing (see [`lumora_core::ocr::OcrCache`]).
     pub ocr: lumora_core::ocr::OcrCache,
@@ -205,6 +210,7 @@ impl Editable {
             beautify: None,
             created_at: crate::system::unix_now(),
             from_file: false,
+            history_file: None,
             ocr: lumora_core::ocr::OcrCache::default(),
         }
     }
@@ -288,7 +294,7 @@ impl App {
         boxes: Arc<Vec<lumora_core::ocr::TextBox>>,
         history_text: Option<String>,
     ) {
-        let (file, text) = {
+        let (file, identity, text) = {
             let mut caps = self.captures.borrow_mut();
             let Some(rec) = caps.get_mut(&id) else { return };
             let Some(ed) = rec.editable.as_mut() else { return };
@@ -297,9 +303,10 @@ impl App {
             }
             ed.ocr.store(key, boxes);
             let Some(text) = history_text.filter(|_| !rec.temp) else { return };
-            (rec.file.clone(), text)
+            let Some(identity) = ed.history_file else { return };
+            (rec.file.clone(), identity, text)
         };
-        self.history_note_ocr(file, text);
+        self.history_note_ocr(file, identity, text);
     }
 
     /// Login items skip the permission check, guide and launch toast.
@@ -829,7 +836,8 @@ impl App {
                             }
                             rec.file = dest.clone();
                             rec.temp = false;
-                            self.history_note(dest);
+                            let source = rec.source.clone().and_then(|s| s.for_image(&dest));
+                            self.history_note_with_source(dest, source);
                         }
                     }
                     system::reveal_in_finder(&rec.file);

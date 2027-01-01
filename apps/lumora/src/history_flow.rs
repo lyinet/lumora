@@ -18,7 +18,9 @@ use std::sync::{Arc, Mutex};
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use lumora_capture::image::Thumbnailer;
-use lumora_core::history::{self, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, NameMatcher, OcrPatch};
+use lumora_core::history::{
+    self, CaptureSource, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, NameMatcher, OcrPatch,
+};
 use lumora_core::i18n::{language, tr, trf, Msg};
 use lumora_core::lumora_doc;
 use lumora_ui::events::{HistoryAction, ThumbRequest};
@@ -80,10 +82,47 @@ pub struct HistoryState {
     ocr_running: bool,
     /// Shared by image and text copies, which can finish in either order.
     copy_request: u64,
+    /// Closing the window invalidates feedback, but the pending write still
+    /// owns its slot until the main queue receives its completion.
+    ocr_export_request: u64,
+    pending_ocr_export: Option<u64>,
     refresh_running: bool,
     refresh_again: bool,
     cleanup_running: bool,
     pending_preferences: usize,
+}
+
+impl HistoryState {
+    fn close_window(&mut self) -> Option<HistoryWindow> {
+        self.copy_request += 1;
+        self.ocr_export_request += 1;
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.window.take()
+    }
+
+    fn begin_ocr_export(&mut self) -> Option<u64> {
+        if self.pending_ocr_export.is_some() {
+            return None;
+        }
+        self.ocr_export_request += 1;
+        self.pending_ocr_export = Some(self.ocr_export_request);
+        if let Some(window) = &self.window {
+            window.set_ocr_export_busy(true);
+        }
+        self.pending_ocr_export
+    }
+
+    /// A late callback must never unlock a newer request or post its toast.
+    fn finish_ocr_export(&mut self, request: u64) -> bool {
+        if self.pending_ocr_export != Some(request) {
+            return false;
+        }
+        self.pending_ocr_export = None;
+        if let Some(window) = &self.window {
+            window.set_ocr_export_busy(false);
+        }
+        self.ocr_export_request == request
+    }
 }
 
 fn utility() -> dispatch2::DispatchRetained<DispatchQueue> {
@@ -191,6 +230,7 @@ impl App {
         }
         let cache = self.history.borrow().thumbs.clone();
         let window = HistoryWindow::show_with_cache(self.mtm, self.sink.clone(), cache);
+        window.set_ocr_export_busy(self.history.borrow().pending_ocr_export.is_some());
         self.history.borrow_mut().window = Some(window);
         self.refresh_history();
     }
@@ -290,20 +330,26 @@ impl App {
     /// Lumora wrote `path` (a capture, an editor save, a `.lumora`, a
     /// recording, or a capture moved out of the scratch folder): record it.
     pub fn history_note(self: &Rc<Self>, path: PathBuf) {
+        self.history_note_with_source(path, None);
+    }
+
+    pub(crate) fn history_note_with_source(self: &Rc<Self>, path: PathBuf, source: Option<CaptureSource>) {
         if path.starts_with(system::temp_dir()) {
             return;
         }
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
         utility().exec_async(move || {
-            let Some(item) = item_for(&path) else { return };
-            let snapshot = with_index(&shared, &index_path, |idx, _| {
-                idx.upsert(item);
-                (idx.items.clone(), true)
+            let Some(mut item) = item_for(&path) else { return };
+            item.source = source;
+            let (items, revision) = with_index(&shared, &index_path, |idx, _| {
+                let changed = idx.upsert_if_current(item);
+                (changed.then(|| idx.items.clone()), changed)
             });
+            let Some(items) = items else { return };
             on_main(move |app| {
                 if app.history.borrow().window.is_some() {
-                    app.history_loaded(snapshot);
+                    app.history_loaded((items, revision));
                 }
             });
         });
@@ -320,7 +366,7 @@ impl App {
 
     /// Text was recognised on the capture saved as `path`: keep it for
     /// search.
-    pub fn history_note_ocr(&self, path: PathBuf, text: String) {
+    pub fn history_note_ocr(&self, path: PathBuf, identity: history::SourceFile, text: String) {
         if path.starts_with(system::temp_dir()) {
             return;
         }
@@ -328,7 +374,8 @@ impl App {
         let index_path = self.history_index_path();
         utility().exec_async(move || {
             let (items, revision) = with_index(&shared, &index_path, |idx, _| {
-                let changed = idx.set_ocr_text(&path, &text);
+                let changed = idx.get(&path).is_some_and(|row| row.file_identity == Some(identity))
+                    && idx.set_ocr_text(&path, &text);
                 (changed.then(|| idx.items.clone()), changed)
             });
             if let Some(items) = items {
@@ -398,6 +445,13 @@ impl App {
     fn finish_history_ocr(self: &Rc<Self>, gen: u64, (update, revision): (Option<OcrUpdate>, u64)) {
         let mut h = self.history.borrow_mut();
         h.ocr_running = false;
+        if h.generation.load(Ordering::SeqCst) == gen && revision == h.snapshot_revision && update.is_some() {
+            // A whole batch can now be rejected because the files changed
+            // on disk before any new index revision. Don't retry that snapshot.
+            drop(h);
+            self.refresh_history();
+            return;
+        }
         if h.generation.load(Ordering::SeqCst) != gen || revision <= h.snapshot_revision {
             // A reopened window or a newer snapshot may be waiting for OCR.
             drop(h);
@@ -445,11 +499,7 @@ impl App {
     pub fn on_history(self: &Rc<Self>, action: HistoryAction) {
         match action {
             HistoryAction::Closed => {
-                let mut h = self.history.borrow_mut();
-                h.copy_request += 1;
-                h.generation.fetch_add(1, Ordering::SeqCst);
-                let w = h.window.take();
-                drop(h);
+                let w = self.history.borrow_mut().close_window();
                 drop(w);
             }
             HistoryAction::NeedThumbnails(reqs) => self.history_thumbnails(reqs),
@@ -521,23 +571,52 @@ impl App {
     }
 
     fn history_export_ocr_markdown(self: &Rc<Self>, paths: HashSet<PathBuf>) {
-        let snapshot = self.history.borrow().snapshot.clone();
-        let Some(markdown) = history::ocr_markdown(&snapshot, &paths, language()) else {
-            self.notify(Notice::Warning(Msg::HistoryOcrNone), None);
-            return;
+        // Reserve before the modal panel's nested event loop. Freeze only
+        // the selected rows, in history order, without holding a borrow.
+        let (request, items) = {
+            let mut h = self.history.borrow_mut();
+            let Some(request) = h.begin_ocr_export() else { return };
+            let items: Vec<_> = h.snapshot.iter().filter(|row| paths.contains(&row.path)).cloned().collect();
+            (request, items)
         };
+        if items.is_empty() {
+            if self.history.borrow_mut().finish_ocr_export(request) {
+                self.notify(Notice::Warning(Msg::HistoryOcrNone), None);
+            }
+            return;
+        }
+        let lang = language();
         let dir = self.settings.borrow().save_folder(&self.home);
         let Some(path) = lumora_ui::util::choose_save_path(self.mtm, &dir, tr(Msg::HistoryOcrDefaultName), "md") else {
+            self.history.borrow_mut().finish_ocr_export(request);
             return;
         };
         utility().exec_async(move || {
-            let result = lumora_core::lumora_doc::write_atomic(&path, markdown.as_bytes());
-            on_main(move |app| match result {
-                Ok(()) => {
-                    let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
-                    app.notify(Notice::Success(Msg::HistoryOcrExported), name);
+            // The image may have been replaced while the panel was open.
+            // Check its source on the writer queue, just before saving.
+            let result = history::ocr_markdown_export(&items, &paths, lang).and_then(|export| {
+                lumora_doc::write_atomic(&path, export.markdown.as_bytes()).ok()?;
+                Some(export)
+            });
+            on_main(move |app| {
+                if !app.history.borrow_mut().finish_ocr_export(request) {
+                    return;
                 }
-                Err(_) => app.notify(Notice::Error(Msg::HistoryOcrExportFailed), None),
+                match result {
+                    Some(export) => {
+                        let mut detail = export.summary(language());
+                        if let Some(name) = path.file_name() {
+                            detail.push_str(" · ");
+                            detail.push_str(&name.to_string_lossy());
+                        }
+                        app.notify_text(
+                            lumora_ui::toast::ToastKind::Success,
+                            tr(Msg::HistoryOcrExported),
+                            Some(&detail),
+                        );
+                    }
+                    None => app.notify(Notice::Error(Msg::HistoryOcrExportFailed), None),
+                }
             });
         });
     }
@@ -629,6 +708,7 @@ impl App {
             return self.open_editor(id);
         }
         user_initiated().exec_async(move || {
+            let history_file = history::SourceFile::of(&path);
             let loaded = lumora_capture::image::read_file(&path);
             on_main(move |app| {
                 let Some((image, scale)) = loaded else {
@@ -640,13 +720,14 @@ impl App {
                 app.captures.borrow_mut().insert(
                     id,
                     CaptureRecord {
+                        source: None,
                         image: Some(image.clone()),
                         scale,
                         frame: lumora_core::geometry::Rect::new(0.0, 0.0, w as f64 / scale, h as f64 / scale),
                         file: path,
                         temp: false,
                         video: false,
-                        editable: Some(Editable::new(image, scale)),
+                        editable: Some(Editable { history_file, ..Editable::new(image, scale) }),
                     },
                 );
                 app.open_editor(id);
@@ -854,5 +935,33 @@ impl App {
             };
             self.notify(Notice::Error(Msg::HistoryTrashFailed), Some(detail));
         }
+    }
+}
+
+#[cfg(test)]
+mod ocr_export_tests {
+    use super::HistoryState;
+
+    #[test]
+    fn repeated_actions_queue_one_write_and_stale_completions_cannot_unlock_the_next() {
+        let mut history = HistoryState::default();
+        let queued: Vec<_> = (0..3).filter_map(|_| history.begin_ocr_export()).collect();
+        assert_eq!(queued.len(), 1);
+        assert!(history.finish_ocr_export(queued[0]));
+        let next = history.begin_ocr_export().unwrap();
+        assert!(!history.finish_ocr_export(queued[0]));
+        assert!(history.begin_ocr_export().is_none());
+        assert!(history.finish_ocr_export(next));
+        assert!(!history.finish_ocr_export(next));
+    }
+
+    #[test]
+    fn closing_history_suppresses_feedback_but_waits_for_the_writer() {
+        let mut history = HistoryState::default();
+        let request = history.begin_ocr_export().unwrap();
+        history.close_window();
+        assert!(history.begin_ocr_export().is_none());
+        assert!(!history.finish_ocr_export(request));
+        assert!(history.begin_ocr_export().is_some());
     }
 }

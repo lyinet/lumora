@@ -18,6 +18,7 @@ use lumora_capture::CaptureError;
 use lumora_core::annotate::{Document, Shape, Style};
 use lumora_core::filename::screenshot_path_on_disk;
 use lumora_core::geometry::{Rect, Size};
+use lumora_core::history::CaptureSource;
 use lumora_core::selection::Target;
 use lumora_core::snap::WindowList;
 use lumora_core::stitch::{self, Source};
@@ -178,17 +179,18 @@ impl App {
             Target::Area(_) | Target::Display(_) => {
                 self.set_mode(Mode::Idle);
                 match frozen_image(&frozen, &target) {
-                    Ok((img, scale, frame)) => self.finish_capture(img, scale, frame),
+                    Ok((img, scale, frame)) => self.finish_capture(img, scale, frame, None),
                     Err(e) => self.fail(e),
                 }
             }
             Target::Window(w) => {
                 let generation = self.arm_prepare_watchdog("window capture");
+                let source = CaptureSource::from_window(w.app_name, w.title);
                 screenshot::capture(&content, ShotTarget::Window(w.id), self.shot_options(), move |res| {
                     App::on_prepared(generation, move |app| {
                         app.set_mode(Mode::Idle);
                         match res {
-                            Ok(shot) => app.finish_capture(shot.image, shot.scale, shot.frame),
+                            Ok(shot) => app.finish_capture(shot.image, shot.scale, shot.frame, source),
                             Err(e) => app.fail(e),
                         }
                     })
@@ -245,7 +247,7 @@ impl App {
                     App::on_prepared(generation, move |app| {
                         app.set_mode(Mode::Idle);
                         match res {
-                            Ok(shot) => app.finish_capture(shot.image, shot.scale, shot.frame),
+                            Ok(shot) => app.finish_capture(shot.image, shot.scale, shot.frame, None),
                             Err(e) => app.fail(e),
                         }
                     })
@@ -259,13 +261,19 @@ impl App {
     /// on, local smart-redaction detectors run first (off the main thread;
     /// never the AI check) and their redactions are applied as editable
     /// annotations.
-    pub fn finish_capture(self: &Rc<Self>, image: CFRetained<CGImage>, scale: f64, frame: Rect) {
+    pub fn finish_capture(
+        self: &Rc<Self>,
+        image: CFRetained<CGImage>,
+        scale: f64,
+        frame: Rect,
+        source: Option<CaptureSource>,
+    ) {
         let redact = {
             let settings = self.settings.borrow();
             settings.redact.auto_redact.then(|| settings.redact.clone())
         };
         let Some(redact) = redact else {
-            return self.finish_capture_with(image, scale, frame, None);
+            return self.finish_capture_with(image, scale, frame, source, None);
         };
         let request = self.begin_recognition(Msg::ToolSmartRedactBusy, Msg::AutoRedactStopped);
         background().exec_async(move || {
@@ -275,7 +283,7 @@ impl App {
                     return;
                 }
                 match result {
-                    Ok(d) => app.finish_capture_with(image, scale, frame, Some((d, redact.mode))),
+                    Ok(d) => app.finish_capture_with(image, scale, frame, source, Some((d, redact.mode))),
                     Err(reason) => app.notify(Notice::Error(Msg::AutoRedactStopped), Some(tr(reason).into())),
                 }
             });
@@ -290,6 +298,7 @@ impl App {
         original: CFRetained<CGImage>,
         scale: f64,
         frame: Rect,
+        source: Option<CaptureSource>,
         detection: Option<(Detection, lumora_core::annotate::RedactMode)>,
     ) {
         let id = self.next_id();
@@ -355,6 +364,7 @@ impl App {
         // No auto-redaction: the saved image is the original capture.
         let unredacted = document.is_none();
         let rec = CaptureRecord {
+            source: source.clone(),
             image: Some(image.clone()),
             scale,
             frame,
@@ -424,6 +434,8 @@ impl App {
                 });
             }
             let result = write_png_file(&png, &file);
+            let history_file = lumora_core::history::SourceFile::of(&file);
+            let source = source.zip(history_file).map(|(source, file)| source.for_image_file(file));
             if result.is_ok() {
                 if let Some(job) = shared_job {
                     let png = png.clone();
@@ -433,7 +445,10 @@ impl App {
             on_main(move |app| match result {
                 Ok(()) => {
                     log::info!("saved {}", file.display());
-                    app.history_note(file);
+                    if let Some(ed) = app.captures.borrow_mut().get_mut(&id).and_then(|r| r.editable.as_mut()) {
+                        ed.history_file = history_file;
+                    }
+                    app.history_note_with_source(file, source);
                 }
                 Err(e) => {
                     log::error!("{e}");

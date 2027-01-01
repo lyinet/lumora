@@ -175,6 +175,7 @@ impl App {
         self.captures.borrow_mut().insert(
             id,
             CaptureRecord {
+                source: None,
                 image: Some(thumb),
                 scale,
                 frame: Rect::new(0.0, 0.0, w as f64 / scale, h as f64 / scale),
@@ -189,6 +190,8 @@ impl App {
                     beautify: Some(beautify),
                     created_at: loaded.created_at,
                     from_file: true,
+                    // History scans the saved PNG independently of the editable original.
+                    history_file: None,
                     ocr: Default::default(),
                 }),
             },
@@ -234,6 +237,7 @@ impl App {
                     beautify: Some(l.beautify.unwrap_or(BeautifyStyle { enabled: false, ..settings_style })),
                     created_at: l.created_at,
                     from_file,
+                    history_file: None,
                     ocr: Default::default(),
                 });
             }

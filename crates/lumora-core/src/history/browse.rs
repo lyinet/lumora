@@ -97,6 +97,11 @@ impl HistorySearch {
         &self.selected
     }
 
+    /// The same nonempty selection gates the OCR button and its action.
+    pub fn ocr_selection(&self) -> Option<&HashSet<PathBuf>> {
+        (!self.selected.is_empty()).then_some(&self.selected)
+    }
+
     /// Selection is always a subset of the results. Avoid walking the entire
     /// prefix on every Space press near the end of a large selection.
     pub fn all_selected(&self) -> bool {

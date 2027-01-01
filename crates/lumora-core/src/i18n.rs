@@ -731,7 +731,13 @@ messages! {
     HistoryUnfavoriteSelected => "Unfavorite Selected", "取消所选收藏", "取消所選最愛";
     HistoryExportOcr => "Export OCR Markdown…", "导出 OCR Markdown…", "匯出 OCR Markdown…";
     HistoryOcrMarkdownTitle => "OCR Export", "OCR 导出", "OCR 匯出";
-    HistoryOcrMarkdownMissing => "_No OCR text is available for this capture._", "_此项目没有可用的 OCR 文字。_", "_此項目沒有可用的 OCR 文字。_";
+    HistoryOcrCaptured => "Captured", "截图时间", "擷取時間";
+    HistoryOcrSourceApp => "Source app", "来源应用", "來源應用程式";
+    HistoryOcrWindow => "Window title", "窗口标题", "視窗標題";
+    HistoryOcrMarkdownMissing => "_Skipped because no OCR text is available._", "_没有可用的 OCR 文字，已跳过。_", "_沒有可用的 OCR 文字，已略過。_";
+    HistoryOcrSummary => "{0} with OCR · {1} skipped", "含 OCR 文字 {0} 项 · 已跳过 {1} 项", "含 OCR 文字 {0} 項 · 已略過 {1} 項";
+    HistoryOcrSelectHint => "Select to export OCR", "勾选后导出 OCR", "勾選後匯出 OCR";
+    HistoryOcrHelp => "Save the selected captures’ OCR text in one Markdown file.", "将所选项目的 OCR 文字保存为一个 Markdown 文件。", "將所選項目的 OCR 文字儲存為一個 Markdown 檔案。";
     HistoryOcrDefaultName => "Lumora OCR Export.md", "Lumora OCR 导出.md", "Lumora OCR 匯出.md";
     HistoryOcrNone => "Select captures to export their OCR text", "请选择要导出 OCR 文字的项目", "請選擇要匯出 OCR 文字的項目";
     HistoryOcrExported => "OCR Markdown exported", "OCR Markdown 已导出", "OCR Markdown 已匯出";
