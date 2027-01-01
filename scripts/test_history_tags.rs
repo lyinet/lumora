@@ -3,9 +3,28 @@
 use lumora_core::history::{tag_name, HistoryIndex, TagChange};
 use std::sync::{Arc, Mutex};
 
+#[allow(non_upper_case_globals)]
+const NSControlStateValueOn: isize = 1;
+#[allow(non_upper_case_globals)]
+const NSControlStateValueOff: isize = 0;
+
+#[derive(Default)]
+struct SavedFilterControls {
+    saved: RefCell<history::SavedHistoryFilters>,
+}
+
+// Applying an existing preset never opens the naming or deletion dialogs.
+fn edit_name(_: (), _: &str, _: impl FnMut(&str) -> Result<(), history::FilterNameError>) -> bool {
+    panic!("unexpected preset name dialog")
+}
+fn choose(_: (), _: &history::SavedHistoryFilters, _: bool) -> Option<usize> {
+    panic!("unexpected preset picker")
+}
+
 #[derive(Default)]
 struct TagControls {
     filter: Control,
+    untagged: Control,
     field: Control,
     names: RefCell<Vec<String>>,
     can_manage: Cell<bool>,
@@ -19,6 +38,12 @@ struct TagControls {
 }
 
 impl Control {
+    fn setState(&self, state: isize) {
+        self.selected.set(state);
+    }
+    fn setSelectedSegment(&self, index: isize) {
+        self.selected.set(index);
+    }
     fn stringValue(&self) -> String {
         self.title.borrow().clone()
     }
@@ -121,6 +146,193 @@ fn finish_tag_test(app: &App) {
 
 fn rename(state: &State, draft: &str, allow: bool) -> Option<HistoryAction> {
     rename_action(&state.search.borrow().library_tags(), "alpha", draft, |_| allow).unwrap()
+}
+
+#[test]
+fn untagged_shortcut_syncs_both_tag_controls_presets_and_empty_reset() {
+    let (app, s) = tag_window(8, false);
+    s.choose_tag(3); // alpha
+    s.update_untagged(true);
+    assert!(s.search.borrow().is_empty());
+    assert_eq!(s.search.borrow().tag_filter(), None);
+    assert_eq!(s.tags.filter.selected.get(), 0);
+    assert_eq!(s.tags.field.stringValue(), "alpha");
+    assert!(!s.overview_copy.enabled.get());
+    for lang in Language::ALL {
+        set_language(lang);
+        app.relabel_history();
+        assert_eq!(s.tags.untagged.selected.get(), NSControlStateValueOn);
+        assert_eq!(s.tags.untagged.stringValue(), tr(Msg::HistoryUntagged));
+        assert_eq!(*s.tags.untagged.tip.borrow(), tr(Msg::HistoryUntaggedHelp));
+        assert_eq!(*s.tags.untagged.help.borrow(), tr(Msg::HistoryUntaggedHelp));
+        assert_eq!(
+            s.overview_filtered.stringValue(),
+            State::overview_line(Msg::HistoryOverviewUntagged, HistoryStats::default())
+        );
+    }
+    s.update_query("missing");
+    s.update_time_range(HistoryTimeRange::Today);
+    s.saved_filters.saved.borrow_mut().save("Inbox", s.search.borrow().filters().clone()).unwrap();
+    s.show_all_captures();
+    assert_eq!(s.search.borrow().filters(), &history::HistoryFilters::default());
+    assert_eq!(s.tags.untagged.selected.get(), NSControlStateValueOff);
+    assert_eq!(s.search.borrow().len(), 8);
+    s.choose_tag(4); // beta
+    s.saved_filters.saved.borrow_mut().save("Beta", s.search.borrow().filters().clone()).unwrap();
+    s.saved_filter_action(FIRST_FILTER);
+    assert_eq!(s.search_field.stringValue(), "missing");
+    assert_eq!(s.search.borrow().time_range(), HistoryTimeRange::Today);
+    assert_eq!(s.tags.untagged.selected.get(), NSControlStateValueOn);
+    assert_eq!(s.tags.filter.selected.get(), 0);
+    s.saved_filter_action(FIRST_FILTER + 1);
+    assert_eq!(s.tags.untagged.selected.get(), NSControlStateValueOff);
+    assert_eq!(s.tags.filter.selected.get(), 4);
+    assert_eq!(s.search.borrow().len(), 2);
+    s.update_untagged(true);
+    s.choose_tag(3);
+    assert_eq!(s.tags.untagged.selected.get(), NSControlStateValueOff);
+    assert_eq!(s.search.borrow().len(), 7);
+    s.update_untagged(true);
+    s.choose_tag(0);
+    assert_eq!(s.tags.untagged.selected.get(), NSControlStateValueOff);
+    assert_eq!(s.search.borrow().len(), 8);
+    finish_tag_test(&app);
+}
+
+#[test]
+fn untagged_counts_every_page_and_reconciles_checked_paths_after_adding_a_tag() {
+    let count = PAGE * 2 + 3;
+    let (app, s) = tag_window(count, false);
+    let mut data = (*app.history.borrow().snapshot).clone();
+    for row in &mut data[2..] {
+        row.tags.clear();
+    }
+    app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = data.clone();
+    app.history_loaded((data.clone(), 1));
+    s.search.borrow_mut().set_all_selected(true);
+    s.limit.set(PAGE * 3);
+    s.update_untagged(true);
+    assert_eq!(s.limit.get(), PAGE);
+    assert_eq!(s.search.borrow().thumbnail_rows(s.limit.get()).len(), PAGE);
+    assert_eq!(s.search.borrow().selected().len(), count - 2);
+    assert_eq!(s.search.borrow().get(PAGE * 2).unwrap().path, data[count - 1].path);
+    s.copy_overview();
+    let before = s.copied.get().unwrap();
+    assert_eq!((before.library.total, before.filtered.total), (count, count - 2));
+    assert_eq!(before.filtered.tag_kinds, 0);
+    assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewUntagged, before.filtered));
+
+    // Tag a third-page result, then check another path before the write completes.
+    s.limit.set(PAGE * 3);
+    s.rebuild();
+    assert_eq!(s.search.borrow().thumbnail_rows(s.limit.get()).len(), count - 2);
+    s.search.borrow_mut().set_all_selected(false);
+    s.search.borrow_mut().set_selected(PAGE * 2, true);
+    s.tags.field.setStringValue(&NSString::from_str("done"));
+    s.apply_tag(true);
+    app.dispatch_tag(s.tag_event.take().unwrap());
+    s.search.borrow_mut().set_selected(0, true);
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(s.search.borrow().selected(), &HashSet::from([data[2].path.clone()]));
+    assert_eq!(s.search.borrow().len(), count - 3);
+    assert!(s.search.borrow().iter().all(|row| row.tags.is_empty()));
+    s.copy_overview();
+    let after = s.copied.get().unwrap();
+    assert_eq!((after.library.total, after.library.tag_kinds), (count, 3));
+    assert_eq!(after.filtered.total, count - 3);
+    assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewUntagged, after.filtered));
+    s.update_untagged(false);
+    assert_eq!(s.limit.get(), PAGE);
+    assert_eq!(s.search.borrow().len(), count);
+    assert_eq!(s.search.borrow().selected(), &HashSet::from([data[2].path.clone()]));
+    assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewFiltered, after.library));
+    finish_tag_test(&app);
+}
+
+#[test]
+fn untagged_offscreen_swap_refreshes_checks_and_counts_without_rebuilding_page_one() {
+    let times: Vec<_> = (1..=PAGE + 2).map(|i| MIDNIGHT - i as u64).collect();
+    let mut data = rows(&times);
+    data[PAGE].favorite = true;
+    data[PAGE + 1].tags.insert("done".into());
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    w.set_snapshot(Rc::new(data.clone()), 0, 0);
+    s.update_untagged(true);
+    s.search.borrow_mut().set_all_selected(true);
+    s.copy_overview();
+    let before = s.copied.get().unwrap();
+    assert_eq!((before.filtered.total, before.filtered.favorites), (PAGE + 1, 1));
+    let redraws = s.redraws.get();
+
+    data[PAGE].tags.insert("done".into());
+    data[PAGE + 1].tags.clear();
+    w.set_snapshot(Rc::new(data.clone()), 0, 0);
+    assert_eq!(s.redraws.get(), redraws);
+    assert_eq!(s.search.borrow().get(PAGE), Some(&data[PAGE + 1]));
+    assert_eq!(s.search.borrow().selected().len(), PAGE);
+    assert!(!s.search.borrow().selected().contains(&data[PAGE].path));
+    assert!(!s.search.borrow().selected().contains(&data[PAGE + 1].path));
+    let filtered = HistoryStats { favorites: 0, ..before.filtered };
+    assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewUntagged, filtered));
+    s.copy_overview();
+    assert_eq!(s.copied.get().unwrap(), HistoryOverview { filtered, ..before });
+}
+
+#[test]
+fn untagged_add_failure_keeps_the_original_windows_selection_and_reports_the_error() {
+    let (app, s) = tag_window(6, true);
+    let mut data = (*app.history.borrow().snapshot).clone();
+    data[0].tags.clear();
+    app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = data.clone();
+    app.history_loaded((data.clone(), 1));
+    s.update_untagged(true);
+    s.search.borrow_mut().set_selected(0, true);
+    s.tags.field.setStringValue(&NSString::from_str("done"));
+    s.apply_tag(true);
+    app.dispatch_tag(s.tag_event.take().unwrap());
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(app.warnings.borrow().as_slice(), [tr(Msg::HistoryTagFailed)]);
+    assert_eq!(s.tags.untagged.selected.get(), NSControlStateValueOn);
+    assert_eq!(s.search.borrow().selected(), &HashSet::from([data[0].path.clone()]));
+    assert_eq!(s.search.borrow().get(0), Some(&data[0]));
+    finish_tag_test(&app);
+}
+
+#[test]
+fn untagged_in_a_reopened_window_survives_an_old_add_tag_callback() {
+    for fail in [false, true] {
+        let (app, s) = tag_window(5, fail);
+        let mut data = (*app.history.borrow().snapshot).clone();
+        for row in &mut data {
+            row.tags.clear();
+        }
+        app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = data.clone();
+        app.history_loaded((data.clone(), 1));
+        assert!(!s.tags.filter.enabled.get());
+        s.update_untagged(true);
+        s.search.borrow_mut().set_selected(0, true);
+        s.tags.field.setStringValue(&NSString::from_str("done"));
+        s.apply_tag(true);
+        app.dispatch_tag(s.tag_event.take().unwrap());
+        finish_work();
+        app.history.borrow_mut().close_window();
+        let reopened = window(HistoryTimeRange::All, &[]);
+        reopened.update_untagged(true);
+        reopened.tags.field.setStringValue(&NSString::from_str("new draft"));
+        app.history.borrow_mut().window = Some(HistoryWindow { state: reopened.clone() });
+        app.history_loaded((data.clone(), 1));
+        reopened.search.borrow_mut().set_selected(1, true);
+        deliver(&app, 0);
+        assert_eq!(reopened.tags.untagged.selected.get(), NSControlStateValueOn);
+        assert_eq!(reopened.tags.field.stringValue(), "new draft");
+        assert_eq!(reopened.search.borrow().selected(), &HashSet::from([data[1].path.clone()]));
+        assert_eq!(reopened.search.borrow().len(), if fail { 5 } else { 4 });
+        assert!(app.warnings.borrow().is_empty(), "old window reported an add-tag error after reopening");
+        finish_tag_test(&app);
+    }
 }
 
 #[test]
@@ -461,6 +673,7 @@ fn tag_delete_reconciles_all_pages_after_commit_and_keeps_saved_conditions() {
         time_range: HistoryTimeRange::Last7Days,
         favorites_only: true,
         tag_filter: Some("alpha".into()),
+        untagged_only: false,
         text_only: true,
         query: "review".into(),
     };

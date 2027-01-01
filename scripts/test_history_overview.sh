@@ -12,6 +12,7 @@ mkdir -p "$out"
 window=crates/lumora-ui/src/history_window.rs
 flow=apps/lumora/src/history_flow.rs
 tags=crates/lumora-ui/src/history_window/tags.rs
+saved=crates/lumora-ui/src/history_window/saved_filters.rs
 
 # Only the platform boundary is mocked. A renamed or missing method fails compilation.
 methods() {
@@ -26,6 +27,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
 {
     sed -n '/^pub struct ThumbRequest {/,/^}/p; /^pub enum HistoryAction {/,/^}/p' crates/lumora-ui/src/events.rs
     sed -n '/^pub const PAGE: usize = /p' "$window"
+    sed -n '/^const FIRST_FILTER: usize = /p' "$saved"
     echo 'mod history_keys { use super::*;'
     sed -n '/^pub(crate) fn restore(/,/^}$/p' crates/lumora-ui/src/history_keys.rs
     echo '}'
@@ -37,7 +39,9 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     methods "$tags" set_editable sync relabel set_labels update_menu follow_change | sed 's/pub(super) fn/fn/'
     echo '}'
     echo 'impl State {'
-    methods "$tags" choose_tag delete_tag apply_tag
+    methods "$tags" choose_tag update_untagged delete_tag apply_tag
+    methods "$saved" saved_filter_action
+    methods "$window" show_all_captures sync_filters sync_search_hint update_query
     methods "$window" selected_paths
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \

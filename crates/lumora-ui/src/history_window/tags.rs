@@ -14,12 +14,13 @@ fn tag_commands(can_manage: bool) -> &'static [Msg] {
 
 pub(super) struct TagControls {
     filter: Retained<NSPopUpButton>,
+    untagged: Retained<NSButton>,
     names: RefCell<Vec<String>>,
     can_manage: Cell<bool>,
     field: Retained<NSComboBox>,
     add: Retained<NSButton>,
     remove: Retained<NSButton>,
-    _targets: [Retained<ActionTarget>; 3],
+    _targets: [Retained<ActionTarget>; 4],
 }
 
 impl TagControls {
@@ -30,7 +31,7 @@ impl TagControls {
         left: f64,
         width: f64,
         bottom: f64,
-    ) -> Self {
+    ) -> (Self, f64) {
         let pin = NSAutoresizingMaskOptions::ViewMinYMargin;
         let filter_width = 166.0;
         let filter = NSPopUpButton::initWithFrame_pullsDown(
@@ -53,6 +54,28 @@ impl TagControls {
             filter.setAction(Some(ActionTarget::action()));
         }
         content.addSubview(&filter);
+
+        // Keep this available even when the library has no tag names or hits.
+        let state = slot.clone();
+        let untagged_target = ActionTarget::new(mtm, move |_| {
+            if let Some(s) = state.borrow().upgrade() {
+                s.update_untagged(s.tags.untagged.state() == NSControlStateValueOn);
+            }
+        });
+        // SAFETY: the controller retains the target for the window's lifetime.
+        let untagged = unsafe {
+            NSButton::checkboxWithTitle_target_action(
+                &NSString::from_str(tr(Msg::HistoryUntagged)),
+                Some(&untagged_target),
+                Some(ActionTarget::action()),
+                mtm,
+            )
+        };
+        let untagged_x = left + filter_width + 10.0;
+        let untagged_w = localized_button_width(&untagged, Msg::HistoryUntagged);
+        untagged.setFrame(cg_rect(Rect::new(untagged_x, bottom + 6.0, untagged_w, 26.0)));
+        untagged.setAutoresizingMask(pin);
+        content.addSubview(&untagged);
 
         let button = |msg, present| {
             let state = slot.clone();
@@ -84,7 +107,9 @@ impl TagControls {
             right -= 8.0;
         }
 
-        let x = left + filter_width + 10.0;
+        let x = untagged_x + untagged_w + 10.0;
+        // Leave room to type a tag at the minimum window width.
+        let min_width = x + 120.0 + (width - right);
         let field =
             NSComboBox::initWithFrame(NSComboBox::alloc(mtm), cg_rect(Rect::new(x, bottom + 6.0, right - x, 26.0)));
         field.setAutoresizingMask(pin | NSAutoresizingMaskOptions::ViewWidthSizable);
@@ -93,17 +118,18 @@ impl TagControls {
         content.addSubview(&remove);
         let controls = Self {
             filter,
+            untagged,
             names: RefCell::new(Vec::new()),
             can_manage: Cell::new(false),
             field,
             add,
             remove,
-            _targets: [filter_target, add_target, remove_target],
+            _targets: [filter_target, untagged_target, add_target, remove_target],
         };
         controls.set_labels();
         controls.filter.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryAllTags)));
         controls.set_editable(false);
-        controls
+        (controls, min_width)
     }
 
     pub(super) fn set_editable(&self, enabled: bool) {
@@ -128,6 +154,10 @@ impl TagControls {
         let label = NSString::from_str(tr(Msg::HistoryTagFilter));
         self.filter.setAccessibilityLabel(Some(&label));
         self.filter.setToolTip(Some(&label));
+        self.untagged.setTitle(&NSString::from_str(tr(Msg::HistoryUntagged)));
+        let help = NSString::from_str(tr(Msg::HistoryUntaggedHelp));
+        self.untagged.setToolTip(Some(&help));
+        self.untagged.setAccessibilityHelp(Some(&help));
         let hint = NSString::from_str(tr(Msg::HistoryTagName));
         self.field.setPlaceholderString(Some(&hint));
         self.field.setAccessibilityLabel(Some(&hint));
@@ -146,6 +176,11 @@ impl TagControls {
     }
 
     fn update_menu(&self, search: &HistorySearch, force: bool) {
+        self.untagged.setState(if search.filters().untagged_only {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
         let (names, can_manage) = search.tag_menu();
         let commands = tag_commands(can_manage);
         let selected = search
@@ -178,6 +213,13 @@ impl TagControls {
 }
 
 impl State {
+    fn update_untagged(self: &Rc<Self>, enabled: bool) {
+        self.search.borrow_mut().set_untagged_only(enabled);
+        self.tags.sync(&self.search.borrow());
+        self.limit.set(PAGE);
+        self.rebuild();
+    }
+
     fn choose_tag(self: &Rc<Self>, index: usize) {
         let commands = tag_commands(self.tags.can_manage.get());
         let name = if index == 0 {

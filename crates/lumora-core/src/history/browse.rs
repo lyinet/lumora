@@ -104,6 +104,7 @@ fn matches_filters(item: &HistoryItem, filters: &HistoryFilters, time_bounds: Op
     in_time
         && (!filters.favorites_only || item.favorite)
         && filters.filter.accepts(item)
+        && (!filters.untagged_only || item.tags.is_empty())
         && filters.tag_filter.as_deref().map_or(true, |name| item.tags.contains(name))
 }
 
@@ -152,6 +153,7 @@ impl HistorySearch {
         self.hits.clear();
         if self.filters.filter == Filter::All
             && !self.filters.favorites_only
+            && !self.filters.untagged_only
             && self.filters.tag_filter.is_none()
             && self.filters.time_range == HistoryTimeRange::All
             && !self.has_query()
@@ -386,25 +388,30 @@ impl HistorySearch {
         &self.filters
     }
 
-    /// Apply the six controls together. A change to the time range alone
-    /// keeps matching selections, just like the manual range control.
+    /// Apply all controls together. Changes to only time and Untagged keep
+    /// matching selections, just like the manual controls.
     pub fn apply_filters(&mut self, filters: &HistoryFilters, now: u64, start_of_day: impl Fn(u64) -> u64) {
+        let filters = filters.clone().normalized();
         let terms = query_terms(&filters.query);
-        if self.filters.filter == filters.filter
+        let keep_selection = self.filters.filter == filters.filter
             && self.filters.favorites_only == filters.favorites_only
             && self.filters.tag_filter == filters.tag_filter
             && self.filters.text_only == filters.text_only
-            && self.terms == terms
-        {
-            self.filters.query.clone_from(&filters.query);
+            && self.terms == terms;
+        if keep_selection && self.filters.untagged_only == filters.untagged_only {
+            self.filters.query = filters.query;
             self.set_time_range(filters.time_range, now, start_of_day);
             return;
         }
-        self.selected.clear();
-        self.filters.clone_from(filters);
-        self.terms = terms;
         self.time_bounds = filters.time_range.bounds(now, start_of_day);
-        self.rescan();
+        self.filters = filters;
+        self.terms = terms;
+        if keep_selection {
+            self.rescan_with_selection();
+        } else {
+            self.selected.clear();
+            self.rescan();
+        }
     }
 
     pub fn set_filter(&mut self, filter: Filter) {
@@ -437,6 +444,10 @@ impl HistorySearch {
             return false;
         }
         self.time_bounds = bounds;
+        self.rescan_with_selection()
+    }
+
+    fn rescan_with_selection(&mut self) -> bool {
         // A later upper bound alone needn't disturb the focused grid. Compare
         // identities within this snapshot, since equal counts can hide a swap.
         let previous = std::mem::take(&mut self.hits);
@@ -444,8 +455,25 @@ impl HistorySearch {
         if previous == self.hits {
             return false;
         }
-        self.selected.retain(|path| self.hits.iter().any(|&i| self.items[i].path == *path));
+        let checked = std::mem::take(&mut self.selected);
+        self.restore_selection(checked);
         true
+    }
+
+    /// Reconcile checked paths against all pages of the final results.
+    fn restore_selection(&mut self, mut previous: HashSet<PathBuf>) {
+        if previous.is_empty() {
+            return;
+        }
+        self.selected.reserve(previous.len().min(self.len()));
+        for &i in &self.hits {
+            if let Some(path) = previous.take(&self.items[i].path) {
+                self.selected.insert(path);
+                if previous.is_empty() {
+                    break;
+                }
+            }
+        }
     }
 
     /// Clear every history filter while keeping the loaded snapshot intact.
@@ -501,9 +529,23 @@ impl HistorySearch {
     pub fn set_tag_filter(&mut self, tag: Option<&str>) {
         let tag = tag.map(str::trim).filter(|name| !name.is_empty());
         if self.tag_filter() != tag {
+            self.filters.untagged_only = false;
             self.filters.tag_filter = tag.map(str::to_owned);
             self.selected.clear();
             self.rescan();
+        } else if tag.is_none() {
+            // Choosing All Tags also clears the shortcut.
+            self.set_untagged_only(false);
+        }
+    }
+
+    /// Enabling the shortcut replaces a specific tag. Turning it off never
+    /// restores a previous tag or rechecks paths that left the results.
+    pub fn set_untagged_only(&mut self, enabled: bool) {
+        if self.filters.untagged_only != enabled {
+            self.filters.tag_filter = None;
+            self.filters.untagged_only = enabled;
+            self.rescan_with_selection();
         }
     }
 
@@ -585,17 +627,7 @@ impl HistorySearch {
             || !self.same_visible_cells(&next, limit);
         // Preserve selection by identity, even if an OCR refresh moves an
         // item to another page. Don't copy paths for unselected captures.
-        if !self.selected.is_empty() {
-            next.selected.reserve(self.selected.len().min(next.len()));
-            for &i in &next.hits {
-                if let Some(path) = self.selected.take(&next.items[i].path) {
-                    next.selected.insert(path);
-                    if self.selected.is_empty() {
-                        break;
-                    }
-                }
-            }
-        }
+        next.restore_selection(std::mem::take(&mut self.selected));
         next.reuse_thumbnail_keys(self, limit, !changed);
         *self = next;
         changed
@@ -1430,6 +1462,104 @@ mod tests {
         assert!(!empty.has_items());
         assert!(empty.reset_filters());
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn untagged_means_an_empty_tag_set_even_for_legacy_rows_and_literal_tag_names() {
+        let mut rows = sample();
+        let mut json = serde_json::to_value(&rows[0]).unwrap();
+        assert!(json.get("tags").is_none());
+        rows[0] = serde_json::from_value(json.clone()).unwrap();
+        json["tags"] = serde_json::json!([]);
+        rows[1] = serde_json::from_value(json).unwrap();
+        rows[1].path = "empty.png".into();
+        rows[2].tags.extend(["Untagged".into(), "无标签".into()]);
+
+        let mut search = HistorySearch::new(Rc::new(rows.clone()), Filter::All, "");
+        search.set_all_selected(true);
+        search.set_untagged_only(true);
+        assert!(search.iter().eq(&rows[..2]));
+        assert!(search.all_selected());
+        assert_eq!(search.selected().len(), 2);
+        search.set_untagged_only(false);
+        assert_eq!(search.len(), 3);
+        assert_eq!(search.selected().len(), 2);
+        assert!(!search.selected().contains(&rows[2].path));
+
+        search.set_untagged_only(true);
+        search.set_tag_filter(Some("Untagged"));
+        assert!(!search.filters().untagged_only);
+        assert!(search.iter().eq([&rows[2]]));
+        assert!(search.selected().is_empty());
+        search.set_untagged_only(true);
+        assert_eq!(search.tag_filter(), None);
+        assert!(search.iter().eq(&rows[..2]));
+        search.set_tag_filter(None);
+        assert_eq!(search.filters(), &HistoryFilters::default());
+        assert!(search.iter().eq(&rows));
+    }
+
+    #[test]
+    fn untagged_combines_with_type_time_favorites_name_and_ocr_until_reset() {
+        let now = 1_800_000_000;
+        let mut hit = timed_item("plan.png", ItemKind::Screenshot, local_midnight(now));
+        hit.favorite = true;
+        hit.ocr_text = Some("plan ready".into());
+        let mut rows = vec![hit.clone()];
+        for name in ["plan-old.png", "plan-unstarred.png", "plan.mov", "plan-tagged.png", "plan-name.png", "other.png"]
+        {
+            let mut row = hit.clone();
+            row.path = name.into();
+            match name {
+                "plan-old.png" => row.created_at -= 1,
+                "plan-unstarred.png" => row.favorite = false,
+                "plan.mov" => row.kind = ItemKind::Recording,
+                "plan-tagged.png" => {
+                    row.tags.insert("review".into());
+                }
+                "plan-name.png" => row.ocr_text = None,
+                _ => row.ocr_text = Some("ready".into()),
+            }
+            rows.push(row);
+        }
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::Screenshots, "");
+        search.set_untagged_only(true);
+        search.set_favorites_only(true);
+        search.set_time_range(HistoryTimeRange::Today, now, local_midnight);
+        assert_eq!(search.len(), 3);
+        search.set_query("PLAN");
+        assert_eq!(search.len(), 2);
+        search.set_text_only(true);
+        assert!(search.iter().eq([&hit]));
+        let overview = search.overview(now, local_midnight);
+        assert_eq!((overview.library.total, overview.library.tag_kinds), (7, 1));
+        assert_eq!(
+            overview.filtered,
+            HistoryStats { total: 1, favorites: 1, ocr_text: 1, tag_kinds: 0, last_7_days: 1 }
+        );
+        search.set_query("missing");
+        assert!(search.is_empty());
+        assert!(search.reset_filters());
+        assert_eq!(search.filters(), &HistoryFilters::default());
+        assert_eq!(search.len(), 7);
+    }
+
+    #[test]
+    fn untagged_live_ocr_ignores_tagged_insertions() {
+        let mut idx = pending();
+        idx.items[0].tags.insert("done".into());
+        let mut snapshot = Rc::new(idx.items.clone());
+        let mut search = HistorySearch::new(snapshot.clone(), Filter::All, "ready");
+        let mut batch = results(&idx);
+        batch[1].2 = "ready".into();
+        let (_, patch) = idx.backfill_ocr_batch(batch, search.can_patch_ocr(&snapshot));
+        search.set_text_only(true);
+        search.set_untagged_only(true);
+        assert!(search.try_patch_ocr(&mut snapshot, patch.unwrap()));
+        let (overview, changed) = search.replace_and_refresh_overview(snapshot, 120, 200, local_midnight);
+        assert!(changed);
+        assert_eq!((overview.library.ocr_text, overview.filtered.ocr_text), (2, 1));
+        assert!(search.iter().eq([&idx.items[1]]));
     }
 
     #[test]

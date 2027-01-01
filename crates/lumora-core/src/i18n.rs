@@ -725,6 +725,8 @@ messages! {
     HistoryFavoritesHelp => "Show only starred captures that match the current type and search.", "只显示符合当前类型和搜索条件的收藏项目。", "只顯示符合目前類型和搜尋條件的最愛項目。";
     HistoryFavoriteFailed => "Couldn’t save the change to Favorites", "无法保存收藏状态", "無法儲存最愛狀態";
     HistoryAllTags => "All Tags", "全部标签", "全部標籤";
+    HistoryUntagged => "Untagged", "无标签", "無標籤";
+    HistoryUntaggedHelp => "Show captures with no tags. This clears the selected tag. Choosing a tag turns this off. The count includes matches on all pages after other filters are applied.", "只显示没有任何标签的项目。勾选后清除已选标签，选择具体标签则退出无标签筛选。计数涵盖所有页面中同时满足其他筛选条件的项目。", "只顯示沒有任何標籤的項目。勾選後清除已選標籤，選取特定標籤則退出無標籤篩選。計數涵蓋所有頁面中同時符合其他篩選條件的項目。";
     HistoryTagFilter => "Filter by tag, or rename, merge or delete tags across the library", "按标签筛选，或在全库中重命名、合并或删除标签", "依標籤篩選，或在整個資料庫中重新命名、合併或刪除標籤";
     HistoryTagName => "Type or choose a tag", "输入或选择标签", "輸入或選擇標籤";
     HistoryTagHelp => "Select one or more captures, then enter a new tag or choose an existing one. Tag names are case-sensitive.", "勾选一个或多个项目后，输入新标签或选择已有标签。标签名区分大小写。", "勾選一個或多個項目後，輸入新標籤或選擇現有標籤。標籤名稱區分大小寫。";
@@ -778,6 +780,7 @@ messages! {
     HistoryOverviewMetric => "Metric", "指标", "指標";
     HistoryOverviewLibrary => "Entire library", "全库", "全庫";
     HistoryOverviewFiltered => "Current filter", "当前筛选", "目前篩選";
+    HistoryOverviewUntagged => "Untagged matches", "当前筛选的无标签项目", "目前篩選的無標籤項目";
     HistoryOverviewTotal => "Total", "总数", "總數";
     HistoryOverviewFavorites => "Favorites", "收藏数", "最愛數";
     HistoryOverviewOcr => "OCR text", "有 OCR 文本", "有 OCR 文字";

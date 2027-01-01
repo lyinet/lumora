@@ -12,8 +12,22 @@ pub struct HistoryFilters {
     pub time_range: HistoryTimeRange,
     pub favorites_only: bool,
     pub tag_filter: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub untagged_only: bool,
     pub text_only: bool,
     pub query: String,
+}
+
+impl HistoryFilters {
+    /// Keep old saved names literal, even "Untagged". A concrete name wins
+    /// if a hand-edited preset requests both tag conditions.
+    pub(super) fn normalized(mut self) -> Self {
+        self.tag_filter = self.tag_filter.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        if self.tag_filter.is_some() {
+            self.untagged_only = false;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,10 +84,9 @@ impl SavedHistoryFilters {
         Ok(name.to_owned())
     }
 
-    pub fn save(&mut self, name: &str, mut filters: HistoryFilters) -> Result<(), FilterNameError> {
+    pub fn save(&mut self, name: &str, filters: HistoryFilters) -> Result<(), FilterNameError> {
         let name = self.checked_name(name, None)?;
-        filters.tag_filter = filters.tag_filter.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
-        self.0.push(SavedHistoryFilter { name, filters });
+        self.0.push(SavedHistoryFilter { name, filters: filters.normalized() });
         Ok(())
     }
 
@@ -140,6 +153,7 @@ mod tests {
         search.set_time_range(filters.time_range, NOW, midnight);
         search.set_favorites_only(filters.favorites_only);
         search.set_tag_filter(filters.tag_filter.as_deref());
+        search.set_untagged_only(filters.untagged_only);
         search.set_text_only(filters.text_only);
         search.set_query(&filters.query);
     }
@@ -164,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_history_filters_restore_six_controls_and_all_pages_after_reload() {
+    fn saved_history_filters_restore_all_controls_and_pages_after_reload() {
         let items = captures();
         let mut search = HistorySearch::new(items.clone(), Filter::All, "");
         let filters = HistoryFilters {
@@ -172,6 +186,7 @@ mod tests {
             time_range: HistoryTimeRange::Last7Days,
             favorites_only: true,
             tag_filter: Some("review".into()),
+            untagged_only: false,
             text_only: true,
             query: "  PlAn   截图 ".into(),
         };
@@ -208,6 +223,47 @@ mod tests {
     }
 
     #[test]
+    fn saved_untagged_round_trip_and_conflicting_presets_are_unambiguous() {
+        let mut saved: SavedHistoryFilters = serde_json::from_str(
+            r#"[
+            {"name":"Legacy", "filters":{"tag_filter":"review"}},
+            {"name":"Both", "filters":{"tag_filter":" review ","untagged_only":true}},
+            {"name":"Empty", "filters":{"tag_filter":" ","untagged_only":true}}
+        ]"#,
+        )
+        .unwrap();
+        let entries = saved.entries();
+        assert!(!entries[0].filters.untagged_only);
+        assert_eq!(entries[0].filters, entries[1].filters);
+        assert_eq!(entries[2].filters, HistoryFilters { untagged_only: true, ..Default::default() });
+        let mut search = HistorySearch::new(captures(), Filter::All, "");
+        search.set_untagged_only(true);
+        search.set_time_range(HistoryTimeRange::Today, NOW, midnight);
+        saved.save("Inbox", search.filters().clone()).unwrap();
+        let restored: SavedHistoryFilters = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(restored, saved);
+
+        search.reset_filters();
+        search.set_all_selected(true);
+        search.apply_filters(&restored.entries()[3].filters, NOW, midnight);
+        assert_eq!(search.len(), 1);
+        assert_eq!(search.selected().len(), 1);
+        assert!(search.selected().contains(&search.get(0).unwrap().path));
+        search.apply_filters(&HistoryFilters::default(), NOW, midnight);
+        assert_eq!((search.len(), search.selected().len()), (131, 1));
+        search.apply_filters(&restored.entries()[0].filters, NOW, midnight);
+        assert_eq!(search.len(), 130);
+        assert!(search.selected().is_empty());
+        search.apply_filters(&restored.entries()[3].filters, NOW, midnight);
+        assert_eq!(search.tag_filter(), None);
+        assert!(search.filters().untagged_only);
+        assert_eq!(search.len(), 1);
+        search.apply_filters(&restored.entries()[1].filters, NOW, midnight);
+        assert!(!search.filters().untagged_only);
+        assert_eq!(search.tag_filter(), Some("review"));
+    }
+
+    #[test]
     fn relative_dates_recompute_and_selection_matches_manual_edits() {
         let rows = captures();
         let mut applied = HistorySearch::new(rows.clone(), Filter::All, "plan");
@@ -240,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn every_non_time_change_clears_selection_even_for_unchanged_hits() {
+    fn type_favorites_named_tag_and_text_changes_clear_selection_even_for_unchanged_hits() {
         let items = captures();
         for filters in [
             HistoryFilters { filter: Filter::Screenshots, ..Default::default() },

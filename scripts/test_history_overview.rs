@@ -96,11 +96,18 @@ enum UiEvent {
 }
 #[derive(Default)]
 struct State {
+    mtm: (),
     search: RefCell<HistorySearch>,
     limit: Cell<usize>,
     loading: Cell<bool>,
     expired: Cell<(usize, u64)>,
     duplicates: Control,
+    search_field: Control,
+    type_filter: Control,
+    time_range: Control,
+    favorites_only: Control,
+    text_only: Control,
+    saved_filters: SavedFilterControls,
     window: Control,
     selection_bar: Control,
     overview_bar: Control,
@@ -178,6 +185,9 @@ fn window(range: HistoryTimeRange, times: &[u64]) -> Rc<State> {
     search.set_time_range(range, now, day);
     search.set_all_selected(true);
     let state = Rc::new(State { search: RefCell::new(search), limit: Cell::new(PAGE), ..Default::default() });
+    for range in HistoryTimeRange::ALL {
+        state.time_range.addItemWithTitle(&NSString::from_str(tr(range.msg())));
+    }
     state.tags.relabel(&state.search.borrow());
     state.refresh_overview();
     state

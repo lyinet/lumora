@@ -666,8 +666,8 @@ impl App {
                 let (saved, committed) = match result {
                     Ok(snapshot) => (Some(snapshot), tag_edit.filter(|_| same_window)),
                     Err(_) => {
-                        // Library edit feedback belongs to the window that confirmed it.
-                        if tag_edit.is_none() || same_window {
+                        // All edit feedback belongs to the window that requested it.
+                        if same_window {
                             app.notify(Notice::Error(failure), None);
                         }
                         (None, None)

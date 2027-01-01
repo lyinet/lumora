@@ -426,6 +426,8 @@ impl State {
         };
         let filtered = if overview.library.total == 0 {
             String::new()
+        } else if self.search.borrow().filters().untagged_only {
+            Self::overview_line(Msg::HistoryOverviewUntagged, overview.filtered)
         } else if overview.filtered.total == 0 {
             tr(Msg::HistoryOverviewNoResults).to_owned()
         } else {
@@ -1164,7 +1166,7 @@ impl HistoryWindow {
         // The tag filter stays reachable even if a search returns no rows.
         let saved_filters = saved_filters::SavedFilterControls::new(mtm, &filter_target_slot, &content, h - TOOLBAR);
         let tag_x = PAD + saved_filters::MENU_WIDTH + 10.0;
-        let tags = tags::TagControls::new(mtm, &filter_target_slot, &content, tag_x, w, h - TOOLBAR);
+        let (tags, tag_min_w) = tags::TagControls::new(mtm, &filter_target_slot, &content, tag_x, w, h - TOOLBAR);
 
         // The overview is read-only and deliberately separate from the
         // editable tag row. Both lines use the same snapshot and local clock.
@@ -1344,7 +1346,7 @@ impl HistoryWindow {
         // Lay out at the measured minimum even when the initial window is
         // narrower. AppKit can then resize the label without covering a button.
         let actions_w: f64 = actions.iter().map(|(_, width)| width + 8.0).sum();
-        let min_w = min_w.max(2.0 * PAD + hint_w + actions_w);
+        let min_w = min_w.max(tag_min_w).max(2.0 * PAD + hint_w + actions_w);
         let bar_w = w.max(min_w);
         window.setContentMinSize(CGSize::new(min_w, MIN_H));
         window.setFrameAutosaveName(&NSString::from_str("LumoraHistoryWindow"));
