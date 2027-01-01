@@ -727,6 +727,7 @@ impl App {
                     HistoryAction::Copy(_)
                         | HistoryAction::CopyText(_)
                         | HistoryAction::CopyOverview(..)
+                        | HistoryAction::CopyFilteredOcr(..)
                         | HistoryAction::CopyFavoriteList(..)
                         | HistoryAction::CopyOcrMarkdown(_)
                         | HistoryAction::Closed

@@ -146,7 +146,7 @@ impl HistoryTimeRange {
 
 // The index invalidates OCR on file identity changes. Never stat files while
 // filtering the shared snapshot on the main thread.
-fn indexed_text(item: &HistoryItem) -> Option<&str> {
+pub(super) fn indexed_text(item: &HistoryItem) -> Option<&str> {
     if item.kind == ItemKind::Recording {
         return None;
     }

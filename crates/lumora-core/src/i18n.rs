@@ -830,6 +830,11 @@ messages! {
     HistoryOverviewCopy => "Copy Summary", "复制摘要", "複製摘要";
     HistoryOverviewCopyHelp => "Copy the full-library and current-filter history statistics as Markdown.", "将全库和当前筛选的历史统计复制为 Markdown。", "將全庫和目前篩選的歷史統計複製為 Markdown。";
     HistoryOverviewCopyNone => "No filtered captures to copy", "当前筛选没有可复制的项目", "目前篩選沒有可複製的項目";
+    HistoryCopyFilteredOcr => "Copy OCR List", "复制 OCR 清单", "複製 OCR 清單";
+    HistoryCopyFilteredOcrHelp => "Copy every filtered result across all pages as Markdown with its local date, file name and indexed OCR text. No selection needed.", "将当前筛选的所有结果（含后续页面）复制为 Markdown，包含本地日期、文件名和已索引的 OCR 文字，无需勾选。", "將目前篩選的所有結果（含後續頁面）複製為 Markdown，包含本地日期、檔名和已建立索引的 OCR 文字，無需勾選。";
+    HistoryFilteredOcrMissing => "_No OCR text._", "_无 OCR 文字。_", "_無 OCR 文字。_";
+    HistoryFilteredOcrEmpty => "No OCR text in the filtered results", "当前筛选结果均无 OCR 文字", "目前篩選結果均無 OCR 文字";
+    HistoryFilteredOcrCopied => "OCR list copied as Markdown", "已将 OCR 清单复制为 Markdown", "已將 OCR 清單複製為 Markdown";
     HistoryOverviewCopied => "History summary copied", "已复制历史摘要", "已複製歷史摘要";
     HistoryOverviewNoLibrary => "No captures in the library", "全库暂无项目", "全庫暫無項目";
     HistoryOverviewNoResults => "No captures match the current filters", "当前筛选没有匹配项目", "目前篩選沒有符合項目";

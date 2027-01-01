@@ -25,6 +25,36 @@ thread_local! {
     static WRITES: RefCell<Vec<String>> = RefCell::new(Vec::new());
 }
 
+// Exercise the app's date formatter with a simulated UTC−07:00 calendar.
+mod objc2_foundation {
+    pub struct NSDate(u64);
+    pub enum NSCalendarUnit {
+        Year,
+        Month,
+        Day,
+    }
+    pub struct NSCalendar;
+    impl NSDate {
+        pub fn dateWithTimeIntervalSince1970(instant: f64) -> Self {
+            Self(instant as u64)
+        }
+    }
+    impl NSCalendar {
+        pub fn currentCalendar() -> Self {
+            Self
+        }
+        pub fn component_fromDate(&self, unit: NSCalendarUnit, date: &NSDate) -> isize {
+            let local = lumora_core::format::format_utc(date.0.saturating_sub(7 * 3600));
+            let digits = match unit {
+                NSCalendarUnit::Year => &local[..4],
+                NSCalendarUnit::Month => &local[5..7],
+                NSCalendarUnit::Day => &local[8..10],
+            };
+            digits.parse().unwrap()
+        }
+    }
+}
+
 fn local_clock() -> (u64, impl Fn(u64) -> HistoryDay) {
     CLOCK_READS.with(|n| n.set(n.get() + 1));
     (NOW.with(Cell::get), |t| HistoryDay {
@@ -128,6 +158,7 @@ struct State {
     overview_library: Control,
     overview_filtered: Control,
     overview_copy: Control,
+    filtered_ocr_copy: Control,
     clear_filters: Control,
     selection_label: Control,
     select_all: Control,
@@ -143,6 +174,7 @@ struct State {
     copied: Cell<Option<HistoryOverview>>,
     clicked: Cell<Language>,
     list: RefCell<Option<history::FavoriteList>>,
+    filtered_ocr: RefCell<Option<history::FilteredOcrList>>,
     ocr: RefCell<Option<HashSet<PathBuf>>>,
     focus: Cell<Option<usize>>,
     redraws: Cell<usize>,
@@ -165,6 +197,10 @@ impl State {
             HistoryAction::CopyOverview(counts, lang) => {
                 self.clicked.set(lang);
                 self.copied.set(Some(counts));
+            }
+            HistoryAction::CopyFilteredOcr(list, lang) => {
+                self.clicked.set(lang);
+                self.filtered_ocr.replace(Some(list));
             }
             HistoryAction::CopyFavoriteList(list, lang) => {
                 self.clicked.set(lang);
@@ -1071,6 +1107,148 @@ fn failed_latest_write_cannot_be_replaced_by_an_older_success() {
 }
 
 #[test]
+fn filtered_ocr_click_freezes_all_pages_after_combined_filters_and_localizes_at_delivery() {
+    let app = Rc::new(App::default());
+    let now = APRIL + 8 * 3600;
+    NOW.with(|n| n.set(now));
+    let hits = PAGE + 1;
+    let mut data = rows(&(0..hits + 5).map(|i| now - i as u64).collect::<Vec<_>>());
+    for (i, row) in data.iter_mut().enumerate() {
+        row.path = format!("virtual/plan-{i}.png").into();
+        row.tags.insert("work".into());
+        row.favorite = true;
+        // All visible hits are blank. The only matching text is on page two.
+        row.ocr_text = (i >= PAGE).then(|| format!("indexed {i}"));
+    }
+    data[hits].path = "virtual/other.png".into();
+    data[hits + 1].tags.clear();
+    data[hits + 2].kind = ItemKind::Document;
+    data[hits + 3].favorite = false;
+    data[hits + 4].created_at = APRIL - 1;
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    w.set_snapshot(Rc::new(data), 0, 0);
+    s.search.borrow_mut().set_filter(Filter::Screenshots);
+    s.search.borrow_mut().set_tag_filter(Some("work"));
+    s.search.borrow_mut().set_favorites_only(true);
+    s.update_query("PLAN");
+    s.update_time_range(HistoryTimeRange::ThisWeek);
+    assert_eq!(s.limit.get(), PAGE);
+    assert_eq!(s.search.borrow().len(), hits);
+    for (click, delivery) in
+        [(Language::En, Language::ZhHans), (Language::ZhHans, Language::ZhHant), (Language::ZhHant, Language::En)]
+    {
+        set_language(click);
+        s.update_query("PLAN");
+        w.relabel();
+        assert!(s.search.borrow().selected().is_empty());
+        assert!(!s.ocr_copy_selected.enabled.get());
+        let button = &s.filtered_ocr_copy;
+        assert!(button.enabled.get());
+        assert_eq!(*button.title.borrow(), tr(Msg::HistoryCopyFilteredOcr));
+        assert_eq!(*button.tip.borrow(), tr(Msg::HistoryCopyFilteredOcrHelp));
+        assert_eq!(*button.help.borrow(), tr(Msg::HistoryCopyFilteredOcrHelp));
+        s.copy_filtered_ocr();
+        assert!(s.search.borrow().selected().is_empty());
+        s.update_query("absent");
+        set_language(delivery);
+        app.history_copy_filtered_ocr(s.filtered_ocr.take().unwrap(), s.clicked.get());
+        finish_work();
+        deliver(&app, 0);
+        let writes = WRITES.with(|w| w.take());
+        assert_eq!(writes.len(), 1);
+        let md = &writes[0];
+        let headings: Vec<_> = md.lines().filter(|line| line.starts_with("## ")).collect();
+        assert_eq!(headings.len(), hits);
+        for (i, heading) in headings.iter().enumerate() {
+            assert_eq!(*heading, format!("## 2024-04-01 · plan-{i}.png"));
+        }
+        assert_eq!(md.matches(Msg::HistoryFilteredOcrMissing.text(click)).count(), PAGE);
+        assert!(md.contains(&format!("indexed {PAGE}\n")));
+        assert_eq!(app.notices.take(), vec![(tr(Msg::HistoryFilteredOcrCopied), String::new())]);
+        assert!(app.warnings.borrow().is_empty());
+    }
+}
+
+#[test]
+fn filtered_ocr_uses_local_dates_on_both_sides_of_midnight_in_the_same_utc_day() {
+    let app = Rc::new(App::default());
+    let midnight = APRIL + 7 * 3600;
+    let mut data = rows(&[midnight, midnight - 1]);
+    data[0].ocr_text = Some("new day".into());
+    let list = HistorySearch::new(Rc::new(data), Filter::All, "").filtered_ocr_list();
+    app.history_copy_filtered_ocr(list, Language::En);
+    finish_work();
+    deliver(&app, 0);
+    let writes = WRITES.with(|w| w.take());
+    assert_eq!(writes.len(), 1);
+    let dates: Vec<_> = writes[0].lines().filter_map(|line| line.strip_prefix("## ")).map(|line| &line[..10]).collect();
+    assert_eq!(dates, ["2024-04-01", "2024-03-31"]);
+}
+
+#[test]
+fn filtered_ocr_empty_or_blank_explains_without_writing_even_at_midnight() {
+    let app = Rc::new(App::default());
+    assert!(lumora_capture::clipboard::copy_text("keep me"));
+    for lang in Language::ALL {
+        set_language(lang);
+        NOW.with(|n| n.set(MIDNIGHT - 1));
+        let s = window(HistoryTimeRange::Today, &[MIDNIGHT - 1]);
+        for (now, warning) in [(MIDNIGHT - 1, Msg::HistoryFilteredOcrEmpty), (MIDNIGHT, Msg::HistoryOverviewCopyNone)] {
+            NOW.with(|n| n.set(now));
+            s.copy_filtered_ocr();
+            assert!(s.filtered_ocr_copy.enabled.get());
+            assert_eq!(*s.filtered_ocr_copy.help.borrow(), tr(warning));
+            assert_eq!(*s.filtered_ocr_copy.tip.borrow(), tr(warning));
+            app.history_copy_filtered_ocr(s.filtered_ocr.take().unwrap(), s.clicked.get());
+            finish_work();
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), vec![tr(warning)]);
+            assert!(app.notices.borrow().is_empty());
+            WRITES.with(|w| assert_eq!(*w.borrow(), ["keep me"]));
+        }
+    }
+}
+
+#[test]
+fn filtered_ocr_guard_rejects_stale_success_and_warning_and_reports_write_failure() {
+    let app = Rc::new(App::default());
+    let mut data = rows(&[APRIL]);
+    data[0].ocr_text = Some("old".into());
+    let text = HistorySearch::new(Rc::new(data), Filter::All, "").filtered_ocr_list();
+    let empty = HistorySearch::default().filtered_ocr_list();
+    for pending in [text.clone(), empty.clone()] {
+        for close in [true, false] {
+            app.history_copy_filtered_ocr(pending.clone(), language());
+            finish_work();
+            if close {
+                app.history.borrow_mut().close_window();
+            } else {
+                assert!(lumora_capture::clipboard::copy_text("external"));
+            }
+            deliver(&app, 0);
+            assert!(app.notices.borrow().is_empty() && app.warnings.borrow().is_empty());
+            assert_eq!(lumora_capture::clipboard::change_count(), usize::from(!close));
+            WRITES.with(|w| w.take());
+        }
+    }
+    app.history_copy_filtered_ocr(text.clone(), language());
+    app.history_copy_filtered_ocr(empty, language());
+    finish_work();
+    finish_work();
+    deliver(&app, 1);
+    deliver(&app, 0);
+    assert_eq!(app.warnings.take(), vec![tr(Msg::HistoryOverviewCopyNone)]);
+    FAIL_WRITE.with(|f| f.set(true));
+    app.history_copy_filtered_ocr(text, language());
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(app.warnings.take(), vec![tr(Msg::TextCopyFailed)]);
+    assert!(app.notices.borrow().is_empty());
+    assert_eq!(lumora_capture::clipboard::change_count(), 0);
+}
+
+#[test]
 fn ocr_and_overview_share_the_same_copy_guard() {
     let app = Rc::new(App::default());
     let mut data = rows(&[MIDNIGHT - 1]);
@@ -1107,6 +1285,7 @@ fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
     let list = state.search.borrow().favorite_list().unwrap();
     for action in [
         HistoryAction::CopyOverview(overview, language()),
+        HistoryAction::CopyFilteredOcr(state.search.borrow().filtered_ocr_list(), language()),
         HistoryAction::CopyFavoriteList(list, language()),
         HistoryAction::CopyOcrMarkdown(state.search.borrow().selected().clone()),
         HistoryAction::CopyText("virtual/text.png".into()),

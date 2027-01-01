@@ -38,7 +38,7 @@ pub use browse::{
     HistoryDay, HistoryOverview, HistorySearch, HistoryStats, HistoryTimeRange, TagChange, ThumbnailCache,
 };
 pub use cleanup::CleanupPreview;
-pub use markdown::{ocr_markdown, ocr_markdown_copy, ocr_markdown_export, FavoriteList, OcrMarkdown};
+pub use markdown::{ocr_markdown, ocr_markdown_copy, ocr_markdown_export, FavoriteList, FilteredOcrList, OcrMarkdown};
 pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};
 pub use thumbnails::{visit_thumbnails, write_thumbnail};
 

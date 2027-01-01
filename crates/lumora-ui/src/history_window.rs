@@ -203,6 +203,7 @@ struct State {
     overview_library: Retained<NSTextField>,
     overview_filtered: Retained<NSTextField>,
     overview_copy: Retained<NSButton>,
+    filtered_ocr_copy: Retained<NSButton>,
     clear_filters: Retained<NSButton>,
     select_all: Retained<NSButton>,
     favorite_selected: Retained<NSButton>,
@@ -467,6 +468,20 @@ impl State {
         }));
         self.overview_copy.setToolTip(Some(&help));
         self.overview_copy.setAccessibilityHelp(Some(&help));
+
+        // Keep the action available so a click can explain empty results,
+        // including a date range that expired just before the click.
+        self.filtered_ocr_copy.setTitle(&NSString::from_str(tr(Msg::HistoryCopyFilteredOcr)));
+        self.filtered_ocr_copy.setEnabled(!self.loading.get());
+        let help = NSString::from_str(tr(if !can_copy {
+            Msg::HistoryOverviewCopyNone
+        } else if overview.filtered.ocr_text == 0 {
+            Msg::HistoryFilteredOcrEmpty
+        } else {
+            Msg::HistoryCopyFilteredOcrHelp
+        }));
+        self.filtered_ocr_copy.setToolTip(Some(&help));
+        self.filtered_ocr_copy.setAccessibilityHelp(Some(&help));
     }
 
     fn item_at(&self, index: Option<usize>) -> Option<(usize, PathBuf)> {
@@ -716,6 +731,12 @@ impl State {
         if overview.can_copy() {
             self.emit(HistoryAction::CopyOverview(overview, language()));
         }
+    }
+
+    fn copy_filtered_ocr(self: &Rc<Self>) {
+        self.refresh_overview();
+        let list = self.search.borrow().filtered_ocr_list();
+        self.emit(HistoryAction::CopyFilteredOcr(list, language()));
     }
 
     fn export_ocr_selection(self: &Rc<Self>) {
@@ -1256,27 +1277,38 @@ impl HistoryWindow {
         if let Some(layer) = overview_bar.layer() {
             layer.setBackgroundColor(Some(&NSColor::controlAccentColor().colorWithAlphaComponent(0.04).CGColor()));
         }
-        let slot = filter_target_slot.clone();
-        let overview_copy_target = ActionTarget::new(mtm, move |_| {
-            if let Some(s) = slot.borrow().upgrade() {
-                s.copy_overview();
-            }
-        });
-        // SAFETY: the window retains the action target for the lifetime of the button.
-        let overview_copy = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(tr(Msg::HistoryOverviewCopy)),
-                Some(&overview_copy_target),
-                Some(ActionTarget::action()),
-                mtm,
-            )
+        let markdown_button = |title, action: fn(&Rc<State>)| {
+            let slot = filter_target_slot.clone();
+            let target = ActionTarget::new(mtm, move |_| {
+                if let Some(s) = slot.borrow().upgrade() {
+                    action(&s);
+                }
+            });
+            // SAFETY: the window retains each target in _bar_targets.
+            let button = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str(tr(title)),
+                    Some(&target),
+                    Some(ActionTarget::action()),
+                    mtm,
+                )
+            };
+            button.setBezelStyle(NSBezelStyle::Push);
+            button.setEnabled(false);
+            (button, target)
         };
-        overview_copy.setBezelStyle(NSBezelStyle::Push);
+        let (overview_copy, overview_copy_target) = markdown_button(Msg::HistoryOverviewCopy, State::copy_overview);
         let overview_copy_w = localized_button_width(&overview_copy, Msg::HistoryOverviewCopy).max(112.0);
         let overview_copy_x = w - PAD - overview_copy_w;
         overview_copy.setFrame(cg_rect(Rect::new(overview_copy_x, 7.0, overview_copy_w, 30.0)));
         overview_copy.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-        overview_copy.setEnabled(false);
+        let (filtered_ocr_copy, filtered_ocr_target) =
+            markdown_button(Msg::HistoryCopyFilteredOcr, State::copy_filtered_ocr);
+        let filtered_ocr_w = localized_button_width(&filtered_ocr_copy, Msg::HistoryCopyFilteredOcr);
+        let filtered_ocr_x = overview_copy_x - 8.0 - filtered_ocr_w;
+        filtered_ocr_copy.setFrame(cg_rect(Rect::new(filtered_ocr_x, 7.0, filtered_ocr_w, 30.0)));
+        filtered_ocr_copy.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        overview_bar.addSubview(&filtered_ocr_copy);
         let slot = filter_target_slot.clone();
         let reset_target = ActionTarget::new(mtm, move |_| {
             if let Some(s) = slot.borrow().upgrade() {
@@ -1296,7 +1328,7 @@ impl HistoryWindow {
         };
         clear_filters.setBezelStyle(NSBezelStyle::Push);
         let clear_w = localized_button_width(&clear_filters, Msg::HistoryClearFilters);
-        let clear_x = overview_copy_x - 8.0 - clear_w;
+        let clear_x = filtered_ocr_x - 8.0 - clear_w;
         clear_filters.setFrame(cg_rect(Rect::new(clear_x, 7.0, clear_w, 30.0)));
         clear_filters.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         clear_filters.setHidden(true);
@@ -1369,26 +1401,6 @@ impl HistoryWindow {
         export_selected.setBezelStyle(NSBezelStyle::Push);
         let export_w = localized_button_width(&export_selected, Msg::HistoryExport).max(88.0);
 
-        let markdown_button = |title, action: fn(&Rc<State>)| {
-            let slot = filter_target_slot.clone();
-            let target = ActionTarget::new(mtm, move |_| {
-                if let Some(s) = slot.borrow().upgrade() {
-                    action(&s);
-                }
-            });
-            // SAFETY: the window retains each target in _bar_targets.
-            let button = unsafe {
-                NSButton::buttonWithTitle_target_action(
-                    &NSString::from_str(tr(title)),
-                    Some(&target),
-                    Some(ActionTarget::action()),
-                    mtm,
-                )
-            };
-            button.setBezelStyle(NSBezelStyle::Push);
-            button.setEnabled(false);
-            (button, target)
-        };
         let (copy_list, copy_list_target) = markdown_button(Msg::HistoryCopyList, State::copy_favorite_list);
         let list_w = localized_button_width(&copy_list, Msg::HistoryCopyList);
         let (ocr_copy_selected, ocr_copy_target) = markdown_button(Msg::HistoryCopyOcr, |s| {
@@ -1589,6 +1601,7 @@ impl HistoryWindow {
             overview_library,
             overview_filtered,
             overview_copy,
+            filtered_ocr_copy,
             clear_filters,
             select_all,
             favorite_selected,
@@ -1626,6 +1639,7 @@ impl HistoryWindow {
                 duplicates_target,
                 search_target,
                 overview_copy_target,
+                filtered_ocr_target,
                 select_all_target,
                 favorite_target,
                 copy_list_target,

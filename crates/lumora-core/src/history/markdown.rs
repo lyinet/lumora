@@ -1,10 +1,10 @@
-//! Markdown from the history selection: grouped file names or indexed OCR.
+//! Markdown from the history selection, filtered results or overview.
 
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use super::{Filter, HistoryItem, HistoryOverview, HistorySearch, SourceFile};
+use super::{browse::indexed_text, Filter, HistoryItem, HistoryOverview, HistorySearch, SourceFile};
 use crate::format::format_utc;
 use crate::i18n::{format_args_into, Language, Msg};
 
@@ -16,7 +16,40 @@ pub struct FavoriteList {
     others: Vec<String>,
 }
 
+/// All hits at click time, independent of the selection and loaded pages.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FilteredOcrList(Vec<FilteredOcrRow>);
+
+// UI events are debug-logged. Keep paths and recognized text out of logs.
+impl std::fmt::Debug for FilteredOcrList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FilteredOcrList").field("count", &self.0.len()).finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct FilteredOcrRow {
+    path: PathBuf,
+    created_at: u64,
+    file_identity: Option<SourceFile>,
+    text: Option<String>,
+}
+
 impl HistorySearch {
+    /// Keep the fields needed for rendering and rechecking file identity.
+    pub fn filtered_ocr_list(&self) -> FilteredOcrList {
+        FilteredOcrList(
+            self.iter()
+                .map(|item| FilteredOcrRow {
+                    path: item.path.clone(),
+                    created_at: item.created_at,
+                    file_identity: item.file_identity,
+                    text: indexed_text(item).map(str::to_owned),
+                })
+                .collect(),
+        )
+    }
+
     /// Walk the filtered results, including pages not yet drawn. A path is
     /// counted once, but distinct captures with the same name both belong.
     pub fn favorite_list(&self) -> Option<FavoriteList> {
@@ -32,6 +65,30 @@ impl HistorySearch {
             }
         }
         (!list.favorites.is_empty() || !list.others.is_empty()).then_some(list)
+    }
+}
+
+impl FilteredOcrList {
+    /// Run on the worker queue. Never offer an empty or placeholder-only
+    /// document to the clipboard, even if a file changed after the click.
+    pub fn markdown(&self, lang: Language, local_date: impl Fn(u64) -> String) -> Result<String, Msg> {
+        if self.0.is_empty() {
+            return Err(Msg::HistoryOverviewCopyNone);
+        }
+        let mut out = String::new();
+        let mut has_text = false;
+        for row in &self.0 {
+            write!(out, "## {} · ", local_date(row.created_at)).unwrap();
+            inline(&mut out, &row.path.file_name().unwrap_or_default().to_string_lossy());
+            out.push_str("\n\n");
+            if let Some(text) = row.text.as_deref().filter(|_| row.file_identity == SourceFile::of(&row.path)) {
+                has_text = true;
+                ocr_block(&mut out, text);
+            } else {
+                writeln!(out, "{}\n", Msg::HistoryFilteredOcrMissing.text(lang)).unwrap();
+            }
+        }
+        has_text.then_some(out).ok_or(Msg::HistoryFilteredOcrEmpty)
     }
 }
 
@@ -94,6 +151,18 @@ impl HistoryOverview {
 fn backtick_fence(text: &str, minimum: usize) -> String {
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     "`".repeat(minimum.max(longest + 1))
+}
+
+fn ocr_block(out: &mut String, text: &str) {
+    // A fence longer than any run in the OCR keeps even pasted
+    // Markdown, HTML and closing fences literal, including indentation.
+    let fence = backtick_fence(text, 3);
+    writeln!(out, "{fence}text").unwrap();
+    out.push_str(text);
+    if !text.ends_with('\n') {
+        out.push('\n');
+    }
+    writeln!(out, "{fence}\n").unwrap();
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -159,15 +228,7 @@ fn render(items: &[HistoryItem], selected: &HashSet<PathBuf>, destination: Desti
         }
         if let Some(text) = text {
             exported += 1;
-            // A fence longer than any run in the OCR keeps even pasted
-            // Markdown, HTML and closing fences literal, including indentation.
-            let fence = backtick_fence(text, 3);
-            writeln!(out, "{fence}text").unwrap();
-            out.push_str(text);
-            if !text.ends_with('\n') {
-                out.push('\n');
-            }
-            writeln!(out, "{fence}\n").unwrap();
+            ocr_block(&mut out, text);
         } else if let Destination::File(lang) = destination {
             skipped += 1;
             writeln!(out, "{}\n", Msg::HistoryOcrMarkdownMissing.text(lang)).unwrap();
@@ -373,6 +434,84 @@ mod tests {
         }
         search.set_all_selected(false);
         assert!(search.favorite_list().is_none());
+    }
+
+    #[test]
+    fn filtered_ocr_debug_omits_paths_and_text_from_event_logs() {
+        let rows = Rc::new(vec![shot("private/receipt.png", Some("synthetic contents"))]);
+        let list = HistorySearch::new(rows, Filter::All, "").filtered_ocr_list();
+        assert_eq!(format!("{list:?}"), "FilteredOcrList { count: 1, .. }");
+    }
+
+    #[test]
+    fn filtered_ocr_escapes_names_and_keeps_literal_text_with_each_local_date() {
+        let mut first = shot("folder/[x](url)\n# <tag>&_`*.png", Some("  中文\n````\n## title\n<em>x</em>"));
+        first.source = CaptureSource::from_window("Private App".into(), "Private Window".into());
+        let mut second = shot("second.png", Some("trailing newline\n"));
+        second.created_at -= 1;
+        let mut search = HistorySearch::new(Rc::new(vec![first, second]), Filter::All, "");
+        let list = search.filtered_ocr_list();
+        search.set_query("no hits");
+        // Two consecutive instants straddle local midnight. Render the click snapshot.
+        let md = list.markdown(Language::En, |t| format_utc(t)[..10].to_owned()).unwrap();
+        assert_eq!(
+            md,
+            concat!(
+                "## 2000-02-29 · \\[x\\](url) \\# &lt;tag&gt;&amp;\\_\\`\\*.png\n\n",
+                "`````text\n  中文\n````\n## title\n<em>x</em>\n`````\n\n",
+                "## 2000-02-28 · second.png\n\n```text\ntrailing newline\n```\n\n"
+            )
+        );
+    }
+
+    #[test]
+    fn filtered_ocr_marks_unavailable_rows_without_leaking_stale_or_recording_text() {
+        let mut stale = shot("one/same.png", Some("replaced"));
+        stale.file_identity = Some(SourceFile {
+            #[cfg(unix)]
+            device: 1,
+            #[cfg(unix)]
+            inode: 2,
+            modified: std::time::UNIX_EPOCH,
+            len: 42,
+        });
+        let mut video = shot("movie.mov", Some("recording"));
+        video.kind = ItemKind::Recording;
+        let mut rows =
+            vec![stale, video, shot("empty.png", Some("")), shot("blank.png", Some(" \t\n　")), shot("none.png", None)];
+        let date = |_| "2024-03-01".to_owned();
+        let missing = HistorySearch::new(Rc::new(rows.clone()), Filter::All, "").filtered_ocr_list();
+        let empty = HistorySearch::new(Rc::new(vec![]), Filter::All, "").filtered_ocr_list();
+        let mut doc = shot("notes.lumora", Some("notes"));
+        doc.kind = ItemKind::Document;
+        rows.extend([doc, shot("two/same.png", Some("fresh"))]);
+        let mixed = HistorySearch::new(Rc::new(rows), Filter::All, "").filtered_ocr_list();
+        for lang in Language::ALL {
+            assert_eq!(empty.markdown(lang, date), Err(Msg::HistoryOverviewCopyNone));
+            assert_eq!(missing.markdown(lang, date), Err(Msg::HistoryFilteredOcrEmpty));
+            let md = mixed.markdown(lang, date).unwrap();
+            assert_eq!(md.matches("## 2024-03-01 · ").count(), 7);
+            assert_eq!(md.matches("same.png").count(), 2);
+            assert_eq!(md.matches(Msg::HistoryFilteredOcrMissing.text(lang)).count(), 5);
+            assert!(!md.contains("replaced") && !md.contains("recording"));
+            assert!(md.contains("```text\nnotes\n```") && md.contains("```text\nfresh\n```"));
+        }
+    }
+
+    #[test]
+    fn filtered_ocr_uses_all_ocr_search_hits_without_touching_selection() {
+        let mut rows: Vec<_> = (0..245).map(|i| shot(&format!("{i}.png"), Some("plan 明天"))).collect();
+        rows.push(shot("plan 明天.png", Some("only the name matches")));
+        let mut search = HistorySearch::new(Rc::new(rows), Filter::All, "PLAN 明天");
+        search.set_text_only(true);
+        search.set_selected(1, true);
+        let checked = search.selected().clone();
+        let list = search.filtered_ocr_list();
+        let md = list.markdown(Language::En, |_| "2025-01-02".into()).unwrap();
+        assert_eq!(search.selected(), &checked);
+        assert_eq!(checked.len(), 1);
+        assert_eq!(md.matches("## ").count(), 245);
+        assert!(md.contains("## 2025-01-02 · 244.png") && !md.contains("only the name matches"));
     }
 
     #[test]

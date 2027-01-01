@@ -48,6 +48,22 @@ struct VersionedIndex {
 
 type SharedIndex = Arc<Mutex<VersionedIndex>>;
 
+/// Use the history window's local calendar convention for each instant,
+/// including captures on the other side of a daylight saving transition.
+fn local_capture_dates() -> impl Fn(u64) -> String {
+    use objc2_foundation::{NSCalendar, NSCalendarUnit, NSDate};
+
+    let calendar = NSCalendar::currentCalendar();
+    move |instant| {
+        let date = NSDate::dateWithTimeIntervalSince1970(instant as f64);
+        let component = |unit| calendar.component_fromDate(unit, &date);
+        let year = component(NSCalendarUnit::Year);
+        let month = component(NSCalendarUnit::Month);
+        let day = component(NSCalendarUnit::Day);
+        format!("{year:04}-{month:02}-{day:02}")
+    }
+}
+
 impl VersionedIndex {
     /// Stars and tags must reach disk before their revision becomes visible.
     /// Run the atomic update under the same lock as scans and OCR.
@@ -596,6 +612,7 @@ impl App {
             }
             HistoryAction::CopyFavoriteList(list, lang) => self.history_copy_favorite_list(list, lang),
             HistoryAction::CopyOverview(overview, lang) => self.history_copy_overview(overview, lang),
+            HistoryAction::CopyFilteredOcr(list, lang) => self.history_copy_filtered_ocr(list, lang),
             HistoryAction::CopyOcrMarkdown(paths) => self.history_copy_ocr_markdown(paths),
             HistoryAction::ExportOcrMarkdown(paths) => self.history_export_ocr_markdown(paths),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
@@ -722,6 +739,27 @@ impl App {
                 } else {
                     app.notify(Notice::Warning(Msg::TextCopyFailed), None);
                 }
+            });
+        });
+    }
+
+    fn history_copy_filtered_ocr(&self, list: history::FilteredOcrList, lang: Language) {
+        // Even a request with no matches supersedes a pending copy.
+        let can_copy = self.history_copy_guard();
+        user_initiated().exec_async(move || {
+            let result = list.markdown(lang, local_capture_dates());
+            on_main(move |app| {
+                if !can_copy(app) {
+                    return;
+                }
+                let notice = match result {
+                    Err(reason) => Notice::Warning(reason),
+                    Ok(markdown) if lumora_capture::clipboard::copy_text(&markdown) => {
+                        Notice::Success(Msg::HistoryFilteredOcrCopied)
+                    }
+                    Ok(_) => Notice::Warning(Msg::TextCopyFailed),
+                };
+                app.notify(notice, None);
             });
         });
     }
