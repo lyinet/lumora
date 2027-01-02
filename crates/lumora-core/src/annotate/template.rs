@@ -15,6 +15,9 @@ use crate::color::Rgb8;
 use crate::i18n::Msg;
 use crate::lumora_doc::{DashDto, FillDto, HeadsDto, WidthDto};
 
+mod transfer;
+pub use transfer::{ImportChoice, ImportCommit, ImportPreview};
+
 /// Personal templates live beside the app settings, including legacy single slots.
 pub const TEMPLATE_FILE: &str = "annotation-template.json";
 
@@ -813,23 +816,13 @@ impl TemplateLibrary {
     /// Merge in file order, independently of menu filters and sort order.
     /// This only constructs a snapshot. Use import_and_store to publish it.
     pub fn import_json(&self, path: &Path) -> io::Result<(Self, TemplateImportReport)> {
-        let bytes = read_template_bytes(path, MAX_IMPORT_BYTES)?;
-        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid annotation template export");
-        let entries = match serde_json::from_slice(&bytes).map_err(|_| invalid())? {
-            ImportedTemplates::Versioned { version: EXPORT_VERSION, entries }
-            | ImportedTemplates::Legacy { entries, .. } => entries,
-            ImportedTemplates::Versioned { .. } => return Err(invalid()),
-        };
+        let entries = transfer::read_entries(path)?;
         let mut library = self.clone();
         let mut report = TemplateImportReport::default();
         let total = entries.len();
         for row in entries {
-            let StoredEntry::Named { name, template, .. } = row else { continue };
-            let name = name.trim();
-            let Some(template) = AnnotationTemplate::from_config(template) else { continue };
-            if !Self::valid_name(name) || !template.is_valid() {
-                continue;
-            }
+            let Some(NamedTemplate { name, template }) = row else { continue };
+            let name = name.as_str();
             if library.is_full() {
                 report.over_limit += 1;
                 continue;
@@ -904,7 +897,7 @@ fn write_template_bytes(path: &Path, bytes: &[u8], limit: u64) -> io::Result<()>
     let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     // Never truncate a pre-existing file. Only clean up a temp file we created.
     let mut file = fs::File::create_new(&tmp)?;
-    let result = file.write_all(bytes);
+    let result = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
     let result = result.and_then(|()| fs::rename(&tmp, path));
     if result.is_err() {

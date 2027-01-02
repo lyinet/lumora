@@ -352,7 +352,10 @@ pub enum HistoryAction {
     ExportSelectedTsv(lumora_core::history::SelectedOcrList),
     /// Original screenshots and their indexed text and display metadata.
     ExportPackage(lumora_core::export::ScreenshotPackage),
+    /// Choose screenshot tags from the full library, independent of checked rows.
+    ExportNotes,
     /// Whole-library operations, independent of the current filters and selection.
+    LibraryStatistics,
     BackupIndex,
     RestoreIndex,
     ArchiveRules,

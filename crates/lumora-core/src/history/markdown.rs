@@ -8,6 +8,9 @@ use super::{browse::indexed_text, Filter, HistoryItem, HistoryOverview, HistoryS
 use crate::format::format_utc;
 use crate::i18n::{format_args_into, Language, Msg};
 
+mod notes;
+pub use notes::{NotePreview, TaggedNotes};
+
 /// A nonempty snapshot of the checked file names. No directories, tags,
 /// source metadata or OCR text need to travel with the clipboard request.
 #[derive(Debug, Clone, PartialEq, Eq)]

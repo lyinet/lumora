@@ -387,6 +387,8 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
             Msg::HistoryArchiveRules,
             Msg::HistoryArchiveView,
             Msg::HistoryArchiveRestore,
+            Msg::HistoryStatistics,
+            Msg::HistoryExportNotes,
         ];
         assert_eq!(*s.organize_menu.items.borrow(), labels.map(tr));
         assert_eq!(*s.organize_menu.help.borrow(), tr(Msg::HistoryOrganizeHelp));

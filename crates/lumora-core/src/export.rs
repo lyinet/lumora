@@ -11,6 +11,7 @@ use crate::history::{export_probe, ExportProbe, EXPORT_FOLDER_MIN};
 
 mod copy;
 mod package;
+pub(crate) use package::write_notes;
 pub use package::{PackageError, PackageReport, ScreenshotPackage};
 #[cfg(test)]
 mod tests;

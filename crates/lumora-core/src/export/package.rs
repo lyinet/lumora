@@ -76,7 +76,7 @@ struct Entry<'a> {
     ocr_text: Option<&'a str>,
 }
 
-fn create_folder(parent: &Path) -> io::Result<String> {
+fn create_folder(parent: &Path, base: &str) -> io::Result<String> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -84,7 +84,7 @@ fn create_folder(parent: &Path) -> io::Result<String> {
         builder.mode(0o700);
     }
     for n in 1u64.. {
-        let name = if n == 1 { "Lumora".to_owned() } else { format!("Lumora ({n})") };
+        let name = if n == 1 { base.to_owned() } else { format!("{base} ({n})") };
         match builder.create(parent.join(&name)) {
             Ok(()) => return Ok(name),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -129,6 +129,45 @@ impl Published {
     }
 }
 
+/// Keep generated links exact. A file created by another writer in our
+/// new folder must neither be overwritten nor become an index link target.
+pub(crate) fn write_notes(
+    parent: &Path,
+    files: impl IntoIterator<Item = (String, String)>,
+    index: String,
+    sources_current: impl FnOnce() -> bool,
+) -> Result<String, PackageError> {
+    use PackageError::Destination;
+    let folder = create_folder(parent, "Lumora OCR").map_err(|_| Destination)?;
+    let path = parent.join(&folder);
+    let mut copier = Copier::new(path.clone());
+    let mut written = Vec::new();
+    // Rendering and syncing many groups can take time. Recheck the sources
+    // after the last note, before publishing the links to those notes.
+    let finish = std::iter::once_with(|| sources_current().then(|| ("index.md".to_string(), index)));
+    for file in files.into_iter().map(Some).chain(finish) {
+        let Some((name, body)) = file else {
+            return Err(Published::rollback(&path, written, PackageError::Source));
+        };
+        if Path::new(&name).file_name() != Some(name.as_ref()) || !name.ends_with(".md") {
+            return Err(Published::rollback(&path, written, Destination));
+        }
+        let published = copier.publish_generated(&name, |out| out.write_all(body.as_bytes()));
+        let Ok(file) = published.map_err(|_| Destination).and_then(Published::remember) else {
+            return Err(Published::rollback(&path, written, Destination));
+        };
+        let exact = file.path == path.join(name);
+        written.push(file);
+        if !exact {
+            return Err(Published::rollback(&path, written, Destination));
+        }
+    }
+    if !written.iter().all(Published::current) {
+        return Err(Published::rollback(&path, written, Destination));
+    }
+    Ok(folder)
+}
+
 impl ScreenshotPackage {
     pub fn item_count(&self) -> usize {
         self.rows.len()
@@ -144,7 +183,7 @@ impl ScreenshotPackage {
         if self.rows.is_empty() {
             return Err(if self.skipped == 0 { PackageError::Empty } else { PackageError::NoScreenshots });
         }
-        let folder = create_folder(parent).map_err(|_| PackageError::Destination)?;
+        let folder = create_folder(parent, "Lumora").map_err(|_| PackageError::Destination)?;
         let path = parent.join(&folder);
         let mut written = Vec::new();
         let mut report =

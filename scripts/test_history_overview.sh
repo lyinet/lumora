@@ -27,8 +27,11 @@ cp scripts/test_history_overview.rs "$out/tests.rs"
 cp scripts/test_history_tags.rs "$out/tags.rs"
 cp scripts/test_history_archive.rs "$out/archive_tests.rs"
 cp scripts/test_history_backup.rs "$out/backup_tests.rs"
+cp scripts/test_history_statistics.rs "$out/statistics_tests.rs"
 cp scripts/test_history_exports.rs "$out/exports.rs"
+cp scripts/test_history_notes.rs "$out/notes_tests.rs"
 cp scripts/test_history_presets.rs "$out/presets.rs"
+cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
 {
     sed -n '/^pub struct ThumbRequest {/,/^}/p; /^pub enum HistoryAction {/,/^}/p' crates/lumora-ui/src/events.rs
     sed -n '/^pub const PAGE: usize = /p' "$window"
@@ -45,7 +48,16 @@ cp scripts/test_history_presets.rs "$out/presets.rs"
     echo '} use history_labels::HistoryLabels;'
     echo 'include!("tags.rs");'
     echo 'include!("exports.rs");'
+    echo 'include!("notes_tests.rs");'
+    echo 'mod note_flow { use super::lumora_ui;'
+    sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/notes.rs
+    echo '}'
+    echo 'mod note_labels { use super::*; use history::NotePreview;'
+    sed -n '/^fn preview_text(/,/^}/p' crates/lumora-ui/src/history_window/notes.rs | sed 's/^fn /pub(super) fn /'
+    echo '}'
     echo 'include!("backup_tests.rs");'
+    echo 'include!("statistics_tests.rs");'
+    sed -n '/^fn content(/,/^}/p' crates/lumora-ui/src/history_window/statistics.rs
     echo 'include!("archive_tests.rs");'
     echo 'mod archive { use super::lumora_ui;'
     sed '/^\/\/!/d' apps/lumora/src/history_flow/archive.rs
@@ -57,6 +69,16 @@ cp scripts/test_history_presets.rs "$out/presets.rs"
     sed '/^\/\/!/d' apps/lumora/src/history_flow/backup.rs
     echo '}'
     sed -n '/^fn preview_text(/,/^}/p' crates/lumora-ui/src/history_window/backup.rs
+    echo 'mod template_transfer { include!("template_transfer.rs");'
+    echo 'mod lumora_ui { pub mod editor { pub mod template_import { use super::super::super::*;'
+    echo '#[allow(non_upper_case_globals)] const NSAlertSecondButtonReturn: isize = 2;'
+    echo '#[allow(non_upper_case_globals)] const NSAlertThirdButtonReturn: isize = 3;'
+    sed '/^\/\/!/d; /^use objc2/d; /^use lumora_core::i18n/d' crates/lumora-ui/src/editor/template_import.rs
+    echo '}}} impl Editor {'
+    methods crates/lumora-ui/src/editor/mod.rs check_template_import
+    echo '} impl App {'
+    methods apps/lumora/src/editor_flow.rs export_templates is_local_template_file import_templates
+    echo '}}'
     echo 'include!("presets.rs");'
     echo 'mod batch_labels { use super::*; use lumora_core::annotate::template::TemplateLibrary; use history::annotation::{CheckedAnnotations, Outcome, Report};'
     sed -n '/^fn choices(/,/^}/p; /^fn preview(/,/^}/p; /^fn summary(/,/^}/p' crates/lumora-ui/src/history_window/batch_templates.rs | sed 's/^fn /pub(super) fn /'
@@ -116,7 +138,7 @@ cp scripts/test_history_presets.rs "$out/presets.rs"
     echo 'fn dispatch_checked_export(&self, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::ExportSelectedCsv(/,/^            HistoryAction::DeleteMany(paths)/ { /^            HistoryAction::DeleteMany(paths)/!p; }' "$flow"
     echo '_ => panic!("unexpected checked export action"), } }'
-    methods "$flow" history_export_selected history_export_package
+    methods "$flow" history_export_selected history_export_package history_statistics
     echo 'fn dispatch_favorite(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::SetFavorite {/,/^            HistoryAction::SetTag {/ { /HistoryAction::SetTag {/!p; }' "$flow"
     echo '_ => panic!("unexpected favorite action"), } }'

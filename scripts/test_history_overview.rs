@@ -287,9 +287,11 @@ impl State {
             HistoryAction::ExportSelectedCsv(..)
             | HistoryAction::ArchiveRules
             | HistoryAction::RestoreArchived(..)
+            | HistoryAction::LibraryStatistics
             | HistoryAction::BackupIndex
             | HistoryAction::RestoreIndex
             | HistoryAction::ExportPackage(..)
+            | HistoryAction::ExportNotes
             | HistoryAction::ExportSelectedJson(..)
             | HistoryAction::ExportSelectedMarkdown(..)
             | HistoryAction::ExportSelectedTsv(..) => *self.list_export.borrow_mut() = Some(action),
@@ -1479,6 +1481,8 @@ mod lumora_ui {
         pub use super::super::mock_archive as archive;
         pub use super::super::mock_backup as backup;
         pub use super::super::mock_batch_templates as batch_templates;
+        pub use super::super::mock_notes as notes;
+        pub use super::super::mock_statistics as statistics;
     }
     pub mod quick_access {
         pub fn open_file(_: &std::path::Path) {

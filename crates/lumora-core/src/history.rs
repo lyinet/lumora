@@ -40,6 +40,8 @@ mod organize;
 mod query;
 pub use query::SearchSnippet;
 mod saved_filters;
+mod statistics;
+pub use statistics::LibraryStatistics;
 mod text;
 mod thumbnails;
 pub use browse::{
@@ -49,8 +51,8 @@ pub use browse::{
 pub use cleanup::CleanupPreview;
 pub use details::{HistoryDetails, HistoryDetailsEdit};
 pub use markdown::{
-    ocr_markdown, ocr_markdown_copy, ocr_markdown_export, CheckedOcr, FavoriteList, FilteredOcrList, OcrMarkdown,
-    SelectedOcrList, SelectedPaths,
+    ocr_markdown, ocr_markdown_copy, ocr_markdown_export, CheckedOcr, FavoriteList, FilteredOcrList, NotePreview,
+    OcrMarkdown, SelectedOcrList, SelectedPaths, TaggedNotes,
 };
 pub use organize::CheckedTagRemoval;
 pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};

@@ -35,6 +35,7 @@ use crate::system;
 mod archive;
 mod backup;
 mod duplicates;
+mod notes;
 mod retention;
 mod trash;
 
@@ -778,6 +779,8 @@ impl App {
             }
             HistoryAction::ExportSelectedTsv(list) => self.history_export_selected(list, ListExport::TSV, language()),
             HistoryAction::ExportPackage(package) => self.history_export_package(package),
+            HistoryAction::ExportNotes => self.history_export_notes(),
+            HistoryAction::LibraryStatistics => self.history_statistics(),
             HistoryAction::BackupIndex => self.history_index_transfer(false),
             HistoryAction::RestoreIndex => self.history_index_transfer(true),
             HistoryAction::ArchiveRules => self.history_archive_rules(),
@@ -790,6 +793,26 @@ impl App {
             }
             HistoryAction::TrashExpired => self.history_trash_expired(),
             HistoryAction::FindDuplicates => self.history_find_duplicates(),
+        }
+    }
+
+    fn history_statistics(&self) {
+        // Read the whole snapshot, then release the borrow before opening a modal.
+        let snapshot = {
+            let h = self.history.borrow();
+            if h.window.is_none() {
+                return;
+            }
+            if h.pending_preferences != 0 || h.refresh_running || h.cleanup_running {
+                drop(h);
+                self.notify(Notice::Warning(Msg::HistoryArchiveBusy), None);
+                return;
+            }
+            h.snapshot.clone()
+        };
+        match history::LibraryStatistics::collect(&snapshot, local_capture_dates()) {
+            Ok(stats) => lumora_ui::history_window::statistics::show(self.mtm, &stats),
+            Err(msg) => self.notify(Notice::Error(msg), None),
         }
     }
 

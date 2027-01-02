@@ -1719,8 +1719,8 @@ fn style_sections(
                 let title = lumora_core::i18n::trf(msg, &[&named.name]);
                 personal.push((title, false, ToolbarAction::EditTemplate(TemplateAction::TogglePinned(index))));
             }
-            personal.push((tr(Msg::TemplateExport).to_owned(), false, ToolbarAction::ExportTemplates));
         }
+        personal.push((tr(Msg::TemplateExport).to_owned(), false, ToolbarAction::ExportTemplates));
         personal.push((tr(Msg::TemplateImport).to_owned(), false, ToolbarAction::ImportTemplates));
         out.push((Msg::TemplatePersonal, personal));
     }
@@ -3092,8 +3092,9 @@ mod tests {
             assert_eq!(entries.len(), 3);
             assert!(entries.iter().all(|(_, _, a)| matches!(a, ToolbarAction::UseTemplate(_))));
             let personal = menu(tool, None, &saved, Msg::TemplatePersonal);
-            assert_eq!(personal.len(), 1);
-            assert_eq!(personal[0].2, ToolbarAction::ImportTemplates);
+            assert_eq!(personal.len(), 2);
+            assert_eq!(personal[0].2, ToolbarAction::ExportTemplates);
+            assert_eq!(personal[1].2, ToolbarAction::ImportTemplates);
         }
         let edit = ToolbarAction::EditTemplate;
         assert_eq!(menu(Tool::Rect, Some(one), &saved, Msg::TemplatePersonal)[0].2, edit(TemplateAction::Save(one)));

@@ -233,7 +233,7 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 11] {
+    fn organize_commands() -> [Msg; 13] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
@@ -246,6 +246,8 @@ impl State {
             Msg::HistoryArchiveRules,
             Msg::HistoryArchiveView,
             Msg::HistoryArchiveRestore,
+            Msg::HistoryStatistics,
+            Msg::HistoryExportNotes,
         ]
     }
 
@@ -276,6 +278,8 @@ impl State {
         let Some(&command) = Self::organize_commands().get(index as usize) else { return };
         // Restore must be reachable even in an empty library.
         match command {
+            Msg::HistoryExportNotes => return self.emit(HistoryAction::ExportNotes),
+            Msg::HistoryStatistics => return self.emit(HistoryAction::LibraryStatistics),
             Msg::HistoryBackup => return self.emit(HistoryAction::BackupIndex),
             Msg::HistoryRestore => return self.emit(HistoryAction::RestoreIndex),
             Msg::HistoryArchiveRules => return self.emit(HistoryAction::ArchiveRules),

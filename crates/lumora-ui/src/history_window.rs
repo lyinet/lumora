@@ -17,7 +17,9 @@ pub mod backup;
 pub mod batch_templates;
 pub mod duplicates;
 mod keyboard;
+pub mod notes;
 mod saved_filters;
+pub mod statistics;
 mod tags;
 
 use std::cell::{Cell, RefCell};

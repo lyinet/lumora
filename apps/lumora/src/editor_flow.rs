@@ -5,9 +5,7 @@
 use std::rc::Rc;
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
-use lumora_core::annotate::template::{
-    AnnotationTemplate, TemplateImportOutcome, TemplateLibrary, MAX_TEMPLATES, TEMPLATE_FILE,
-};
+use lumora_core::annotate::template::{AnnotationTemplate, ImportCommit, TemplateLibrary, TEMPLATE_FILE};
 use lumora_core::geometry::{Rect, Size};
 use lumora_core::i18n::{tr, trf, Msg};
 use lumora_ui::editor::EditorWindow;
@@ -135,6 +133,10 @@ impl App {
     }
 
     fn export_templates(self: &Rc<Self>, library: TemplateLibrary) {
+        if library.entries().is_empty() {
+            self.notify(Notice::Warning(Msg::TemplateExportEmpty), None);
+            return;
+        }
         let directory = self.settings_path.as_deref().and_then(|p| p.parent()).unwrap_or(self.home.as_path());
         let Some(path) = choose_save_path(self.mtm, directory, "lumora-annotation-templates.json", "json") else {
             return;
@@ -167,44 +169,56 @@ impl App {
         }
         // The panel runs a nested event loop. Do not hold the editors borrow across it.
         let Some(source) = choose_file_with_extensions(self.mtm, &["json"]) else { return };
+        let Some(path) = self.settings_path.as_ref().map(|p| p.with_file_name(TEMPLATE_FILE)) else {
+            self.notify(Notice::Error(Msg::TemplateImportFailed), None);
+            return;
+        };
+        let preview = {
+            let editors = self.editors.borrow();
+            let Some(sender) = editors.get(&id) else { return };
+            if !sender.check_template_import(&origin, &previous) {
+                return;
+            }
+            if Self::is_local_template_file(&source, &path) {
+                sender.show_template_import_failure();
+                return;
+            }
+            match previous.preview_import(&source) {
+                Ok(preview) if preview.is_empty() => {
+                    self.notify(Notice::Warning(Msg::TemplateImportEmpty), None);
+                    return;
+                }
+                Ok(preview) => preview,
+                Err(_) => {
+                    sender.show_template_import_failure();
+                    return;
+                }
+            }
+        };
+        // The confirmation dialog can also dispatch edits or close the window.
+        let Some(choice) = lumora_ui::editor::template_import::choose(self.mtm, &preview) else { return };
         let editors = self.editors.borrow();
         let Some(sender) = editors.get(&id) else { return };
         if !sender.check_template_import(&origin, &previous) {
             return;
         }
-        let Some(path) = self.settings_path.as_ref().map(|p| p.with_file_name(TEMPLATE_FILE)) else {
-            sender.show_template_import_failure();
-            return;
-        };
-        if Self::is_local_template_file(&source, &path) {
-            sender.show_template_import_failure();
-            return;
-        }
-        let (library, report) = match previous.import_and_store(&source, &path, tr(Msg::TemplateMine)) {
-            Ok(TemplateImportOutcome::Stale(current)) => {
+        match preview.commit(choice, &path, tr(Msg::TemplateMine)) {
+            Ok(ImportCommit::Stale(current)) => {
                 for editor in editors.values() {
                     editor.set_annotation_templates(current.clone());
                 }
                 sender.show_stale_template_alert();
-                return;
             }
-            Ok(TemplateImportOutcome::Merged { library, report }) => (library, report),
-            Err(_) => {
-                sender.show_template_import_failure();
-                return;
+            Ok(ImportCommit::Applied { library, imported, skipped }) => {
+                if imported != 0 {
+                    for editor in editors.values() {
+                        editor.set_annotation_templates(library.clone());
+                    }
+                }
+                let title = trf(Msg::TemplateImported, &[&imported, &skipped]);
+                self.notify_text(ToastKind::Success, &title, None);
             }
-        };
-        if report.imported != 0 {
-            for editor in editors.values() {
-                editor.set_annotation_templates(library.clone());
-            }
-        }
-        let title = trf(Msg::TemplateImported, &[&report.imported, &report.skipped]);
-        if report.skipped == 0 {
-            self.notify_text(ToastKind::Success, &title, None);
-        } else {
-            let detail = trf(Msg::TemplateImportSkipped, &[&report.invalid(), &report.over_limit, &MAX_TEMPLATES]);
-            self.notify_text(ToastKind::Warning, &title, Some(&detail));
+            Err(_) => sender.show_template_import_failure(),
         }
     }
 

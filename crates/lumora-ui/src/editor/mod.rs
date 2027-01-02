@@ -32,6 +32,7 @@ mod beautify_panel;
 mod composite;
 mod layers;
 mod render;
+pub mod template_import;
 mod templates;
 mod toolbar;
 mod views;

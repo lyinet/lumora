@@ -86,6 +86,12 @@ Use **Sort by** beside **Tag status** to switch from **Newest first** (the defau
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
 
+### Library statistics
+
+Open **Organize… → Library Statistics…** in Capture History or **Archive → Library Statistics…** in the archive. This read-only panel includes both sections, regardless of filters and checked items. It shows the total number of screenshots and a monthly breakdown in local time. OCR coverage is the percentage of screenshots with nonblank text in the index. It can include older text whose source can no longer be verified for export.
+
+Scroll through the ten most used tags and monthly counts, newest month first. Tag, favorite and archive counts include recordings and standalone documents. An empty library shows a message. If there are no screenshots, the panel still shows library totals and tags. Choose **Close** to return.
+
 ### Archive older or tagged items
 
 In Capture History, choose **Organize… → Auto-Archive Rules…**. Enter a positive number of days, one exact case-sensitive tag, or both. A capture qualifies when it is strictly older than that many 24-hour days **or** has that tag. Favorites never qualify, even when they match both conditions.
@@ -99,6 +105,14 @@ Choose **Review Rules…** to see how many items would move and how many matchin
 Choose **Organize… → Back Up History…** to save the entire library in one `.lumorabackup` file, even when a filter hides some items. It contains the index, screenshots, editable documents, recordings and available recording sidecars (events, steps, tutorial images and transcripts). It includes archived items, archive rules, original paths, OCR, titles, notes, tags, favorites and per-item annotation templates. Keep the unencrypted file private. An empty library or a missing required file stops the backup.
 
 Choose **Organize… → Restore History…** even in an empty library. Check the counts before continuing. **Merge** skips matching original file or document paths and keeps local edits and archive rules. **Replace…** asks again before replacing the entire index, including local metadata and archive rules. Lumora copies restored files into separate subfolders of a new `Lumora Restore N` folder in your save location. Existing files stay on disk and a later scan may list them again. If copying, verification or saving fails, Lumora keeps the old index and removes its new copies. A warning identifies incomplete cleanup.
+
+### Export OCR notes by tag
+
+Choose **Organize… → Export OCR Notes by Tag…** or **Archive → Export OCR Notes by Tag…**. Select one or more tags, then click **Preview OCR Notes…**. Lumora matches screenshots with any selected tag across the library, including archived screenshots, regardless of filters and checked items. The preview shows matched, usable and skipped counts. A screenshot counts once in the total and appears in each selected group it matches.
+
+Check the matched and skipped counts for each tag, then choose **Confirm Export…**. Select a destination and click **Export**. Open `index.md` in the new `Lumora OCR` folder to find one Markdown note per tag. Each entry includes the saved title (or file name), UTC capture time and full indexed OCR text. Blank text, missing or replaced files and older records without a verifiable source get a skip marker. If all matches are skipped, the preview explains why and no folder is created. Choose **Cancel** before exporting to leave the destination untouched.
+
+Numbered files keep similar tag names separate. An existing folder is preserved by creating `Lumora OCR (2)` and so on. Screenshots with the same file name in different folders can be exported. If multiple history entries share a matched screenshot’s full path, even across the archive and main list, refresh history before exporting. If a source changes after preview, review the export again. A failed write rolls back the files created by this export and warns if cleanup is incomplete.
 
 ### Export a screenshot package
 
@@ -157,7 +171,9 @@ An empty **Personal Templates** list shows **No personal templates yet**. If you
    Under **Last used**, choose **All**, **Today**, **Last 7 days** or **Earlier**. The counts reflect the current name, tool and pin filters. **Last 7 days** includes today and the six preceding local calendar days. **Earlier** covers uses before that period. Templates you’ve never used appear only under **All**. Switching to **All** keeps the other filters. Each editor remembers its own range and recalculates the dates when you reopen the menu.
 3. **Start with a favorite.** Choose **Set Default Template…** and pick a template from the filtered list. The **Default** label marks the one that new editor windows will use, even after a restart. Opening a window leaves other windows, existing marks and usage counts unchanged. Renaming the template or replacing its style keeps it as the default. Choose **Clear Default Template** while it’s visible, or delete it, to start new windows with the arrow tool again.
 4. **Make a variation.** Duplicate a template to get a numbered copy, then rename it or replace its style. Duplicates start unpinned with zero uses. You can unpin a template at any time. To remove a template, choose **Delete Template…**, select its name and confirm.
-5. **Move styles between Macs.** **Export Templates…** saves all personal templates to JSON. The default choice, pins, usage history and sort preferences stay local. **Import Templates…** adds valid entries up to the limit, numbers conflicting names and reports skipped entries. Imported templates also start unpinned with zero uses.
+5. **Move styles between Macs.** In the editor, open **Styles and Templates → Personal Templates**. Choose **Export Templates…** to save every personal style in one JSON file, even with filters active. The default choice, pins, usage history and sort order stay local. Save a style first if the library is empty.
+
+   Choose **Import Templates…** and select an exported JSON file. In **Review Template Import**, check the list and click **Import** if there are no conflicts. Names match regardless of case or surrounding spaces. For conflicts, choose **Skip Matching Names** or **Rename Matching Templates**. The preview shows the numbered names. Both options keep existing styles intact. Only choices that fit the eight-template limit are available. An empty file list, cancellation, invalid data, a changed library or a failed save leaves the local library untouched.
 
 Lumora saves personal templates in `annotation-template.json` alongside the app settings. Saved styles and deletions persist across restarts.
 

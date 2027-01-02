@@ -128,6 +128,11 @@ fn history_archive_abc_readmes_match_localized_entry_points() {
     for lang in Language::ALL {
         let label = |key: Msg| key.text(lang);
         let routes = [
+            (Msg::ShapeStyle, Msg::TemplatePersonal),
+            (Msg::HistoryOrganize, Msg::HistoryStatistics),
+            (Msg::HistoryArchiveLabel, Msg::HistoryStatistics),
+            (Msg::HistoryOrganize, Msg::HistoryExportNotes),
+            (Msg::HistoryArchiveLabel, Msg::HistoryExportNotes),
             (Msg::HistoryOrganize, Msg::HistoryBackup),
             (Msg::HistoryOrganize, Msg::HistoryRestore),
             (Msg::HistoryOrganize, Msg::HistoryArchiveRules),
@@ -150,6 +155,17 @@ fn history_archive_abc_readmes_match_localized_entry_points() {
         expected.extend(
             [
                 Msg::HistoryArchiveSaveOnly,
+                Msg::TemplateExport,
+                Msg::TemplateImport,
+                Msg::TemplateReview,
+                Msg::TemplateConfirm,
+                Msg::HistoryStatsClose,
+                Msg::HistoryCancel,
+                Msg::ExportPrompt,
+                Msg::TemplateSkip,
+                Msg::TemplateNumber,
+                Msg::HistoryNotesReview,
+                Msg::HistoryNotesConfirm,
                 Msg::HistoryArchiveSaveAndApply,
                 Msg::HistoryArchiveNext,
                 Msg::HistoryRestoreMerge,

@@ -452,7 +452,16 @@ messages! {
     TemplateImportFailedHint => "No changes were saved. Choose an exported JSON file and check its version and your write permissions.", "未保存更改。请选择已导出的 JSON 文件，并检查文件版本和写入权限。", "未儲存變更。請選擇已匯出的 JSON 檔案，並檢查檔案版本和寫入權限。";
     TemplateExportLocalFile => "Choose a different file to keep your local template history.", "请选择其他文件，以保留本机模板使用记录。", "請選擇其他檔案，以保留本機範本使用記錄。";
     TemplateExportHelp => "Save all personal templates as JSON without the default choice, pins, usage history or sort order.", "将所有个人模板导出为 JSON，不含默认选择、置顶状态、使用记录和排序偏好。", "將所有個人範本匯出為 JSON，不含預設選擇、置頂狀態、使用記錄和排序偏好。";
-    TemplateImportHelp => "Add templates from JSON. Matching names get a number. Copies start unpinned with zero uses.", "从 JSON 导入模板，重名时自动编号。副本未置顶，使用次数从 0 开始。", "從 JSON 匯入範本，重名時自動編號。副本未置頂，使用次數從 0 開始。";
+    TemplateImportHelp => "Preview all templates in a JSON file. Skip matching names or rename them before saving.", "预览 JSON 文件中的全部模板，选择跳过或重命名同名模板后保存。", "預覽 JSON 檔案中的全部範本，選擇略過或重新命名同名範本後儲存。";
+    TemplateExportEmpty => "No personal templates to export. Save a style first.", "没有可导出的个人模板，请先保存样式。", "沒有可匯出的個人範本，請先儲存樣式。";
+    TemplateImportEmpty => "This file contains no templates. Nothing was imported.", "文件中没有模板，未导入任何内容。", "檔案中沒有範本，未匯入任何內容。";
+    TemplateReview => "Review Template Import", "预览模板导入", "預覽範本匯入";
+    TemplateConflict => "{0} (name conflict)", "{0}（同名）", "{0}（同名）";
+    TemplateConfirm => "Import", "确认导入", "確認匯入";
+    TemplateSkip => "Skip Matching Names", "跳过同名模板", "略過同名範本";
+    TemplateNumber => "Rename Matching Templates", "重命名同名模板", "重新命名同名範本";
+    TemplateNoSpace => "The library holds {0} templates. Free up space to import this list.", "模板库上限为 {0} 个，请先腾出空间再导入这份列表。", "範本庫上限為 {0} 個，請先騰出空間再匯入這份清單。";
+    TemplateSkipOnly => "Only skipping matching names fits the limit of {0} templates.", "模板上限为 {0} 个，只能选择跳过同名模板。", "範本上限為 {0} 個，只能選擇略過同名範本。";
     TemplateImportFailed => "Couldn’t import annotation templates", "无法导入标注模板", "無法匯入標註範本";
     TemplateExport => "Export Templates…", "导出模板…", "匯出範本…";
     TemplateImport => "Import Templates…", "导入模板…", "匯入範本…";
@@ -915,7 +924,37 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Edit titles, notes, selections and tags, export screenshots, manage the archive or back up and restore history.", "编辑标题与备注、调整勾选和标签、导出截图、管理归档或备份与恢复历史库。", "編輯標題與備註、調整勾選和標籤、匯出截圖、管理封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "View library statistics, edit titles, notes, selections and tags, export screenshots or OCR notes, manage the archive or back up and restore history.", "查看历史库统计、编辑标题与备注、调整勾选和标签、导出截图或 OCR 笔记、管理归档或备份与恢复历史库。", "檢視歷史庫統計、編輯標題與備註、調整勾選和標籤、匯出截圖或 OCR 筆記、管理封存或備份與還原歷史庫。";
+    HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
+    HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
+    HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
+    HistoryNotesEmpty => "Select at least one tag to preview OCR notes.", "请至少选择一个标签以预览 OCR 笔记。", "請至少選擇一個標籤以預覽 OCR 筆記。";
+    HistoryNotesSelect => "Select one or more tags. Matching screenshots from the entire library, including the archive, will be grouped by tag.", "选择一个或多个标签。将按标签分组导出全库中命中的截图，包含归档项。", "選擇一個或多個標籤。將依標籤分組匯出全庫中符合的截圖，包含封存項目。";
+    HistoryNotesReview => "Preview OCR Notes…", "预览 OCR 笔记…", "預覽 OCR 筆記…";
+    HistoryNotesCounts => "Matched screenshots · {0}\nReady to export · {1}\nSkipped · {2}\nEach screenshot counts once here and appears under every selected tag it matches.", "命中截图 {0} 张\n可导出 {1} 张\n跳过 {2} 张\n总数按截图去重，各组分别列出匹配项。", "符合的截圖 {0} 張\n可匯出 {1} 張\n略過 {2} 張\n總數不重複計算，各組分別列出符合的項目。";
+    HistoryNotesGroup => "{0} matched · {1} skipped", "命中 {0} 张 · 跳过 {1} 张", "符合 {0} 張 · 略過 {1} 張";
+    HistoryNotesSkipped => "_Skipped because OCR text is missing or its source could not be verified._", "_已跳过，缺少 OCR 文字或无法核实源文件。_", "_已略過，缺少 OCR 文字或無法確認來源檔案。_";
+    HistoryNotesNoText => "OCR text is missing or its source could not be verified. No folder will be created.", "缺少 OCR 文字或无法核实源文件，不会创建文件夹。", "缺少 OCR 文字或無法確認來源檔案，不會建立資料夾。";
+    HistoryNotesChanged => "Screenshots or tags changed. Preview the notes again before exporting.", "截图或标签已更改，请重新预览笔记后再导出。", "截圖或標籤已變更，請重新預覽筆記後再匯出。";
+    HistoryNotesConflict => "Multiple history entries share a matched screenshot’s file path. Refresh history before exporting notes.", "命中截图的文件路径对应多条历史记录，请刷新历史库后再导出笔记。", "符合的截圖檔案路徑對應多筆歷史記錄，請重新整理歷史庫後再匯出筆記。";
+    HistoryNotesConfirm => "Confirm Export…", "确认导出…", "確認匯出…";
+    HistoryNotesChoose => "Choose where to save the Markdown notes and index. An existing Lumora OCR folder will be preserved.", "请选择 Markdown 笔记和索引的保存位置。已有的 Lumora OCR 文件夹会保留。", "請選擇 Markdown 筆記與索引的儲存位置。既有的 Lumora OCR 資料夾會保留。";
+    HistoryNotesSaved => "OCR notes saved", "OCR 笔记包已保存", "OCR 筆記包已儲存";
+    HistoryNotesSummary => "{0} · {1} items · {2} groups · {3} skipped", "{0} · 已导出 {1} 项 · 共 {2} 组 · 跳过 {3} 项", "{0} · 已匯出 {1} 項 · 共 {2} 組 · 略過 {3} 項";
+    HistoryNotesFailed => "Couldn’t save OCR notes. Check free space or choose another folder.", "无法保存 OCR 笔记包，请检查可用空间或换一个文件夹。", "無法儲存 OCR 筆記包，請檢查可用空間或改選其他資料夾。";
+    HistoryNotesIncomplete => "Export failed. Check the destination for an incomplete Lumora OCR folder.", "导出失败，请检查目标目录中未完整写入的 Lumora OCR 文件夹。", "匯出失敗，請檢查目的地中未完整寫入的 Lumora OCR 資料夾。";
+    HistoryStatistics => "Library Statistics…", "历史库统计…", "歷史庫統計…";
+    HistoryStatsEmpty => "The library is empty. Take a screenshot to see statistics.", "历史库为空，截图后即可查看统计。", "歷史庫為空，截圖後即可檢視統計。";
+    HistoryStatsTotals => "All items · {0}    Favorites · {1}    Archived · {2}", "全部项目 {0}　收藏 {1}　已归档 {2}", "全部項目 {0}　收藏 {1}　已封存 {2}";
+    HistoryStatsScreenshots => "Screenshots · {0} (including archived)", "截图总数 {0}（含归档）", "截圖總數 {0}（含封存）";
+    HistoryStatsCoverage => "Indexed screenshot OCR coverage · {0}% ({1}/{2})", "截图 OCR 覆盖率（按索引）{0}%（{1}/{2}）", "截圖 OCR 覆蓋率（依索引）{0}%（{1}/{2}）";
+    HistoryStatsNoScreenshots => "No screenshots for OCR or monthly statistics.", "尚无截图，暂无 OCR 覆盖率和月度统计。", "尚無截圖，暫無 OCR 覆蓋率和每月統計。";
+    HistoryStatsMonths => "Screenshots by month (local time)", "按月统计截图（本地时间）", "按月統計截圖（本機時間）";
+    HistoryStatsTags => "Top {0} tags across the library", "全库热门标签（前 {0} 名）", "全庫熱門標籤（前 {0} 名）";
+    HistoryStatsNoTags => "No tags yet", "暂无标签", "暫無標籤";
+    HistoryStatsClose => "Close", "关闭", "關閉";
+    HistoryStatsConflict => "Multiple entries share a file path. Refresh history before viewing statistics.", "多个项目的文件路径相同，请刷新历史库后再查看统计。", "多個項目的檔案路徑相同，請重新整理歷史庫後再檢視統計。";
+    HistoryStatsDateError => "Couldn’t read a capture date for monthly statistics.", "无法读取截图日期，无法按月统计。", "無法讀取截圖日期，無法按月統計。";
     HistoryBackup => "Back Up History…", "备份历史库…", "備份歷史庫…";
     HistoryRestore => "Restore History…", "恢复历史库…", "還原歷史庫…";
     HistoryBackupName => "Lumora History.lumorabackup", "Lumora 历史库.lumorabackup", "Lumora 歷史庫.lumorabackup";
@@ -1303,6 +1342,36 @@ mod tests {
             }
         }
         assert!(Msg::ALL.len() > 100);
+    }
+
+    #[test]
+    fn history_abc_dynamic_labels_use_every_argument_once() {
+        // The three translations could all lose the same argument. Check
+        // against the calling dialogs as well as against one another.
+        for (key, count) in [
+            (Msg::TemplateConflict, 1),
+            (Msg::TemplateNoSpace, 1),
+            (Msg::TemplateSkipOnly, 1),
+            (Msg::TemplateImported, 2),
+            (Msg::HistoryStatsTotals, 3),
+            (Msg::HistoryStatsScreenshots, 1),
+            (Msg::HistoryStatsCoverage, 3),
+            (Msg::HistoryStatsTags, 1),
+            (Msg::HistoryNotesCounts, 3),
+            (Msg::HistoryNotesGroup, 2),
+            (Msg::HistoryNotesSummary, 4),
+        ] {
+            let expected: Vec<_> = (0..count).map(|i| format!("{{{i}}}")).collect();
+            for lang in Language::ALL {
+                assert_eq!(placeholders(key.text(lang)), expected, "{key:?} {lang:?}");
+            }
+        }
+        for lang in Language::ALL {
+            let coverage = format_args_into(Msg::HistoryStatsCoverage.text(lang), &[&"66.7", &2, &3]);
+            assert!(coverage.contains("66.7%") && coverage.contains("2/3"));
+            let conflict = format_args_into(Msg::TemplateConflict.text(lang), &[&"Style {1}"]);
+            assert!(conflict.contains("Style {1}"));
+        }
     }
 
     #[test]
