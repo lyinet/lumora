@@ -857,7 +857,22 @@ messages! {
     HistoryTimeRangeToday => "Today", "今天", "今天";
     HistoryTimeRangeThisWeek => "This week", "本周", "本週";
     HistoryTimeRangeThisMonth => "This month", "本月", "本月";
-    HistoryTimeRangeHelp => "Dates use local time through now. Days start at midnight, weeks on Monday and months on the 1st. All time keeps other filters.", "按本地时间筛选到现在。今天从零点开始，本周从周一开始，本月从 1 日开始。全部时间保留其他筛选条件。", "依本機時間篩選至現在。今天從零時開始，本週從週一開始，本月從 1 日開始。全部時間保留其他篩選條件。";
+    HistoryTimeRangeHelp => "Quick ranges end now. Weeks start on Monday and months on the 1st. Calendar selects a full local day. All time keeps other filters.", "快捷范围截至当前时间。本周从周一开始，本月从 1 日开始。日历可选本地时间的完整一天。全部时间保留其他筛选条件。", "快捷範圍截至目前時間。本週從週一開始，本月從 1 日開始。日曆可選本機時間的完整一天。全部時間保留其他篩選條件。";
+    HistoryCalendar => "Calendar…", "日历…", "日曆…";
+    HistoryCalendarTitle => "Capture calendar", "截图日历", "截圖日曆";
+    HistoryCalendarHelp => "Each day counts matches across all pages. Stronger color means more matches. Choose a local date to replace the time range and keep the other filters.", "每日数字是所有页面的匹配总数，颜色越深表示数量越多。选择本地日期会替换时间范围，保留其他筛选条件。", "每日數字是所有頁面的符合項目總數，顏色越深表示數量越多。選擇本機日期會取代時間範圍，保留其他篩選條件。";
+    HistoryCalendarWeekdays => "Mon Tue Wed Thu Fri Sat Sun", "一 二 三 四 五 六 日", "一 二 三 四 五 六 日";
+    HistoryCalendarPrevious => "Previous month", "上个月", "上個月";
+    HistoryCalendarNext => "Next month", "下个月", "下個月";
+    HistoryCalendarCurrent => "Current month", "返回本月", "回到本月";
+    HistoryCalendarCount => "{0} · Matches {1}", "{0} · 匹配 {1} 项", "{0} · 符合 {1} 項";
+    HistoryCalendarSelected => "{0} · Selected", "{0} · 已选", "{0} · 已選";
+    HistoryCalendarSkipped => "{0} is unavailable in this time zone.", "当前时区无法选择 {0}。", "目前時區無法選擇 {0}。";
+    HistoryCalendarEmptyMonth => "No matches this month. Try another month or change filters.", "本月没有匹配项。请切换月份或调整筛选条件。", "本月沒有符合項目。請切換月份或調整篩選條件。";
+    HistoryCalendarEmptyDay => "No matches on this date", "当天没有匹配项", "當天沒有符合項目";
+    HistoryCalendarEmptyHelp => "Choose another date in Calendar or select All time to keep the other filters.", "请在日历中另选日期，或选“全部时间”保留其他筛选条件。", "請在日曆中另選日期，或選「全部時間」保留其他篩選條件。";
+    HistoryCalendarChanged => "Counts or filters changed. Review the calendar and choose again.", "数量或筛选条件已变化，请核对日历后重新选择。", "數量或篩選條件已變更，請核對日曆後重新選擇。";
+    HistoryCalendarUnavailable => "Couldn’t read local dates. Check the system clock and time zone, then try again.", "无法读取本地日期，请检查系统时间和时区后重试。", "無法讀取本機日期，請檢查系統時間和時區後重試。";
     HistoryClearFilters => "Clear Filters", "清除筛选", "清除篩選";
     HistoryClearFiltersHelp => "Clear the search and all filters to show all captures.", "清除搜索和所有筛选条件，显示全部截图。", "清除搜尋和所有篩選條件，顯示全部截圖。";
     HistoryTimeRange7Days => "Last 7 days", "近 7 天", "近 7 天";
@@ -952,6 +967,25 @@ messages! {
     HistoryAnnotateRecording => "Recordings can’t be annotated. Check a screenshot or document.", "录屏不支持标注，请勾选截图或文档。", "錄影無法標註，請勾選截圖或文件。";
     HistoryAnnotateBusy => "Finish the current edit before applying a preset.", "请先完成当前编辑，再应用标注预设。", "請先完成目前的編輯，再套用標註預設。";
     HistoryOrganize => "Organize…", "批量整理…", "批次整理…";
+    HistoryEntities => "Extract OCR Entities…", "提取 OCR 实体…", "擷取 OCR 實體…";
+    HistoryEntitiesTitle => "Review OCR entities", "核对 OCR 实体", "核對 OCR 實體";
+    HistoryEntitiesNone => "Check one or more captures first.", "请先勾选要提取的截图。", "請先勾選要擷取的截圖。";
+    HistoryEntitiesNoMatches => "No links, email addresses, dates or amounts found in the checked OCR text.", "勾选项的 OCR 文字中未找到链接、邮箱、日期或金额。", "勾選項目的 OCR 文字中找不到連結、電子郵件地址、日期或金額。";
+    HistoryEntitiesLarge => "Select fewer captures. A review can include up to 512 entities and 4 MiB of OCR text.", "请减少勾选项。一次最多核对 512 个实体和 4 MiB 的 OCR 文字。", "請減少勾選項目。一次最多核對 512 個實體和 4 MiB 的 OCR 文字。";
+    HistoryEntitiesSummary => "Checked items · {0}    Entities · {1}\nUncheck false matches. Copy one value per line or append each value to its source note. Existing lines stay intact and are not repeated.", "已勾选 {0} 项，找到 {1} 个实体。\n请取消勾选误报。复制时每行一个值，追加时写入对应项目的备注，保留原文并跳过已有的行。", "已勾選 {0} 項，找到 {1} 個實體。\n請取消勾選誤判項目。複製時每行一個值，附加時寫入對應項目的備註，保留原文並略過已有的行。";
+    HistoryEntitiesRow => "Item {0} · {1}", "第 {0} 项 · {1}", "第 {0} 項 · {1}";
+    HistoryEntitiesLink => "Link", "链接", "連結";
+    HistoryEntitiesEmail => "Email", "邮箱", "電子郵件";
+    HistoryEntitiesDate => "Date", "日期", "日期";
+    HistoryEntitiesAmount => "Amount", "金额", "金額";
+    HistoryEntitiesCopy => "Copy Selected", "复制选中项", "複製所選項目";
+    HistoryEntitiesNotes => "Append to Notes", "追加到备注", "附加至備註";
+    HistoryEntitiesExcluded => "All entities were excluded. Nothing was copied or saved.", "已排除全部实体，未复制或写入。", "已排除全部實體，未複製或寫入。";
+    HistoryEntitiesCopied => "Selected OCR entities copied", "已复制选中的 OCR 实体", "已複製所選的 OCR 實體";
+    HistoryEntitiesSaved => "OCR entities added to notes", "OCR 实体已追加到备注", "OCR 實體已附加至備註";
+    HistoryEntitiesUnchanged => "The selected values are already in their source notes.", "选中的值已在对应项目的备注中。", "所選的值已在對應項目的備註中。";
+    HistoryEntitiesConflict => "A capture or the history index changed or is unavailable. Review the entities again.", "截图或历史索引已变化或不可用，请重新核对实体。", "截圖或歷史索引已變更或無法使用，請重新核對實體。";
+    HistoryEntitiesFailed => "Couldn’t save the notes. Check write access and available space. No notes changed.", "备注保存失败，请检查写入权限和可用空间。所有备注均未更改。", "備註儲存失敗，請檢查寫入權限和可用空間。所有備註均未變更。";
     HistoryOcrReplace => "Find and Replace Checked OCR…", "批量查找替换勾选项 OCR…", "批次尋找與取代勾選項目 OCR…";
     HistoryOcrReplaceUndo => "Undo Last OCR Replacement", "撤销上次 OCR 替换", "復原上次 OCR 取代";
     HistoryOcrReplaceNone => "Check at least one item to search its indexed OCR text.", "请先勾选要查找 OCR 文字的项目。", "請先勾選要尋找 OCR 文字的項目。";
@@ -1030,7 +1064,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Find and replace OCR text, rename screenshots, undo either change, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "查找替换 OCR 文字、重命名截图、撤销上述操作、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "尋找與取代 OCR 文字、重新命名截圖、復原上述操作、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Extract OCR entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "提取 OCR 实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "擷取 OCR 實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1509,6 +1543,26 @@ mod tests {
                 assert_eq!(placeholders(key.text(lang)), ["{0}", "{1}", "{2}"]);
             }
             assert_eq!(placeholders(Msg::HistoryOcrReplaceUndoReview.text(lang)), ["{0}"]);
+        }
+    }
+
+    #[test]
+    fn calendar_and_entity_dialog_arguments_and_weekdays_match_the_controls() {
+        for lang in Language::ALL {
+            for key in [Msg::HistoryCalendarCount, Msg::HistoryEntitiesSummary, Msg::HistoryEntitiesRow] {
+                assert_eq!(placeholders(key.text(lang)), ["{0}", "{1}"], "{key:?} {lang:?}");
+            }
+            for key in [Msg::HistoryCalendarSelected, Msg::HistoryCalendarSkipped] {
+                assert_eq!(placeholders(key.text(lang)), ["{0}"], "{key:?} {lang:?}");
+            }
+            let week = Msg::HistoryCalendarWeekdays.text(lang);
+            assert_eq!(week, if lang == Language::En { "Mon Tue Wed Thu Fri Sat Sun" } else { "一 二 三 四 五 六 日" });
+            for key in [Msg::HistoryCalendar, Msg::HistoryEntities, Msg::HistoryEntitiesCopy, Msg::HistoryEntitiesNotes]
+            {
+                if lang != Language::En {
+                    assert_ne!(key.text(lang), key.text(Language::En));
+                }
+            }
         }
     }
 

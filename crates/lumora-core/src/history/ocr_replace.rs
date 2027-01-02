@@ -1,12 +1,10 @@
 //! Literal edits to the indexed text of checked captures. A reverse plan
 //! expects the exact committed rows and restores their original strings.
 
-use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{Read, Write};
 use std::path::Path;
 
-use super::{browse::indexed_text, CheckedOcr, HistoryIndex, HistoryItem, SourceFile, OCR_TEXT_MAX_CHARS};
+use super::checked_edit::{persist, positions, CommitError};
+use super::{browse::indexed_text, CheckedOcr, HistoryIndex, HistoryItem, OCR_TEXT_MAX_CHARS};
 
 const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
 const MAX_FIELD_CHARS: usize = 256;
@@ -18,6 +16,15 @@ pub enum ReplaceError {
     NoChanges,
     Conflict,
     Write,
+}
+
+impl From<CommitError> for ReplaceError {
+    fn from(error: CommitError) -> Self {
+        match error {
+            CommitError::Conflict => Self::Conflict,
+            CommitError::Write => Self::Write,
+        }
+    }
 }
 
 pub struct Replacement {
@@ -85,7 +92,7 @@ impl ReplacePlan {
     /// Only a successful atomic publication yields an undo plan. The app
     /// holds its shared index lock throughout this operation in either direction.
     pub fn apply(&self, index: &mut HistoryIndex, path: &Path) -> Result<Self, ReplaceError> {
-        self.commit(index, |current, next| self.persist(current, next, path))
+        self.commit(index, |current, next| persist(current, next, path, || self.sources_current()).map_err(Into::into))
     }
 
     fn commit(
@@ -96,28 +103,15 @@ impl ReplacePlan {
         if self.changed() == 0 {
             return Err(ReplaceError::NoChanges);
         }
-        // Reject ambiguous primary paths. Check even a previously unmatched
-        // row so a newly arrived OCR result cannot change the reviewed batch.
-        let mut targets: HashMap<_, _> = self.rows.iter().map(|row| (&row.source.path, row)).collect();
-        let mut positions = HashMap::new();
-        for (i, item) in index.items.iter().enumerate() {
-            if let Some(row) = targets.remove(&item.path) {
-                if item != &row.source {
-                    return Err(ReplaceError::Conflict);
-                }
-                positions.insert(&item.path, i);
-            } else if positions.contains_key(&item.path) {
-                return Err(ReplaceError::Conflict);
-            }
-        }
-        if !targets.is_empty() || positions.len() != self.rows.len() || !self.sources_current() {
+        let positions = positions(index, self.rows.iter().map(|row| &row.source))?;
+        if !self.sources_current() {
             return Err(ReplaceError::Conflict);
         }
         let mut next = index.clone();
         let mut undo = Vec::with_capacity(self.changed());
-        for row in &self.rows {
+        for (row, position) in self.rows.iter().zip(positions) {
             if let Some(text) = &row.result {
-                let item = &mut next.items[positions[&row.source.path]];
+                let item = &mut next.items[position];
                 let original = item.ocr_text.replace(text.clone());
                 undo.push(Replacement { source: item.clone(), hits: row.hits, result: original });
             }
@@ -129,55 +123,6 @@ impl ReplacePlan {
 
     fn sources_current(&self) -> bool {
         self.rows.iter().all(|row| row.result.is_none() || row.source.check_source().is_ok())
-    }
-
-    fn check_index(mut file: &File, current: &HistoryIndex) -> Result<(), ReplaceError> {
-        let expected = serde_json::to_vec_pretty(current).map_err(|_| ReplaceError::Write)?;
-        let mut disk = Vec::new();
-        file.read_to_end(&mut disk).map_err(|_| ReplaceError::Write)?;
-        if disk == expected {
-            return Ok(());
-        }
-        // HistoryIndex intentionally ignores newer fields on load. Before
-        // replacing the entire file, compare the complete JSON as well.
-        // Preserve validation of duplicate known keys and allow reformatting.
-        let decoded: HistoryIndex = serde_json::from_slice(&disk).map_err(|_| ReplaceError::Conflict)?;
-        if &decoded != current {
-            return Err(ReplaceError::Conflict);
-        }
-        drop(decoded);
-        let actual: serde_json::Value = serde_json::from_slice(&disk).map_err(|_| ReplaceError::Conflict)?;
-        let expected: serde_json::Value = serde_json::from_slice(&expected).map_err(|_| ReplaceError::Write)?;
-        if actual != expected {
-            return Err(ReplaceError::Conflict);
-        }
-        Ok(())
-    }
-
-    fn persist(&self, current: &HistoryIndex, next: &HistoryIndex, path: &Path) -> Result<(), ReplaceError> {
-        let identity = || fs::symlink_metadata(path).ok().and_then(|m| SourceFile::from_metadata(&m));
-        let original = identity().ok_or(ReplaceError::Conflict)?;
-        let file = File::open(path).map_err(|_| ReplaceError::Write)?;
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            // SAFETY: the descriptor stays open until publication completes.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-                return Err(ReplaceError::Conflict);
-            }
-        }
-        Self::check_index(&file, current)?;
-        let bytes = serde_json::to_vec_pretty(next).map_err(|_| ReplaceError::Write)?;
-        let mut conflict = false;
-        crate::lumora_doc::write_atomic_with(path, |_, temp| {
-            temp.write_all(&bytes)?;
-            if identity() != Some(original) || !self.sources_current() {
-                conflict = true;
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            Ok(())
-        })
-        .map_err(|_| if conflict { ReplaceError::Conflict } else { ReplaceError::Write })
     }
 }
 

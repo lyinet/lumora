@@ -33,6 +33,9 @@ pub mod archive;
 pub use archive::{ArchiveError, ArchivePlan, ArchiveRules};
 pub mod backup;
 mod browse;
+mod calendar;
+pub use calendar::{CalendarDay, HistoryDate, HistoryMonth};
+mod checked_edit;
 mod cleanup;
 mod details;
 pub mod duplicates;
@@ -44,6 +47,7 @@ pub use integrity::{
 pub mod rename;
 pub use rename::{RenameEntry, RenameError, RenamePlan, RenameUndo};
 mod markdown;
+pub mod ocr_entities;
 pub mod ocr_replace;
 mod organize;
 mod query;

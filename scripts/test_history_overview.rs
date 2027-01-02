@@ -60,7 +60,7 @@ fn local_clock() -> (u64, impl Fn(u64) -> HistoryDay) {
     (NOW.with(Cell::get), |t| HistoryDay {
         start: t - t % 86400,
         weekday: ((t / 86400 + 4) % 7 + 1) as u8,
-        day_of_month: lumora_core::format::format_utc(t)[8..10].parse().unwrap(),
+        day_of_month: lumora_core::format::format_utc(t).rsplit_once('-').unwrap().1[..2].parse().unwrap(),
     })
 }
 mod util {
@@ -292,6 +292,7 @@ impl State {
             | HistoryAction::RenameHint(_)
             | HistoryAction::RenameScreenshots(_)
             | HistoryAction::UndoRename
+            | HistoryAction::ExtractEntities(_)
             | HistoryAction::ReplaceCheckedOcr(_)
             | HistoryAction::UndoOcrReplace
             | HistoryAction::CheckIntegrity
@@ -1004,8 +1005,9 @@ fn calendar_menu_and_clear_actions_relabel_without_losing_the_saved_range() {
             s.update_time_range(range);
             w.relabel();
             let labels = s.time_range.items.borrow().clone();
-            assert_eq!(labels.len(), 6);
-            assert_eq!(labels.iter().collect::<HashSet<_>>().len(), 6);
+            assert_eq!(labels.len(), 7);
+            assert_eq!(labels.iter().collect::<HashSet<_>>().len(), 7);
+            assert_eq!(labels[6], tr(Msg::HistoryCalendar));
             assert_eq!((&labels[2][..], &labels[3][..]), (week, month));
             assert_eq!(s.time_range.selected.get(), index);
             assert_eq!(*s.time_range.label.borrow(), tr(Msg::HistoryTimeRangeLabel));
@@ -1498,6 +1500,7 @@ mod lumora_ui {
         pub use super::super::mock_batch_templates as batch_templates;
         pub use super::super::mock_notes as notes;
         pub use super::super::mock_statistics as statistics;
+        pub use super::super::ocr_entities;
         pub use super::super::ocr_replace;
         pub use super::super::rename;
     }

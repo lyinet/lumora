@@ -16,10 +16,12 @@ mod albums;
 pub mod archive;
 pub mod backup;
 pub mod batch_templates;
+mod calendar;
 pub mod duplicates;
 pub mod integrity;
 mod keyboard;
 pub mod notes;
+pub mod ocr_entities;
 pub mod ocr_replace;
 pub mod rename;
 mod saved_filters;
@@ -801,6 +803,8 @@ impl State {
             (Msg::HistoryNoFilterMatches, tr(Msg::HistoryTagStatusCheckboxConflict))
         } else if filters.tag_filter.is_some() && filters.tag_status == HistoryTagStatus::Untagged {
             (Msg::HistoryNoFilterMatches, tr(Msg::HistoryTagStatusNamedConflict))
+        } else if matches!(filters.time_range, HistoryTimeRange::Day(_)) {
+            (Msg::HistoryCalendarEmptyDay, tr(Msg::HistoryCalendarEmptyHelp))
         } else {
             if visible.has_query() {
                 (Msg::HistoryNoMatches, tr(Msg::HistorySearchEmptyHelp))
@@ -832,7 +836,7 @@ impl State {
         self.sync_filter_checkboxes();
         let kind = Filter::ALL.iter().position(|&f| f == filters.filter).unwrap_or(0);
         self.type_filter.setSelectedSegment(kind as isize);
-        Self::select_time_range(&self.time_range, filters.time_range);
+        Self::configure_time_range(&self.time_range, filters.time_range);
         self.tags.sync(&search);
         self.configure_albums(&search);
         drop(search);
@@ -937,17 +941,19 @@ impl State {
         self.search_field.setToolTip(Some(&help));
     }
 
-    fn select_time_range(popup: &NSPopUpButton, selected: HistoryTimeRange) {
-        let index = HistoryTimeRange::ALL.iter().position(|&r| r == selected).unwrap_or(0);
-        popup.selectItemAtIndex(index as isize);
-    }
-
     fn configure_time_range(popup: &NSPopUpButton, selected: HistoryTimeRange) {
         popup.removeAllItems();
         for range in HistoryTimeRange::ALL {
             popup.addItemWithTitle(&NSString::from_str(tr(range.msg())));
         }
-        Self::select_time_range(popup, selected);
+        popup.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryCalendar)));
+        let index = if let HistoryTimeRange::Day(date) = selected {
+            popup.addItemWithTitle(&NSString::from_str(&date.to_string()));
+            HistoryTimeRange::ALL.len() + 1
+        } else {
+            HistoryTimeRange::ALL.iter().position(|&r| r == selected).unwrap_or(0)
+        };
+        popup.selectItemAtIndex(index as isize);
         popup.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::HistoryTimeRangeLabel))));
         let help = NSString::from_str(tr(Msg::HistoryTimeRangeHelp));
         popup.setToolTip(Some(&help));
@@ -1046,9 +1052,14 @@ impl State {
     }
 
     fn update_time_range(self: &Rc<Self>, range: HistoryTimeRange) {
-        let previous = self.item_at(self.focused_index());
         let (now, local_day) = local_clock();
+        self.apply_time_range(range, now, local_day);
+    }
+
+    fn apply_time_range(self: &Rc<Self>, range: HistoryTimeRange, now: u64, local_day: impl Fn(u64) -> HistoryDay) {
+        let previous = self.item_at(self.focused_index());
         self.search.borrow_mut().set_time_range(range, now, &local_day);
+        Self::configure_time_range(&self.time_range, range);
         self.rebuild_filtered(now, local_day, previous);
     }
 
@@ -1633,12 +1644,9 @@ impl HistoryWindow {
         seg.sizeToFit();
         let seg_w = seg.frame().size.width;
         let slot = filter_target_slot.clone();
-        let time_range_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
+        let time_range_target = ActionTarget::new(mtm, move |_| {
             let Some(s) = slot.borrow().upgrade() else { return };
-            let Some(popup) = sender.downcast_ref::<NSPopUpButton>() else { return };
-            if let Some(&range) = HistoryTimeRange::ALL.get(popup.indexOfSelectedItem() as usize) {
-                s.update_time_range(range);
-            }
+            s.time_menu_action();
         });
         let time_range = NSPopUpButton::initWithFrame_pullsDown(
             NSPopUpButton::alloc(mtm),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::history::{FileMeta, Filter, HistorySearch, ItemKind};
+use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};

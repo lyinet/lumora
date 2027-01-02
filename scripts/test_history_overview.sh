@@ -28,9 +28,14 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
 # Exercise the real menu and on-disk transactions with synthetic modal input.
 sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/albums.rs >"$out/albums.rs"
 cp scripts/test_history_albums.rs "$out/album_tests.rs"
+sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/calendar.rs >"$out/calendar.rs"
+cp scripts/test_history_calendar.rs "$out/calendar_tests.rs"
 cp scripts/test_history_archive.rs "$out/archive_tests.rs"
 cp scripts/test_history_maintenance.rs "$out/maintenance_tests.rs"
 cp scripts/test_history_ocr_replace.rs "$out/ocr_replace_tests.rs"
+cp scripts/test_history_ocr_entities.rs "$out/ocr_entities_tests.rs"
+sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn choose(/,/^}/d' \
+    crates/lumora-ui/src/history_window/ocr_entities.rs >"$out/ocr_entities_dialog.rs"
 sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn edit(/,/^}/d' \
     crates/lumora-ui/src/history_window/ocr_replace.rs >"$out/ocr_replace_dialog.rs"
 # Exercise the real Organize actions, report, confirmations and app flows.
@@ -71,6 +76,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo '} use history_labels::HistoryLabels;'
     echo 'include!("tags.rs");'
     echo 'mod albums { include!("albums.rs"); include!("album_tests.rs"); }'
+    echo 'mod calendar { include!("calendar.rs"); include!("calendar_tests.rs"); }'
     echo 'include!("exports.rs");'
     echo 'include!("notes_tests.rs");'
     echo 'include!("ocr_rules_tests.rs");'
@@ -86,6 +92,10 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'include!("archive_tests.rs");'
     echo 'include!("maintenance_tests.rs");'
     echo 'include!("ocr_replace_tests.rs");'
+    echo 'include!("ocr_entities_tests.rs");'
+    echo 'mod ocr_entities_flow {'
+    sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/ocr_entities.rs
+    echo '}'
     echo 'mod ocr_replace_flow {'
     sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/ocr_replace.rs
     echo '}'
@@ -134,7 +144,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     methods "$tags" choose_tag update_untagged delete_tag checked_tag apply_tag replace_tag
     methods "$tags" organize_commands configure_organize organize | sed 's/pub(super) fn/fn/'
     methods "$saved" saved_filter_action
-    methods "$window" select_time_range configure_time_range configure_sort update_sort sync_reset_controls
+    methods "$window" configure_time_range configure_sort update_sort sync_reset_controls
     methods "$window" update_status update_tag_status update_ocr_length sync_status
     methods "$window" copy_text_action copy_visible_text
     methods "$window" configure_presets annotation_target annotate_with_preset
@@ -143,7 +153,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     methods "$window" selected_paths toggle_cell toggle_selection show_more select_all set_favorites export_selection export_ocr_selection export_selected_markdown export_selected_tsv
     methods "$window" unfavorite_targets unfavorite_checked update_export_controls export_selected_csv export_selected_json export_selected_list
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
-        update_time_range rebuild_filtered \
+        update_time_range apply_time_range rebuild_filtered \
         copy_overview copy_filtered_ocr copy_selected_ocr copy_selected_json copy_selected_tsv copy_selected_csv copy_selected_paths snapshot_copy_action \
         copy_favorite_list copy_ocr_markdown ocr_selection_action update_selection_summary update_selection_controls
     echo '}'

@@ -39,23 +39,8 @@ pub struct AlbumDraft {
     pub through: String,
 }
 
-/// Parse a Gregorian UTC calendar day once, including century leap rules.
 fn midnight(date: &str) -> Result<u64, AlbumError> {
-    if date.len() != 10
-        || !date.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() })
-    {
-        return Err(AlbumError::Date);
-    }
-    let number = |s: &str| s.parse::<u64>().map_err(|_| AlbumError::Date);
-    let (year, month, day) = (number(&date[..4])?, number(&date[5..7])?, number(&date[8..])?);
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let lengths = [31, 28 + u64::from(leap), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    if year < 1970 || !(1..=12).contains(&month) || !(1..=lengths[month as usize - 1]).contains(&day) {
-        return Err(AlbumError::Date);
-    }
-    let before = |y: u64| 365 * y + y / 4 - y / 100 + y / 400;
-    let days = before(year - 1) - before(1969) + lengths[..month as usize - 1].iter().sum::<u64>() + day - 1;
-    Ok(days * DAY)
+    super::HistoryDate::parse(date).and_then(|day| day.utc_midnight()).ok_or(AlbumError::Date)
 }
 
 #[derive(Clone, PartialEq, Eq)]

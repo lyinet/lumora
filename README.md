@@ -76,6 +76,12 @@ To revise a preset, adjust the search, tag and date range, then choose **Saved F
 
 Use **Sort by** beside **Tag status** to switch from **Newest first** (the default) to **Oldest first** or **File name A–Z**. File names are compared without directories or case differences. Sorting applies across all pages and keeps filter counts and checked items intact. Checked file paths, Markdown, JSON, TSV and CSV lists, copied OCR text, Markdown exports and the file export queue follow the order shown when you click. Clearing or applying filters keeps the current sort order.
 
+### Capture calendar
+
+In Capture History (⌥⇧H), open the time menu (initially **All time**) and choose **Calendar…**. The Monday-first grid counts matching captures across every page in the current section or smart album. Stronger color indicates more matches. Use **Previous month**, **Next month** or **Current month** to navigate without changing the results.
+
+Click a day to replace the time range with that full local date. Search, tags and other filters stay active. Only matching items stay checked. A day with 0 matches opens an empty view. Pick another date in **Calendar…** or choose **All time** to remove the date restriction. A dash marks a date unavailable in the local time zone. If the counts or filters change while the calendar is open, review the refreshed month and click again. Saved filters keep the chosen date and use the local time zone when reopened.
+
 ### Smart Albums
 
 In Capture History (⌥⇧H), open **Smart Albums** beside **Sort by** and choose **New Smart Album…**. The menu reads **Smart Albums (0)** until you create your first album. Enter a unique **Album name** of 1–64 characters and at least one condition. Names that differ only in case count as duplicates.
@@ -105,6 +111,16 @@ Lumora stores rules for up to 64 albums in `smart-albums.json` beside the histor
 | OCR Markdown file | **Export OCR Markdown…** saves checked items with UTC times and, when available, the source app and window title. **Select All** includes every filtered page. Missing text and text from replaced files are marked as skipped. Repeated clicks are disabled while saving. |
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
+
+### Extract OCR entities
+
+In Capture History (⌥⇧H), check captures across pages and choose **Organize… → Extract OCR Entities…**. Lumora scans indexed OCR locally for HTTP(S) and www links, email addresses, year-first dates such as `2024-02-29` or `2024年2月29日`, and currency amounts such as `$12.50`, `CNY 100` or `30元`. Recordings and blank OCR are skipped. Recognition uses patterns and can miss values or include false matches.
+
+In **Review OCR entities**, check the source number, file name, type and value. Uncheck false matches. A value appears once per capture, so you can exclude it from one capture and keep it for another.
+
+**Copy Selected** copies the original values in display order, one per line. **Append to Notes** adds each value to its own capture’s note and skips lines already present. Existing notes, OCR and media stay intact. Choose **Cancel** or uncheck every value to leave the clipboard and notes unchanged.
+
+Each review supports up to 512 entities and 4 MiB of OCR text. If the batch is too large, check fewer captures. If a source or index changes before the notes are saved, review again. Notes are saved together in `history.json`.
 
 ### Find and replace checked OCR text
 

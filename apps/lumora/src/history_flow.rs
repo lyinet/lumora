@@ -37,6 +37,7 @@ mod backup;
 mod duplicates;
 mod integrity;
 mod notes;
+mod ocr_entities;
 mod ocr_replace;
 mod retention;
 mod trash;
@@ -697,6 +698,7 @@ impl App {
             HistoryAction::RenameScreenshots(plan) => self.history_rename_screenshots(plan),
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::UndoRename => self.history_undo_rename(),
+            HistoryAction::ExtractEntities(checked) => self.history_entities(checked),
             HistoryAction::ReplaceCheckedOcr(None) => self.notify(Notice::Warning(Msg::HistoryOcrReplaceNone), None),
             HistoryAction::ReplaceCheckedOcr(Some(checked)) => self.history_replace_ocr(Some(checked)),
             HistoryAction::UndoOcrReplace => self.history_replace_ocr(None),

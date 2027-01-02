@@ -11,7 +11,7 @@ use crate::i18n::Msg;
 
 use super::albums::{AlbumDraft, AlbumError, AlbumView, SmartAlbums};
 use super::query::{matches_group, Query, SearchSnippet};
-use super::{Filter, HistoryFilters, HistoryItem, ItemKind, OcrPatch};
+use super::{Filter, HistoryDate, HistoryFilters, HistoryItem, HistoryMonth, ItemKind, OcrPatch};
 
 /// A committed library edit. A deletion has no replacement name.
 pub struct TagChange {
@@ -203,6 +203,7 @@ pub enum HistoryTimeRange {
     ThisMonth,
     Last7Days,
     Last30Days,
+    Day(HistoryDate),
 }
 
 /// A date from the same local calendar as the capture cards. Midnight alone
@@ -228,7 +229,7 @@ impl HistoryDay {
         Self {
             start: t.saturating_sub(local % 86_400),
             weekday: ((local / 86_400 + 4) % 7 + 1) as u8,
-            day_of_month: crate::format::format_utc(local)[8..10].parse().unwrap(),
+            day_of_month: crate::format::civil_from_days((local / 86_400) as i64).2 as u8,
         }
     }
 }
@@ -284,18 +285,22 @@ impl HistoryTimeRange {
             Self::ThisMonth => Msg::HistoryTimeRangeThisMonth,
             Self::Last7Days => Msg::HistoryTimeRange7Days,
             Self::Last30Days => Msg::HistoryTimeRange30Days,
+            Self::Day(_) => Msg::HistoryCalendar,
         }
     }
 
     /// Inclusive Unix seconds. Ask the local calendar about the second
     /// before each day starts, since a day need not contain 24 hours.
     pub fn bounds(self, now: u64, local_day: impl Fn(u64) -> HistoryDay) -> Option<(u64, u64)> {
-        if self == Self::All {
-            return None;
+        match self {
+            Self::All => return None,
+            // A skipped date in a restored preset must never turn into All time.
+            Self::Day(date) => return Some(date.bounds(&local_day).unwrap_or((1, 0))),
+            _ => {}
         }
         let mut day = local_day(now);
         let previous_days = match self {
-            Self::All | Self::Today => 0,
+            Self::All | Self::Day(_) | Self::Today => 0,
             Self::ThisWeek => day.days_since_monday(),
             Self::ThisMonth => day.day_of_month.saturating_sub(1),
             Self::Last7Days => 6,
@@ -891,6 +896,20 @@ impl HistorySearch {
 
     pub fn time_range(&self) -> HistoryTimeRange {
         self.filters.time_range
+    }
+
+    /// Preview a replacement for the time range, keeping every other filter
+    /// and the current library section. Count all pages, without touching hits.
+    pub fn calendar(&self, date: HistoryDate, local_day: impl Fn(u64) -> HistoryDay) -> Option<HistoryMonth> {
+        let mut month = HistoryMonth::new(date, &local_day)?;
+        for item in self.items.iter().filter(|row| row.archived == self.archive) {
+            if let Some(cell) = month.at_mut(item.created_at) {
+                if self.albums.accepts(item) && matches_result(item, &self.filters, None, &self.terms) {
+                    cell.count += 1;
+                }
+            }
+        }
+        Some(month)
     }
 
     /// Change only the time range. Rows filtered out by the new range are
