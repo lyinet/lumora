@@ -85,7 +85,7 @@ impl VersionedIndex {
 enum PreferenceEdit {
     Favorite,
     BatchFavorites { favorite: bool },
-    BatchTag { present: bool },
+    BatchTag { success: Msg, unchanged: Msg },
     LibraryTag(history::TagChange, Msg),
 }
 
@@ -615,10 +615,28 @@ impl App {
                 );
             }
             HistoryAction::SetTag { paths, name, present } => {
+                let (success, unchanged) = if present {
+                    (Msg::HistoryTagAdded, Msg::HistoryTagUnchanged)
+                } else {
+                    (Msg::HistoryTagRemoved, Msg::HistoryTagNotPresent)
+                };
                 self.history_save_preferences(
                     Msg::HistoryTagFailed,
-                    PreferenceEdit::BatchTag { present },
-                    move |index, file| index.save_tag(file, &paths, &name, present),
+                    PreferenceEdit::BatchTag { success, unchanged },
+                    move |index, file| {
+                        if present {
+                            index.save_tag(file, &paths, &name, true)
+                        } else {
+                            index.edit_checked_tag(file, &paths, &name, None)
+                        }
+                    },
+                );
+            }
+            HistoryAction::ReplaceTag { paths, from, to } => {
+                self.history_save_preferences(
+                    Msg::HistoryTagFailed,
+                    PreferenceEdit::BatchTag { success: Msg::HistoryTagReplaced, unchanged: Msg::HistoryTagNotPresent },
+                    move |index, file| index.edit_checked_tag(file, &paths, &from, Some(&to)),
                 );
             }
             HistoryAction::TagHint(message) => self.history_tag_hint(message),
@@ -805,13 +823,8 @@ impl App {
                         let detail = trf(Msg::HistoryFavoritesChangedCount, &[&changed]);
                         app.notify(Notice::Success(title), Some(detail));
                     }
-                    (Ok(changed), PreferenceEdit::BatchTag { present }) => {
-                        let title = match (present, changed) {
-                            (true, 0) => Msg::HistoryTagUnchanged,
-                            (false, 0) => Msg::HistoryTagNotPresent,
-                            (true, _) => Msg::HistoryTagAdded,
-                            (false, _) => Msg::HistoryTagRemoved,
-                        };
+                    (Ok(changed), PreferenceEdit::BatchTag { success, unchanged }) => {
+                        let title = if changed == 0 { unchanged } else { success };
                         let detail = trf(Msg::HistoryTagChangedCount, &[&changed]);
                         app.notify(Notice::Success(title), Some(detail));
                     }

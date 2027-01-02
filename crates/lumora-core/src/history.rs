@@ -1804,11 +1804,14 @@ impl HistoryIndex {
         present: bool,
     ) -> std::io::Result<usize> {
         let name = tag_name(name)?;
+        if !present {
+            return self.edit_checked_tag(index_path, paths, name, None);
+        }
         let mut affected_by_path: HashMap<&Path, bool> = paths.iter().map(|path| (path.as_path(), false)).collect();
         let mut changed = Vec::new();
         for (row, item) in self.items.iter_mut().enumerate() {
             let Some(affected) = affected_by_path.get_mut(item.path.as_path()) else { continue };
-            if item.set_tag(name, present) {
+            if item.set_tag(name, true) {
                 changed.push(row);
                 *affected = true;
             }
@@ -1818,11 +1821,50 @@ impl HistoryIndex {
         }
         if let Err(error) = self.save(index_path) {
             for row in changed {
-                self.items[row].set_tag(name, !present);
+                self.items[row].set_tag(name, false);
             }
             return Err(error);
         }
         Ok(affected_by_path.values().filter(|&&affected| affected).count())
+    }
+
+    /// Replace a tag using typed names, trimming surrounding whitespace.
+    pub fn replace_tag(
+        &mut self,
+        index_path: &Path,
+        paths: &[PathBuf],
+        from: &str,
+        to: &str,
+    ) -> std::io::Result<usize> {
+        self.edit_checked_tag(index_path, paths, tag_name(from)?, Some(to))
+    }
+
+    /// Remove or replace the literal source frozen by the picker. Validate
+    /// without trimming it into a different key, even if it disappeared
+    /// between selection and save. Count each affected path once.
+    pub fn edit_checked_tag(
+        &mut self,
+        index_path: &Path,
+        paths: &[PathBuf],
+        from: &str,
+        to: Option<&str>,
+    ) -> std::io::Result<usize> {
+        tag_name(from)?;
+        let to = to.map(tag_name).transpose()?;
+        if Some(from) == to || paths.is_empty() {
+            return Ok(0);
+        }
+        let mut selected: HashMap<&Path, bool> = paths.iter().map(|path| (path.as_path(), false)).collect();
+        let mut rows = Vec::new();
+        for (i, item) in self.items.iter().enumerate() {
+            let Some(affected) = selected.get_mut(item.path.as_path()) else { continue };
+            if item.tags.contains(from) {
+                rows.push((i, to.is_some_and(|name| item.tags.contains(name))));
+                *affected = true;
+            }
+        }
+        self.commit_tag_rewrite(index_path, from, to, rows)?;
+        Ok(selected.values().filter(|&&affected| affected).count())
     }
 
     /// Rename a tag throughout the index in one atomic save. A destination
@@ -1860,6 +1902,16 @@ impl HistoryIndex {
                 rows.push((i, had_destination));
             }
         }
+        self.commit_tag_rewrite(index_path, from, to, rows)
+    }
+
+    fn commit_tag_rewrite(
+        &mut self,
+        index_path: &Path,
+        from: &str,
+        to: Option<&str>,
+        rows: Vec<(usize, bool)>,
+    ) -> std::io::Result<bool> {
         if rows.is_empty() {
             return Ok(false);
         }
@@ -4165,6 +4217,52 @@ mod tests {
         assert_eq!(index.save_tag(&file, &paths, "Release", false).unwrap(), 1);
         assert!(!index.to_json().contains("\"tags\""));
         assert_eq!(HistoryIndex::load(&file).unwrap(), index);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replace_checked_tag_counts_distinct_paths_and_rolls_back_both_names() {
+        let dir = temp_dir("checked-tag-replace");
+        let file = dir.join(INDEX_FILE_NAME);
+        let mut index = HistoryIndex::default();
+        for (i, (path, tags)) in [
+            ("A.png", &["Review", "review", "keep"][..]),
+            ("A.png", &["Review"]),
+            ("B.png", &["Review"]),
+            ("C.png", &["review"]),
+            ("D.png", &["Review"]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut row = item(path, ItemKind::Screenshot, 10 - i as u64);
+            row.tags = tags.iter().map(|&tag| tag.to_owned()).collect();
+            index.items.push(row);
+        }
+        let paths = ["A.png", "B.png", "C.png", "missing.png", "A.png"].map(PathBuf::from);
+        let before = index.clone();
+        for (from, to) in [(" ", "review"), ("Review", "　"), ("Review", "x\ny")] {
+            assert_eq!(
+                index.replace_tag(&file, &paths, from, to).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+        }
+        assert_eq!(index.replace_tag(&file, &[], "Review", "review").unwrap(), 0);
+        assert_eq!(index.replace_tag(&file, &paths, "Review", " Review ").unwrap(), 0);
+        assert_eq!(index.replace_tag(&file, &paths, "REVIEW", "review").unwrap(), 0);
+        assert!(!file.exists());
+        assert!(index.replace_tag(&dir, &paths, "Review", "review").is_err());
+        assert_eq!(index, before);
+        assert_eq!(index.replace_tag(&file, &paths, " Review ", " review ").unwrap(), 2);
+        let mut expected = before;
+        for row in &mut expected.items[..3] {
+            row.tags.remove("Review");
+            row.tags.insert("review".into());
+        }
+        assert_eq!(index, expected);
+        assert_eq!(HistoryIndex::load(&file).unwrap(), expected);
+        // A retry must skip the save even though D still has the source.
+        assert_eq!(index.replace_tag(&dir, &paths, "Review", "review").unwrap(), 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

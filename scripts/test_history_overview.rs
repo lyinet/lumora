@@ -273,9 +273,10 @@ impl State {
             HistoryAction::SetFavorites { .. } | HistoryAction::FavoriteHint(_) => {
                 *self.favorite_event.borrow_mut() = Some(action)
             }
-            HistoryAction::SetTag { .. } | HistoryAction::TagHint(_) | HistoryAction::DeleteTag { .. } => {
-                *self.tag_event.borrow_mut() = Some(action)
-            }
+            HistoryAction::SetTag { .. }
+            | HistoryAction::ReplaceTag { .. }
+            | HistoryAction::TagHint(_)
+            | HistoryAction::DeleteTag { .. } => *self.tag_event.borrow_mut() = Some(action),
             _ => panic!("unexpected history event"),
         }
     }

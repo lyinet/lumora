@@ -32,6 +32,9 @@ struct TagControls {
     can_manage: Cell<bool>,
     add: Control,
     remove: Control,
+    replace: Control,
+    replacement: RefCell<Option<String>>,
+    replacement_sources: RefCell<Vec<String>>,
     dialogs: Cell<usize>,
     delete_sources: RefCell<Vec<String>>,
     delete_choice: Cell<Option<usize>>,
@@ -74,6 +77,12 @@ impl Control {
 impl State {
     fn rename_tag(&self) {
         self.tags.dialogs.set(self.tags.dialogs.get() + 1);
+    }
+
+    fn choose_replacement(&self, from: &str) -> Option<String> {
+        self.tags.replacement_sources.borrow_mut().push(from.to_owned());
+        let draft = self.tags.replacement.take()?;
+        Some(replacement_name(from, &draft).unwrap().to_owned())
     }
 
     // Only the modal controls are simulated. The menu dispatch, list of
@@ -347,7 +356,7 @@ fn untagged_in_a_reopened_window_survives_an_old_add_tag_callback() {
 }
 
 #[test]
-fn tag_menu_relabels_and_keeps_add_and_library_edits_available_without_checks() {
+fn tag_menu_relabels_and_keeps_tag_edits_available_without_checks() {
     let (app, s) = tag_window(4, false);
     for lang in Language::ALL {
         set_language(lang);
@@ -358,12 +367,16 @@ fn tag_menu_relabels_and_keeps_add_and_library_edits_available_without_checks() 
         assert_eq!(s.tags.filter.items.borrow()[3..], ["1. #alpha", "2. #beta"]);
         assert_eq!(s.tags.add.stringValue(), tr(Msg::HistoryAddTag));
         assert_eq!(s.tags.remove.stringValue(), tr(Msg::HistoryRemoveTag));
-        assert!(s.tags.add.enabled.get() && !s.tags.remove.enabled.get() && s.tags.field.enabled.get());
+        assert_eq!(s.tags.replace.stringValue(), tr(Msg::HistoryReplaceTag));
+        for button in [&s.tags.add, &s.tags.remove, &s.tags.replace] {
+            assert_eq!(*button.tip.borrow(), tr(Msg::HistoryTagHelp));
+            assert_eq!(*button.help.borrow(), tr(Msg::HistoryTagHelp));
+        }
+        assert!(s.tags.add.enabled.get() && s.tags.field.enabled.get());
         s.choose_tag(3);
         assert_eq!(s.search.borrow().tag_filter(), Some("alpha"));
         assert_add_hint(&app, &s, Msg::HistoryTagNone);
-        s.apply_tag(false);
-        assert!(s.tag_event.borrow().is_none());
+        assert_edit_hint(&app, &s, Msg::HistoryTagEditNone);
         s.choose_tag(1);
         assert_eq!(s.tags.filter.selected.get(), 3);
         assert_eq!(s.search.borrow().tag_filter(), Some("alpha"));
@@ -378,7 +391,20 @@ fn tag_menu_relabels_and_keeps_add_and_library_edits_available_without_checks() 
 fn assert_add_hint(app: &Rc<App>, s: &Rc<State>, reason: Msg) {
     assert!(s.tags.add.enabled.get() && s.tags.field.enabled.get());
     s.apply_tag(true);
-    let event = s.tag_event.take().expect("add tag hint");
+    assert_tag_hint(app, s, reason);
+}
+
+fn assert_edit_hint(app: &Rc<App>, s: &Rc<State>, reason: Msg) {
+    assert!(s.tags.remove.enabled.get() && s.tags.replace.enabled.get() && s.tags.field.enabled.get());
+    s.apply_tag(false);
+    assert_tag_hint(app, s, reason);
+    s.replace_tag();
+    assert_tag_hint(app, s, reason);
+    assert!(s.tags.replacement_sources.borrow().is_empty());
+}
+
+fn assert_tag_hint(app: &Rc<App>, s: &Rc<State>, reason: Msg) {
+    let event = s.tag_event.take().expect("batch tag hint");
     assert!(matches!(&event, HistoryAction::TagHint(msg) if *msg == reason));
     app.dispatch_tag(event);
     assert_eq!(app.warnings.take(), [tr(reason)]);
@@ -431,11 +457,9 @@ fn tag_batch_add_duplicate_and_remove_missing_use_all_filtered_pages() {
     s.rebuild();
     s.select_all(true);
     assert!(s.tags.add.enabled.get() && s.tags.remove.enabled.get());
-    for (draft, present, revision, count, title) in [
-        (" new ", true, 2, 126, Msg::HistoryTagAdded),
-        ("absent", false, 2, 0, Msg::HistoryTagNotPresent),
-        ("new", false, 3, 126, Msg::HistoryTagRemoved),
-    ] {
+    for (draft, present, revision, count, title) in
+        [(" new ", true, 2, 126, Msg::HistoryTagAdded), ("new", false, 3, 126, Msg::HistoryTagRemoved)]
+    {
         s.tags.field.setStringValue(&NSString::from_str(draft));
         s.apply_tag(present);
         let event = s.tag_event.take().unwrap();
@@ -452,6 +476,8 @@ fn tag_batch_add_duplicate_and_remove_missing_use_all_filtered_pages() {
         if present {
             assert_eq!(*s.tags.names.borrow(), ["alpha", "beta", "new"]);
             assert_add_hint(&app, &s, Msg::HistoryTagUnchanged);
+            s.tags.field.setStringValue(&NSString::from_str("absent"));
+            assert_edit_hint(&app, &s, Msg::HistoryTagNotPresent);
             assert_eq!(app.history.borrow().snapshot_revision, revision);
         }
     }
@@ -748,6 +774,431 @@ fn tag_batch_add_reports_committed_count_when_the_window_lags_behind_disk() {
 }
 
 #[test]
+fn tag_batch_edits_keep_the_literal_source_from_filter_to_disk() {
+    for destination in [None, Some("done")] {
+        let (app, s) = tag_window(PAGE + 2, false);
+        let mut rows = (*app.history.borrow().snapshot).clone();
+        // The imported name and its trimmed spelling belong to different
+        // captures, and one capture has both.
+        rows[0].tags.insert(" alpha ".into());
+        rows[PAGE].tags.insert(" alpha ".into());
+        rows[PAGE].tags.insert("Alpha".into());
+        app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = rows.clone();
+        app.history_loaded((rows.clone(), 1));
+        s.choose_tag(3);
+        assert_eq!(s.tags.field.stringValue(), " alpha ");
+        assert_eq!(s.search.borrow().tag_filter(), Some(" alpha "));
+        assert_eq!(s.search.borrow().len(), 2);
+        s.select_all(true);
+        let edit = checked_tag_edit(&s, destination);
+        let (paths, source) = match &edit {
+            HistoryAction::SetTag { paths, name, present: false } => (paths, name),
+            HistoryAction::ReplaceTag { paths, from, .. } => (paths, from),
+            _ => panic!("expected an edit of the selected tag"),
+        };
+        assert_eq!(source, " alpha ");
+        assert_eq!(paths, &[rows[0].path.clone(), rows[PAGE].path.clone()]);
+        app.dispatch_tag(edit);
+        finish_work();
+        deliver(&app, 0);
+        for i in [0, PAGE] {
+            rows[i].tags.remove(" alpha ");
+            if let Some(to) = destination {
+                rows[i].tags.insert(to.into());
+            }
+        }
+        assert_eq!(HistoryIndex::load(&app.index_path).unwrap().items, rows);
+        assert_eq!(s.search.borrow().tag_filter(), Some(" alpha "));
+        assert!(s.search.borrow().is_empty());
+        assert_eq!(s.overview_filtered.stringValue(), tr(Msg::HistoryOverviewNoResults));
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn tag_batch_remove_never_retargets_a_disappeared_combo_entry() {
+    let (app, s) = tag_window(4, false);
+    let mut rows = (*app.history.borrow().snapshot).clone();
+    rows[1].tags.insert(" alpha ".into());
+    app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = rows.clone();
+    app.history_loaded((rows.clone(), 1));
+    s.select_all(true);
+    s.tags.field.setStringValue(&NSString::from_str(" alpha "));
+    app.dispatch_tag(checked_tag_edit(&s, None));
+    finish_work();
+    deliver(&app, 0);
+    rows[1].tags.remove(" alpha ");
+    assert_eq!(HistoryIndex::load(&app.index_path).unwrap().items, rows);
+    assert_eq!(s.tags.field.stringValue(), "");
+    assert_edit_hint(&app, &s, Msg::HistoryTagEditEmpty);
+    // A delayed request captured before the first callback must also be safe.
+    for to in [None, Some("done")] {
+        let paths = vec![rows[1].path.clone()];
+        let old = match to {
+            None => HistoryAction::SetTag { paths, name: " alpha ".into(), present: false },
+            Some(to) => HistoryAction::ReplaceTag { paths, from: " alpha ".into(), to: to.into() },
+        };
+        app.dispatch_tag(old);
+        finish_work();
+        deliver(&app, 0);
+        assert_eq!(app.history.borrow().snapshot_revision, 2);
+        assert_eq!(HistoryIndex::load(&app.index_path).unwrap().items, rows);
+    }
+    finish_tag_test(&app);
+}
+
+#[test]
+fn tag_batch_edits_explain_four_empty_states_without_writes_in_all_languages() {
+    let (app, s) = tag_window(PAGE + 3, false);
+    let before = app.history.borrow().snapshot.clone();
+    let json = app.history.borrow().index.lock().unwrap().index.as_ref().unwrap().to_json();
+    std::fs::write(&app.index_path, &json).unwrap();
+    #[cfg(unix)]
+    let original = std::fs::metadata(&app.index_path).unwrap();
+    s.loading.set(true);
+    s.update_selection_summary(&s.search.borrow());
+    assert!(!s.tags.remove.enabled.get() && !s.tags.replace.enabled.get());
+    s.apply_tag(false);
+    s.replace_tag();
+    assert!(s.tag_event.borrow().is_none());
+    s.loading.set(false);
+    for lang in Language::ALL {
+        set_language(lang);
+        s.show_all_captures();
+        app.relabel_history();
+        s.select_all(false);
+        s.tags.field.setStringValue(&NSString::from_str("alpha"));
+        assert_edit_hint(&app, &s, Msg::HistoryTagEditNone);
+        s.toggle_selection(1, true);
+        s.toggle_selection(PAGE + 1, true);
+        s.tags.field.setStringValue(&NSString::from_str("　\t  "));
+        assert_edit_hint(&app, &s, Msg::HistoryTagEditEmpty);
+        s.tags.field.setStringValue(&NSString::from_str("Alpha"));
+        assert_edit_hint(&app, &s, Msg::HistoryTagNotPresent);
+        s.update_query("synthetic-no-matches");
+        assert_edit_hint(&app, &s, Msg::HistoryTagEditNoMatches);
+        let hints = [
+            Msg::HistoryTagEditNone,
+            Msg::HistoryTagEditEmpty,
+            Msg::HistoryTagNotPresent,
+            Msg::HistoryTagEditNoMatches,
+        ];
+        assert_eq!(hints.map(tr).into_iter().collect::<HashSet<_>>().len(), hints.len());
+    }
+    assert!(app.notices.borrow().is_empty());
+    assert!(Rc::ptr_eq(&before, &app.history.borrow().snapshot));
+    assert_eq!(app.history.borrow().snapshot_revision, 1);
+    assert_eq!(app.history.borrow().index.lock().unwrap().revision, 1);
+    assert_eq!(std::fs::read_to_string(&app.index_path).unwrap(), json);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(std::fs::metadata(&app.index_path).unwrap().ino(), original.ino());
+    }
+    finish_tag_test(&app);
+}
+
+fn checked_tag_edit(s: &Rc<State>, replacement: Option<&str>) -> HistoryAction {
+    if let Some(to) = replacement {
+        s.tags.replacement.replace(Some(to.into()));
+        s.replace_tag();
+    } else {
+        s.apply_tag(false);
+    }
+    s.tag_event.take().expect("batch tag edit")
+}
+
+#[test]
+fn tag_batch_edits_freeze_only_matching_checked_paths_in_filtered_display_order() {
+    for (replacement, title) in [(None, Msg::HistoryTagRemoved), (Some(" review "), Msg::HistoryTagReplaced)] {
+        for lang in Language::ALL {
+            set_language(lang);
+            let (app, s) = tag_window(4 * PAGE + 11, false);
+            let mut rows = (*app.history.borrow().snapshot).clone();
+            for (i, row) in rows.iter_mut().enumerate() {
+                row.path = format!("virtual/{i:03}.png").into();
+                row.tags.clear();
+                if i % 10 != 0 {
+                    row.tags.insert("Review".into());
+                }
+                if i % 10 == 0 || i % 14 == 0 {
+                    row.tags.insert("review".into());
+                }
+                if i % 13 == 0 {
+                    row.tags.insert("keep".into());
+                }
+            }
+            app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = rows.clone();
+            app.history_loaded((rows.clone(), 1));
+            s.search.borrow_mut().set_favorites_only(true);
+            s.rebuild();
+            s.select_all(true);
+            s.toggle_selection(3, false);
+            s.toggle_selection(PAGE + 1, false);
+            choose_sort(&s, HistorySort::OldestFirst);
+            assert_eq!(s.limit.get(), PAGE);
+            assert_eq!(s.search.borrow().len(), 2 * PAGE + 6);
+            let mut expected = Vec::new();
+            for (i, row) in rows.iter_mut().enumerate().rev() {
+                if i % 2 != 0 || i == 6 || i == 2 * PAGE + 2 || i % 10 == 0 {
+                    continue;
+                }
+                expected.push(row.path.clone());
+                row.tags.remove("Review");
+                if replacement.is_some() {
+                    row.tags.insert("review".into());
+                }
+            }
+            assert!(expected.len() > PAGE);
+            s.tags.field.setStringValue(&NSString::from_str("　Review "));
+            let action = checked_tag_edit(&s, replacement);
+            match &action {
+                HistoryAction::SetTag { paths, name, present: false } if replacement.is_none() => {
+                    assert_eq!(name, "Review");
+                    assert_eq!(paths, &expected);
+                }
+                HistoryAction::ReplaceTag { paths, from, to } if replacement.is_some() => {
+                    assert_eq!((from.as_str(), to.as_str()), ("Review", "review"));
+                    assert_eq!(*s.tags.replacement_sources.borrow(), ["Review"]);
+                    assert_eq!(paths, &expected);
+                }
+                _ => panic!("wrong tag action"),
+            }
+            s.select_all(false);
+            s.tags.field.setStringValue(&NSString::from_str("later draft"));
+            app.dispatch_tag(action);
+            assert_eq!(app.history.borrow().pending_preferences, 1);
+            finish_work();
+            assert_eq!(app.history.borrow().snapshot_revision, 1);
+            assert_eq!(HistoryIndex::load(&app.index_path).unwrap().items, rows);
+            deliver(&app, 0);
+            assert_eq!(app.history.borrow().snapshot_revision, 2);
+            assert_eq!(*app.history.borrow().snapshot, rows);
+            assert_eq!(s.tags.field.stringValue(), "later draft");
+            assert_eq!(app.notices.take(), [(tr(title), trf(Msg::HistoryTagChangedCount, &[&expected.len()]))]);
+            s.choose_tag(3);
+            assert_eq!(s.search.borrow().tag_filter(), Some("Review"));
+            assert_eq!(s.search.borrow().len(), 2);
+            finish_tag_test(&app);
+        }
+    }
+}
+
+#[test]
+fn tag_batch_remove_recounts_tagged_hits_menu_selection_and_both_overviews() {
+    let (app, s) = tag_window(PAGE + 4, false);
+    s.update_tag_status(HistoryTagStatus::Tagged);
+    s.select_all(true);
+    s.tags.field.setStringValue(&NSString::from_str("alpha"));
+    app.dispatch_tag(checked_tag_edit(&s, None));
+    finish_work();
+    deliver(&app, 0);
+    assert_tag_status(&s, 1, [PAGE + 4, 2, PAGE + 2]);
+    assert_eq!(s.search.borrow().selected().len(), 2);
+    assert_eq!(*s.tags.names.borrow(), ["beta"]);
+    assert_eq!(*s.tags.field.items.borrow(), ["beta"]);
+    let library = HistoryStats {
+        total: PAGE + 4,
+        favorites: PAGE / 2 + 2,
+        tag_kinds: 1,
+        last_7_days: PAGE + 4,
+        ..Default::default()
+    };
+    let filtered = HistoryStats { total: 2, favorites: 1, tag_kinds: 1, last_7_days: 2, ..Default::default() };
+    assert_eq!(s.overview_library.stringValue(), State::overview_line(Msg::HistoryOverviewLibrary, library));
+    assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewFiltered, filtered));
+    assert_edit_hint(&app, &s, Msg::HistoryTagNotPresent);
+    finish_tag_test(&app);
+}
+
+#[test]
+fn tag_batch_replace_keeps_the_active_source_filter_when_its_last_match_leaves() {
+    let (app, s) = tag_window(PAGE + 3, false);
+    s.choose_tag(3);
+    s.select_all(true);
+    assert_eq!(s.search.borrow().selected().len(), PAGE + 2);
+    app.dispatch_tag(checked_tag_edit(&s, Some("beta")));
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(s.search.borrow().tag_filter(), Some("alpha"));
+    assert!(s.search.borrow().selected().is_empty());
+    assert_eq!(s.tags.filter.selected.get(), 3);
+    assert_eq!(*s.tags.names.borrow(), ["alpha", "beta"]);
+    assert_eq!(s.overview_filtered.stringValue(), tr(Msg::HistoryOverviewNoResults));
+    let library = HistoryStats {
+        total: PAGE + 3,
+        favorites: PAGE / 2 + 2,
+        tag_kinds: 1,
+        last_7_days: PAGE + 3,
+        ..Default::default()
+    };
+    assert_eq!(s.overview_library.stringValue(), State::overview_line(Msg::HistoryOverviewLibrary, library));
+    s.choose_tag(0);
+    assert_eq!(*s.tags.names.borrow(), ["beta"]);
+    s.choose_tag(3);
+    assert_eq!(s.search.borrow().tag_filter(), Some("beta"));
+    assert_tag_status(&s, 0, [PAGE + 3, PAGE + 3, 0]);
+    finish_tag_test(&app);
+}
+
+#[test]
+fn tag_batch_edits_recheck_relative_dates_and_deduplicate_after_matching() {
+    for replacement in [None, Some("updated")] {
+        NOW.with(|now| now.set(MIDNIGHT - 1));
+        let (app, s) = tag_window(PAGE + 3, false);
+        let mut rows = (*app.history.borrow().snapshot).clone();
+        // The first occurrence lacks alpha. The later two have it.
+        rows[PAGE].path = rows[0].path.clone();
+        rows[PAGE + 1].path = rows[0].path.clone();
+        rows[PAGE + 2].created_at = MIDNIGHT - 6 * 86400 - 1;
+        app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = rows.clone();
+        app.history_loaded((rows.clone(), 1));
+        s.update_time_range(HistoryTimeRange::Last7Days);
+        for i in [0, 2, PAGE + 2] {
+            s.toggle_selection(i, true);
+        }
+        assert_eq!(s.search.borrow().selected().len(), 3);
+        s.tags.field.setStringValue(&NSString::from_str("alpha"));
+        NOW.with(|now| now.set(MIDNIGHT));
+        let action = checked_tag_edit(&s, replacement);
+        let paths = match &action {
+            HistoryAction::SetTag { paths, .. } | HistoryAction::ReplaceTag { paths, .. } => paths,
+            _ => panic!("expected two eligible paths"),
+        };
+        assert_eq!(paths, &[rows[2].path.clone(), rows[0].path.clone()]);
+        app.dispatch_tag(action);
+        finish_work();
+        deliver(&app, 0);
+        for i in [2, PAGE, PAGE + 1] {
+            rows[i].tags.remove("alpha");
+            if let Some(to) = replacement {
+                rows[i].tags.insert(to.into());
+            }
+        }
+        assert_eq!(HistoryIndex::load(&app.index_path).unwrap().items, rows);
+        assert_eq!(app.notices.borrow()[0].1, trf(Msg::HistoryTagChangedCount, &[&2]));
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn tag_batch_edits_report_only_committed_changes_and_supersede_queued_feedback() {
+    for (replacement, success) in [(None, Msg::HistoryTagRemoved), (Some("delta"), Msg::HistoryTagReplaced)] {
+        for removed in [1, 3] {
+            let (app, s) = tag_window(4, false);
+            s.select_all(true);
+            s.tags.field.setStringValue(&NSString::from_str("alpha"));
+            let paths =
+                app.history.borrow().snapshot.iter().skip(1).take(removed).map(|row| row.path.clone()).collect();
+            app.dispatch_tag(HistoryAction::SetTag { paths, name: "alpha".into(), present: false });
+            finish_work();
+            // The first save is durable but the window still shows all three.
+            let action = checked_tag_edit(&s, replacement);
+            app.events.borrow_mut().push(UiEvent::History(action));
+            deliver(&app, 0);
+            assert!(app.notices.borrow().is_empty());
+            assert_eq!(app.history.borrow().snapshot_revision, 2);
+            let UiEvent::History(action) = app.events.borrow_mut().pop().unwrap();
+            app.dispatch_tag(action);
+            finish_work();
+            deliver(&app, 0);
+            let changed = 3 - removed;
+            let title = if changed == 0 { Msg::HistoryTagNotPresent } else { success };
+            assert_eq!(app.notices.take(), [(tr(title), trf(Msg::HistoryTagChangedCount, &[&changed]))]);
+            assert_eq!(app.history.borrow().snapshot_revision, if changed == 0 { 2 } else { 3 });
+            let saved = HistoryIndex::load(&app.index_path).unwrap();
+            assert_eq!(saved.items, *app.history.borrow().snapshot);
+            for (i, row) in saved.items.iter().enumerate() {
+                assert!(!row.tags.contains("alpha"));
+                assert_eq!(row.tags.contains("delta"), replacement.is_some() && i > removed);
+            }
+            finish_tag_test(&app);
+        }
+    }
+}
+
+#[test]
+fn tag_batch_replace_validates_the_destination_and_allows_cancellation() {
+    for invalid in ["", "　\t", " alpha ", "bad\nname"] {
+        assert_eq!(replacement_name("alpha", invalid), Err(Msg::HistoryTagInvalid));
+    }
+    assert_eq!(replacement_name("alpha", " Alpha "), Ok("Alpha"));
+    let (app, s) = tag_window(4, false);
+    s.select_all(true);
+    s.tags.field.setStringValue(&NSString::from_str("alpha"));
+    s.replace_tag();
+    assert_eq!(*s.tags.replacement_sources.borrow(), ["alpha"]);
+    assert!(s.tag_event.borrow().is_none());
+    assert_eq!(s.search.borrow().selected().len(), 4);
+    assert_eq!(app.history.borrow().snapshot_revision, 1);
+    assert!(!app.index_path.exists());
+    finish_tag_test(&app);
+}
+
+#[test]
+fn tag_batch_edits_keep_checks_and_view_intact_on_write_failure() {
+    let (app, s) = tag_window(PAGE + 3, true);
+    s.choose_tag(3);
+    s.select_all(true);
+    let before = app.history.borrow().snapshot.clone();
+    let checks = s.search.borrow().selected().clone();
+    let overview = || (s.overview_library.stringValue(), s.overview_filtered.stringValue());
+    let counts = overview();
+    for replacement in [None, Some("beta")] {
+        app.dispatch_tag(checked_tag_edit(&s, replacement));
+        finish_work();
+        deliver(&app, 0);
+        let h = app.history.borrow();
+        assert!(Rc::ptr_eq(&before, &h.snapshot));
+        assert_eq!(h.snapshot_revision, 1);
+        let index = h.index.lock().unwrap();
+        assert_eq!(index.revision, 1);
+        assert_eq!(index.index.as_ref().unwrap().items, *before);
+        assert_eq!(s.search.borrow().selected(), &checks);
+        assert_eq!(s.search.borrow().tag_filter(), Some("alpha"));
+        assert_eq!(overview(), counts);
+        assert_eq!(app.warnings.take(), [tr(Msg::HistoryTagFailed)]);
+        assert!(app.notices.borrow().is_empty());
+    }
+    finish_tag_test(&app);
+}
+
+#[test]
+fn tag_batch_edits_refresh_an_offscreen_tag_without_rebuilding_page_one() {
+    for replacement in [None, Some("new")] {
+        let (app, s) = tag_window(PAGE + 1, false);
+        let mut rows = (*app.history.borrow().snapshot).clone();
+        for row in &mut rows[..PAGE] {
+            row.tags = ["beta".to_owned()].into_iter().collect();
+        }
+        app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = rows.clone();
+        app.history_loaded((rows, 1));
+        s.toggle_selection(PAGE, true);
+        s.tags.field.setStringValue(&NSString::from_str("alpha"));
+        let redraws = s.redraws.get();
+        app.dispatch_tag(checked_tag_edit(&s, replacement));
+        finish_work();
+        deliver(&app, 0);
+        assert_eq!(s.redraws.get(), redraws);
+        let extra = usize::from(replacement.is_some());
+        assert_tag_status(&s, 0, [PAGE + 1, PAGE + extra, 1 - extra]);
+        let expected = ["beta"].into_iter().chain(replacement).collect::<Vec<_>>();
+        assert_eq!(*s.tags.names.borrow(), expected);
+        assert_eq!(*s.tags.field.items.borrow(), expected);
+        let stats = HistoryStats {
+            total: PAGE + 1,
+            favorites: PAGE / 2 + 1,
+            tag_kinds: 1 + extra,
+            last_7_days: PAGE + 1,
+            ..Default::default()
+        };
+        assert_eq!(s.overview_library.stringValue(), State::overview_line(Msg::HistoryOverviewLibrary, stats));
+        assert_eq!(s.overview_filtered.stringValue(), State::overview_line(Msg::HistoryOverviewFiltered, stats));
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
 fn tag_dialog_validates_and_requires_explicit_confirmation_for_a_merge() {
     let names = ["alpha".into(), "beta".into()];
     for draft in [" ", "alpha ", "a\nb", "a\0b"] {
@@ -948,7 +1399,7 @@ fn check_offscreen_tag_edit(action: impl FnOnce(&Rc<State>) -> HistoryAction) {
     assert_eq!(s.search.borrow().tag_filter(), None);
     assert_eq!(*s.tags.names.borrow(), ["beta"]);
     assert_eq!(s.tags.filter.selected.get(), 0);
-    assert!(s.tags.add.enabled.get() && !s.tags.remove.enabled.get());
+    assert!(s.tags.add.enabled.get() && s.tags.remove.enabled.get() && s.tags.replace.enabled.get());
     s.copy_overview();
     let counts = s.copied.get().unwrap();
     assert_eq!(counts.library, counts.filtered);
@@ -993,7 +1444,7 @@ fn tag_delete_requires_named_confirmation_and_excludes_stale_filters_in_each_lan
         set_language(lang);
         app.relabel_history();
         assert_eq!(s.tags.filter.items.borrow()[2], menu);
-        assert!(s.tags.add.enabled.get() && !s.tags.remove.enabled.get());
+        assert!(s.tags.add.enabled.get() && s.tags.remove.enabled.get() && s.tags.replace.enabled.get());
         // Cancel the picker or return a stale index. Neither reaches confirmation.
         for choice in [None, Some(2)] {
             s.tags.delete_choice.set(choice);

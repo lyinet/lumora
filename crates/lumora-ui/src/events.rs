@@ -283,6 +283,12 @@ pub enum HistoryAction {
         name: String,
         present: bool,
     },
+    /// Replace one tag only on checked captures that still carry it.
+    ReplaceTag {
+        paths: Vec<std::path::PathBuf>,
+        from: String,
+        to: String,
+    },
     /// Explain an empty or already satisfied batch tag action.
     TagHint(lumora_core::i18n::Msg),
     /// Change the entire library. Merging requires explicit confirmation.

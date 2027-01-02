@@ -756,7 +756,12 @@ impl App {
         self.events.borrow().iter().any(|event| {
             matches!(
                 event,
-                UiEvent::History(HistoryAction::SetTag { .. } | HistoryAction::TagHint(_) | HistoryAction::Closed)
+                UiEvent::History(
+                    HistoryAction::SetTag { .. }
+                        | HistoryAction::ReplaceTag { .. }
+                        | HistoryAction::TagHint(_)
+                        | HistoryAction::Closed
+                )
             )
         })
     }
@@ -776,7 +781,10 @@ impl App {
         // Tag names are arbitrary user text, including both names in a merge.
         match &event {
             UiEvent::History(
-                HistoryAction::SetTag { .. } | HistoryAction::RenameTag { .. } | HistoryAction::DeleteTag { .. },
+                HistoryAction::SetTag { .. }
+                | HistoryAction::ReplaceTag { .. }
+                | HistoryAction::RenameTag { .. }
+                | HistoryAction::DeleteTag { .. },
             ) => {
                 log::debug!("ui event history tag edit");
             }

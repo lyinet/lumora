@@ -803,9 +803,16 @@ messages! {
     HistoryUntaggedHelp => "Show captures with no tags. This clears the selected tag. Choosing a tag turns this off. The count includes matches on all pages after other filters are applied.", "只显示没有任何标签的项目。勾选后清除已选标签，选择具体标签则退出无标签筛选。计数涵盖所有页面中同时满足其他筛选条件的项目。", "只顯示沒有任何標籤的項目。勾選後清除已選標籤，選取特定標籤則退出無標籤篩選。計數涵蓋所有頁面中同時符合其他篩選條件的項目。";
     HistoryTagFilter => "Filter by tag, or rename, merge or delete tags across the library", "按标签筛选，或在全库中重命名、合并或删除标签", "依標籤篩選，或在整個資料庫中重新命名、合併或刪除標籤";
     HistoryTagName => "Type or choose a tag", "输入或选择标签", "輸入或選擇標籤";
-    HistoryTagHelp => "Select one or more captures, then enter a new tag or choose an existing one. Tag names are case-sensitive.", "勾选一个或多个项目后，输入新标签或选择已有标签。标签名区分大小写。", "勾選一個或多個項目後，輸入新標籤或選擇現有標籤。標籤名稱區分大小寫。";
+    HistoryTagHelp => "Check items on any page, then type or choose the tag to add, remove or replace. Tag names are case-sensitive.", "跨页勾选项目后，输入或选择要添加、移除或替换的标签。标签名区分大小写。", "跨頁勾選項目後，輸入或選擇要加入、移除或取代的標籤。標籤名稱區分大小寫。";
     HistoryAddTag => "Add Tag", "添加标签", "加入標籤";
     HistoryRemoveTag => "Remove Tag", "移除标签", "移除標籤";
+    HistoryReplaceTag => "Replace Tag…", "替换标签…", "取代標籤…";
+    HistoryReplaceTagTitle => "Replace “{0}” on checked items?", "要替换勾选项中的“{0}”吗？", "要取代勾選項目中的「{0}」嗎？";
+    HistoryReplaceTagHelp => "Only checked items with this tag will change. If an item already has the new tag, only the old tag will be removed.", "只更改含此标签的勾选项。若已有新标签，则仅移除原标签。", "只變更含有此標籤的勾選項目。若已有新標籤，則只移除原標籤。";
+    HistoryConfirmReplaceTag => "Replace", "替换", "取代";
+    HistoryTagEditEmpty => "Enter or choose the tag to remove or replace.", "请输入或选择要移除或替换的标签。", "請輸入或選擇要移除或取代的標籤。";
+    HistoryTagEditNone => "Check at least one item before removing or replacing a tag.", "请先勾选至少一项再移除或替换标签。", "請先勾選至少一個項目再移除或取代標籤。";
+    HistoryTagEditNoMatches => "No items match the current filters. No tags were changed.", "当前筛选无匹配项，未更改标签。", "目前沒有符合篩選條件的項目，未變更標籤。";
     HistoryTagEmpty => "Enter a tag before adding it.", "添加标签前请输入标签。", "加入標籤前請輸入標籤。";
     HistoryTagNone => "Check at least one item before adding a tag.", "请先勾选至少一项再添加标签。", "請先勾選至少一個項目再加入標籤。";
     HistoryTagNoMatches => "No items match the current filters. No tag was added.", "当前筛选无匹配项，未添加标签。", "目前沒有符合篩選條件的項目，未加入標籤。";
@@ -813,6 +820,7 @@ messages! {
     HistoryTagNotPresent => "None of the checked items have this tag.", "勾选项均没有该标签。", "勾選的項目均沒有此標籤。";
     HistoryTagAdded => "Tag added", "已添加标签", "已加入標籤";
     HistoryTagRemoved => "Tag removed", "已移除标签", "已移除標籤";
+    HistoryTagReplaced => "Tag replaced", "已替换标签", "已取代標籤";
     HistoryTagChangedCount => "Items changed: {0}", "实际更改了 {0} 项", "實際變更了 {0} 項";
     HistoryRenameTag => "Rename or Merge Tag…", "重命名或合并标签…", "重新命名或合併標籤…";
     HistoryRenameTagTitle => "Rename a tag across the library", "在全库中重命名标签", "在整個資料庫中重新命名標籤";

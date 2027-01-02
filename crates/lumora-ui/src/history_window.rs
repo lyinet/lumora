@@ -451,7 +451,7 @@ impl State {
         self.unfavorite_checked.setEnabled(!self.loading.get());
         // Keep Add Tag available with no selection so it can explain the
         // required action instead of silently ignoring the click.
-        self.tags.set_editable(!self.loading.get(), has_selection);
+        self.tags.set_editable(!self.loading.get());
         self.copy_list.setEnabled(has_selection);
         self.ocr_copy_selected.setEnabled(has_selection);
         // Allow an empty click to explain the selection requirement.

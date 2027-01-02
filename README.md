@@ -92,7 +92,11 @@ After saving, Lumora reports how many items actually changed and refreshes the s
 
 To tag checked items across all pages of the current results, enter a case-sensitive tag or choose one and click **Add Tag**. Lumora skips items that already have the tag, reports how many items changed, and refreshes the tag filter, counts and overview. If nothing matches, nothing is checked, the tag is blank or all checked items already have it, Lumora explains why and saves nothing.
 
-**Remove Tag** applies to checked items and tells you when none have the tag. You can also move checked items to the Trash after confirmation. Renaming, merging or deleting a tag affects the **entire library**, including hidden results. Saved filters keep the original tag name.
+To remove or replace a tag, enter or choose its exact, case-sensitive name. If an imported tag starts or ends with spaces, choose it from the list to match those spaces exactly. **Remove Tag** removes just that tag. **Replace Tag…** lets you type a new name or choose an existing one. If an item already has both tags, it keeps the destination tag. Other tags stay intact.
+
+Both actions use checked items across all pages of the current results, in display order. Lumora skips items without the source tag, reports how many items actually changed on disk, and refreshes the tag filter, counts and overview. If nothing matches, nothing is checked, the tag is blank or none of the checked items have it, Lumora explains why and saves nothing.
+
+You can also move checked items to the Trash after confirmation. The tag menu’s rename, merge and delete commands affect the **entire library**, including hidden results. Saved filters keep the original tag name.
 
 - **Find Duplicates…** groups identical and similar screenshots for review. Choose one to keep or skip the group. Favorites and tagged screenshots are protected. Check editable documents before confirming removal, since identical PNGs can have different edits.
 - **Settings → General → Keep history** defaults to **Keep everything**. Choose 30, 90 or 180 days to review older items. Favorites and tagged items are protected by default. **Preview Cleanup…** shows the count and size across the entire library, including associated files. Only confirmation moves files to the Trash.

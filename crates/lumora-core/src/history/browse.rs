@@ -564,12 +564,22 @@ impl HistorySearch {
         &self.selected
     }
 
-    /// Checked captures missing this tag across all filtered pages. Check
-    /// membership before deduplicating: rows for one path can disagree.
+    /// Checked captures missing this tag across all filtered pages.
     pub fn selected_paths_missing_tag(&self, name: &str) -> Vec<PathBuf> {
+        self.selected_paths_by_tag(name, false)
+    }
+
+    /// Checked captures eligible for removing or replacing this exact tag.
+    pub fn selected_paths_with_tag(&self, name: &str) -> Vec<PathBuf> {
+        self.selected_paths_by_tag(name, true)
+    }
+
+    fn selected_paths_by_tag(&self, name: &str, present: bool) -> Vec<PathBuf> {
+        // Walk in display order and check membership before deduplicating:
+        // rows for one path can disagree.
         let mut seen = HashSet::new();
         self.iter()
-            .filter(|row| self.selected.contains(&row.path) && !row.tags.contains(name))
+            .filter(|row| self.selected.contains(&row.path) && row.tags.contains(name) == present)
             .map(|row| row.path.as_path())
             .filter(|&path| seen.insert(path))
             .take(self.selected.len())
@@ -917,7 +927,11 @@ impl HistorySearch {
     }
 
     pub fn set_tag_filter(&mut self, tag: Option<&str>) {
-        let tag = tag.map(str::trim).filter(|name| !name.is_empty());
+        self.select_tag_filter(tag.map(str::trim).filter(|name| !name.is_empty()));
+    }
+
+    /// Menu entries are literal index keys, even in a hand-edited library.
+    pub fn select_tag_filter(&mut self, tag: Option<&str>) {
         if self.tag_filter() != tag {
             self.filters.untagged_only = false;
             self.filters.tag_filter = tag.map(str::to_owned);

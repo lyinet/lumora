@@ -1,4 +1,4 @@
-//! The tag menu manages the whole library. Add and Remove act only on checked rows.
+//! The tag menu manages the whole library. The buttons act only on checked rows.
 use lumora_core::history::tag_name;
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSComboBox, NSPopUpButton};
 
@@ -20,7 +20,8 @@ pub(super) struct TagControls {
     field: Retained<NSComboBox>,
     add: Retained<NSButton>,
     remove: Retained<NSButton>,
-    _targets: [Retained<ActionTarget>; 4],
+    replace: Retained<NSButton>,
+    _targets: [Retained<ActionTarget>; 5],
 }
 
 impl TagControls {
@@ -77,14 +78,14 @@ impl TagControls {
         untagged.setAutoresizingMask(pin);
         content.addSubview(&untagged);
 
-        let button = |msg, present| {
+        let button = |msg, action: fn(&Rc<State>)| {
             let state = slot.clone();
             let target = ActionTarget::new(mtm, move |_| {
                 if let Some(s) = state.borrow().upgrade() {
-                    s.apply_tag(present);
+                    action(&s);
                 }
             });
-            // SAFETY: both button targets are retained in _targets.
+            // SAFETY: all button targets are retained in _targets.
             let button = unsafe {
                 NSButton::buttonWithTitle_target_action(
                     &NSString::from_str(tr(msg)),
@@ -97,10 +98,13 @@ impl TagControls {
             button.setAutoresizingMask(pin | NSAutoresizingMaskOptions::ViewMinXMargin);
             (button, target)
         };
-        let (add, add_target) = button(Msg::HistoryAddTag, true);
-        let (remove, remove_target) = button(Msg::HistoryRemoveTag, false);
+        let (add, add_target) = button(Msg::HistoryAddTag, |s| s.apply_tag(true));
+        let (remove, remove_target) = button(Msg::HistoryRemoveTag, |s| s.apply_tag(false));
+        let (replace, replace_target) = button(Msg::HistoryReplaceTag, State::replace_tag);
         let mut right = width - PAD;
-        for (button, title) in [(&remove, Msg::HistoryRemoveTag), (&add, Msg::HistoryAddTag)] {
+        for (button, title) in
+            [(&replace, Msg::HistoryReplaceTag), (&remove, Msg::HistoryRemoveTag), (&add, Msg::HistoryAddTag)]
+        {
             let w = localized_button_width(button, title).max(90.0);
             right -= w;
             button.setFrame(cg_rect(Rect::new(right, bottom + 4.0, w, 30.0)));
@@ -116,6 +120,7 @@ impl TagControls {
         content.addSubview(&field);
         content.addSubview(&add);
         content.addSubview(&remove);
+        content.addSubview(&replace);
         let controls = Self {
             filter,
             untagged,
@@ -124,18 +129,21 @@ impl TagControls {
             field,
             add,
             remove,
-            _targets: [filter_target, untagged_target, add_target, remove_target],
+            replace,
+            _targets: [filter_target, untagged_target, add_target, remove_target, replace_target],
         };
         controls.set_labels();
         controls.filter.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryAllTags)));
-        controls.set_editable(false, false);
+        controls.set_editable(false);
         (controls, min_width)
     }
 
-    pub(super) fn set_editable(&self, loaded: bool, has_selection: bool) {
+    pub(super) fn set_editable(&self, loaded: bool) {
+        // Keep empty-state guidance reachable even with no matches or checks.
         self.field.setEnabled(loaded);
         self.add.setEnabled(loaded);
-        self.remove.setEnabled(loaded && has_selection);
+        self.remove.setEnabled(loaded);
+        self.replace.setEnabled(loaded);
     }
 
     pub(super) fn follow_change(&self, change: &TagChange) {
@@ -164,7 +172,11 @@ impl TagControls {
         let help = NSString::from_str(tr(Msg::HistoryTagHelp));
         self.field.setAccessibilityHelp(Some(&help));
         self.field.setToolTip(Some(&help));
-        for (button, title) in [(&self.add, Msg::HistoryAddTag), (&self.remove, Msg::HistoryRemoveTag)] {
+        for (button, title) in [
+            (&self.add, Msg::HistoryAddTag),
+            (&self.remove, Msg::HistoryRemoveTag),
+            (&self.replace, Msg::HistoryReplaceTag),
+        ] {
             button.setTitle(&NSString::from_str(tr(title)));
             button.setToolTip(Some(&help));
             button.setAccessibilityHelp(Some(&help));
@@ -192,7 +204,15 @@ impl TagControls {
             return;
         }
         self.can_manage.set(can_manage);
-        let draft = self.field.stringValue();
+        let mut draft = self.field.stringValue().to_string();
+        // A vanished literal must not turn into a different tag on a repeat
+        // click. Leave ordinary drafts (including newly typed padding) alone.
+        if draft != draft.trim()
+            && self.names.borrow().binary_search(&draft).is_ok()
+            && names.binary_search(&draft).is_err()
+        {
+            draft.clear();
+        }
         self.field.removeAllItems();
         self.filter.removeAllItems();
         self.filter.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryAllTags)));
@@ -205,7 +225,7 @@ impl TagControls {
             // SAFETY: the editable combo accepts NSString values and retains them.
             unsafe { self.field.addItemWithObjectValue(&NSString::from_str(name)) };
         }
-        self.field.setStringValue(&draft);
+        self.field.setStringValue(&NSString::from_str(&draft));
         self.filter.selectItemAtIndex(selected);
         self.filter.setEnabled(!names.is_empty());
         *self.names.borrow_mut() = names;
@@ -236,7 +256,7 @@ impl State {
             let Some(name) = self.tags.names.borrow().get(index - 1 - commands.len()).cloned() else { return };
             Some(name)
         };
-        self.search.borrow_mut().set_tag_filter(name.as_deref());
+        self.search.borrow_mut().select_tag_filter(name.as_deref());
         self.tags.sync(&self.search.borrow());
         self.tags.field.setStringValue(&NSString::from_str(name.as_deref().unwrap_or_default()));
         self.limit.set(PAGE);
@@ -259,6 +279,18 @@ impl State {
         source
     }
 
+    fn tag_destination(&self, names: &[String]) -> Retained<NSComboBox> {
+        let field = NSComboBox::initWithFrame(NSComboBox::alloc(self.mtm), cg_rect(Rect::new(0.0, 2.0, 340.0, 26.0)));
+        let hint = NSString::from_str(tr(Msg::HistoryTagDestination));
+        field.setPlaceholderString(Some(&hint));
+        field.setAccessibilityLabel(Some(&hint));
+        for name in names {
+            // SAFETY: the combo box retains each NSString value.
+            unsafe { field.addItemWithObjectValue(&NSString::from_str(name)) };
+        }
+        field
+    }
+
     fn rename_tag(&self) {
         // No search or menu borrow may span either modal alert.
         let names = self.search.borrow().library_tags();
@@ -271,14 +303,7 @@ impl State {
         alert.setInformativeText(&NSString::from_str(tr(Msg::HistoryRenameTagHelp)));
         let form = NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, 0.0, 340.0, 68.0)));
         let source = self.tag_source(&names, Msg::HistoryTagSource, 36.0);
-        let field = NSComboBox::initWithFrame(NSComboBox::alloc(mtm), cg_rect(Rect::new(0.0, 2.0, 340.0, 26.0)));
-        let hint = NSString::from_str(tr(Msg::HistoryTagDestination));
-        field.setPlaceholderString(Some(&hint));
-        field.setAccessibilityLabel(Some(&hint));
-        for name in &names {
-            // SAFETY: the combo box retains each NSString value.
-            unsafe { field.addItemWithObjectValue(&NSString::from_str(name)) };
-        }
+        let field = self.tag_destination(&names);
         form.addSubview(&source);
         form.addSubview(&field);
         alert.setAccessoryView(Some(&form));
@@ -338,37 +363,83 @@ impl State {
         alert.runModal() == NSAlertSecondButtonReturn
     }
 
-    fn apply_tag(self: &Rc<Self>, present: bool) {
-        if self.loading.get() {
-            return;
+    fn choose_replacement(&self, from: &str) -> Option<String> {
+        let mut names = self.search.borrow().library_tags();
+        names.retain(|name| name != from);
+        let field = self.tag_destination(&names);
+        let alert = NSAlert::new(self.mtm);
+        alert.setMessageText(&NSString::from_str(&trf(Msg::HistoryReplaceTagTitle, &[&from])));
+        alert.setInformativeText(&NSString::from_str(tr(Msg::HistoryReplaceTagHelp)));
+        alert.setAccessoryView(Some(&field));
+        alert.window().setInitialFirstResponder(Some(&field));
+        alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryConfirmReplaceTag)));
+        alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
+        while alert.runModal() == NSAlertFirstButtonReturn {
+            let draft = field.stringValue().to_string();
+            match replacement_name(from, &draft) {
+                Ok(to) => return Some(to.to_owned()),
+                Err(error) => alert.setInformativeText(&NSString::from_str(tr(error))),
+            }
         }
-        if present {
-            // A relative date filter can expire between refreshes.
-            self.refresh_overview();
-            if self.search.borrow().is_empty() {
-                return self.emit(HistoryAction::TagHint(Msg::HistoryTagNoMatches));
-            }
-            if self.search.borrow().selected().is_empty() {
-                return self.emit(HistoryAction::TagHint(Msg::HistoryTagNone));
-            }
+        None
+    }
+
+    fn checked_tag(self: &Rc<Self>, adding: bool) -> Option<(String, Vec<PathBuf>)> {
+        if self.loading.get() {
+            return None;
+        }
+        let hint = |add, edit| {
+            self.emit(HistoryAction::TagHint(if adding { add } else { edit }));
+            None
+        };
+        // A relative date filter can expire between refreshes.
+        self.refresh_overview();
+        if self.search.borrow().is_empty() {
+            return hint(Msg::HistoryTagNoMatches, Msg::HistoryTagEditNoMatches);
+        }
+        if self.search.borrow().selected().is_empty() {
+            return hint(Msg::HistoryTagNone, Msg::HistoryTagEditNone);
         }
         let input = self.tags.field.stringValue().to_string();
-        let name = input.trim();
-        if name.is_empty() {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
             // SAFETY: the field belongs to this window and is still alive.
             unsafe { self.tags.field.selectText(None) };
-            if present {
-                self.emit(HistoryAction::TagHint(Msg::HistoryTagEmpty));
-            }
-            return;
+            return hint(Msg::HistoryTagEmpty, Msg::HistoryTagEditEmpty);
         }
-        let paths = if present { self.search.borrow().selected_paths_missing_tag(name) } else { self.selected_paths() };
-        if !paths.is_empty() {
-            self.emit(HistoryAction::SetTag { paths, name: name.to_owned(), present });
-        } else if present {
-            self.emit(HistoryAction::TagHint(Msg::HistoryTagUnchanged));
+        // Prefer an exact source offered by the picker over a similarly
+        // spelled tag. Only free-form input should need trimming.
+        let name = if !adding && input != trimmed && self.tags.names.borrow().binary_search(&input).is_ok() {
+            input.as_str()
+        } else {
+            trimmed
+        };
+        let paths = if adding {
+            self.search.borrow().selected_paths_missing_tag(name)
+        } else {
+            self.search.borrow().selected_paths_with_tag(name)
+        };
+        if paths.is_empty() {
+            return hint(Msg::HistoryTagUnchanged, Msg::HistoryTagNotPresent);
         }
+        Some((name.to_owned(), paths))
     }
+
+    fn apply_tag(self: &Rc<Self>, present: bool) {
+        let Some((name, paths)) = self.checked_tag(present) else { return };
+        self.emit(HistoryAction::SetTag { paths, name, present });
+    }
+
+    fn replace_tag(self: &Rc<Self>) {
+        // Freeze the filtered selection before entering AppKit's nested event loop.
+        let Some((from, paths)) = self.checked_tag(false) else { return };
+        let Some(to) = self.choose_replacement(&from) else { return };
+        self.emit(HistoryAction::ReplaceTag { paths, from, to });
+    }
+}
+
+fn replacement_name<'a>(from: &str, draft: &'a str) -> Result<&'a str, Msg> {
+    tag_name(draft).ok().filter(|&name| name != from).ok_or(Msg::HistoryTagInvalid)
 }
 
 fn rename_action(
@@ -377,7 +448,7 @@ fn rename_action(
     draft: &str,
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<Option<HistoryAction>, Msg> {
-    let to = tag_name(draft).ok().filter(|&name| name != from).ok_or(Msg::HistoryTagInvalid)?;
+    let to = replacement_name(from, draft)?;
     let merge = names.binary_search_by(|s| s.as_str().cmp(to)).is_ok();
     if merge && !confirm(to) {
         return Ok(None);

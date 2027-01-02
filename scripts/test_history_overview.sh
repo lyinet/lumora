@@ -39,12 +39,12 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     sed -n '/^struct VersionedIndex {/,/^}/p; /^type SharedIndex = /p; /^impl VersionedIndex {/,/^}/p' "$flow"
     sed -n '/^enum OcrUpdate {/,/^}/p; /^enum PreferenceEdit {/,/^}/p' "$flow"
     sed -n '/^fn local_capture_dates(/,/^}/p' "$flow"
-    sed -n '/^fn tag_commands(/,/^}/p; /^fn rename_action(/,/^}/p' "$tags"
+    sed -n '/^fn tag_commands(/,/^}/p; /^fn replacement_name</,/^}/p; /^fn rename_action(/,/^}/p' "$tags"
     echo 'impl TagControls {'
     methods "$tags" set_editable sync relabel set_labels update_menu follow_change | sed 's/pub(super) fn/fn/'
     echo '}'
     echo 'impl State {'
-    methods "$tags" choose_tag update_untagged delete_tag apply_tag
+    methods "$tags" choose_tag update_untagged delete_tag checked_tag apply_tag replace_tag
     methods "$saved" saved_filter_action
     methods "$window" select_time_range configure_time_range configure_sort update_sort sync_reset_controls
     methods "$window" update_status update_tag_status update_ocr_length sync_status
