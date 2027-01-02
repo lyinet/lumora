@@ -3,7 +3,7 @@
 
 mod fast_png;
 mod long_png;
-pub use long_png::{write_collage_png, write_long_png};
+pub use long_png::{write_collage_png, write_long_png, write_watermark_png};
 
 use std::path::Path;
 

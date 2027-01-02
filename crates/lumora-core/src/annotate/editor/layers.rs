@@ -1,7 +1,7 @@
 //! Layer management addresses stable annotation IDs, never row positions.
 //! Changing metadata, moving one item and deleting a group are each one
 //! normal document edit, so undo, redo and version replay share the same path.
-use super::{AnnotationId, Editor, Effect};
+use super::{AnnotationId, Arrangement, Editor, Effect};
 use crate::annotate::{Command, LayerState};
 use std::collections::HashSet;
 
@@ -13,6 +13,7 @@ pub enum LayerAction {
     Raise(AnnotationId),
     Lower(AnnotationId),
     Delete(Vec<AnnotationId>),
+    Arrange(Arrangement, Vec<AnnotationId>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub enum LayerError {
     Missing,
     Locked,
     InvalidName,
+    Hidden,
+    TooFew,
 }
 
 impl Editor {
@@ -30,6 +33,7 @@ impl Editor {
             return Err(LayerError::Busy);
         }
         let changed = match action {
+            Arrange(op, ids) => self.arrange(op, ids)?,
             Delete(ids) => {
                 // Validate the entire selection before deleting anything.
                 // Top first keeps every remaining index valid in both directions.

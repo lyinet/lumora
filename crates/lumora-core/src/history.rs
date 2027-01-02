@@ -64,6 +64,7 @@ mod statistics;
 pub use statistics::LibraryStatistics;
 mod text;
 mod thumbnails;
+pub mod watermark;
 pub use browse::{
     HistoryDay, HistoryFilterCounts, HistoryOcrLength, HistoryOverview, HistorySearch, HistorySort, HistoryStats,
     HistoryStatus, HistoryTagStatus, HistoryTimeRange, TagChange, ThumbnailCache,

@@ -527,7 +527,24 @@ messages! {
     LayersRename => "Rename…", "重命名…", "重新命名…";
     LayersRenameHelp => "Enter a name for {0}. Leave it blank to restore the default name.", "为「{0}」输入名称。留空可恢复默认名称。", "為「{0}」輸入名稱。留空可還原預設名稱。";
     LayersInvalid => "Use a single line of up to {0} characters.", "请输入不超过 {0} 个字符的单行名称。", "請輸入不超過 {0} 個字元的單行名稱。";
-    LayersCheck => "Mark for deletion", "勾选以删除", "勾選以刪除";
+    LayersCheck => "Select for arrangement or deletion", "勾选以排列或删除", "勾選以排列或刪除";
+    ArrangeHelp => "Check visible, unlocked layers across pages. Align two or more to their combined bounds, or space three or more evenly between the outer layers.", "跨页勾选可见且未锁定的图层。至少两层按整体边界对齐，至少三层可固定两端并等距分布。", "跨頁勾選可見且未鎖定的圖層。至少兩層按整體邊界對齊，至少三層可固定兩端並等距分佈。";
+    ArrangeLeft => "Align Left", "左对齐", "靠左對齊";
+    ArrangeCenterX => "Center Horiz.", "水平居中", "水平置中";
+    ArrangeRight => "Align Right", "右对齐", "靠右對齊";
+    ArrangeTop => "Align Top", "顶部对齐", "靠上對齊";
+    ArrangeCenterY => "Center Vert.", "垂直居中", "垂直置中";
+    ArrangeBottom => "Align Bottom", "底部对齐", "靠下對齊";
+    ArrangeSpaceX => "Space Horiz.", "水平等距分布", "水平等距分佈";
+    ArrangeSpaceY => "Space Vert.", "垂直等距分布", "垂直等距分佈";
+    ArrangeSnap => "Snap Checked", "勾选项吸附到网格", "勾選項吸附至格線";
+    ArrangeSelection => "Check at least one visible, unlocked layer to snap, two to align or three to distribute.", "请勾选可见且未锁定的图层。吸附至少一层，对齐至少两层，分布至少三层。", "請勾選可見且未鎖定的圖層。吸附至少一層，對齊至少兩層，分佈至少三層。";
+    GridOn => "Grid Snap On ✓", "网格吸附已开启 ✓", "格線吸附已開啟 ✓";
+    GridOff => "Grid Snap Off", "网格吸附已关闭", "格線吸附已關閉";
+    GridSpacing => "Spacing…", "设置间距…", "設定間距…";
+    GridValue => "{0} pt", "{0} 点", "{0} 點";
+    GridHelp => "Enter a whole number from 1 to {0} in document points. Grid snapping applies to drawing and dragging in this editor. Snap Checked works even when automatic snapping is off.", "请输入 1 到 {0} 之间的整数，单位为文档点。网格吸附适用于当前编辑器的绘制与拖动，关闭自动吸附后仍可手动吸附勾选项。", "請輸入 1 到 {0} 之間的整數，單位為文件點。格線吸附適用於目前編輯器的繪製與拖曳，關閉自動吸附後仍可手動吸附勾選項。";
+    GridInvalid => "Invalid spacing.", "间距无效。", "間距無效。";
     LayersDelete => "Delete Checked…", "删除勾选图层…", "刪除勾選圖層…";
     LayersSelect => "Check one or more unlocked layers to delete.", "请勾选一个或多个未锁定图层进行删除。", "請勾選一個或多個未鎖定圖層進行刪除。";
     LayersConfirm => "Delete the checked layers across all pages ({0})? You can undo this as one edit.", "删除所有页面勾选的 {0} 个图层？可以一次撤销。", "刪除所有頁面勾選的 {0} 個圖層？可以一次復原。";
@@ -1070,6 +1087,42 @@ messages! {
     HistoryPaletteRead => "Palettes unavailable. You can still pick, compare and copy colors.", "配色板不可用，仍可取色、比较和复制色值。", "調色盤無法使用，仍可取色、比較及複製色值。";
     HistoryPaletteConflict => "Palettes changed on disk. Reopen the picker to reload them.", "配色板文件已变更，请重新打开取色面板加载。", "調色盤檔案已變更，請重新開啟取色面板載入。";
     HistoryPaletteWrite => "Couldn’t save palette changes. Your previous colors are intact.", "无法保存配色板更改，已保留原有颜色。", "無法儲存調色盤變更，已保留原有顏色。";
+    HistoryWatermark => "Batch Watermark…", "批量水印…", "批次浮水印…";
+    WatermarkSelect => "Check 1–{0} PNG screenshots in History.", "请在历史库勾选 1–{0} 张 PNG 截图。", "請在歷史庫勾選 1–{0} 張 PNG 截圖。";
+    WatermarkHelp => "Use one line of text. Margins apply to the chosen edges. The next step previews one screenshot and lists every checked item.", "请输入单行文字，边距从所选边缘计算。下一步将预览一张截图，并列出全部勾选项。", "請輸入單行文字，邊距從所選邊緣計算。下一步將預覽一張截圖，並列出全部勾選項目。";
+    WatermarkText => "Watermark text", "水印文字", "浮水印文字";
+    WatermarkPosition => "Position", "位置", "位置";
+    WatermarkOpacity => "Opacity (1–100%)", "不透明度 (1–100%)", "不透明度 (1–100%)";
+    WatermarkFont => "Font size (6–256 px)", "字号 (6–256 像素)", "字級 (6–256 像素)";
+    WatermarkMargin => "Margin (0–4096 px)", "边距 (0–4096 像素)", "邊距 (0–4096 像素)";
+    WatermarkTL => "↖ Top left", "↖ 左上", "↖ 左上";
+    WatermarkTC => "↑ Top center", "↑ 顶部居中", "↑ 上方置中";
+    WatermarkTR => "↗ Top right", "↗ 右上", "↗ 右上";
+    WatermarkML => "← Middle left", "← 左侧居中", "← 左側置中";
+    WatermarkMC => "· Center", "· 正中", "· 正中";
+    WatermarkMR => "→ Middle right", "→ 右侧居中", "→ 右側置中";
+    WatermarkBL => "↙ Bottom left", "↙ 左下", "↙ 左下";
+    WatermarkBC => "↓ Bottom center", "↓ 底部居中", "↓ 下方置中";
+    WatermarkBR => "↘ Bottom right", "↘ 右下", "↘ 右下";
+    WatermarkInvalidText => "Enter a single line of 1–{0} visible characters.", "请输入 1–{0} 个可见字符的单行文字。", "請輸入 1–{0} 個可見字元的單行文字。";
+    WatermarkInvalid => "Check this field — {0}", "请检查「{0}」", "請檢查「{0}」";
+    WatermarkRender => "Couldn’t render the watermark. Try shorter text or a smaller font.", "无法绘制水印，请缩短文字或减小字号。", "無法繪製浮水印，請縮短文字或縮小字級。";
+    WatermarkPreview => "Preview and Review", "预览并核对清单", "預覽並核對清單";
+    WatermarkNoMatches => "No screenshots are ready to preview. Check the reason for each file below. If the text doesn’t fit, reduce the font size or margin.", "没有可预览的截图。请查看下方各项原因。若文字超出图像范围，请减小字号或边距。", "沒有可預覽的截圖。請查看下方各項原因。若文字超出圖片範圍，請縮小字級或邊距。";
+    WatermarkReview => "Ready · {0} of {1}. The preview shows the first ready screenshot. Ready items will be added to History as new PNGs. Originals stay unchanged.", "命中 {0}/{1} 项。预览显示首张命中截图，仅将命中项另存为新 PNG 并加入历史库。原图保持不变。", "符合 {0}/{1} 項。預覽顯示首張符合的截圖，僅將符合項目另存為新 PNG 並加入歷史庫。原圖保持不變。";
+    WatermarkReady => "Ready · x {0}, y {1} px", "命中 · x {0}，y {1} 像素", "符合 · x {0}，y {1} 像素";
+    WatermarkUnsupported => "Requires a PNG screenshot", "需要 PNG 截图", "需要 PNG 截圖";
+    WatermarkFit => "Text or margin exceeds the image", "文字或边距超出图像范围", "文字或邊距超出圖片範圍";
+    WatermarkChanged => "Missing or changed source or history entry", "源图或历史条目缺失或已变更", "來源圖片或歷史項目遺失或已變更";
+    WatermarkDecode => "Couldn’t decode PNG", "无法解码 PNG", "無法解碼 PNG";
+    WatermarkSize => "Image too large", "图像过大", "圖片過大";
+    WatermarkWrite => "Couldn’t save copy or history entry", "无法保存副本或历史条目", "無法儲存副本或歷史項目";
+    WatermarkFailed => "Failed · {0}", "失败 · {0}", "失敗 · {0}";
+    WatermarkCreate => "Create Copies…", "生成副本…", "建立副本…";
+    WatermarkChoose => "Choose a folder for the new watermarked PNGs", "选择保存新水印 PNG 的文件夹", "選擇儲存新浮水印 PNG 的資料夾";
+    WatermarkBack => "Edit Watermark", "修改水印", "編輯浮水印";
+    WatermarkSaved => "Added to History · {0}", "已入库 · {0}", "已加入歷史庫 · {0}";
+    WatermarkReport => "Added to History · {0} of {1}", "已入库 {0}/{1} 项", "已加入歷史庫 {0}/{1} 項";
     HistoryCollage => "Compare Screenshots…", "多图拼版对比…", "多圖拼版對比…";
     HistoryCollageHelp => "Screenshots stay at their original size. Choose titles and check the preview for shortened text. The exported PNG is added to History.", "截图保留原尺寸。可逐格设置标题，请在预览中检查过长的标题是否被省略。导出的 PNG 会加入历史库。", "截圖保留原始尺寸。可逐格設定標題，請在預覽中檢查過長的標題是否被省略。匯出的 PNG 會加入歷史庫。";
     HistoryCollageLayout => "Layout", "布局", "版面配置";
@@ -1269,7 +1322,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Pick colors, manage palettes, compare or stitch screenshots, redact batches, group similar screenshots, review OCR words, translate OCR text offline, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "取色、管理配色板、多图拼版对比、拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、离线翻译 OCR 文字、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "取色、管理調色盤、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、離線翻譯 OCR 文字、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Pick colors, manage palettes, watermark, compare or stitch screenshots, redact batches, group similar screenshots, review OCR words, translate OCR text offline, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "取色、管理配色板、批量水印、多图拼版对比、拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、离线翻译 OCR 文字、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "取色、管理調色盤、批次浮水印、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、離線翻譯 OCR 文字、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1729,6 +1782,8 @@ mod tests {
         for (key, count) in [
             (Msg::TemplateConflict, 1),
             (Msg::LayersRange, 3),
+            (Msg::GridValue, 1),
+            (Msg::GridHelp, 1),
             (Msg::LayersRenameHelp, 1),
             (Msg::LayersInvalid, 1),
             (Msg::LayersConfirm, 1),
@@ -1741,6 +1796,14 @@ mod tests {
             (Msg::HistoryPaletteNameInvalid, 1),
             (Msg::HistoryPaletteLimit, 1),
             (Msg::HistoryPaletteColorLimit, 1),
+            (Msg::WatermarkSelect, 1),
+            (Msg::WatermarkInvalidText, 1),
+            (Msg::WatermarkInvalid, 1),
+            (Msg::WatermarkReview, 2),
+            (Msg::WatermarkReady, 2),
+            (Msg::WatermarkFailed, 1),
+            (Msg::WatermarkSaved, 1),
+            (Msg::WatermarkReport, 2),
             (Msg::HistoryCollageInvalidTitle, 2),
             (Msg::HistoryCollagePreview, 2),
             (Msg::HistoryLongSelect, 1),

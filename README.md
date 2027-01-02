@@ -113,6 +113,14 @@ Lumora stores rules for up to 64 albums in `smart-albums.json` beside the histor
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
 
+### Batch watermark
+
+In Capture History (⌥⇧H), check up to 64 PNG screenshots across pages. Choose **Organize… → Batch Watermark…**. Enter a single line of up to 120 characters, choose one of nine positions, then set opacity (1–100%), font size (6–256 px) and margin (0–4096 px).
+
+**Preview and Review** shows the first matching screenshot and each file’s status. Use **Edit Watermark** to adjust the settings. Choose **Create Copies…** and a destination folder to save the matches as new PNGs in History. Originals stay intact. Each result lists its source and either the new filename or the reason it failed.
+
+The preview lists the top-left pixel of the watermark as x and y, measured from the top left of each screenshot. Centering ignores the margin on that axis. If no image fits, reduce the font size or margin. A failed file does not block the others. For example, a copy of `demo.png` is named `demo-wm-1.png`. If that name is taken, Lumora tries the next number.
+
 ### Compare screenshots
 
 In Capture History (⌥⇧H), check 2–9 PNG screenshots across any pages and choose **Organize… → Compare Screenshots…**. Choose **Grid**, **Horizontal** or **Vertical**, set the gap in pixels and enter a background color such as `#FFFFFF`. For each cell, choose **Filename**, **Custom** or **No title**. The live preview shows the output dimensions and any shortened titles.
@@ -292,6 +300,16 @@ In the editor toolbar, click **Annotation Layers…** beside the clock. The fron
 2. **Lock** protects a layer from canvas edits, renaming, moving and deletion. You can still change its visibility. Choose **Unlock** to edit it. Use ↑ or ↓ to move one position. **Rename…** accepts a single line of up to 64 characters. Clear the name to restore its default.
 3. Check unlocked layers across pages, choose **Delete Checked…**, then confirm with **Delete Layers**. Press **⌘Z** once to undo the whole deletion. **Done** closes the list.
 4. Press **⌘S** with editable document saving enabled. Reopening the `.lumora` document restores names, order, visibility and locks. **Annotation Versions…** shows hidden and locked counts when applicable. **Restore Version** brings back that version’s layers and crop.
+
+### Align, distribute and snap
+
+Check visible, unlocked layers across pages. Unchecked layers stay in place. If a checked layer is hidden, show it or uncheck it before arranging.
+
+- Check at least two layers. **Align Left**, **Center Horiz.** and **Align Right** use the combined width. **Align Top**, **Center Vert.** and **Align Bottom** use the combined height.
+- Check at least three layers. **Space Horiz.** or **Space Vert.** keeps the two end layers fixed and makes the gaps between edges equal, even for different sizes.
+- **Snap Checked** moves one or more layers to the nearest grid points. It works with automatic snapping off. Close the list with **Done** and press **⌘Z** once to undo the last arrangement.
+
+Each editor starts with **Grid Snap Off**. Click it to switch to **Grid Snap On ✓**. Set **Spacing…** to 1–512 document points (default 8). The grid starts at the top left of the uncropped image. Drawing and dragging snap to it. Freehand samples, cropping, alignment and distribution keep their exact coordinates. Changing the grid settings leaves existing layers in place.
 
 [繁體中文操作指南](docs/history-keyboard.md#繁體中文)
 

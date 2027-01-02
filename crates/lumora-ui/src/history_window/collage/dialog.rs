@@ -1,3 +1,4 @@
+use super::super::image_controls::{field, label};
 use super::*;
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSControlTextEditingDelegate, NSTextFieldDelegate};
 
@@ -96,24 +97,6 @@ define_class!(
         }
     }
 );
-
-fn label(mtm: MainThreadMarker, view: &NSView, frame: Rect, text: &str) -> Retained<NSTextField> {
-    let title = NSString::from_str(text);
-    let field = NSTextField::labelWithString(&title, mtm);
-    field.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
-    field.setToolTip(Some(&title));
-    field.setFrame(cg_rect(frame));
-    view.addSubview(&field);
-    field
-}
-
-fn field(mtm: MainThreadMarker, view: &NSView, frame: Rect, hint: &str, value: &str) -> Retained<NSTextField> {
-    let input = NSTextField::textFieldWithString(&NSString::from_str(value), mtm);
-    input.setFrame(cg_rect(frame));
-    input.setAccessibilityLabel(Some(&NSString::from_str(hint)));
-    view.addSubview(&input);
-    input
-}
 
 fn menu(mtm: MainThreadMarker, view: &NSView, frame: Rect, hint: &str, choices: &[Msg]) -> Retained<NSPopUpButton> {
     let menu = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), cg_rect(frame), false);

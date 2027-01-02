@@ -293,6 +293,7 @@ impl State {
             | HistoryAction::RenameScreenshots(_)
             | HistoryAction::UndoRename
             | HistoryAction::PickColors(_)
+            | HistoryAction::WatermarkScreenshots(_)
             | HistoryAction::CompareScreenshots(_)
             | HistoryAction::StitchScreenshots(_)
             | HistoryAction::MaskScreenshots(_)

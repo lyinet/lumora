@@ -19,6 +19,7 @@ pub mod batch_templates;
 mod calendar;
 pub mod collage;
 pub mod duplicates;
+mod image_controls;
 pub mod integrity;
 mod keyboard;
 pub mod long_image;
@@ -34,6 +35,7 @@ pub mod rename;
 mod saved_filters;
 pub mod statistics;
 mod tags;
+pub mod watermark;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};

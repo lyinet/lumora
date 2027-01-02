@@ -275,6 +275,7 @@ pub enum HistoryAction {
     RenameHint(lumora_core::i18n::Msg),
     UndoRename,
     PickColors(Option<std::path::PathBuf>),
+    WatermarkScreenshots(Option<lumora_core::history::watermark::Selection>),
     CompareScreenshots(Option<lumora_core::history::collage::Selection>),
     StitchScreenshots(Option<lumora_core::history::long_image::Selection>),
     MaskScreenshots(Option<lumora_core::history::mask::Selection>),

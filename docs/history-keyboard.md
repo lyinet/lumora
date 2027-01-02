@@ -12,6 +12,18 @@ Use spaces or `AND` to require every keyword. Separate alternatives with `OR`. F
 
 Click **Copy Text** below a screenshot or a standalone document to copy plain text with line breaks. If the text is missing or may be truncated, Lumora recognizes the saved image again. History keeps up to 20,000 characters per item in the local `history.json` index. Recordings have no Copy Text action.
 
+**Arrange annotations**  In the editor, open **Annotation Layers…** and check visible, unlocked layers across pages. Unchecked layers stay in place. If a checked layer is hidden, show it or uncheck it before arranging.
+
+- Check at least two layers. **Align Left**, **Center Horiz.** and **Align Right** use the combined width. **Align Top**, **Center Vert.** and **Align Bottom** use the combined height.
+- Check at least three layers. **Space Horiz.** or **Space Vert.** keeps the two end layers fixed and makes the gaps between edges equal, even for different sizes.
+- **Snap Checked** moves one or more layers to the nearest grid points. It works with automatic snapping off. Close the list with **Done** and press **⌘Z** once to undo the last arrangement.
+
+Each editor starts with **Grid Snap Off**. Click it to switch to **Grid Snap On ✓**. Set **Spacing…** to 1–512 document points (default 8). The grid starts at the top left of the uncropped image. Drawing and dragging snap to it. Freehand samples, cropping, alignment and distribution keep their exact coordinates. Changing the grid settings leaves existing layers in place.
+
+**Batch watermark**  Press **Space** to check up to 64 PNG screenshots across pages. Choose **Organize… → Batch Watermark…**. Enter up to 120 characters on one line. Choose a position in the 3 × 3 grid, opacity (1–100%), font size (6–256 px) and margin (0–4096 px). **Preview and Review** shows the first match and the full list. **Edit Watermark** returns to settings. **Create Copies…** opens the folder picker. Confirm to add new PNGs to History. Check each row for the new filename or a failure reason. Originals stay intact.
+
+The preview lists the top-left pixel of the watermark as x and y, measured from the top left of each screenshot. Centering ignores the margin on that axis. If no image fits, reduce the font size or margin. A failed file does not block the others. For example, a copy of `demo.png` is named `demo-wm-1.png`. If that name is taken, Lumora tries the next number.
+
 **Compare screenshots**  Press **Space** to check 2–9 PNG screenshots. Choose **Organize… → Compare Screenshots…**. The filtered list determines the order across pages. **Grid** uses two columns for 2–4 images and three for 5–9. **Horizontal** and **Vertical** use one row or column. Images stay centered at original size. **Gap (px)** accepts 0–4096 (default 16). **Background** takes `#RRGGBB` (default `#FFFFFF`).
 
 Each cell starts with **Filename**. Choose **No title** or **Custom** for a single line of 1–120 characters. Long titles may be shortened in the middle. Check the live preview and pixel dimensions, then choose **Export PNG…** with an unused name. The new image joins History. Missing, replaced or unverifiable files are listed by position and name. Refresh History and select again. No cell is silently dropped.
@@ -78,6 +90,18 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 点按截图或独立文档下方的**复制文字**，可复制保留换行的纯文本。若缺少识别结果或文字可能被截断，Lumora 会重新识别已保存的图像。本地 `history.json` 索引每项最多保存 20,000 个字符。录屏不提供复制文字操作。
 
+**排列标注**  在编辑器打开**标注图层…**，跨页勾选可见、未锁定的图层。未勾选的图层保持原位。勾选项中有隐藏图层时，先显示它或取消勾选。
+
+- 勾选至少两层。**左对齐**、**水平居中**和**右对齐**以整体宽度为准。**顶部对齐**、**垂直居中**和**底部对齐**以整体高度为准。
+- 勾选至少三层。**水平等距分布**或**垂直等距分布**固定两端，即使形状大小不同，相邻边缘的间隙也会相等。
+- **勾选项吸附到网格**将一层或多层移到最近的网格点，关闭自动吸附后仍可使用。点**完成**关闭列表，按一次 **⌘Z** 可撤销上一次排列。
+
+每个编辑器初始显示**网格吸附已关闭**，点击切换到**网格吸附已开启 ✓**。点**设置间距…**可选 1–512 个文档点，默认 8 点。绘制与拖动以未裁剪图像左上角为网格原点。自由笔画采样、裁剪、对齐和分布均保留精确坐标。修改网格设置不会移动已有图层。
+
+**批量水印**  用**空格**跨页勾选最多 64 张 PNG 截图，选择**批量整理… → 批量水印…**。输入不超过 120 个字符的单行文字，选定九宫格位置，设置不透明度（1–100%）、字号（6–256 像素）和边距（0–4096 像素）。点**预览并核对清单**查看首张命中截图和完整清单。点**修改水印**返回调整。点**生成副本…**并确认目标文件夹后，新 PNG 会加入历史库。原图保持不变，逐项查看新文件名或失败原因。
+
+清单中的 x、y 是水印左上角相对每张截图左上角的像素坐标。居中的方向不使用边距。若没有截图能容纳水印，请减小字号或边距。单项失败不影响其他项。例如，`demo.png` 的副本名为 `demo-wm-1.png`，遇到重名时顺延编号。
+
 **多图拼版对比**  用**空格**勾选 2–9 张 PNG 截图，选择**批量整理… → 多图拼版对比…**。跨页顺序跟随筛选列表。**网格**在 2–4 张时排两列，5–9 张时排三列。**横排**和**竖排**分别为一行和一列。原图按原尺寸居中。**间距 (px)** 可设为 0–4096，默认 16。**背景色**使用 `#RRGGBB`，默认 `#FFFFFF`。
 
 每格默认显示**文件名**，也可选**无标题**或**自定义**。自定义标题为 1–120 个字符的单行文字，过长时可能省略中间部分。确认实时预览和像素尺寸后，点**导出 PNG…** 并选择未占用的名称。新图会加入历史库。若源图缺失、被替换或无法核验，面板会按格号和文件名列出问题并停止导出。请刷新历史库后重新勾选。
@@ -141,6 +165,18 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 以空格分隔關鍵字，每個詞可比對檔名、截圖時記錄的視窗標題、自訂標題、備註、標籤或 OCR 全文。清空搜尋會保留其他篩選。勾選**僅搜尋文字**後，所有關鍵字都須在辨識文字中出現。搜尋欄留空可列出有文字的影像。切換此選項會清除選取，背景辨識完成後會自動顯示新符合的項目。
 
 按一下截圖或獨立文件下方的**複製文字**，即可複製保留換行的純文字。若缺少辨識結果或文字可能遭到截斷，Lumora 會重新辨識已儲存的影像。本機 `history.json` 索引每個項目最多儲存 20,000 個字元。錄影不提供複製文字操作。
+
+**排列標註**  在編輯器開啟**標註圖層…**，跨頁勾選可見、未鎖定的圖層。未勾選的圖層保持原位。若勾選項目中有隱藏圖層，請先顯示該圖層或取消勾選。
+
+- 勾選至少兩層。**靠左對齊**、**水平置中**與**靠右對齊**以整體寬度為準。**靠上對齊**、**垂直置中**與**靠下對齊**以整體高度為準。
+- 勾選至少三層。**水平等距分佈**或**垂直等距分佈**固定兩端，即使形狀大小不同，相鄰邊緣的間距也會相等。
+- **勾選項吸附至格線**將一層或多層移到最近的格線交點，關閉自動吸附後仍可使用。按**完成**關閉清單，按一次 **⌘Z** 可復原上一次排列。
+
+每個編輯器起初顯示**格線吸附已關閉**，按一下切換到**格線吸附已開啟 ✓**。按**設定間距…**可選 1–512 個文件點，預設 8 點。繪製與拖曳以未裁剪圖片左上角為格線原點。自由筆畫取樣、裁剪、對齊與分佈均保留精確座標。修改格線設定不會移動現有圖層。
+
+**批次浮水印**  用**空白鍵**跨頁勾選最多 64 張 PNG 截圖，選擇**批次整理… → 批次浮水印…**。輸入不超過 120 個字元的單行文字，選定九宮格位置，設定不透明度（1–100%）、字級（6–256 像素）與邊距（0–4096 像素）。按**預覽並核對清單**查看首張符合的截圖與完整清單。按**編輯浮水印**返回調整。按**建立副本…**並確認目的檔案夾後，新 PNG 會加入歷史庫。原圖保持不變，可逐項查看新檔名或失敗原因。
+
+清單中的 x、y 是浮水印左上角相對每張截圖左上角的像素座標。置中的方向不使用邊距。若沒有截圖能容納浮水印，請縮小字級或邊距。單項失敗不影響其他項目。例如，`demo.png` 的副本名稱為 `demo-wm-1.png`，遇到重名時順延編號。
 
 **多圖拼版對比**  用**空白鍵**勾選 2–9 張 PNG 截圖，選擇**批次整理… → 多圖拼版對比…**。跨頁順序依篩選清單而定。**格狀**在 2–4 張時排成兩欄，5–9 張時排成三欄。**橫排**和**直排**分別為一列及一欄。圖片依原始尺寸置中。**間距 (px)** 可設為 0–4096，預設 16。**背景色**使用 `#RRGGBB`，預設 `#FFFFFF`。
 

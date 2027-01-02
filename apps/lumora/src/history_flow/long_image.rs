@@ -21,7 +21,7 @@ fn failure(error: Error) -> Msg {
     }
 }
 
-fn decode(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+pub(super) fn decode(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     objc2::rc::autoreleasepool(|_| {
         let source = image::decode_image(bytes)?;
         image::bgra_pixels(&source)
@@ -34,12 +34,12 @@ enum Review {
 }
 
 impl App {
-    fn stitch_current(&self, generation: u64) -> bool {
+    pub(super) fn stitch_current(&self, generation: u64) -> bool {
         let h = self.history.borrow();
         h.window.is_some() && h.generation.load(Ordering::SeqCst) == generation
     }
 
-    fn begin_composition(&self) -> Option<u64> {
+    pub(super) fn begin_composition(&self) -> Option<u64> {
         let mut h = self.history.borrow_mut();
         h.window.as_ref()?;
         if h.long_image_running {

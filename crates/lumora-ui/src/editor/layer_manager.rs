@@ -1,7 +1,7 @@
 //! The list is front-to-back. The document and its paint cache remain
 //! back-to-front. Never keep a borrow of the editor across an AppKit loop.
 use super::{toolbar::tool_tip, State};
-use lumora_core::annotate::{AnnotationId, Effect, LayerAction, LayerError, LayerState, Tool};
+use lumora_core::annotate::{AnnotationId, Arrangement, Effect, Grid, LayerAction, LayerError, LayerState, Tool};
 use lumora_core::i18n::{tr, trf, Msg};
 use std::collections::HashSet;
 
@@ -38,6 +38,9 @@ enum Choice {
     Lower(usize),
     Rename(usize),
     Delete,
+    Arrange(Arrangement),
+    ToggleGrid,
+    Spacing,
 }
 
 fn current(state: &State, revision: u64) -> bool {
@@ -60,11 +63,30 @@ fn rename(state: &State, row: &Row, revision: u64) -> Option<String> {
             help.push('\n');
             help.push_str(&trf(Msg::LayersInvalid, &[&LayerState::MAX_NAME]));
         }
-        draft = dialog::name(state, &draft, &help)?;
+        draft = dialog::input(state, &draft, &help, Msg::LayersRename)?;
         if !current(state, revision) || LayerState::valid_name(draft.trim()) {
             return Some(draft);
         }
         invalid = true;
+    }
+}
+
+fn edit_spacing(state: &State, revision: u64) {
+    let grid = state.editor.borrow().grid();
+    let mut draft = grid.spacing().to_string();
+    let help = trf(Msg::GridHelp, &[&Grid::MAX]);
+    let mut prompt = help.clone();
+    while let Some(value) = dialog::input(state, &draft, &prompt, Msg::GridSpacing) {
+        if !current(state, revision) {
+            return;
+        }
+        if let Ok(step) = value.trim().parse() {
+            if state.editor.borrow_mut().set_grid(grid.enabled, step) {
+                return;
+            }
+        }
+        draft = value;
+        prompt = format!("{}\n{help}", tr(Msg::GridInvalid));
     }
 }
 
@@ -139,6 +161,17 @@ pub(super) fn show(state: &State) {
                 let Some(name) = rename(state, &rows[i], revision) else { continue };
                 LayerAction::Rename(rows[i].id, name)
             }
+            Choice::Arrange(op) => LayerAction::Arrange(op, checked.iter().copied().collect()),
+            Choice::ToggleGrid => {
+                let mut ed = state.editor.borrow_mut();
+                let grid = ed.grid();
+                ed.set_grid(!grid.enabled, grid.spacing());
+                continue;
+            }
+            Choice::Spacing => {
+                edit_spacing(state, revision);
+                continue;
+            }
             Choice::Delete => {
                 if checked.is_empty() {
                     dialog::notice(state, Msg::LayersSelect);
@@ -163,6 +196,7 @@ pub(super) fn show(state: &State) {
                 state.sync(None);
             }
             Ok(_) => {}
+            Err(LayerError::Hidden | LayerError::TooFew) => dialog::notice(state, Msg::ArrangeSelection),
             Err(LayerError::Locked) => dialog::notice(state, Msg::LayersLocked),
             Err(_) => return dialog::notice(state, Msg::LayersBusy),
         }

@@ -383,6 +383,7 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
             Msg::HistoryPalette,
+            Msg::HistoryWatermark,
             Msg::HistoryCollage,
             Msg::HistoryLongImage,
             Msg::HistoryMask,

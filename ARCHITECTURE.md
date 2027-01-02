@@ -241,6 +241,12 @@ and locked counts. Restoring a snapshot replaces layer state, order and
 crop together. Undo restores the displaced state. Persistence requires
 an editable `.lumora` document.
 
+#### Alignment, distribution and grid snapping · 对齐、分布与网格吸附 · 對齊、分佈與格線吸附
+
+- **English** — `LayerAction::Arrange` validates all checked IDs before applying a single `Command::Batch`. Alignment uses geometric bounds, including zero-width or zero-height lines. Distribution sorts by the leading edge, breaks ties in paint order and keeps the first and last objects fixed. The gap equals the space between those two objects minus the combined lengths of the interior objects, divided by the number of gaps. Only changed shapes get replacement commands. The editor’s grid setting never rounds alignment or distribution coordinates.
+- **简体中文** — 先核验所有勾选图层的 ID，再用一条批量命令更新位置有变化的形状。对齐使用几何边界，零宽或零高的线段也参与。分布按左边或上边排序，同坐标按绘制顺序处理。固定首尾，扣除中间形状占用的长度后均分间隙。网格设置只在当前编辑器生效，对齐和分布保留精确坐标。
+- **繁體中文** — 先核對所有勾選圖層的 ID，再以一個批次命令更新位置有變動的形狀。對齊採用幾何邊界，零寬或零高的線段也會計入。分佈依左邊或上邊排序，同座標依繪製順序處理。固定首尾，扣除中間形狀佔用的長度後均分間距。格線設定僅在目前編輯器生效，對齊與分佈保留精確座標。
+
 #### Annotation versions
 
 | Language | Editor toolbar | Preview | Restore |
@@ -345,6 +351,12 @@ window asks for thumbnails ─▶ background: Thumbnails/<key>.png or ImageIO
 window open ─▶ OCR backfill in batches of 12 (Vision, newest first) ─▶ history.json
 captures, editor saves, .lumora writes, recordings, Quick Access Save ─▶ history_note
 ```
+
+**Batch watermark · 批量水印 · 批次浮水印**
+
+- **Organize… → Batch Watermark…** renders a single Unicode stamp on the main thread. The worker decodes one checked image at a time. Both preview and export use `history::watermark::Stamp` with the same pixel origin and premultiplied alpha. After confirmation each PNG uses its own `long_image::Staged::commit`. Failed rows retain their source paths and successful copies remain in History.
+- **批量整理… → 批量水印…** 在主线程生成一次文字位图，后台逐张解码。预览与导出共用相同的像素坐标和预乘透明度。确认后逐张核验源图并独立入库，失败项保留源路径，成功项不回退。
+- **批次整理… → 批次浮水印…** 在主執行緒產生一次文字點陣圖，背景逐張解碼。預覽與匯出共用相同的像素座標與預乘透明度。確認後逐張核對來源圖片並獨立加入歷史庫，失敗項目保留來源路徑，成功項目不受影響。
 
 **Comparison sheets and color palettes · 拼版与配色板 · 拼版與調色盤**
 

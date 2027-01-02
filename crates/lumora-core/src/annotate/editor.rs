@@ -24,7 +24,9 @@ use super::template::AnnotationTemplate;
 use crate::color::Rgb8;
 use crate::selection::constrain_aspect;
 
+mod arrange;
 mod layers;
+pub use arrange::{Arrangement, Grid};
 pub use layers::{LayerAction, LayerError};
 
 /// Editor tools, in toolbar order.
@@ -197,6 +199,7 @@ enum Gesture {
     Resizing {
         before: Annotation,
         handle: EditHandle,
+        grab: Point,
     },
     /// Drawing / adjusting the pending crop.
     CropDrawing {
@@ -244,6 +247,7 @@ pub struct Editor {
     options: ToolOptions,
     /// Always names a live annotation when set. Replay relies on this.
     selected: Option<AnnotationId>,
+    grid: Grid,
     gesture: Gesture,
     pending_crop: Option<Rect>,
     /// Hit slop and handle radius in document points (screen size / zoom).
@@ -265,6 +269,7 @@ impl Editor {
             style: Style::default(),
             options: ToolOptions::default(),
             selected: None,
+            grid: Grid::default(),
             gesture: Gesture::Idle,
             pending_crop: None,
             slop: 4.0,
@@ -638,7 +643,7 @@ impl Editor {
         // 1. The selected annotation's handles and body.
         if let Some(sel) = self.selected.and_then(|id| self.doc.get(id).cloned()) {
             if let Some(handle) = sel.shape.handle_at(at, &sel.style, self.handle_radius) {
-                self.gesture = Gesture::Resizing { before: sel, handle };
+                self.gesture = Gesture::Resizing { before: sel, handle, grab: at };
                 return Effect::Redraw;
             }
             if sel.shape.hit(at, &sel.style, self.slop) {
@@ -660,7 +665,7 @@ impl Editor {
                 return Effect::EditText { id: Some(id), origin };
             }
             self.selected = None;
-            return Effect::EditText { id: None, origin: at };
+            return Effect::EditText { id: None, origin: self.grid.snap(at) };
         }
         // 3. The pointer tool selects and moves.
         if self.tool == Tool::Select {
@@ -678,20 +683,22 @@ impl Editor {
             self.gesture = Gesture::Moving { before, grab: at, moved: false };
             return Effect::Redraw;
         }
+        // Preserve raw hit testing and freehand samples.
+        let anchor = if matches!(self.tool, Tool::Pen | Tool::Highlighter) { at } else { self.grid.snap(at) };
         // 4. Step badges are placed on press (and can be dragged into place).
         if self.tool == Tool::Step {
-            let id = self.doc.add(Shape::Step { center: at }, self.style);
+            let id = self.doc.add(Shape::Step { center: anchor }, self.style);
             self.selected = Some(id);
             let before = self.doc.get(id).cloned().expect("just added");
             self.gesture = Gesture::Moving { before, grab: at, moved: false };
             return Effect::Inserted(id);
         }
         // 5. Every other tool draws.
-        let shape = self.initial_shape(at);
+        let shape = self.initial_shape(anchor);
         let id = self.doc.new_id();
         self.doc.insert_untracked(Annotation { layer: Default::default(), id, shape, style: self.style });
         self.selected = None;
-        self.gesture = Gesture::Creating { id, anchor: at, preview: StrokePreview::default() };
+        self.gesture = Gesture::Creating { id, anchor, preview: StrokePreview::default() };
         Effect::Redraw
     }
 
@@ -749,21 +756,29 @@ impl Editor {
                         preview.update(&self.doc, index, before);
                     }
                 } else {
-                    let shape = self.extend_shape(&item.shape, anchor, at, shift);
+                    let shape = self.extend_shape(&item.shape, anchor, self.grid.snap(at), shift);
                     self.doc.set_untracked(Annotation { shape, layer: item.layer.clone(), ..*item });
                 }
                 Effect::Redraw
             }
             Gesture::Moving { ref before, grab, ref mut moved } => {
                 let mut a = before.clone();
-                a.shape = before.shape.translated(at.x - grab.x, at.y - grab.y);
+                let mut delta = at - grab;
+                // Up also calls drag. A click alone must never move a layer.
+                if self.grid.enabled && at != grab {
+                    let origin = arrange::anchor(before);
+                    delta = self.grid.snap(origin + delta) - origin;
+                }
+                a.shape = before.shape.translated(delta.x, delta.y);
                 self.doc.set_untracked(a);
                 *moved = true;
                 Effect::Redraw
             }
-            Gesture::Resizing { ref before, handle } => {
+            Gesture::Resizing { ref before, handle, grab } => {
                 let mut a = before.clone();
-                a.shape = Shape::with_handle(&before.shape, handle, at, &before.style, shift);
+                if at != grab {
+                    a.shape = Shape::with_handle(&before.shape, handle, self.grid.snap(at), &before.style, shift);
+                }
                 self.doc.set_untracked(a);
                 Effect::Redraw
             }

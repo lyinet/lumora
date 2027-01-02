@@ -233,13 +233,14 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 27] {
+    fn organize_commands() -> [Msg; 28] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
             Msg::HistoryPalette,
+            Msg::HistoryWatermark,
             Msg::HistoryCollage,
             Msg::HistoryLongImage,
             Msg::HistoryMask,
@@ -298,6 +299,11 @@ impl State {
                 self.refresh_overview();
                 let path = self.search.borrow().checked_color_source();
                 return self.emit(HistoryAction::PickColors(path));
+            }
+            Msg::HistoryWatermark => {
+                self.refresh_overview();
+                let selection = self.search.borrow().checked_watermark();
+                return self.emit(HistoryAction::WatermarkScreenshots(selection));
             }
             Msg::HistoryCollage => {
                 self.refresh_overview();

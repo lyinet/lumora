@@ -45,6 +45,7 @@ mod ocr_translation;
 mod palette;
 mod retention;
 mod trash;
+mod watermark;
 
 /// Images OCR'd per backfill batch before the window is updated.
 const OCR_BATCH: usize = 12;
@@ -706,6 +707,7 @@ impl App {
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::UndoRename => self.history_undo_rename(),
             HistoryAction::PickColors(path) => self.history_palette(path),
+            HistoryAction::WatermarkScreenshots(selection) => self.history_watermark(selection),
             HistoryAction::CompareScreenshots(selection) => self.history_collage(selection),
             HistoryAction::StitchScreenshots(selection) => self.history_stitch(selection),
             HistoryAction::MaskScreenshots(selection) => self.history_mask(selection),

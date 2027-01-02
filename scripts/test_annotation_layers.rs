@@ -86,7 +86,7 @@ pub(super) fn confirm(state: &State, prompt: &str) -> bool {
     })
 }
 
-pub(super) fn name(_: &State, draft: &str, help: &str) -> Option<String> {
+pub(super) fn input(_: &State, draft: &str, help: &str, _: Msg) -> Option<String> {
     INPUT.with_borrow_mut(|script| {
         script.names_seen.push(draft.to_owned());
         script.prompts.push(help.to_owned());
@@ -212,4 +212,86 @@ fn empty_busy_and_closed_editors_do_not_open_the_list() {
     assert_eq!(run(&case, Inputs::default()).notices, [Msg::LayersBusy]);
     case.state.closed.set(true);
     assert!(run(&case, Inputs::default()).notices.is_empty());
+}
+
+#[test]
+fn arrange_across_pages_snap_and_replay_match_flattened_rendering() {
+    use Choice::*;
+    for lang in Language::ALL {
+        set_language(lang);
+        let (case, _) = drawing(10);
+        let before = case.state.editor.borrow().document().items().to_vec();
+        let mut script = actions(&[
+            Arrange(Arrangement::SpaceX),
+            Next,
+            Arrange(Arrangement::Left),
+            ToggleGrid,
+            Spacing,
+            Arrange(Arrangement::Snap),
+            Done,
+        ]);
+        script.clicks[1].1 = vec![0, 2];
+        script.clicks[2].1 = vec![1];
+        script.names = [Some("513".into()), Some("12".into())].into();
+        let result = run(&case, script);
+        assert_eq!(result.notices, [Msg::ArrangeSelection]);
+        assert_eq!(result.names_seen, ["8", "513"]);
+        assert!(result.prompts[1].contains(tr(Msg::GridInvalid)));
+        let mut ed = case.state.editor.borrow_mut();
+        assert!(ed.grid().enabled);
+        assert_eq!(ed.grid().spacing(), 12);
+        assert_eq!(case.state.syncs.get(), 2);
+        let mut aligned = before.clone();
+        let mut snapped = before.clone();
+        for i in [0, 7, 9] {
+            aligned[i].shape = Shape::Step { center: Point::new(20., 20.) };
+            snapped[i].shape = Shape::Step { center: Point::new(24., 24.) };
+        }
+        assert_eq!(ed.document().items(), snapped);
+        ed.undo();
+        assert_eq!(ed.document().items(), aligned);
+        compare_paint(ed.document());
+        ed.undo();
+        assert_eq!(ed.document().items(), before);
+        compare_paint(ed.document());
+        ed.redo();
+        ed.redo();
+        assert_eq!(ed.document().items(), snapped);
+        compare_paint(ed.document());
+    }
+}
+
+#[test]
+fn arrange_and_grid_labels_match_the_guides_in_each_language() {
+    let guide = std::fs::read_to_string("docs/history-keyboard.md").unwrap();
+    for (lang, section, file) in [
+        (Language::En, "English", Some("README.md")),
+        (Language::ZhHans, "简体中文", Some("README.zh-CN.md")),
+        (Language::ZhHant, "繁體中文", None),
+    ] {
+        let section = guide.split_once(&format!("## {section}\n")).unwrap().1.split("\n## ").next().unwrap();
+        let readme = file.map(|path| std::fs::read_to_string(path).unwrap());
+        for key in [
+            Msg::LayersTitle,
+            Msg::ArrangeLeft,
+            Msg::ArrangeCenterX,
+            Msg::ArrangeRight,
+            Msg::ArrangeTop,
+            Msg::ArrangeCenterY,
+            Msg::ArrangeBottom,
+            Msg::ArrangeSpaceX,
+            Msg::ArrangeSpaceY,
+            Msg::ArrangeSnap,
+            Msg::GridOff,
+            Msg::GridOn,
+            Msg::GridSpacing,
+            Msg::LayersDone,
+        ] {
+            let label = format!("**{}**", key.text(lang));
+            assert!(section.contains(&label), "{lang:?} {key:?} {label}");
+            if let Some(doc) = &readme {
+                assert!(doc.contains(&label), "{lang:?} {key:?} {label}");
+            }
+        }
+    }
 }
