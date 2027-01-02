@@ -75,7 +75,9 @@ pub(super) fn persist(
     let mut conflict = false;
     crate::lumora_doc::write_atomic_with(path, |_, temp| {
         temp.write_all(&bytes)?;
-        if identity() != Some(original) || !sources_current() {
+        // A cleanup transaction may move several files while the index
+        // lock is held. Detect an external replacement during that work.
+        if identity() != Some(original) || !sources_current() || identity() != Some(original) {
             conflict = true;
             return Err(std::io::ErrorKind::InvalidData.into());
         }

@@ -11,8 +11,12 @@ use std::path::{Path, PathBuf};
 use super::{classify, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, SourceFile};
 use crate::lumora_doc::doc_path_for;
 
+mod cleanup;
+mod recycle;
 mod undo;
 mod visual;
+pub use cleanup::{find_cleanup, Evidence};
+pub use recycle::{CleanupBatch, CleanupError};
 pub use undo::{TrashMove, Undo};
 pub use visual::{find_visual, PerceptualHash};
 
@@ -183,9 +187,7 @@ impl Text {
         if dimensions.0 == 0 || dimensions.1 == 0 {
             return None;
         }
-        let chars: Vec<_> =
-            item.ocr_text.as_ref()?.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
-        let grams: HashSet<_> = chars.windows(3).map(|s| [s[0], s[1], s[2]]).collect();
+        let grams = trigrams(item.ocr_text.as_ref()?);
         (grams.len() >= 12).then_some(Self { dimensions, grams })
     }
 
@@ -196,11 +198,17 @@ impl Text {
     }
 }
 
+fn trigrams(text: &str) -> HashSet<[char; 3]> {
+    let chars: Vec<_> = text.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
+    chars.windows(3).map(|s| [s[0], s[1], s[2]]).collect()
+}
+
 /// Protected rows appear first in the review. Newest is independent of protection.
 pub struct Group {
     members: Vec<Member>,
     similar: bool,
     visual_score: Option<u8>,
+    evidence: Option<Evidence>,
 }
 
 impl Group {
@@ -230,6 +238,10 @@ impl Group {
     /// Lowest pairwise hash similarity, only for a visual review.
     pub fn visual_score(&self) -> Option<u8> {
         self.visual_score
+    }
+
+    pub fn cleanup_evidence(&self) -> Option<Evidence> {
+        self.evidence
     }
 
     /// Largest PNG in bytes. Resolve ties by capture time, then path.
@@ -287,7 +299,7 @@ pub fn find(items: &[HistoryItem]) -> Vec<Group> {
             buckets.clear();
             size = Some(len);
             if !rows.peek().is_some_and(|next| next.item.size_bytes == len) {
-                exact.push(Group { members: vec![row], similar: false, visual_score: None });
+                exact.push(Group { members: vec![row], similar: false, visual_score: None, evidence: None });
                 continue;
             }
         }
@@ -299,7 +311,7 @@ pub fn find(items: &[HistoryItem]) -> Vec<Group> {
             continue;
         }
         bucket.push(exact.len());
-        exact.push(Group { members: vec![row], similar: false, visual_score: None });
+        exact.push(Group { members: vec![row], similar: false, visual_score: None, evidence: None });
     }
 
     // Compare against every distinct content in a group. A≈B and B≈C must

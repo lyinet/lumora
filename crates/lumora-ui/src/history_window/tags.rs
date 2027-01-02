@@ -233,7 +233,7 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 31] {
+    fn organize_commands() -> [Msg; 34] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
@@ -245,9 +245,12 @@ impl State {
             Msg::HistoryLongImage,
             Msg::HistoryMask,
             Msg::HistoryNear,
+            Msg::CleanupMenu,
+            Msg::CleanupUndo,
             Msg::HistoryReview,
             Msg::HistoryTranslate,
             Msg::HistoryTable,
+            Msg::WorkbenchMenu,
             Msg::HistoryEntities,
             Msg::HistoryOcrReplace,
             Msg::HistoryOcrReplaceUndo,
@@ -326,7 +329,9 @@ impl State {
                 return self.emit(HistoryAction::MaskScreenshots(selection));
             }
             Msg::HistoryNear => return self.emit(HistoryAction::FindNearDuplicates),
-            Msg::HistoryReview | Msg::HistoryTranslate | Msg::HistoryTable | Msg::TimelineMenu => {
+            Msg::CleanupMenu => return self.emit(HistoryAction::CleanupSimilar),
+            Msg::CleanupUndo => return self.emit(HistoryAction::UndoSimilarCleanup),
+            Msg::HistoryReview | Msg::HistoryTranslate | Msg::HistoryTable | Msg::WorkbenchMenu | Msg::TimelineMenu => {
                 self.refresh_overview();
                 let path = self
                     .search
@@ -336,6 +341,7 @@ impl State {
                     .and_then(|paths| paths.iter().next().cloned());
                 return self.emit(match command {
                     Msg::TimelineMenu => HistoryAction::WindowTimeline(path),
+                    Msg::WorkbenchMenu => HistoryAction::OcrWorkbench(path),
                     Msg::HistoryReview => HistoryAction::ReviewOcrWords(path),
                     Msg::HistoryTranslate => HistoryAction::TranslateOcr(path),
                     _ => HistoryAction::ReviewOcrTable(path),

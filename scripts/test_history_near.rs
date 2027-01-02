@@ -27,7 +27,11 @@ mod near_mock {
 
     pub fn trash_with_receipt(path: &Path) -> TrashMove {
         assert!(path.starts_with(std::env::temp_dir()));
-        let dest = path.with_extension("synthetic-trash");
+        let dest = path.with_extension(if path.extension().is_some_and(|s| s == "lumora") {
+            "synthetic-doc-trash"
+        } else {
+            "synthetic-trash"
+        });
         assert!(!dest.exists());
         std::fs::rename(path, &dest).unwrap();
         TrashMove::Moved(Some(dest))
@@ -40,7 +44,7 @@ mod near_mock {
 
 mod near_dialog {
     use super::*;
-    use history::duplicates::{Group, Plan, Report};
+    use history::duplicates::{CleanupBatch, Group, Plan, Report};
     include!("near_labels.rs");
 
     thread_local! {
@@ -50,6 +54,10 @@ mod near_dialog {
         pub static TARGETS: RefCell<Vec<String>> = RefCell::new(Vec::new());
         pub static MESSAGE: Cell<Option<Msg>> = const { Cell::new(None) };
         pub static RESTORED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+        pub static CLEANED: Cell<Option<usize>> = const { Cell::new(None) };
+        pub static IMMEDIATE: Cell<bool> = const { Cell::new(false) };
+        pub static UNDO: Cell<bool> = const { Cell::new(false) };
+        pub static RESTORE_PATHS: RefCell<Vec<String>> = RefCell::default();
     }
 
     pub fn review(_: (), g: &Group, i: usize, total: usize, images: &[Option<Vec<u8>>]) -> Choice {
@@ -62,9 +70,17 @@ mod near_dialog {
     pub fn message(_: (), key: Msg) {
         MESSAGE.set(Some(key));
     }
-    pub fn confirm(_: (), plan: &Plan) -> bool {
+    pub fn confirm(_: (), plan: &Plan, _: bool) -> bool {
         TARGETS.replace(plan.targets().map(HistoryItem::file_name).collect());
         CONFIRM.replace(false)
+    }
+    pub fn cleanup_result(_: (), count: usize) -> bool {
+        CLEANED.set(Some(count));
+        IMMEDIATE.replace(false)
+    }
+    pub fn confirm_undo(_: (), batch: &CleanupBatch) -> bool {
+        RESTORE_PATHS.replace(batch.items().map(HistoryItem::file_name).collect());
+        UNDO.replace(false)
     }
     pub fn result(_: (), report: &Report, saved: bool, count: usize) -> bool {
         assert!(saved && report.failures.is_empty());

@@ -1306,6 +1306,21 @@ messages! {
     HistoryTableCopy => "Copy Table", "复制表格", "複製表格";
     HistoryTableCopied => "OCR table copied", "已复制 OCR 表格", "已複製 OCR 表格";
     HistoryEntities => "Extract OCR Entities…", "提取 OCR 实体…", "擷取 OCR 實體…";
+    WorkbenchMenu => "OCR Extraction Workbench…", "OCR 结构化提取工作台…", "OCR 結構化擷取工作臺…";
+    WorkbenchTitle => "OCR results · {0}", "OCR 提取结果 · {0}", "OCR 擷取結果 · {0}";
+    WorkbenchSelect => "Check one screenshot to extract its OCR text.", "请只勾选一张截图来提取 OCR 内容。", "請只勾選一張截圖來擷取 OCR 內容。";
+    WorkbenchEmpty => "This screenshot has no indexed OCR text.", "这张截图没有已索引的 OCR 文字。", "這張截圖沒有已索引的 OCR 文字。";
+    WorkbenchNoMatches => "No links, email addresses, dates, amounts, code blocks or table rows found.", "未找到链接、邮箱、日期、金额、代码块或表格行。", "找不到連結、電子郵件地址、日期、金額、程式碼區塊或表格列。";
+    WorkbenchLarge => "The workbench can show up to 512 results from 20,000 characters of OCR text.", "工作台最多可从 20,000 个 OCR 字符中显示 512 条结果。", "工作臺最多可從 20,000 個 OCR 字元中顯示 512 筆結果。";
+    WorkbenchHelp => "{0} results. Copy a single value or all values. Save to Note appends every group to this screenshot’s existing note.", "共 {0} 条结果。可逐项复制或全部复制。保存到备注会将所有分类追加到这张截图的现有备注中。", "共 {0} 筆結果。可逐項複製或全部複製。儲存至備註會將所有分類附加至這張截圖的現有備註。";
+    WorkbenchCode => "Code block", "代码块", "程式碼區塊";
+    WorkbenchTableRow => "Table row", "表格行", "表格列";
+    WorkbenchCopyItem => "Copy result {0}", "复制第 {0} 条结果", "複製第 {0} 筆結果";
+    WorkbenchCopyAll => "Copy All", "全部复制", "全部複製";
+    WorkbenchSave => "Save to Note", "保存到备注", "儲存至備註";
+    WorkbenchCopied => "Copied result {0}", "已复制第 {0} 条结果", "已複製第 {0} 筆結果";
+    WorkbenchCopiedAll => "All OCR results copied", "已复制全部 OCR 提取结果", "已複製所有 OCR 擷取結果";
+    WorkbenchSaved => "OCR results added to the screenshot note", "OCR 提取结果已追加到截图备注", "OCR 擷取結果已附加至截圖備註";
     HistoryEntitiesTitle => "Review OCR entities", "核对 OCR 实体", "核對 OCR 實體";
     HistoryEntitiesNone => "Check one or more captures first.", "请先勾选要提取的截图。", "請先勾選要擷取的截圖。";
     HistoryEntitiesNoMatches => "No links, email addresses, dates or amounts found in the checked OCR text.", "勾选项的 OCR 文字中未找到链接、邮箱、日期或金额。", "勾選項目的 OCR 文字中找不到連結、電子郵件地址、日期或金額。";
@@ -1402,7 +1417,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Review auto-tag rules and window timelines, pick colors, manage palettes, watermark, compare or stitch screenshots, redact batches, group similar screenshots, review OCR words, translate OCR text offline, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "查看自动标签规则和窗口时间线、取色、管理配色板、批量水印、多图拼版对比、拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、离线翻译 OCR 文字、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "檢視自動標籤規則和視窗時間軸、取色、管理調色盤、批次浮水印、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、離線翻譯 OCR 文字、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Review auto-tag rules and window timelines, pick colors, manage palettes, watermark, compare or stitch screenshots, redact batches, group similar screenshots, review or undo screenshot cleanup, review OCR words, translate OCR text offline, open the OCR extraction workbench, extract a table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "查看自动标签规则和窗口时间线、取色、管理配色板、批量水印、多图拼版对比、拼接长图、批量打码、为近重复截图分组、清理近似截图或撤销清理、核对 OCR 词语、离线翻译 OCR 文字、打开 OCR 结构化提取工作台、提取表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "檢視自動標籤規則和視窗時間軸、取色、管理調色盤、批次浮水印、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、清理近似截圖或復原清理、核對 OCR 詞語、離線翻譯 OCR 文字、開啟 OCR 結構化擷取工作臺、擷取表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1666,6 +1681,24 @@ messages! {
     HistoryShowInFinder => "Show in Finder", "在访达中显示", "在訪達中顯示";
     HistoryDuplicates => "Find Duplicates…", "查找重复截图…", "尋找重複截圖…";
     HistoryNear => "Group Similar Screenshots…", "近重复截图分组…", "近似截圖分組…";
+    CleanupMenu => "Similar Screenshot Cleanup…", "近似截图清理助手…", "近似截圖清理助手…";
+    CleanupUndo => "Undo Last Screenshot Cleanup…", "撤销上次截图清理…", "復原上次截圖清理…";
+    CleanupScores => "Lowest similarities · image {0}% · OCR text {1}%", "组内最低相似度 · 画面 {0}% · OCR 文字 {1}%", "組內最低相似度 · 畫面 {0}% · OCR 文字 {1}%";
+    CleanupVisual => "Lowest image similarity · {0}%. Some screenshots have too little OCR text to compare.", "组内最低画面相似度为 {0}%。部分截图的 OCR 文字不足，无法比较。", "組內最低畫面相似度為 {0}%。部分截圖的 OCR 文字不足，無法比較。";
+    CleanupSharpest => "Sharpest edges · #{0}", "保留最清晰的截图 · 第 {0} 张", "保留最清晰的截圖 · 第 {0} 張";
+    CleanupRule => "Choose which screenshot to keep. Review the checked items before moving them to Trash. Favorites and tagged screenshots stay protected ({0}).", "选择要保留的截图。移到废纸篓前，请核对勾选项。收藏和带标签的截图始终受保护（{0} 张）。", "選擇要保留的截圖。移到垃圾桶前，請核對勾選項目。收藏和有標籤的截圖始終受到保護（{0} 張）。";
+    CleanupNone => "No matching screenshots found outside the archive. Cleanup checks image similarity and available OCR text.", "在未归档截图中，按画面和已有 OCR 文字未找到相似项。", "在未封存截圖中，依畫面和現有 OCR 文字找不到相似項目。";
+    CleanupUndoHint => "Use Undo Last Screenshot Cleanup before quitting Lumora or running another cleanup. You can also put files back from the Finder Trash.", "退出 Lumora 或再次清理前，可使用「撤销上次截图清理」。也可从访达的废纸篓放回文件。", "結束 Lumora 或再次清理前，可使用「復原上次截圖清理」。也可從 Finder 的垃圾桶放回檔案。";
+    CleanupMoved => "Moved to Trash · {0} screenshots", "已移到废纸篓 · {0} 张截图", "已移到垃圾桶 · {0} 張截圖";
+    CleanupUndoTitle => "Restore the last batch of {0} screenshots?", "恢复上次清理的全部 {0} 张截图？", "還原上次清理的全部 {0} 張截圖？";
+    CleanupUndoDetail => "Restore all listed files and their history details. Existing files will never be replaced.", "恢复列表中的全部文件及历史详情，不覆盖已有文件。", "還原清單中的全部檔案及歷史詳細資料，不覆寫現有檔案。";
+    CleanupRestore => "Restore Batch", "整批恢复", "整批還原";
+    CleanupRestored => "Restored {0} screenshots and their history details", "已恢复 {0} 张截图及其历史详情", "已還原 {0} 張截圖及其歷史詳細資料";
+    CleanupNoUndo => "No screenshot cleanup to undo in this session.", "本次运行中没有可撤销的截图清理。", "本次執行期間沒有可復原的截圖清理。";
+    CleanupChanged => "History, a file or a destination changed. The batch was left unchanged.", "历史、文件或目标路径已变化，整批未更改。", "歷史、檔案或目標路徑已變更，整批未更改。";
+    CleanupRefused => "Trash could not accept a file. No screenshots were moved.", "废纸篓无法接收文件，未移走任何截图。", "垃圾桶無法接收檔案，未移走任何截圖。";
+    CleanupSaveFailed => "Couldn’t save history. The batch was rolled back.", "历史保存失败，已回退整批操作。", "歷史儲存失敗，已回復整批操作。";
+    CleanupRecovery => "Some files could not be put back automatically. Check Finder Trash and the original folders before retrying.", "部分文件无法自动放回，请检查访达废纸篓和原文件夹后再试。", "部分檔案無法自動放回，請檢查 Finder 垃圾桶和原始檔案夾後再試。";
     HistoryNearNone => "No visually similar screenshots found outside the archive.", "未归档的截图中没有找到相似画面。", "未封存的截圖中找不到相似畫面。";
     HistoryNearScore => "Lowest hash similarity in this group · {0}%\nCheck the images carefully. Similar images can contain different details.", "组内最低哈希相似度为 {0}%。\n画面相似的截图可能有不同细节，请逐张核对。", "組內最低雜湊相似度為 {0}%。\n畫面相似的截圖可能有不同細節，請逐張核對。";
     HistoryNearRule => "Choose a keeper, then check only the screenshots to move to Trash. Favorites and tagged items are protected ({0}).", "先选一张保留，再勾选要移到废纸篓的截图。收藏和带标签的截图受保护（{0} 张）。", "先選一張保留，再勾選要移到垃圾桶的截圖。收藏和有標籤的截圖受到保護（{0} 張）。";
@@ -1860,6 +1893,17 @@ mod tests {
         // The three translations could all lose the same argument. Check
         // against the calling dialogs as well as against one another.
         for (key, count) in [
+            (Msg::WorkbenchTitle, 1),
+            (Msg::WorkbenchHelp, 1),
+            (Msg::WorkbenchCopyItem, 1),
+            (Msg::WorkbenchCopied, 1),
+            (Msg::CleanupScores, 2),
+            (Msg::CleanupVisual, 1),
+            (Msg::CleanupSharpest, 1),
+            (Msg::CleanupRule, 1),
+            (Msg::CleanupMoved, 1),
+            (Msg::CleanupUndoTitle, 1),
+            (Msg::CleanupRestored, 1),
             (Msg::TemplateConflict, 1),
             (Msg::HistoryHitCount, 2),
             (Msg::TagRulesHelp, 2),

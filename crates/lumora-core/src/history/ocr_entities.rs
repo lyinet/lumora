@@ -1,6 +1,8 @@
 //! Extract literal candidates from checked indexed OCR. Only a confirmed
 //! subset may reach the clipboard or an atomic note update.
 mod scan;
+mod workbench;
+pub use workbench::Workbench;
 #[cfg(test)]
 mod tests;
 
@@ -14,12 +16,14 @@ use crate::i18n::Msg;
 pub const MAX_ENTITIES: usize = 512;
 const MAX_INPUT: usize = 4 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
     Link,
     Email,
     Date,
     Amount,
+    Code,
+    TableRow,
 }
 
 impl Kind {
@@ -29,6 +33,8 @@ impl Kind {
             Self::Email => Msg::HistoryEntitiesEmail,
             Self::Date => Msg::HistoryEntitiesDate,
             Self::Amount => Msg::HistoryEntitiesAmount,
+            Self::Code => Msg::WorkbenchCode,
+            Self::TableRow => Msg::WorkbenchTableRow,
         }
     }
 }
@@ -134,7 +140,14 @@ impl Confirmed {
             let before = note.len();
             let existing: HashSet<_> = index.items[position].details.note.lines().map(str::trim).collect();
             for value in values {
-                if existing.contains(value.as_str()) {
+                // A structured note is one block. Match complete lines and
+                // preserve repeated table rows and indentation inside it.
+                let present = if value.contains('\n') {
+                    format!("\n{note}\n").contains(&format!("\n{value}\n"))
+                } else {
+                    existing.contains(value.as_str())
+                };
+                if present {
                     continue;
                 }
                 if !note.is_empty() && !note.ends_with('\n') {

@@ -563,6 +563,40 @@ preserves empty columns, including those under a spanning label.
 The copy guard checks the window, committed row and pasteboard.
 The worker rechecks file identity. Corrections never write to history.
 
+#### OCR extraction workbench
+
+`HistoryAction::OcrWorkbench` freezes a single indexed capture. The pure
+`history::ocr_entities::workbench::extract` scanner reuses the four scalar
+recognizers outside code blocks. It preserves code indentation and repeated
+table rows. Stable grouping keeps reading order within each category.
+`review_workbench` validates both snapshots and the current clipboard request.
+`Workbench::into_note` builds a localized block for `Confirmed::append_notes`,
+which verifies the file and atomically updates the existing history note.
+
+#### Similar screenshot cleanup
+
+`HistoryAction::CleanupSimilar` uses `find_cleanup` over unarchived captures
+in newest-first order with path ties. Equal PNG bytes qualify directly.
+Other pairs must pass the visual aspect and color gates. The Dice score
+uses distinct lowercase character trigrams after whitespace removal.
+Scores of 92% or more allow ten changed bits per hash, 78–91% allow six,
+and lower scores reject the pair. Fewer than four distinct trigrams on
+either side restrict each hash to three changed bits. Every pair must pass.
+The sharpness suggestion ranks mean squared luminance gradients on
+thumbnails, then pixel area, capture time and path.
+
+`Plan::recycle` rechecks protection, source contents and the disk index.
+It records the actual Finder Trash destinations for both PNGs and sidecars.
+`CleanupBatch::restore` checks all destinations before the first move.
+Failures trigger reverse moves without overwriting files. Missing receipts
+or incomplete rollback require checking Finder. `last_cleanup` holds only
+the latest successful batch in memory until undo or process exit.
+
+The offline history harness uses synthetic images, modal responses and
+Trash destinations. Run `ocr_workbench::` and `history_cleanup::` through
+`scripts/test_history_overview.sh`. Run each module’s ignored
+`default_english_entry` separately in a fresh process.
+
 #### Visual duplicate review
 
 **Organize… → Group Similar Screenshots…** sends

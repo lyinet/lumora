@@ -6,15 +6,24 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use lumora_capture::image::bgra_pixels;
-use lumora_core::history::duplicates::{find, find_visual, Group, PerceptualHash, Plan, Report, TrashMove, Undo};
+use lumora_core::history::duplicates::{
+    find, find_cleanup, find_visual, Group, PerceptualHash, Plan, Report, TrashMove, Undo,
+};
 use lumora_core::i18n::Msg;
 use lumora_ui::history_window::duplicates::{self as dialogs, Choice};
 
 use super::{on_main, system, user_initiated, App, Thumbnailer, VersionedIndex};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Duplicates,
+    Visual,
+    Cleanup,
+}
+
 struct Review {
     generation: u64,
-    visual: bool,
+    mode: Mode,
     groups: std::vec::IntoIter<Group>,
     total: usize,
     plan: Plan,
@@ -62,7 +71,11 @@ impl Review {
             on_main(move |app| {
                 app.end_duplicate_review();
                 if self.current(app) {
-                    let key = if self.visual { Msg::HistoryNearNone } else { Msg::HistoryDuplicatesNone };
+                    let key = match self.mode {
+                        Mode::Cleanup => Msg::CleanupNone,
+                        Mode::Visual => Msg::HistoryNearNone,
+                        Mode::Duplicates => Msg::HistoryDuplicatesNone,
+                    };
                     dialogs::message(app.mtm, key);
                 }
             });
@@ -104,7 +117,7 @@ impl Review {
             dialogs::message(app.mtm, Msg::HistoryDuplicatesNoTargets);
             return;
         }
-        if !dialogs::confirm(app.mtm, &self.plan) || !self.current(app) {
+        if !dialogs::confirm(app.mtm, &self.plan, self.mode == Mode::Cleanup) || !self.current(app) {
             app.end_duplicate_review();
             return;
         }
@@ -113,6 +126,9 @@ impl Review {
             app.end_duplicate_review();
             dialogs::message(app.mtm, Msg::HistoryCleanupChanged);
             return;
+        }
+        if self.mode == Mode::Cleanup {
+            return app.commit_cleanup(self.generation, self.plan);
         }
         let shared = app.history.borrow().index.clone();
         let live = app.history.borrow().generation.clone();
@@ -125,7 +141,7 @@ impl Review {
                     Err(Msg::HistoryCleanupChanged)
                 } else {
                     state.apply_duplicates(self.plan, &path, |p| {
-                        if self.visual {
+                        if self.mode == Mode::Visual {
                             system::trash_with_receipt(p)
                         } else if system::move_to_trash(p) {
                             TrashMove::Moved(None)
@@ -141,10 +157,13 @@ impl Review {
                         Ok((report, saved, undo)) => {
                             let total = undo.count();
                             if dialogs::result(app.mtm, &report, saved, total)
-                                && total > 0 && app.history.borrow().generation.load(Ordering::SeqCst) == generation
+                                && total > 0
+                                && app.history.borrow().generation.load(Ordering::SeqCst) == generation
                             {
                                 user_initiated().exec_async(move || {
-                                    let (count, saved) = shared.lock().unwrap_or_else(|p| p.into_inner())
+                                    let (count, saved) = shared
+                                        .lock()
+                                        .unwrap_or_else(|p| p.into_inner())
                                         .restore_duplicates(undo, &path);
                                     on_main(move |app| {
                                         app.finish_duplicate_moves();
@@ -167,32 +186,48 @@ impl Review {
 
 impl App {
     pub(super) fn history_find_duplicates(self: &Rc<Self>, visual: bool) {
-        let (shared, generation) = {
-            let mut h = self.history.borrow_mut();
-            if h.window.is_none() || h.cleanup_running {
-                return;
-            }
-            if h.pending_preferences != 0 {
-                drop(h);
-                dialogs::message(self.mtm, Msg::HistoryCleanupChanged);
-                return;
-            }
-            h.cleanup_running = true;
-            if let Some(window) = &h.window {
-                window.set_duplicate_busy(true);
-            }
-            (h.index.clone(), h.generation.load(Ordering::SeqCst))
-        };
+        self.start_duplicate_review(if visual { Mode::Visual } else { Mode::Duplicates });
+    }
+
+    pub(super) fn history_cleanup_similar(self: &Rc<Self>) {
+        self.start_duplicate_review(Mode::Cleanup);
+    }
+
+    pub(super) fn begin_duplicate_review(&self) -> Option<u64> {
+        let mut h = self.history.borrow_mut();
+        if h.window.is_none() || h.cleanup_running {
+            return None;
+        }
+        if h.pending_preferences != 0 || h.refresh_running || h.integrity_running {
+            drop(h);
+            dialogs::message(self.mtm, Msg::HistoryCleanupChanged);
+            return None;
+        }
+        h.cleanup_running = true;
+        if let Some(window) = &h.window {
+            window.set_duplicate_busy(true);
+        }
+        Some(h.generation.load(Ordering::SeqCst))
+    }
+
+    fn start_duplicate_review(self: &Rc<Self>, mode: Mode) {
+        let Some(generation) = self.begin_duplicate_review() else { return };
+        let shared = self.history.borrow().index.clone();
         user_initiated().exec_async(move || {
             let items = shared.lock().unwrap_or_else(|p| p.into_inner()).index.as_ref().map(|idx| idx.items.clone());
             let groups = match items {
-                Some(rows) if !rows.is_empty() && visual => {
+                Some(rows) if !rows.is_empty() && mode != Mode::Duplicates => {
                     let decoder = Thumbnailer::new(144);
-                    find_visual(&rows, |path| {
+                    let decode = |path: &Path| {
                         let image = decoder.file(path)?;
                         let (width, height, pixels) = bgra_pixels(&image)?;
                         PerceptualHash::from_bgra(width, height, &pixels)
-                    })
+                    };
+                    if mode == Mode::Cleanup {
+                        find_cleanup(&rows, decode)
+                    } else {
+                        find_visual(&rows, decode)
+                    }
                 }
                 Some(rows) if !rows.is_empty() => find(&rows),
                 other => {
@@ -207,7 +242,7 @@ impl App {
                     return;
                 }
             };
-            Review { generation, visual, total: groups.len(), groups: groups.into_iter(), plan: Plan::default() }.next();
+            Review { generation, mode, total: groups.len(), groups: groups.into_iter(), plan: Plan::default() }.next();
         });
     }
 
@@ -218,7 +253,7 @@ impl App {
         }
     }
 
-    fn end_duplicate_review(&self) {
+    pub(super) fn end_duplicate_review(&self) {
         let mut h = self.history.borrow_mut();
         h.cleanup_running = false;
         if let Some(window) = &h.window {
@@ -298,9 +333,15 @@ mod tests {
             plan.keep(find(&index.items).pop().unwrap(), 0);
             let mut state = VersionedIndex { index: Some(index), revision: 7 };
             let file = if save_ok { dir.join("history.json") } else { dir.clone() };
-            let (report, saved, _) = state.apply_duplicates(plan, &file, |p| {
-                if p.ends_with("c.png") { TrashMove::Moved(None) } else { TrashMove::Failed }
-            }).unwrap();
+            let (report, saved, _) = state
+                .apply_duplicates(plan, &file, |p| {
+                    if p.ends_with("c.png") {
+                        TrashMove::Moved(None)
+                    } else {
+                        TrashMove::Failed
+                    }
+                })
+                .unwrap();
             assert_eq!(report.moved, 1);
             assert_eq!(report.failures.len(), 1);
             assert_eq!(saved, save_ok);

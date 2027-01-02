@@ -8,6 +8,7 @@ pub struct PerceptualHash {
     mean: [u8; 3],
     width: usize,
     height: usize,
+    pub(super) sharpness: u64,
 }
 
 impl PerceptualHash {
@@ -21,6 +22,9 @@ impl PerceptualHash {
         let mut grid = [0u64; 72];
         let mut square = [0u64; 64];
         let mut sum = [0u64; 3];
+        let mut previous_row = vec![0u64; width];
+        let mut left = 0;
+        let mut energy = 0;
         for (i, pixel) in pixels.chunks_exact(4).enumerate() {
             let x = i % width;
             let y = (i / width) * 8;
@@ -30,6 +34,16 @@ impl PerceptualHash {
                 *total += value;
             }
             let luma = (77 * rgb[0] + 150 * rgb[1] + 29 * rgb[2] + 128) >> 8;
+            // Mean squared gradients favor crisp edges over gradual transitions
+            // in the same layout. File size is unrelated to this measure.
+            if x > 0 {
+                energy += luma.abs_diff(left).pow(2);
+            }
+            if i >= width {
+                energy += luma.abs_diff(previous_row[x]).pow(2);
+            }
+            previous_row[x] = luma;
+            left = luma;
             // Use exact overlap in integer subpixels. Rounding a boundary
             // pixel into just one bin changes bits under integer scaling.
             for row in y / height..=(y + 7) / height {
@@ -52,7 +66,9 @@ impl PerceptualHash {
             difference |= u64::from(grid[at] > grid[at + 1]) << i;
             average |= u64::from(luma * 64 > total) << i;
         }
-        Some(Self { difference, average, mean: sum.map(|v| (v / count as u64) as u8), width, height })
+        let edges = (count - width) + (count - height);
+        let sharpness = (u128::from(energy) * 1000 / edges as u128) as u64;
+        Some(Self { difference, average, mean: sum.map(|v| (v / count as u64) as u8), width, height, sharpness })
     }
 
     /// Hamming distances in horizontal gradients (dHash) and brightness
@@ -62,6 +78,10 @@ impl PerceptualHash {
     }
 
     fn similarity(self, other: Self) -> Option<u8> {
+        self.similarity_with_limit(other, 6)
+    }
+
+    pub(super) fn similarity_with_limit(self, other: Self, limit: u32) -> Option<u8> {
         // Constant images have identical bits regardless of color. Also
         // reject a crop or an unrelated window with a different aspect.
         let a = self.width as u128 * other.height as u128;
@@ -70,7 +90,7 @@ impl PerceptualHash {
             return None;
         }
         let (d, a) = self.distances(other);
-        (d <= 6 && a <= 6).then_some(((128 - d - a) * 100 / 128) as u8)
+        (d <= limit && a <= limit).then_some(((128 - d - a) * 100 / 128) as u8)
     }
 }
 
@@ -101,7 +121,10 @@ pub fn find_visual(items: &[HistoryItem], mut decode: impl FnMut(&Path) -> Optio
             group.visual_score = Some(score);
             hashes.push(hash);
         } else {
-            groups.push((Group { members: vec![member], similar: true, visual_score: Some(100) }, vec![hash]));
+            groups.push((
+                Group { members: vec![member], similar: true, visual_score: Some(100), evidence: None },
+                vec![hash],
+            ));
         }
     }
     groups

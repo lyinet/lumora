@@ -308,9 +308,12 @@ impl State {
             | HistoryAction::StitchScreenshots(_)
             | HistoryAction::MaskScreenshots(_)
             | HistoryAction::ReviewOcrTable(_)
+            | HistoryAction::OcrWorkbench(_)
             | HistoryAction::TranslateOcr(_)
             | HistoryAction::ReviewOcrWords(_)
             | HistoryAction::FindNearDuplicates
+            | HistoryAction::CleanupSimilar
+            | HistoryAction::UndoSimilarCleanup
             | HistoryAction::ExtractEntities(_)
             | HistoryAction::ReplaceCheckedOcr(_)
             | HistoryAction::UndoOcrReplace
@@ -1440,6 +1443,7 @@ struct History {
     last_templates: Option<history::annotation::TemplatePlan>,
     reviewing_templates: bool,
     last_auto_tags: Option<Arc<history::tag_rules::Batch>>,
+    last_cleanup: Option<Arc<history::duplicates::CleanupBatch>>,
     reviewing_auto_tags: bool,
     integrity_running: bool,
     palette_running: bool,
@@ -1533,6 +1537,7 @@ mod lumora_ui {
         pub use super::super::ocr_review;
         pub use super::super::ocr_table;
         pub use super::super::ocr_translation;
+        pub use super::super::ocr_workbench;
         pub use super::super::rename;
         pub use super::super::tag_rules;
         pub use super::super::timeline;

@@ -183,6 +183,12 @@ In **Review OCR table**, scroll across the grid and click any cell to correct it
 
 The preview picks the block with the most multi-column rows, taking the first in a tie. A table needs at least two rows with aligned columns. Repeating positions can reveal columns even when every row has gaps. A merged label goes in the leftmost covered cell. Skipped columns stay blank and editable. For example, a row with an item and a price but no quantity copies as `Tea,,4.50` in CSV. Filling in the quantity updates all three formats without changing the indexed OCR text. If no table qualifies or the grid exceeds 1,024 cells, Lumora explains why and leaves the clipboard unchanged. To isolate one table, capture just that area.
 
+### OCR extraction workbench
+
+In Capture History (⌥⇧H), check one screenshot with indexed text and choose **Organize… → OCR Extraction Workbench…**. The workbench groups links, email addresses, dates, amounts, code blocks and table rows. A fenced snippet keeps its indentation. Adjacent lines with matching columns can form a table. Check the results, especially when OCR has lost spacing.
+
+Use **Copy** beside any result to stay on that row, or **Copy All** for the values in group order. **Save to Note** appends the groups with headings to the screenshot’s existing note. Repeating the same save skips an identical block. Reopen the screenshot and choose **Organize… → Edit Title and Note…** in history to review it. The original OCR stays intact. The workbench accepts up to 20,000 characters and 512 results.
+
 ### Extract OCR entities
 
 In Capture History (⌥⇧H), check captures across pages and choose **Organize… → Extract OCR Entities…**. Lumora scans indexed OCR locally for HTTP(S) and www links, email addresses, year-first dates such as `2024-02-29` or `2024年2月29日`, and currency amounts such as `$12.50`, `CNY 100` or `30元`. Recordings and blank OCR are skipped. Recognition uses patterns and can miss values or include false matches.
@@ -248,6 +254,12 @@ Numbered files keep similar tag names separate. An existing folder is preserved 
 Check screenshots across filtered pages, choose **Organize… → Export Screenshot Package…** and select a destination. Lumora creates a new `Lumora` folder. Existing names get a number such as `Lumora (2)` or `Capture (2).png`. Nothing is overwritten. The panel shows how many recordings and documents will be skipped. An empty selection or a selection without screenshots shows a message before the panel opens.
 
 Each PNG has a UTF-8 `.txt` file with its full indexed OCR text, empty if no text is available. In click-time display order, `manifest.json` lists the final relative names (`file_name`, `text_file`), capture time (`created_at`, Unix seconds), display title (`title`), `note` and `ocr_text`. Review notes and OCR before sharing. If a source changes or a write fails, Lumora stops and attempts to remove only the files it just created.
+
+### Similar screenshot cleanup
+
+Choose **Organize… → Similar Screenshot Cleanup…** to review all unarchived screenshots, including those outside the current filter. Lumora checks image hashes and OCR text locally. It uses stricter image matching when text is sparse. Compare the thumbnails and choose a favorite, the sharpest image, the newest capture or a specific row to keep. Favorites and tagged screenshots always stay in history.
+
+Check the other screenshots to move. Choose **Include Checked** or **Skip Group**, then review all paths before confirming **Move to Trash**. Paired editable documents move with their images. Use **Undo Moves** immediately, or choose **Organize… → Undo Last Screenshot Cleanup…** and **Restore Batch** before quitting or completing another cleanup. Undo restores the files and history details together. If a destination is occupied, move the conflicting file aside and retry. Finder’s Trash also supports manual recovery.
 
 ### Group similar screenshots
 

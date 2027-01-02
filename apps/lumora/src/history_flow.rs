@@ -34,6 +34,7 @@ use crate::system;
 
 mod archive;
 mod backup;
+mod cleanup;
 mod duplicates;
 mod integrity;
 mod long_image;
@@ -42,6 +43,7 @@ mod notes;
 mod ocr_entities;
 mod ocr_replace;
 mod ocr_translation;
+mod ocr_workbench;
 mod palette;
 mod retention;
 mod tag_rules;
@@ -209,6 +211,8 @@ pub struct HistoryState {
     last_templates: Option<history::annotation::TemplatePlan>,
     reviewing_templates: bool,
     last_auto_tags: Option<Arc<history::tag_rules::Batch>>,
+    /// Finder destinations for the latest confirmed cleanup in this process.
+    last_cleanup: Option<Arc<history::duplicates::CleanupBatch>>,
     reviewing_auto_tags: bool,
     integrity_running: bool,
     palette_running: bool,
@@ -726,7 +730,10 @@ impl App {
             HistoryAction::ReviewOcrWords(path) => self.history_review_ocr(path),
             HistoryAction::TranslateOcr(path) => self.history_translate_ocr(path),
             HistoryAction::ReviewOcrTable(path) => self.history_table(path),
+            HistoryAction::OcrWorkbench(path) => self.history_workbench(path),
             HistoryAction::FindNearDuplicates => self.history_find_duplicates(true),
+            HistoryAction::CleanupSimilar => self.history_cleanup_similar(),
+            HistoryAction::UndoSimilarCleanup => self.history_undo_cleanup(),
             HistoryAction::ExtractEntities(checked) => self.history_entities(checked),
             HistoryAction::ReplaceCheckedOcr(None) => self.notify(Notice::Warning(Msg::HistoryOcrReplaceNone), None),
             HistoryAction::ReplaceCheckedOcr(Some(checked)) => self.history_replace_ocr(Some(checked)),

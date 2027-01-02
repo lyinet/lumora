@@ -50,6 +50,7 @@ cp scripts/test_history_calendar.rs "$out/calendar_tests.rs"
 cp scripts/test_history_archive.rs "$out/archive_tests.rs"
 cp scripts/test_history_maintenance.rs "$out/maintenance_tests.rs"
 cp scripts/test_history_near.rs "$out/near_tests.rs"
+cp scripts/test_history_cleanup.rs "$out/cleanup_tests.rs"
 sed -n '/^pub enum Choice {/,/^}/p; /^fn suggestions(/,/^}/p; /^fn guidance(/,/^}/p' \
     crates/lumora-ui/src/history_window/duplicates.rs >"$out/near_labels.rs"
 cp scripts/test_history_ocr_replace.rs "$out/ocr_replace_tests.rs"
@@ -78,6 +79,9 @@ fi
 sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn edit(/,/^}/d' \
     crates/lumora-ui/src/history_window/ocr_review.rs >"$out/ocr_review_dialog.rs"
 cp scripts/test_history_ocr_entities.rs "$out/ocr_entities_tests.rs"
+cp scripts/test_history_ocr_workbench.rs "$out/ocr_workbench_tests.rs"
+sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn show(/,$d' \
+    crates/lumora-ui/src/history_window/ocr_workbench.rs >"$out/ocr_workbench_dialog.rs"
 cp scripts/test_history_ocr_hits.rs "$out/ocr_hits_tests.rs"
 sed -n '/^fn counter(/,/^}/p; /^fn focus(/,/^}/p' crates/lumora-ui/src/history_window/ocr_hits.rs | sed 's/^fn focus(/pub(super) fn focus(/' >"$out/ocr_hits_geometry.rs"
 cp scripts/test_history_ocr_table.rs "$out/ocr_table_tests.rs"
@@ -159,6 +163,10 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
         echo 'mod long_flow { include!("long_flow.rs"); }'
     fi
     echo 'include!("near_tests.rs");'
+    echo 'include!("cleanup_tests.rs");'
+    echo 'mod cleanup_flow {'
+    sed '/^\/\/!/d; s/^use lumora_ui::history_window::duplicates/use super::near_dialog/' apps/lumora/src/history_flow/cleanup.rs
+    echo '}'
     echo 'mod near_flow {'
     sed '/^\/\/!/d; s/^use lumora_ui::history_window::duplicates/use super::near_dialog/; s/^use lumora_capture::image::bgra_pixels/use super::near_mock::bgra_pixels/' \
         apps/lumora/src/history_flow/duplicates.rs
@@ -166,6 +174,10 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'include!("ocr_replace_tests.rs");'
     echo 'include!("ocr_review_tests.rs");'
     echo 'include!("ocr_entities_tests.rs");'
+    echo 'include!("ocr_workbench_tests.rs");'
+    echo 'mod ocr_workbench_flow { use super::lumora_capture;'
+    sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/ocr_workbench.rs
+    echo '}'
     echo 'include!("ocr_table_tests.rs");'
     echo 'include!("ocr_hits_tests.rs");'
     echo 'include!("ocr_translation_tests.rs");'

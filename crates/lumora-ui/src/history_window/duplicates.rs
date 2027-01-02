@@ -2,7 +2,7 @@
 
 use super::*;
 use lumora_core::format::format_utc;
-use lumora_core::history::duplicates::{Failure, Group, Plan, Report};
+use lumora_core::history::duplicates::{CleanupBatch, Failure, Group, Plan, Report};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertStyle, NSPopUpButton, NSTextView,
 };
@@ -23,8 +23,11 @@ fn suggestions(group: &Group) -> Vec<(usize, String)> {
     if group.visual_score().is_some() && group.members().iter().any(|m| m.item().favorite) {
         add(Msg::HistoryNearFavorite, group.favorite_first_index());
     }
+    if let Some(evidence) = group.cleanup_evidence() {
+        add(Msg::CleanupSharpest, evidence.sharpest);
+    }
     add(Msg::HistoryDuplicatesNewest, group.newest_index());
-    if group.visual_score().is_some() {
+    if group.visual_score().is_some() && group.cleanup_evidence().is_none() {
         add(Msg::HistoryNearLargest, group.largest_index());
     }
     options
@@ -34,12 +37,24 @@ fn guidance(group: &Group) -> String {
     let protected = group.protected_count();
     let visual = group.visual_score();
     let reason = match visual {
+        Some(score) if group.cleanup_evidence().is_some() => {
+            let evidence = group.cleanup_evidence().unwrap();
+            if evidence.identical {
+                tr(Msg::HistoryDuplicatesExact).to_owned()
+            } else if let Some(ocr) = evidence.ocr {
+                trf(Msg::CleanupScores, &[&score, &ocr])
+            } else {
+                trf(Msg::CleanupVisual, &[&score])
+            }
+        }
         Some(score) => trf(Msg::HistoryNearScore, &[&score]),
         None if group.similar() => tr(Msg::HistoryDuplicatesSimilar).to_owned(),
         None => tr(Msg::HistoryDuplicatesExact).to_owned(),
     };
     let rule = if protected == group.members().len() {
         tr(Msg::HistoryDuplicatesAllProtected).to_owned()
+    } else if group.cleanup_evidence().is_some() {
+        trf(Msg::CleanupRule, &[&protected])
     } else {
         let key = if visual.is_some() { Msg::HistoryNearRule } else { Msg::HistoryDuplicatesRule };
         trf(key, &[&protected])
@@ -137,7 +152,12 @@ pub fn review(
                 field.setFont(Some(&NSFont::systemFontOfSize(typography::CAPTION)));
                 field.setTextColor(Some(&NSColor::secondaryLabelColor()));
             }
-            field.setFrame(cg_rect(Rect::new(offset + 112.0, y + 10.0 + line as f64 * 21.0, WIDTH - 136.0 - offset, 20.0)));
+            field.setFrame(cg_rect(Rect::new(
+                offset + 112.0,
+                y + 10.0 + line as f64 * 21.0,
+                WIDTH - 136.0 - offset,
+                20.0,
+            )));
             rows.addSubview(&field);
         }
     }
@@ -182,7 +202,9 @@ pub fn review(
     let response = alert.runModal();
     if response == NSAlertSecondButtonReturn {
         match selected() {
-            Some(i) if visual => Choice::Checked(i, checks.iter().map(|(b, _)| b.state() == NSControlStateValueOn).collect()),
+            Some(i) if visual => {
+                Choice::Checked(i, checks.iter().map(|(b, _)| b.state() == NSControlStateValueOn).collect())
+            }
             Some(i) => Choice::Keep(i),
             None => Choice::Cancel,
         }
@@ -217,22 +239,44 @@ pub(super) fn list(mtm: MainThreadMarker, alert: &NSAlert, lines: &[String]) {
     alert.setAccessoryView(Some(&scroll));
 }
 
-pub fn confirm(mtm: MainThreadMarker, plan: &Plan) -> bool {
+pub fn confirm(mtm: MainThreadMarker, plan: &Plan, cleanup: bool) -> bool {
     let count = plan.targets().count();
     let docs = plan.targets().filter(|item| item.document.is_some()).count();
     let alert = NSAlert::new(mtm);
     alert.setAlertStyle(NSAlertStyle::Warning);
     alert.setMessageText(&NSString::from_str(&trf(Msg::HistoryDuplicatesConfirm, &[&count])));
-    alert.setInformativeText(&NSString::from_str(&trf(
-        Msg::HistoryDuplicatesDetail,
-        &[&plan.group_count(), &plan.protected_count(), &docs],
-    )));
+    let mut details = trf(Msg::HistoryDuplicatesDetail, &[&plan.group_count(), &plan.protected_count(), &docs]);
+    if cleanup {
+        details.push('\n');
+        details.push_str(tr(Msg::CleanupUndoHint));
+    }
+    alert.setInformativeText(&NSString::from_str(&details));
     let paths: Vec<_> = plan.targets().flat_map(HistoryItem::files).map(|path| path.display().to_string()).collect();
     list(mtm, &alert, &paths);
     alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
     let accept = alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryMoveToTrash)));
     accept.setHasDestructiveAction(true);
     accept.setKeyEquivalent(&NSString::new());
+    alert.runModal() == NSAlertSecondButtonReturn
+}
+
+pub fn confirm_undo(mtm: MainThreadMarker, batch: &CleanupBatch) -> bool {
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&trf(Msg::CleanupUndoTitle, &[&batch.count()])));
+    alert.setInformativeText(&NSString::from_str(tr(Msg::CleanupUndoDetail)));
+    let paths: Vec<_> = batch.items().flat_map(HistoryItem::files).map(|path| path.display().to_string()).collect();
+    list(mtm, &alert, &paths);
+    alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
+    alert.addButtonWithTitle(&NSString::from_str(tr(Msg::CleanupRestore))).setKeyEquivalent(&NSString::new());
+    alert.runModal() == NSAlertSecondButtonReturn
+}
+
+pub fn cleanup_result(mtm: MainThreadMarker, count: usize) -> bool {
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&trf(Msg::CleanupMoved, &[&count])));
+    alert.setInformativeText(&NSString::from_str(tr(Msg::CleanupUndoHint)));
+    alert.addButtonWithTitle(&NSString::from_str(tr(Msg::ResetPermissionClose)));
+    alert.addButtonWithTitle(&NSString::from_str(&trf(Msg::HistoryNearUndo, &[&count])));
     alert.runModal() == NSAlertSecondButtonReturn
 }
 

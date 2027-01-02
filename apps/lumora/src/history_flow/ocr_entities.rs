@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 impl App {
-    fn entities_ready(&self, generation: u64) -> bool {
+    pub(super) fn entities_ready(&self, generation: u64) -> bool {
         let h = self.history.borrow();
         if h.window.is_none() || h.generation.load(Ordering::SeqCst) != generation {
             return false;
@@ -40,7 +40,7 @@ impl App {
                     Err(reason) => app.notify(Notice::Warning(reason), None),
                     Ok(Some((destination, confirmed))) if app.entities_ready(generation) => match destination {
                         Destination::Clipboard => app.copy_entities(confirmed),
-                        Destination::Notes => app.append_entities(confirmed, generation),
+                        Destination::Notes => app.append_entities(confirmed, generation, Msg::HistoryEntitiesSaved),
                     },
                     _ => {}
                 }
@@ -77,7 +77,7 @@ impl App {
         );
     }
 
-    fn append_entities(&self, confirmed: Confirmed, generation: u64) {
+    pub(super) fn append_entities(&self, confirmed: Confirmed, generation: u64, saved: Msg) {
         let (shared, live) = {
             let mut h = self.history.borrow_mut();
             h.pending_preferences += 1;
@@ -112,7 +112,7 @@ impl App {
                     Ok(Some(snapshot)) => {
                         app.history_loaded(snapshot);
                         if current {
-                            app.notify(Notice::Success(Msg::HistoryEntitiesSaved), None);
+                            app.notify(Notice::Success(saved), None);
                         }
                     }
                     Ok(None) if current => app.notify(Notice::Warning(Msg::HistoryEntitiesUnchanged), None),

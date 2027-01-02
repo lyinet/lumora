@@ -80,6 +80,10 @@ For a table, check one screenshot with **Space**, then choose **Organize… → 
 
 **Organize… → Group Similar Screenshots…** compares all unarchived screenshots. Pick a keeper by favorite, time, file size or number. Check only the images to remove, then choose **Include Checked** or **Skip Group**. Favorites and tagged items stay protected. Confirm **Move to Trash** after reviewing paths. Use **Undo Moves** in the result window when available, or restore files from the Finder Trash.
 
+**Organize… → OCR Extraction Workbench…** opens one screenshot checked with **Space**. Indexed OCR is grouped into links, email addresses, dates, amounts, code blocks and table rows. **Copy** keeps the selected row in view. **Copy All** copies values in group order. **Save to Note** appends all groups without replacing the existing note. Reopen the screenshot and use **Organize… → Edit Title and Note…** to read it. The limit is 20,000 characters and 512 results.
+
+**Organize… → Similar Screenshot Cleanup…** compares image hashes and OCR for all unarchived screenshots, even beyond the current filter. Sparse text requires closer image matches. Keep a favorite, the sharpest image, the newest capture or a specific row. Favorites and tagged screenshots stay protected. Select others with **Include Checked** or choose **Skip Group**. Review image and editable document paths, then confirm **Move to Trash**. Use **Undo Moves** immediately or **Organize… → Undo Last Screenshot Cleanup…** followed by **Restore Batch** to restore files and history details. Only the last successful batch is available until quit. Resolve path conflicts before retrying. Finder’s Trash also allows manual recovery.
+
 | With a thumbnail focused | Action |
 | --- | --- |
 | ← / → | Move in reading order, including across rows |
@@ -174,6 +178,10 @@ Lumora 根据本机识别的文字框估算词语位置。高亮不会写入原�
 
 **批量整理… → 近重复截图分组…** 会比较全部未归档截图。按收藏、时间、文件大小或编号选择保留项，只勾选要移走的截图，再点**加入勾选项**或**跳过此组**。收藏和带标签的截图始终受保护。核对路径后确认**移到废纸篓**。可用时请在结果窗口点**撤销移除**，也可从访达的废纸篓恢复文件。
 
+用**空格键**勾选一张截图，选择**批量整理… → OCR 结构化提取工作台…**。索引文字按链接、邮箱、日期、金额、代码块和表格行分组。点**复制**可停留在当前行，**全部复制**按分类顺序复制所有值。**保存到备注**会追加所有分类，保留原备注。重开截图后，可到**批量整理… → 编辑标题与备注…**查看。上限为 20,000 个字符和 512 条结果。
+
+**批量整理… → 近似截图清理助手…**按感知哈希和 OCR 文字比较全部未归档截图，包括筛选范围外的截图。文字不足时采用更严格的画面匹配。可按收藏、最清晰、最新或编号选择保留项。收藏和带标签的截图始终受保护。勾选其他截图后点**加入勾选项**或**跳过此组**，核对图片和可编辑文档路径后确认**移到废纸篓**。可立即点**撤销移除**，或选择**批量整理… → 撤销上次截图清理…**并点**整批恢复**，恢复文件和历史详情。退出前仅保留最近一次成功清理的撤销记录。路径冲突时先移开冲突文件再重试，也可从访达废纸篓手动放回。
+
 | 聚焦缩略图时 | 操作 |
 | --- | --- |
 | ← / → | 按阅读顺序移动，可跨行 |
@@ -265,6 +273,10 @@ Lumora 根據本機辨識的文字框估算詞語位置。醒目標示不會寫�
 按**空白鍵**勾選一張截圖，選擇**批次整理… → 擷取 OCR 表格…**。在**核對 OCR 表格**中，跨欄文字放在最左格，空白儲存格可補填或留空。在**複製格式**中保留預設的 **TSV（試算表）**，或選擇 **Markdown 表格**、**CSV（逗號分隔）**，再按**複製表格**。Markdown 會將第一列用作標題列。CSV 中間缺一格時形如 `Tea,,4.50`。修正不會變更 OCR 索引。
 
 **批次整理… → 近似截圖分組…** 會比較全部未封存的截圖。依收藏、時間、檔案大小或編號選擇保留項目，只勾選要移走的截圖，再按**加入勾選項目**或**略過此組**。收藏和有標籤的截圖一律保留。核對路徑後確認**移到垃圾桶**。若結果視窗提供**復原移除**，可立即復原，也可從 Finder 的垃圾桶還原檔案。
+
+用**空白鍵**勾選一張截圖，選擇**批次整理… → OCR 結構化擷取工作臺…**。索引文字依連結、電子郵件、日期、金額、程式碼區塊和表格列分組。按**複製**可停留在目前這一列，**全部複製**會依分類順序複製所有值。**儲存至備註**會附加所有分類，保留原備註。重新開啟截圖後，可到**批次整理… → 編輯標題與備註…**查看。上限為 20,000 個字元和 512 筆結果。
+
+**批次整理… → 近似截圖清理助手…**依感知雜湊和 OCR 文字比較所有未封存截圖，包含篩選範圍外的截圖。文字不足時會採用更嚴格的畫面比對。可依收藏、最清晰、最新或編號選擇保留項目。收藏和有標籤的截圖一律保留。勾選其他截圖後按**加入勾選項目**或**略過此組**，核對圖片和可編輯文件路徑後確認**移到垃圾桶**。可立即按**復原移除**，或選擇**批次整理… → 復原上次截圖清理…**並按**整批還原**，還原檔案與歷史詳細資料。結束應用程式前僅保留最近一次成功清理的復原紀錄。路徑衝突時請先移開衝突檔案再試，也可從 Finder 垃圾桶手動放回。
 
 | 聚焦縮圖時 | 操作 |
 | --- | --- |

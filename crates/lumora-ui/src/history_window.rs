@@ -31,6 +31,7 @@ pub mod ocr_replace;
 pub mod ocr_review;
 pub mod ocr_table;
 pub mod ocr_translation;
+pub mod ocr_workbench;
 pub mod palette;
 pub mod rename;
 mod saved_filters;
