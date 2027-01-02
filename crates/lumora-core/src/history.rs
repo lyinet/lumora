@@ -63,8 +63,10 @@ pub use query::SearchSnippet;
 mod saved_filters;
 mod statistics;
 pub use statistics::LibraryStatistics;
+pub mod tag_rules;
 mod text;
 mod thumbnails;
+pub mod timeline;
 pub mod watermark;
 pub use browse::{
     HistoryDay, HistoryFilterCounts, HistoryOcrLength, HistoryOverview, HistorySearch, HistorySort, HistoryStats,

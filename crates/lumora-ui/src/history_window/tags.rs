@@ -233,7 +233,7 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 28] {
+    fn organize_commands() -> [Msg; 31] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
@@ -263,6 +263,9 @@ impl State {
             Msg::HistoryStatistics,
             Msg::HistoryIntegrity,
             Msg::HistoryExportNotes,
+            Msg::TagRulesMenu,
+            Msg::TagRulesUndo,
+            Msg::TimelineMenu,
         ]
     }
 
@@ -295,6 +298,8 @@ impl State {
         match command {
             Msg::HistoryRenameScreenshots => return self.rename_screenshots(),
             Msg::HistoryRenameUndo => return self.emit(HistoryAction::UndoRename),
+            Msg::TagRulesMenu => return self.emit(HistoryAction::AutoTagRules),
+            Msg::TagRulesUndo => return self.emit(HistoryAction::UndoAutoTags),
             Msg::HistoryPalette => {
                 self.refresh_overview();
                 let path = self.search.borrow().checked_color_source();
@@ -321,7 +326,7 @@ impl State {
                 return self.emit(HistoryAction::MaskScreenshots(selection));
             }
             Msg::HistoryNear => return self.emit(HistoryAction::FindNearDuplicates),
-            Msg::HistoryReview | Msg::HistoryTranslate | Msg::HistoryTable => {
+            Msg::HistoryReview | Msg::HistoryTranslate | Msg::HistoryTable | Msg::TimelineMenu => {
                 self.refresh_overview();
                 let path = self
                     .search
@@ -330,6 +335,7 @@ impl State {
                     .filter(|paths| paths.len() == 1)
                     .and_then(|paths| paths.iter().next().cloned());
                 return self.emit(match command {
+                    Msg::TimelineMenu => HistoryAction::WindowTimeline(path),
                     Msg::HistoryReview => HistoryAction::ReviewOcrWords(path),
                     Msg::HistoryTranslate => HistoryAction::TranslateOcr(path),
                     _ => HistoryAction::ReviewOcrTable(path),

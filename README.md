@@ -261,6 +261,14 @@ After closing the result window, use **Put Back** in the Finder Trash for files 
 
 ### Organize and clean up
 
+Choose **Organize… → Auto-Tag Rules…** to save up to 32 local rules. Set one or more conditions on indexed OCR text, the captured window title or tag status. A rule adds one tag when all its conditions match. Text matches are literal and case-insensitive. Each text condition accepts up to 128 characters and the tag accepts up to 64. Lumora stores the rules in `history-tag-rules.json` beside the history index.
+
+Choose **Preview All Rules…** to review every matching unarchived screenshot, even outside the current filters. The preview combines missing tags from all matching rules. Uncheck a screenshot to skip it. Favorites are locked and tagged items require individual opt-in. Review the final list and choose **Apply Tags**. **Organize… → Undo Last Auto-Tag Batch…** restores the last successful batch in this session. A conflict leaves the whole batch unchanged.
+
+Check one window screenshot and choose **Organize… → Window Timeline…**. **Same Window** matches the saved app and window title. **Same App** includes other titles from that app. Choose a pair or use **Previous Pair** and **Next Pair** to compare consecutive screenshots in the current section, including filtered-out captures. Deleted OCR lines have a red − and added lines a green +. If either side lacks text, the view explains the gap. Choose **Open Earlier** or **Open Later** to open either capture in the editor.
+
+[History guide](docs/history-keyboard.md#english) · [繁體中文操作指南](docs/history-keyboard.md#繁體中文)
+
 Star individual captures as you browse, check items across pages, or use **Select All** for every filtered match. Suppose two of four checked items already have stars.
 
 - **Unfavorite Checked (2)** in the summary bar removes just those two stars. It includes checked items on every page that still match the filters when you click. The other two stay unstarred.

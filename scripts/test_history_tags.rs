@@ -406,6 +406,9 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
             Msg::HistoryStatistics,
             Msg::HistoryIntegrity,
             Msg::HistoryExportNotes,
+            Msg::TagRulesMenu,
+            Msg::TagRulesUndo,
+            Msg::TimelineMenu,
         ];
         assert_eq!(*s.organize_menu.items.borrow(), labels.map(tr));
         assert_eq!(*s.organize_menu.help.borrow(), tr(Msg::HistoryOrganizeHelp));

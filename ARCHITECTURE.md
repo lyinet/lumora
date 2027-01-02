@@ -352,6 +352,18 @@ window open ─▶ OCR backfill in batches of 12 (Vision, newest first) ─▶ h
 captures, editor saves, .lumora writes, recordings, Quick Access Save ─▶ history_note
 ```
 
+**Auto-tag rules · 自动标签规则 · 自動標籤規則**
+
+- `history::tag_rules::Rules` validates editor input and local JSON through `put`. `preview` matches the original tag sets across unarchived screenshots. `Plan::finish` keeps only accepted additions. The preference queue rechecks sources and tags before `checked_edit::persist` publishes the index. Only success replaces `last_auto_tags`. Undo checks the expected tag set before restoring each original set in one write.
+- `Rules::put` 统一校验编辑输入和本地 JSON。预览依据未归档截图原有的标签，收藏锁定，已有标签需逐张主动加入。保存队列复核来源和标签后原子写入。只有成功才更新本次运行的撤销记录。撤销前整批核对预期标签。
+- `Rules::put` 統一驗證編輯輸入和本機 JSON。預覽依據未封存截圖原有的標籤，最愛項目鎖定，已有標籤需逐張主動加入。儲存佇列重新核對來源和標籤後以原子方式寫入。只有成功才更新本次執行的復原記錄。復原前整批核對預期標籤。
+
+**Window timeline · 窗口时间线 · 視窗時間軸**
+
+- `history::timeline::Timeline` groups the original snapshot within the selected section by bound source metadata, ordered by capture time then path. `compare` aligns the current pair of indexed OCR texts by longest common subsequence of lines. `timeline::page` measures UTF-16 spans for AppKit. `history_window_timeline` checks the live window, index and file before calling `history_reopen`.
+- 时间线依据截图绑定的窗口来源在同一分区聚合，按时间和路径排序。仅对当前一对的索引 OCR 行求最长公共子序列。界面按 UTF-16 范围高亮。跳转前核对窗口代次、索引和文件，再复用 `history_reopen`。
+- 時間軸依截圖綁定的視窗來源在同一分區彙整，按時間和路徑排序。僅對目前一對的索引 OCR 行求最長共同子序列。介面依 UTF-16 範圍反白。跳轉前核對視窗代次、索引和檔案，再沿用 `history_reopen`。
+
 **Batch annotation templates · 批量标注模板 · 批次標註範本**
 
 - `HistorySearch::checked_annotations` freezes the checked rows. `TemplatePlan::review_page` decodes up to eight thumbnails per page. The preference queue rechecks each source and publishes next-mark styles in one index write. `HistoryState::last_templates` holds the inverse for successful changes only. Undo checks the entire batch before restoring any style. A failed or empty batch keeps the previous undo available.

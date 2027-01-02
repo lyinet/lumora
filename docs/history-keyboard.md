@@ -24,6 +24,12 @@ Click **Copy Text** below a screenshot or a standalone document to copy plain te
 
 Each editor starts with **Grid Snap Off**. Click it to switch to **Grid Snap On ✓**. Set **Spacing…** to 1–512 document points (default 8). The grid starts at the top left of the uncropped image. Drawing and dragging snap to it. Freehand samples, cropping, alignment and distribution keep their exact coordinates. Changing the grid settings leaves existing layers in place.
 
+**Organize… → Auto-Tag Rules…**  Choose **Add Rule**, then **Add or Edit Rule…**. Enter at least one condition and one tag. A rule matches when all its conditions hold. OCR and window title searches ignore case and accept literal text up to 128 characters each. Tag status checks the original tags. Save up to 32 rules locally in `history-tag-rules.json`. Each tag can contain up to 64 characters. Editing or deleting a rule leaves existing tags intact.
+
+**Preview All Rules…** checks every unarchived screenshot, regardless of filters or checks. Each page shows up to eight thumbnails and the missing tags from matching rules. Uncheck a row to skip it. Favorites stay locked. All existing tags are treated as manual, so check each tagged screenshot you want to include. Choose **Apply Tags** and confirm the final list. **Organize… → Undo Last Auto-Tag Batch…** restores the last successful batch in this session. A conflict stops the whole operation.
+
+**Organize… → Window Timeline…**  Press **Space** to check one window screenshot. **Same Window** matches the saved title and app. **Same App** follows an app across title changes. Only groups supported by the saved source are available. The timeline includes filtered-out captures in the same section. ★ marks the checked screenshot. Pick a pair by time or use **Previous Pair** and **Next Pair**. Red − lines were removed and green + lines were added. A single screenshot or missing OCR gets an explanation. **Open Earlier** and **Open Later** use the editor and prefer a linked `.lumora` document.
+
 **Batch annotation templates**  Press **Space** to check screenshots across pages. Choose **Annotate with… → Apply Template to Checked Items…** and pick a saved template. Choose **Preview Each Item…** to compare the next-mark style for up to eight thumbnails per page. Choose **Apply to Checked Items** on the last page or cancel without saving. The report lists skipped files and reasons. Existing marks and original files stay intact.
 
 Choose **Annotate with… → Undo Last Template Batch… → Restore All Styles** to undo the most recent batch that changed styles in this session. This also works for template removal and requires no selection. A conflict prevents the entire restore.
@@ -112,6 +118,12 @@ Lumora 根据本机识别的文字框估算词语位置。高亮不会写入原�
 
 每个编辑器初始显示**网格吸附已关闭**，点击切换到**网格吸附已开启 ✓**。点**设置间距…**可选 1–512 个文档点，默认 8 点。绘制与拖动以未裁剪图像左上角为网格原点。自由笔画采样、裁剪、对齐和分布均保留精确坐标。修改网格设置不会移动已有图层。
 
+**批量整理… → 自动标签规则…**  选择**添加规则**，再点**添加或编辑规则…**。填写至少一个条件和一个标签。规则要求所有条件同时满足。OCR 文字和窗口标题按字面包含匹配，忽略大小写，各限 128 个字符。标签状态依据本批操作前的标签判断。最多 32 条规则保存在本机的 `history-tag-rules.json`，每个标签最多 64 个字符。编辑或删除规则会保留已有标签。
+
+**预览全部规则…**会检查所有未归档截图，不受筛选和勾选影响。每页最多显示八张缩略图及各规则命中但尚未添加的标签。取消勾选可跳过该行。收藏项始终锁定，已有标签均按手动标签保护，需逐张勾选才会追加。点击**应用标签**并确认最终清单。通过**批量整理… → 撤销上次自动标签批次…**可恢复本次运行中最近一次成功修改的批次。如遇冲突，整批停止。
+
+**批量整理… → 窗口时间线…**  用**空格**勾选一张窗口截图。**同一窗口**按保存的标题和应用匹配，**同一应用**可跨标题查看。仅提供来源信息支持的分组。时间线包含同一分区中被筛选隐藏的截图，★ 标出勾选项。按时间选择一对截图，或用**上一对**和**下一对**逐对查看。红底 − 表示删除行，绿底 + 表示新增行。仅有一张截图或缺少 OCR 文字时会说明原因。**打开较早截图**和**打开较晚截图**均跳转到编辑器，优先打开配套的 `.lumora` 文档。
+
 **批量标注模板**  用**空格**跨页勾选截图。选择**使用预设标注… → 批量套用标注模板…**，选好已保存的模板后点击**逐张预览…**。每页最多 8 张缩略图，可逐项核对下一笔样式。在最后一页点击**套用到勾选项**，或取消不保存。报告列出跳过项及原因。已有标注与原图保持不变。
 
 选择**使用预设标注… → 撤销上次批量套用… → 恢复全部样式**，可撤销本次运行中最近一次实际更改样式的批次，包括批量移除。无需重新勾选。任何冲突都会阻止整批恢复。
@@ -197,6 +209,12 @@ Lumora 根據本機辨識的文字框估算詞語位置。醒目標示不會寫�
 - **勾選項吸附至格線**將一層或多層移到最近的格線交點，關閉自動吸附後仍可使用。按**完成**關閉清單，按一次 **⌘Z** 可復原上一次排列。
 
 每個編輯器起初顯示**格線吸附已關閉**，按一下切換到**格線吸附已開啟 ✓**。按**設定間距…**可選 1–512 個文件點，預設 8 點。繪製與拖曳以未裁剪圖片左上角為格線原點。自由筆畫取樣、裁剪、對齊與分佈均保留精確座標。修改格線設定不會移動現有圖層。
+
+**批次整理… → 自動標籤規則…**  選擇**新增規則**，再按**新增或編輯規則…**。填寫至少一個條件和一個標籤。規則要求所有條件同時符合。OCR 文字和視窗標題按字面包含比對，忽略大小寫，各限 128 個字元。標籤狀態依本批操作前的標籤判斷。最多 32 條規則儲存在本機的 `history-tag-rules.json`，每個標籤最多 64 個字元。編輯或刪除規則會保留已有標籤。
+
+**預覽全部規則…**會檢查所有未封存截圖，不受篩選和勾選影響。每頁最多顯示八張縮圖及各規則符合但尚未加入的標籤。取消勾選可略過該列。最愛項目一律鎖定，已有標籤均視為手動標籤，需逐張勾選才會加入。按**套用標籤**並確認最終清單。透過**批次整理… → 復原上次自動標籤批次…**可還原本次執行期間最近一次成功變更的批次。如有衝突，整批停止。
+
+**批次整理… → 視窗時間軸…**  用**空白鍵**勾選一張視窗截圖。**同一視窗**依儲存的標題和應用程式比對，**同一應用程式**可跨標題檢視。僅提供來源資訊支援的分組。時間軸包含同一分區中被篩選隱藏的截圖，★ 標示勾選項目。依時間選擇一對截圖，或用**上一對**和**下一對**逐對檢視。紅底 − 表示刪除行，綠底 + 表示新增行。僅有一張截圖或缺少 OCR 文字時會說明原因。**開啟較早截圖**和**開啟較晚截圖**均會進入編輯器，優先開啟配套的 `.lumora` 文件。
 
 **批次標註範本**  用**空白鍵**跨頁勾選截圖。選擇**使用預設標註… → 批次套用標註範本…**，選好已儲存的範本後按**逐張預覽…**。每頁最多 8 張縮圖，可逐項核對下一筆樣式。在最後一頁按**套用至勾選項目**，或取消不儲存。報告列出略過項目及原因。現有標註與原圖維持不變。
 

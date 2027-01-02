@@ -35,7 +35,9 @@ pub mod palette;
 pub mod rename;
 mod saved_filters;
 pub mod statistics;
+pub mod tag_rules;
 mod tags;
+pub mod timeline;
 pub mod watermark;
 
 use std::cell::{Cell, RefCell};

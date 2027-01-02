@@ -36,6 +36,12 @@ methods() {
 }
 cp scripts/test_history_overview.rs "$out/tests.rs"
 cp scripts/test_history_tags.rs "$out/tags.rs"
+cp scripts/test_history_tag_rules.rs "$out/tag_rules_tests.rs"
+cp scripts/test_history_timeline.rs "$out/timeline_tests.rs"
+sed '/^\/\/!/d; /^mod dialog;/d; /^pub use dialog::show;/d' \
+    crates/lumora-ui/src/history_window/timeline.rs >"$out/timeline_ui.rs"
+sed '/^\/\/!/d; /^mod dialog;/d; s/super::batch_templates::Choice/super::mock_batch_templates::Choice/' \
+    crates/lumora-ui/src/history_window/tag_rules.rs >"$out/tag_rules_ui.rs"
 # Exercise the real menu and on-disk transactions with synthetic modal input.
 sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/albums.rs >"$out/albums.rs"
 cp scripts/test_history_albums.rs "$out/album_tests.rs"
@@ -120,6 +126,11 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     sed '/^#\[cfg(test)\]/,$d' crates/lumora-ui/src/history_labels.rs
     echo '} use history_labels::HistoryLabels;'
     echo 'include!("tags.rs");'
+    echo 'include!("tag_rules_tests.rs");'
+    echo 'include!("timeline_tests.rs");'
+    echo 'mod tag_rules_flow {'
+    sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/tag_rules.rs
+    echo '}'
     echo 'mod albums { include!("albums.rs"); include!("album_tests.rs"); }'
     echo 'mod calendar { include!("calendar.rs"); include!("calendar_tests.rs"); }'
     echo 'include!("exports.rs");'
@@ -241,7 +252,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     sed -n '/^            HistoryAction::RenameScreenshots(/,/^            HistoryAction::CheckIntegrity /p' "$flow" |
         sed '/HistoryAction::PickColors\|HistoryAction::WatermarkScreenshots\|HistoryAction::CompareScreenshots\|HistoryAction::StitchScreenshots\|HistoryAction::MaskScreenshots/i\            #[cfg(long_png_tests)]'
     echo '_ => panic!("unexpected maintenance action"), } }'
-    methods "$flow" history_rename_screenshots history_undo_rename
+    methods "$flow" history_rename_screenshots history_undo_rename history_window_timeline
     echo 'fn dispatch_checked_copy(&self, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::CopyVisibleText(/,/^            HistoryAction::ExportOcrMarkdown(/{
         /HistoryAction::ExportOcrMarkdown(/!p

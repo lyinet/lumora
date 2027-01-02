@@ -132,7 +132,7 @@ impl HistoryTagStatus {
         *self == Self::All
     }
 
-    fn accepts(self, item: &HistoryItem) -> bool {
+    pub(super) fn accepts(self, item: &HistoryItem) -> bool {
         match self {
             Self::All => true,
             Self::Tagged => !item.tags.is_empty(),

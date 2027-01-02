@@ -44,6 +44,7 @@ mod ocr_replace;
 mod ocr_translation;
 mod palette;
 mod retention;
+mod tag_rules;
 mod trash;
 mod watermark;
 
@@ -207,6 +208,8 @@ pub struct HistoryState {
     last_ocr_replace: Option<Arc<history::ocr_replace::ReplacePlan>>,
     last_templates: Option<history::annotation::TemplatePlan>,
     reviewing_templates: bool,
+    last_auto_tags: Option<Arc<history::tag_rules::Batch>>,
+    reviewing_auto_tags: bool,
     integrity_running: bool,
     palette_running: bool,
     long_image_running: bool,
@@ -712,6 +715,9 @@ impl App {
             HistoryAction::RenameScreenshots(plan) => self.history_rename_screenshots(plan),
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::UndoRename => self.history_undo_rename(),
+            HistoryAction::AutoTagRules => self.history_tag_rules(false),
+            HistoryAction::UndoAutoTags => self.history_tag_rules(true),
+            HistoryAction::WindowTimeline(path) => self.history_window_timeline(path),
             HistoryAction::PickColors(path) => self.history_palette(path),
             HistoryAction::WatermarkScreenshots(selection) => self.history_watermark(selection),
             HistoryAction::CompareScreenshots(selection) => self.history_collage(selection),
@@ -1703,6 +1709,64 @@ impl App {
                 }
             });
         });
+    }
+
+    fn history_window_timeline(self: &Rc<Self>, path: Option<PathBuf>) {
+        use history::timeline::{Error, Timeline};
+        use lumora_ui::history_window::timeline;
+        let Some(path) = path else {
+            return self.notify(Notice::Warning(Msg::TimelineSelect), None);
+        };
+        // Drop the history borrow before AppKit runs its nested event loop.
+        let (items, generation, serial) = {
+            let mut h = self.history.borrow_mut();
+            if h.window.is_none() {
+                return;
+            }
+            h.ocr_open_request += 1;
+            (h.snapshot.clone(), h.generation.load(Ordering::SeqCst), h.ocr_open_request)
+        };
+        let series = match Timeline::new(items, &path) {
+            Ok(series) => series,
+            Err(error) => {
+                let message = match error {
+                    Error::SelectScreenshot => Msg::TimelineSelect,
+                    Error::NoSource => Msg::TimelineNoSource,
+                    Error::Ambiguous => Msg::TimelineChanged,
+                };
+                return self.notify(Notice::Warning(message), None);
+            }
+        };
+        let Some(target) = timeline::show(self.mtm, series) else { return };
+        // The index and window can change independently during the modal.
+        // As in Timeline::new, an alias in either section makes a path ambiguous.
+        let unique_target = |items: &[HistoryItem]| {
+            let mut matches = items.iter().filter(|row| row.path == target.path);
+            matches.next() == Some(&target) && matches.next().is_none()
+        };
+        let current = {
+            let h = self.history.borrow();
+            if h.window.is_none() || h.generation.load(Ordering::SeqCst) != generation || h.ocr_open_request != serial {
+                return;
+            }
+            let state = h.index.try_lock();
+            match &state {
+                Ok(state) => {
+                    state.index.as_ref().is_some_and(|index| unique_target(&index.items)) && unique_target(&h.snapshot)
+                }
+                Err(_) => {
+                    drop(state);
+                    drop(h);
+                    return self.notify(Notice::Warning(Msg::HistoryOcrReplaceBusy), None);
+                }
+            }
+        };
+        if !current || target.check_source().is_err() {
+            return self.notify(Notice::Warning(Msg::TimelineChanged), None);
+        }
+        // This is a direct jump to a moment. Use the regular editor path
+        // even when a search term is active in the underlying grid.
+        self.history_reopen(&target.path, None);
     }
 
     fn history_locate_ocr(self: &Rc<Self>, request: history::ocr_hits::Request) {

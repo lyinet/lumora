@@ -299,6 +299,9 @@ impl State {
             | HistoryAction::RenameHint(_)
             | HistoryAction::RenameScreenshots(_)
             | HistoryAction::UndoRename
+            | HistoryAction::AutoTagRules
+            | HistoryAction::UndoAutoTags
+            | HistoryAction::WindowTimeline(_)
             | HistoryAction::PickColors(_)
             | HistoryAction::WatermarkScreenshots(_)
             | HistoryAction::CompareScreenshots(_)
@@ -1436,6 +1439,8 @@ struct History {
     last_ocr_replace: Option<Arc<history::ocr_replace::ReplacePlan>>,
     last_templates: Option<history::annotation::TemplatePlan>,
     reviewing_templates: bool,
+    last_auto_tags: Option<Arc<history::tag_rules::Batch>>,
+    reviewing_auto_tags: bool,
     integrity_running: bool,
     palette_running: bool,
     long_image_running: bool,
@@ -1529,6 +1534,8 @@ mod lumora_ui {
         pub use super::super::ocr_table;
         pub use super::super::ocr_translation;
         pub use super::super::rename;
+        pub use super::super::tag_rules;
+        pub use super::super::timeline;
     }
     pub mod quick_access {
         pub fn open_file(_: &std::path::Path) {

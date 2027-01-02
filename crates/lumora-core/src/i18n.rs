@@ -1044,6 +1044,62 @@ messages! {
     HistoryAnnotateRecording => "Recordings can’t be annotated. Check a screenshot or document.", "录屏不支持标注，请勾选截图或文档。", "錄影無法標註，請勾選截圖或文件。";
     HistoryAnnotateBusy => "Finish the current edit before applying a preset.", "请先完成当前编辑，再应用标注预设。", "請先完成目前的編輯，再套用標註預設。";
     HistoryOrganize => "Organize…", "批量整理…", "批次整理…";
+    TagRulesMenu => "Auto-Tag Rules…", "自动标签规则…", "自動標籤規則…";
+    TagRulesUndo => "Undo Last Auto-Tag Batch…", "撤销上次自动标签批次…", "復原上次自動標籤批次…";
+    TagRulesHelp => "Local rules · {0} of {1}. Choose a rule to edit or add one. Preview runs all saved rules on every unarchived screenshot, regardless of filters or checks. Tags change only after confirmation.", "本地规则 {0}/{1}。选择规则即可编辑或新增。预览会对所有未归档截图运行全部已保存的规则，不受筛选或勾选影响。确认后才会更改标签。", "本機規則 {0}/{1}。選擇規則即可編輯或新增。預覽會對所有未封存截圖執行全部已儲存的規則，不受篩選或勾選影響。確認後才會變更標籤。";
+    TagRulesEdit => "Add or Edit Rule…", "添加或编辑规则…", "新增或編輯規則…";
+    TagRulesPreview => "Preview All Rules…", "预览全部规则…", "預覽全部規則…";
+    TagRulesFields => "Choose at least one condition. All conditions must match. Text matches literal substrings, ignoring case. Use one line per field, up to {0} characters per condition and {1} for the required tag.", "至少设置一个条件，所有条件须同时满足。文字按字面包含匹配，忽略大小写。每个字段限一行，每个条件最多 {0} 个字符，必填标签最多 {1} 个字符。", "至少設定一個條件，所有條件須同時符合。文字按字面包含比對，忽略大小寫。每個欄位限一行，每個條件最多 {0} 個字元，必填標籤最多 {1} 個字元。";
+    TagRulesOcr => "OCR text contains", "OCR 文字包含", "OCR 文字包含";
+    TagRulesTitle => "Window title contains", "窗口标题包含", "視窗標題包含";
+    TagRulesTagged => "Tagged", "已有标签", "已有標籤";
+    TagRulesTarget => "Tag to add", "要添加的标签", "要加入的標籤";
+    TagRulesInvalid => "Check the conditions and tag.", "请检查条件和标签。", "請檢查條件和標籤。";
+    TagRulesDuplicate => "This rule already exists.", "该规则已存在。", "此規則已存在。";
+    TagRulesLimit => "Rule limit reached. Edit or delete a rule first.", "规则数量已达上限，请先编辑或删除规则。", "規則數量已達上限，請先編輯或刪除規則。";
+    TagRulesDelete => "Delete this rule? Existing tags will stay in place.", "删除这条规则？已有标签会保留。", "刪除此規則？已有標籤會保留。";
+    TagRulesFileError => "Couldn’t read or save local tag rules. Check the file and reopen the rules.", "无法读取或保存本地标签规则。请检查文件并重新打开规则。", "無法讀取或儲存本機標籤規則。請檢查檔案並重新開啟規則。";
+    TagRulesEmpty => "No unarchived screenshots match these rules.", "没有符合规则的未归档截图。", "沒有符合規則的未封存截圖。";
+    TagRulesRange => "Auto-tag preview · {0}–{1} of {2}", "自动标签预览 · 第 {0}–{1} 项，共 {2} 项", "自動標籤預覽 · 第 {0}–{1} 項，共 {2} 項";
+    TagRulesProtection => "Uncheck any screenshot to skip it. Favorites are locked. All existing tags are treated as manual. Tagged screenshots start unchecked. Check one to add tags without replacing any.", "取消勾选即可跳过单张截图。收藏项锁定。所有已有标签均按手动标签保护，默认不勾选。逐张勾选后只会追加标签，原标签保留。", "取消勾選即可略過單張截圖。最愛項目已鎖定。所有已有標籤均視為手動標籤，預設不勾選。逐張勾選後只會加入標籤，原標籤保留。";
+    TagRulesFavorite => "Favorite · always skipped", "已收藏 · 始终跳过", "最愛 · 一律略過";
+    TagRulesProtected => "Existing tags · check to opt in", "已有标签 · 勾选才会追加", "已有標籤 · 勾選才會加入";
+    TagRulesSame => "All matching tags already exist", "已具备全部匹配标签", "已有所有符合的標籤";
+    TagRulesMissing => "Preview unavailable · skipped", "无法预览 · 已跳过", "無法預覽 · 已略過";
+    TagRulesNew => "New tags · {0}", "新增标签 · {0}", "新增標籤 · {0}";
+    TagRulesApply => "Apply Tags", "应用标签", "套用標籤";
+    TagRulesConfirm => "Add tags to {0} screenshots? You can undo the entire batch in this session.", "为 {0} 张截图追加标签？本次运行中可撤销整批操作。", "為 {0} 張截圖加入標籤？本次執行期間可復原整批操作。";
+    TagRulesUndoConfirm => "Remove the tags added to {0} screenshots in the last batch? Any conflict cancels the entire undo.", "移除上次给 {0} 张截图追加的标签？若有冲突，整批均不撤销。", "移除上次為 {0} 張截圖加入的標籤？若有衝突，整批均不復原。";
+    TagRulesRemove => "Undo Batch", "撤销整批操作", "復原整批操作";
+    TagRulesSkipped => "All matches skipped. No tags changed.", "已跳过全部命中项，标签未更改。", "已略過全部符合項目，標籤未變更。";
+    TagRulesDone => "Tags added to the selected screenshots.", "已为所选截图追加标签。", "已為所選截圖加入標籤。";
+    TagRulesUndone => "Last auto-tag batch undone.", "已撤销上次自动标签批次。", "已復原上次自動標籤批次。";
+    TagRulesUndoNone => "No auto-tag batch to undo in this session.", "本次运行暂无可撤销的自动标签批次。", "本次執行尚無可復原的自動標籤批次。";
+    TagRulesConflict => "A screenshot or its history changed. No tags changed in this operation.", "截图或历史记录已更改，本次操作未更改任何标签。", "截圖或歷史記錄已變更，本次操作未變更任何標籤。";
+    TagRulesWrite => "Couldn’t save the batch. All tags are unchanged.", "无法保存批次，所有标签保持不变。", "無法儲存批次，所有標籤維持不變。";
+    TimelineMenu => "Window Timeline…", "窗口时间线…", "視窗時間軸…";
+    TimelineTitle => "Window Timeline", "窗口时间线", "視窗時間軸";
+    TimelineSelect => "Check one screenshot to view its window timeline.", "请只勾选一张截图以查看窗口时间线。", "請只勾選一張截圖以檢視視窗時間軸。";
+    TimelineNoSource => "This screenshot has no saved window title or app. Choose a window capture.", "这张截图没有保存窗口标题或应用信息。请选择一张窗口截图。", "這張截圖未儲存視窗標題或應用程式資訊。請選擇一張視窗截圖。";
+    TimelineChanged => "This capture changed or its path is ambiguous. Refresh History and try again.", "截图已更改或路径对应多个项目。请刷新历史库后重试。", "截圖已變更或路徑對應多個項目。請重新整理歷史庫後再試。";
+    TimelineHelp => "Compare consecutive captures from oldest to newest in this section. Filters are ignored. The checked screenshot is marked with ★.", "按从早到晚的顺序比较当前分区的相邻截图，忽略筛选条件。★ 表示勾选的截图。", "依時間先後比較目前分區的相鄰截圖，忽略篩選條件。★ 表示勾選的截圖。";
+    TimelineWindow => "Same Window", "同一窗口", "同一視窗";
+    TimelineApp => "Same App", "同一应用", "同一應用程式";
+    TimelineScope => "Group screenshots by", "截图分组方式", "截圖分組方式";
+    TimelinePair => "Pair {0} of {1}", "第 {0} 对，共 {1} 对", "第 {0} 對，共 {1} 對";
+    TimelinePairs => "Choose a pair of captures", "选择一对截图", "選擇一對截圖";
+    TimelinePrevious => "Previous Pair", "上一对", "上一對";
+    TimelineNext => "Next Pair", "下一对", "下一對";
+    TimelineEarlier => "Earlier · {0}", "较早 · {0}", "較早 · {0}";
+    TimelineLater => "Later · {0}", "较晚 · {0}", "較晚 · {0}";
+    TimelineOpenEarlier => "Open Earlier", "打开较早截图", "開啟較早截圖";
+    TimelineOpenLater => "Open Later", "打开较晚截图", "開啟較晚截圖";
+    TimelineSummary => "OCR lines · −{0} removed   +{1} added", "OCR 行变化 · −{0} 行删除   +{1} 行新增", "OCR 行變化 · −{0} 行刪除   +{1} 行新增";
+    TimelineSingle => "Only one screenshot in this group. There is no pair to compare.", "此组只有一张截图，暂无可比较的相邻截图。", "此組只有一張截圖，尚無可比較的相鄰截圖。";
+    TimelineMissing => "No indexed OCR text for these captures.", "这些截图没有已索引的 OCR 文字。", "這些截圖沒有已索引的 OCR 文字。";
+    TimelineMissingEarlier => "No OCR text for the earlier capture. Showing the later text only.", "较早截图没有 OCR 文字，仅显示较晚截图的文字。", "較早截圖沒有 OCR 文字，僅顯示較晚截圖的文字。";
+    TimelineMissingLater => "No OCR text for the later capture. Showing the earlier text only.", "较晚截图没有 OCR 文字，仅显示较早截图的文字。", "較晚截圖沒有 OCR 文字，僅顯示較早截圖的文字。";
+    TimelineUnchanged => "No changes in the indexed OCR lines.", "已索引的 OCR 文字行没有变化。", "已索引的 OCR 文字行沒有變化。";
     HistoryMask => "Batch Redact…", "批量敏感信息打码…", "批次敏感資訊打碼…";
     HistoryMaskSelect => "Check 1–{0} PNG screenshots in the main History list.", "请在历史主列表中勾选 1–{0} 张 PNG 截图。", "請在歷史主列表中勾選 1–{0} 張 PNG 截圖。";
     HistoryMaskRules => "Scan locally using the checked rules and optional fields. Card matching checks the issuer prefix, length and Luhn checksum. ID matching includes 15- and 18-character patterns without validating the checksum. Keywords ignore case. Regex is case-sensitive and supports character classes, \\d, \\s, \\w, . ^ $ | ? * + and counted repeats. Groups are unavailable.", "在本机按勾选规则和可选输入检测。银行卡号检查发卡前缀、长度和 Luhn 校验位。身份证号按 15 或 18 位样式匹配，不验证校验位。关键词忽略大小写。正则区分大小写，支持字符类、\\d、\\s、\\w、. ^ $ | ? * + 和次数量词，不支持括号分组。", "在本機依勾選規則和選填內容偵測。銀行卡號檢查發卡前綴、長度和 Luhn 檢查碼。身分證號碼依 15 或 18 位樣式比對，不驗證檢查碼。關鍵字忽略大小寫。正規表示式區分大小寫，支援字元類別、\\d、\\s、\\w、. ^ $ | ? * + 和次數量詞，不支援括號分組。";
@@ -1346,7 +1402,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Pick colors, manage palettes, watermark, compare or stitch screenshots, redact batches, group similar screenshots, review OCR words, translate OCR text offline, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "取色、管理配色板、批量水印、多图拼版对比、拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、离线翻译 OCR 文字、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "取色、管理調色盤、批次浮水印、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、離線翻譯 OCR 文字、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Review auto-tag rules and window timelines, pick colors, manage palettes, watermark, compare or stitch screenshots, redact batches, group similar screenshots, review OCR words, translate OCR text offline, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "查看自动标签规则和窗口时间线、取色、管理配色板、批量水印、多图拼版对比、拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、离线翻译 OCR 文字、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "檢視自動標籤規則和視窗時間軸、取色、管理調色盤、批次浮水印、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、離線翻譯 OCR 文字、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1806,6 +1862,16 @@ mod tests {
         for (key, count) in [
             (Msg::TemplateConflict, 1),
             (Msg::HistoryHitCount, 2),
+            (Msg::TagRulesHelp, 2),
+            (Msg::TagRulesFields, 2),
+            (Msg::TagRulesRange, 3),
+            (Msg::TagRulesNew, 1),
+            (Msg::TagRulesConfirm, 1),
+            (Msg::TagRulesUndoConfirm, 1),
+            (Msg::TimelinePair, 2),
+            (Msg::TimelineEarlier, 1),
+            (Msg::TimelineLater, 1),
+            (Msg::TimelineSummary, 2),
             (Msg::HistoryBatchRange, 3),
             (Msg::HistoryBatchBefore, 1),
             (Msg::HistoryBatchAfter, 1),
