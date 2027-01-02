@@ -49,7 +49,7 @@ use lumora_core::annotate::document::{Annotation, AnnotationId};
 use lumora_core::annotate::editor::{Editor, Effect, Input, Key, Tool};
 use lumora_core::annotate::render::{ops_bounds, render as render_ops};
 use lumora_core::annotate::shape::{RedactMode, Shape};
-use lumora_core::annotate::template::TemplateLibrary;
+use lumora_core::annotate::template::{AnnotationTemplate, TemplateLibrary};
 use lumora_core::beautify::{preview_geometry, Adjust, Background, BeautifyStyle, Preset, Rgba};
 use lumora_core::geometry::{Point, Rect, Size};
 use lumora_core::i18n::{tr, trf, Msg};
@@ -209,6 +209,19 @@ pub fn flatten_document(
 }
 
 impl EditorWindow {
+    /// Reusing an open editor must not commit an unfinished text edit or crop.
+    pub fn apply_history_template(&self, template: AnnotationTemplate) -> bool {
+        if self.state.closed.get() || self.state.text.borrow().is_some() {
+            return false;
+        }
+        let effect = self.state.editor.borrow_mut().use_template(template);
+        if effect != Effect::Redraw {
+            return false;
+        }
+        self.state.sync(None);
+        true
+    }
+
     /// Refresh the menu in this window without changing its drawing defaults.
     pub fn set_annotation_templates(&self, saved: TemplateLibrary) {
         self.state.toolbar.set_annotation_templates(saved);

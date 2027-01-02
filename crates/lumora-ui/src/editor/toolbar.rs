@@ -1668,11 +1668,7 @@ fn style_sections(
         let entry = |title, template| (title, current == Some(template), ToolbarAction::UseTemplate(template));
         out.push((
             Msg::AnnotationTemplates,
-            vec![
-                entry(tr(Msg::TemplateArrow).to_owned(), AnnotationTemplate::red_arrow()),
-                entry(tr(Msg::TemplateBox).to_owned(), AnnotationTemplate::blue_box()),
-                entry(tr(Msg::TemplateHighlighter).to_owned(), AnnotationTemplate::yellow_highlighter()),
-            ],
+            AnnotationTemplate::presets().into_iter().map(|(msg, style)| entry(tr(msg).to_owned(), style)).collect(),
         ));
         let mut personal = Vec::new();
         let indices: Vec<_> = saved.menu_groups("").indices_by_tool(saved).collect();

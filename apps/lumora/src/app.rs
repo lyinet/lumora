@@ -725,9 +725,10 @@ impl App {
                 event,
                 UiEvent::History(
                     HistoryAction::Copy(_)
-                        | HistoryAction::CopyText(_)
+                        | HistoryAction::CopyText(..)
                         | HistoryAction::CopyOverview(..)
                         | HistoryAction::CopyFilteredOcr(..)
+                        | HistoryAction::CopyVisibleText(..)
                         | HistoryAction::CopySelectedOcr(..)
                         | HistoryAction::CopySelectedJson(..)
                         | HistoryAction::CopySelectedTsv(..)
@@ -759,6 +760,8 @@ impl App {
                 UiEvent::History(
                     HistoryAction::SetTag { .. }
                         | HistoryAction::ReplaceTag { .. }
+                        | HistoryAction::ClearCheckedTags(_)
+                        | HistoryAction::EditDetails(_)
                         | HistoryAction::TagHint(_)
                         | HistoryAction::Closed
                 )
@@ -783,6 +786,8 @@ impl App {
             UiEvent::History(
                 HistoryAction::SetTag { .. }
                 | HistoryAction::ReplaceTag { .. }
+                | HistoryAction::ClearCheckedTags(_)
+                | HistoryAction::EditDetails(_)
                 | HistoryAction::RenameTag { .. }
                 | HistoryAction::DeleteTag { .. },
             ) => {

@@ -39,7 +39,10 @@ impl CheckedOcr {
 
 /// All hits at click time, independent of the selection and loaded pages.
 #[derive(Clone, PartialEq, Eq)]
-pub struct FilteredOcrList(Vec<OcrRow>);
+pub struct FilteredOcrList {
+    rows: Vec<OcrRow>,
+    empty_library: bool,
+}
 
 /// Checked hits at click time, including their visible tags and stars.
 #[derive(Clone, PartialEq, Eq)]
@@ -64,7 +67,7 @@ impl std::fmt::Debug for SelectedPaths {
 
 impl std::fmt::Debug for FilteredOcrList {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FilteredOcrList").field("count", &self.0.len()).finish_non_exhaustive()
+        f.debug_struct("FilteredOcrList").field("count", &self.rows.len()).finish_non_exhaustive()
     }
 }
 
@@ -122,7 +125,7 @@ impl std::fmt::Debug for SelectedOcrList {
 impl HistorySearch {
     /// Keep the fields needed for rendering and rechecking file identity.
     pub fn filtered_ocr_list(&self) -> FilteredOcrList {
-        FilteredOcrList(self.iter().map(OcrRow::new).collect())
+        FilteredOcrList { rows: self.iter().map(OcrRow::new).collect(), empty_library: !self.has_items() }
     }
 
     pub fn selected_ocr_list(&self) -> SelectedOcrList {
@@ -169,15 +172,31 @@ impl HistorySearch {
 }
 
 impl FilteredOcrList {
+    /// Preserve each indexed text verbatim, without headings or placeholders.
+    /// Check file identities on the worker before touching the pasteboard.
+    pub fn plain_text(&self) -> Result<String, Msg> {
+        if self.rows.is_empty() {
+            return Err(if self.empty_library { Msg::HistoryOverviewNoLibrary } else { Msg::HistoryOverviewCopyNone });
+        }
+        let mut out = String::new();
+        for text in self.rows.iter().filter_map(OcrRow::current_text) {
+            if !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            out.push_str(text);
+        }
+        (!out.is_empty()).then_some(out).ok_or(Msg::HistoryFilteredOcrEmpty)
+    }
+
     /// Run on the worker queue. Never offer an empty or placeholder-only
     /// document to the clipboard, even if a file changed after the click.
     pub fn markdown(&self, lang: Language, local_date: impl Fn(u64) -> String) -> Result<String, Msg> {
-        if self.0.is_empty() {
+        if self.rows.is_empty() {
             return Err(Msg::HistoryOverviewCopyNone);
         }
         let mut out = String::new();
         let mut has_text = false;
-        for row in &self.0 {
+        for row in &self.rows {
             row.heading(&mut out, &local_date(row.created_at));
             if let Some(text) = row.current_text() {
                 has_text = true;
@@ -1147,6 +1166,9 @@ mod tests {
         doc.kind = ItemKind::Document;
         rows.extend([doc, shot("two/same.png", Some("fresh"))]);
         let mixed = HistorySearch::new(Rc::new(rows), Filter::All, "").filtered_ocr_list();
+        assert_eq!(empty.plain_text(), Err(Msg::HistoryOverviewNoLibrary));
+        assert_eq!(missing.plain_text(), Err(Msg::HistoryFilteredOcrEmpty));
+        assert_eq!(mixed.plain_text().unwrap(), "notes\n\nfresh");
         for lang in Language::ALL {
             assert_eq!(empty.markdown(lang, date), Err(Msg::HistoryOverviewCopyNone));
             assert_eq!(missing.markdown(lang, date), Err(Msg::HistoryFilteredOcrEmpty));

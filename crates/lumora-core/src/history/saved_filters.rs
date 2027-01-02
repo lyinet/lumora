@@ -107,6 +107,12 @@ impl SavedHistoryFilters {
         Ok(())
     }
 
+    /// Keep the original name and menu position. A stale picker cannot append a new entry.
+    pub fn update(&mut self, index: usize, filters: HistoryFilters) -> Result<(), FilterNameError> {
+        self.0.get_mut(index).ok_or(FilterNameError::Missing)?.filters = filters.normalized();
+        Ok(())
+    }
+
     pub fn rename(&mut self, index: usize, name: &str) -> Result<(), FilterNameError> {
         let name = self.checked_name(name, Some(index))?;
         self.0.get_mut(index).ok_or(FilterNameError::Missing)?.name = name;
@@ -177,6 +183,38 @@ mod tests {
         search.set_no_text(filters.no_text);
         search.set_text_only(filters.text_only);
         search.set_query(&filters.query);
+    }
+
+    #[test]
+    fn saved_filter_update_preserves_names_and_order_after_reload() {
+        let mut saved = SavedHistoryFilters::default();
+        saved.save("Keep", HistoryFilters::default()).unwrap();
+        saved.save("每周", HistoryFilters::default()).unwrap();
+        let filters = HistoryFilters {
+            filter: Filter::Screenshots,
+            query: " Plan  截图 ".into(),
+            tag_filter: Some("review".into()),
+            time_range: HistoryTimeRange::Last7Days,
+            favorites_only: true,
+            text_only: true,
+            ..Default::default()
+        };
+        let original = saved.clone();
+        assert_eq!(saved.update(2, filters.clone()), Err(FilterNameError::Missing));
+        assert_eq!(saved, original);
+        saved.update(1, filters.clone()).unwrap();
+        let file = std::env::temp_dir().join(format!("lumora-test-presets-{}.json", std::process::id()));
+        std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let restored: SavedHistoryFilters = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        std::fs::remove_file(file).unwrap();
+        assert_eq!(restored.entries()[0], original.entries()[0]);
+        assert_eq!(restored.entries()[1].name, "每周");
+        assert_eq!(restored.entries()[1].filters, filters);
+        let mut search = HistorySearch::new(captures(), Filter::All, "");
+        search.apply_filters(&restored.entries()[1].filters, NOW, &midnight);
+        assert_eq!(search.len(), 125);
+        search.apply_filters(&restored.entries()[1].filters, NOW + 8 * DAY, &midnight);
+        assert!(search.is_empty());
     }
 
     #[test]

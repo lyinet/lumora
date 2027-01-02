@@ -1,6 +1,6 @@
 // Included by test_history_overview.sh alongside production methods.
 // Model AppKit controls and the dialog response, never a real capture folder.
-use lumora_core::history::{tag_name, HistoryIndex, TagChange};
+use lumora_core::history::{tag_name, HistoryIndex, SavedHistoryFilters, TagChange};
 use std::sync::{Arc, Mutex};
 
 #[allow(non_upper_case_globals)]
@@ -10,21 +10,79 @@ const NSControlStateValueOff: isize = 0;
 
 #[derive(Default)]
 struct SavedFilterControls {
+    popup: Control,
     saved: RefCell<history::SavedHistoryFilters>,
 }
 
-// Only the synthetic Save Current Filters command opens the naming dialog.
+thread_local! {
+    static PRESET_PICK: Cell<Option<(Msg, usize)>> = Cell::new(None);
+}
+
 fn edit_name(_: (), initial: &str, mut edit: impl FnMut(&str) -> Result<(), history::FilterNameError>) -> bool {
-    assert!(initial.is_empty());
-    edit("Synthetic filter").unwrap();
+    edit(if initial.is_empty() { "Synthetic filter" } else { "Renamed" }).unwrap();
     true
 }
-fn choose(_: (), _: &history::SavedHistoryFilters, _: bool) -> Option<usize> {
-    panic!("unexpected preset picker")
+fn choose(_: (), _: &SavedHistoryFilters, command: Msg) -> Option<usize> {
+    PRESET_PICK.with(|pick| pick.take()).map(|(expected, i)| {
+        assert_eq!(command, expected);
+        i
+    })
+}
+
+#[test]
+fn saved_filter_update_menu_relabels_and_round_trips_even_when_query_has_no_results() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    for lang in Language::ALL {
+        set_language(lang);
+        w.relabel();
+        let popup = &s.saved_filters.popup;
+        assert_eq!(*popup.items.borrow(), [tr(Msg::HistorySavedFiltersEmpty), tr(Msg::HistorySaveFilter)]);
+        assert_eq!(*popup.help.borrow(), tr(Msg::HistorySavedFiltersEmptyHelp));
+        let mut data = rows(&[MIDNIGHT - 1, MIDNIGHT - 2]);
+        data[0].tags.insert("review".into());
+        w.set_snapshot(Rc::new(data), 0, 0);
+        s.show_all_captures();
+        s.saved_filter_action(1);
+        let previous = s.saved_filters.saved.borrow().clone();
+        s.choose_tag(3);
+        s.update_query("未找到");
+        s.update_time_range(HistoryTimeRange::Today);
+        let snapshot = s.search.borrow().filters().clone();
+        assert!(s.search.borrow().is_empty());
+        assert_eq!(popup.items.borrow()[4], tr(Msg::HistoryUpdateFilter));
+        assert_eq!(popup.items.borrow()[FIRST_FILTER], "1. Synthetic filter");
+        s.saved_filter_action(4);
+        assert_eq!(*s.saved_filters.saved.borrow(), previous);
+        PRESET_PICK.with(|p| p.set(Some((Msg::HistoryUpdateFilter, 0))));
+        s.saved_filter_action(4);
+        assert_eq!(s.saved_filters.saved.borrow().entries()[0].filters, snapshot);
+        PRESET_PICK.with(|p| p.set(Some((Msg::HistoryRenameFilter, 0))));
+        s.saved_filter_action(2);
+        assert_eq!(popup.items.borrow()[FIRST_FILTER], "1. Renamed");
+        s.show_all_captures();
+        s.saved_filter_action(FIRST_FILTER);
+        assert_eq!(*s.search.borrow().filters(), snapshot);
+        assert_eq!(s.search_field.stringValue(), "未找到");
+        assert_eq!(s.search.borrow().tag_filter(), Some("review"));
+        assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoMatches));
+        assert!(!s.empty_reset.hidden.get());
+        s.update_query("");
+        assert_eq!(s.search.borrow().len(), 1);
+        PRESET_PICK.with(|p| p.set(Some((Msg::HistoryDeleteFilter, 0))));
+        s.saved_filter_action(3);
+        assert!(s.saved_filters.saved.borrow().entries().is_empty());
+        assert_eq!(popup.items.borrow().len(), 2);
+        s.saved_filter_action(4);
+        s.saved_filter_action(FIRST_FILTER);
+        assert_eq!(s.search.borrow().len(), 1);
+    }
 }
 
 #[derive(Default)]
 struct TagControls {
+    details_input: RefCell<Option<(String, String)>>,
+    details_opened: RefCell<Option<(String, history::HistoryDetails)>>,
     filter: Control,
     untagged: Control,
     field: Control,
@@ -96,6 +154,11 @@ impl State {
         self.tags.confirmation.replace(Some((title.into(), detail.into(), action)));
         self.tags.confirm_delete.take()
     }
+
+    fn prompt_details(&self, name: &str, current: &history::HistoryDetails) -> Option<(String, String)> {
+        self.tags.details_opened.replace(Some((name.into(), current.clone())));
+        self.tags.details_input.take()
+    }
 }
 
 #[derive(Default)]
@@ -161,6 +224,274 @@ fn finish_tag_test(app: &App) {
             std::fs::remove_file(path).unwrap();
         }
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+}
+
+fn choose_organize(s: &Rc<State>, command: Msg) {
+    let index = State::organize_commands().into_iter().position(|msg| msg == command).unwrap();
+    s.organize_menu.selectItemAtIndex(index as isize);
+    s.organize();
+    assert_eq!(s.organize_menu.indexOfSelectedItem(), 0);
+}
+
+#[test]
+fn history_details_window_edit_search_clear_keeps_file_and_reloads_across_languages() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let (app, s) = tag_window(PAGE + 1, false);
+        let before = app.history.borrow().snapshot[PAGE].clone();
+        let save = |title: &str, note: &str| {
+            s.tags.details_input.replace(Some((title.into(), note.into())));
+            choose_organize(&s, Msg::HistoryEditDetails);
+            app.dispatch_tag(s.tag_event.take().unwrap());
+            finish_work();
+            deliver(&app, 0);
+            assert_eq!(app.notices.take(), [(tr(Msg::HistoryDetailsSaved), String::new())]);
+            let disk = HistoryIndex::load(&app.index_path).unwrap();
+            assert_eq!(disk.items, *app.history.borrow().snapshot);
+            assert_eq!(disk.items[PAGE].path, before.path);
+            assert_eq!(disk.items[PAGE].tags, before.tags);
+            assert_eq!(disk.items[PAGE].favorite, before.favorite);
+        };
+        s.toggle_selection(PAGE, true);
+        save("  Demo  ", " 設計 Review ");
+        assert_eq!(s.tags.details_opened.take().unwrap(), (before.file_name(), history::HistoryDetails::default()));
+        s.update_query("alpha demo 設計 REVIEW");
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCountOne, &[&1]));
+        let row = s.search.borrow().get(0).unwrap().clone();
+        assert_eq!(row.display_title(), "Demo");
+        assert!(history_labels::metadata(&row, "date".into()).contains("設計 Review"));
+        s.toggle_selection(0, true);
+        choose_organize(&s, Msg::HistoryEditDetails);
+        assert_eq!(s.tags.details_opened.take().unwrap().1, row.details);
+        assert!(s.tag_event.borrow().is_none());
+        save("Updated", "  ");
+        assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoMatches));
+        s.update_query("updated");
+        assert_eq!(s.search.borrow().len(), 1);
+        s.toggle_selection(0, true);
+        save("", "");
+        assert_eq!(app.history.borrow().snapshot[PAGE], before);
+        s.show_all_captures();
+        assert_eq!(s.search.borrow().len(), PAGE + 1);
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn history_details_empty_zero_multiple_unchanged_and_rollback_never_publish_edits() {
+    for count in [0, 2] {
+        let (app, s) = tag_window(count, true);
+        let before = app.history.borrow().snapshot.clone();
+        let hint = |msg| {
+            choose_organize(&s, Msg::HistoryEditDetails);
+            app.dispatch_tag(s.tag_event.take().unwrap());
+            assert_eq!(app.warnings.take(), [tr(msg)]);
+            assert!(s.tags.details_opened.borrow().is_none());
+        };
+        if count == 0 {
+            hint(Msg::HistoryOverviewNoLibrary);
+        } else {
+            hint(Msg::HistoryDetailsOne);
+            s.select_all(true);
+            hint(Msg::HistoryDetailsOne);
+            s.update_query("absent");
+            hint(Msg::HistoryNoFilterMatches);
+            s.show_all_captures();
+            s.toggle_selection(0, true);
+            s.tags.details_input.replace(Some((" ".into(), "　".into())));
+            choose_organize(&s, Msg::HistoryEditDetails);
+            assert!(s.tag_event.borrow().is_none());
+            s.tags.details_input.replace(Some(("Title".into(), "Note".into())));
+            choose_organize(&s, Msg::HistoryEditDetails);
+            app.dispatch_tag(s.tag_event.take().unwrap());
+            finish_work();
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), [tr(Msg::HistoryDetailsFailed)]);
+            assert_eq!(app.history.borrow().index.lock().unwrap().index.as_ref().unwrap().items, *before);
+        }
+        assert_eq!(app.history.borrow().snapshot, before);
+        assert!(app.notices.borrow().is_empty());
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn history_details_same_path_redraws_and_late_dialog_cannot_overwrite_an_edit() {
+    let (app, s) = tag_window(1, false);
+    s.select_all(true);
+    let redraws = s.redraws.get();
+    for title in ["First", "Stale"] {
+        s.tags.details_input.replace(Some((title.into(), "note".into())));
+        choose_organize(&s, Msg::HistoryEditDetails);
+        app.dispatch_tag(s.tag_event.take().unwrap());
+    }
+    finish_work();
+    finish_work();
+    deliver(&app, 1);
+    deliver(&app, 0);
+    assert_eq!(s.search.borrow().get(0).unwrap().display_title(), "First");
+    assert!(s.redraws.get() > redraws);
+    assert_eq!(app.warnings.take(), [tr(Msg::HistoryDetailsStale)]);
+    assert!(app.notices.borrow().is_empty());
+    finish_tag_test(&app);
+}
+
+#[test]
+fn organize_selection_preserves_filter_focus_and_offscreen_checks_across_pages() {
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&(0..PAGE + 3).map(|i| MIDNIGHT - 1 - i as u64).collect::<Vec<_>>());
+    for row in &mut data[..PAGE + 2] {
+        row.favorite = true;
+    }
+    data[1].tags.insert("shown".into());
+    data[PAGE].tags.insert("shown".into());
+    w.set_snapshot(Rc::new(data.clone()), 0, 0);
+    s.update_status(HistoryStatus::Favorites);
+    s.tiles.replace((0..PAGE).map(|_| Tile::default()).collect());
+    s.focus.set(Some(1));
+    let revision = s.grid_revision.get();
+    s.toggle_selection(1, true);
+    choose_organize(&s, Msg::HistoryCheckUntagged);
+    assert_eq!(s.search.borrow().selected().len(), PAGE);
+    assert!(s.search.borrow().selected().contains(&data[PAGE + 1].path));
+    assert_eq!(s.tiles.borrow()[0].check.state(), NSControlStateValueOn);
+    assert_eq!(s.tiles.borrow()[1].check.state(), NSControlStateValueOff);
+    choose_organize(&s, Msg::HistoryInvertSelection);
+    assert_eq!(*s.search.borrow().selected(), HashSet::from([data[1].path.clone(), data[PAGE].path.clone()]));
+    assert_eq!(s.tiles.borrow()[1].check.state(), NSControlStateValueOn);
+    assert_eq!(s.focus.get(), Some(1));
+    assert_eq!(s.grid_revision.get(), revision);
+    assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&2]));
+    assert_eq!(s.search.borrow().filters().status, HistoryStatus::Favorites);
+    assert!(!s.search.borrow().selected().contains(&data[PAGE + 2].path));
+    assert!(s.tag_event.borrow().is_none());
+}
+
+#[test]
+fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_search() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let (app, s) = tag_window(PAGE + 3, false);
+        app.relabel_history();
+        let labels = [
+            Msg::HistoryOrganize,
+            Msg::HistoryEditDetails,
+            Msg::HistoryInvertSelection,
+            Msg::HistoryCheckUntagged,
+            Msg::HistoryClearCheckedTags,
+        ];
+        assert_eq!(*s.organize_menu.items.borrow(), labels.map(tr));
+        assert_eq!(*s.organize_menu.help.borrow(), tr(Msg::HistoryOrganizeHelp));
+        s.update_query("alpha");
+        s.select_all(true);
+        s.toggle_selection(1, false);
+        let before = app.history.borrow().snapshot.clone();
+        let count = PAGE + 1;
+        choose_organize(&s, Msg::HistoryClearCheckedTags);
+        assert_eq!(
+            s.tags.confirmation.take(),
+            Some((
+                trf(Msg::HistoryClearTagsTitle, &[&count]),
+                tr(Msg::HistoryClearTagsDetail).to_owned(),
+                Msg::HistoryConfirmClearTags,
+            ))
+        );
+        assert!(s.tag_event.borrow().is_none() && !app.index_path.exists());
+        s.tags.confirm_delete.set(true);
+        choose_organize(&s, Msg::HistoryClearCheckedTags);
+        let event = s.tag_event.take().unwrap();
+        s.select_all(true);
+        app.dispatch_tag(event);
+        finish_work();
+        assert!(app.notices.borrow().is_empty());
+        deliver(&app, 0);
+        assert_eq!(app.notices.take(), [(tr(Msg::HistoryTagsCleared), trf(Msg::HistoryTagChangedCount, &[&count]))]);
+        assert_eq!(s.search.borrow().len(), 1);
+        assert_eq!(s.search.borrow().get(0), Some(&before[2]));
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCountOne, &[&1]));
+        let saved = HistoryIndex::load(&app.index_path).unwrap();
+        assert_eq!(saved.items, *app.history.borrow().snapshot);
+        for (i, mut expected) in before.iter().cloned().enumerate() {
+            if i != 0 && i != 2 {
+                expected.tags.clear();
+            }
+            assert_eq!(saved.items[i], expected);
+        }
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn organize_empty_untagged_no_matches_and_expired_do_not_confirm_or_write() {
+    for lang in Language::ALL {
+        set_language(lang);
+        for count in [0, 2] {
+            let (app, s) = tag_window(count, false);
+            let expect = |command, reason| {
+                choose_organize(&s, command);
+                app.dispatch_tag(s.tag_event.take().unwrap());
+                assert_eq!(app.warnings.take(), [tr(reason)]);
+                assert!(s.tags.confirmation.borrow().is_none());
+                assert!(!app.index_path.exists());
+                assert!(WORK.with(|work| work.borrow().is_empty()));
+            };
+            if count == 0 {
+                expect(Msg::HistoryClearCheckedTags, Msg::HistoryOverviewNoLibrary);
+            } else {
+                expect(Msg::HistoryClearCheckedTags, Msg::HistoryClearTagsNone);
+                s.select_all(true);
+                expect(Msg::HistoryCheckUntagged, Msg::HistoryCheckUntaggedNone);
+                assert_eq!(s.search.borrow().selected().len(), 2);
+                s.update_query("absent");
+                expect(Msg::HistoryInvertSelection, Msg::HistoryNoFilterMatches);
+                expect(Msg::HistoryClearCheckedTags, Msg::HistoryNoFilterMatches);
+                s.update_query("");
+                NOW.with(|t| t.set(MIDNIGHT - 1));
+                s.update_time_range(HistoryTimeRange::Today);
+                s.select_all(true);
+                NOW.with(|t| t.set(MIDNIGHT));
+                expect(Msg::HistoryClearCheckedTags, Msg::HistoryNoFilterMatches);
+                s.loading.set(true);
+                choose_organize(&s, Msg::HistoryInvertSelection);
+                assert!(s.tag_event.borrow().is_none());
+            }
+            finish_tag_test(&app);
+        }
+    }
+}
+
+#[test]
+fn organize_clear_rollback_keeps_tags_and_checks_and_stale_feedback_is_suppressed() {
+    for fail in [true, false] {
+        let (app, s) = tag_window(4, fail);
+        let before = app.history.borrow().snapshot.clone();
+        s.select_all(true);
+        s.tags.confirm_delete.set(true);
+        choose_organize(&s, Msg::HistoryClearCheckedTags);
+        app.dispatch_tag(s.tag_event.take().unwrap());
+        finish_work();
+        if !fail {
+            app.events
+                .borrow_mut()
+                .push(UiEvent::History(HistoryAction::ClearCheckedTags(s.search.borrow().checked_tag_removal())));
+        }
+        deliver(&app, 0);
+        assert!(app.notices.borrow().is_empty());
+        assert_eq!(s.search.borrow().selected().len(), 4);
+        if fail {
+            assert_eq!(app.warnings.take(), [tr(Msg::HistoryTagFailed)]);
+            assert_eq!(app.history.borrow().snapshot, before);
+            assert_eq!(app.history.borrow().index.lock().unwrap().index.as_ref().unwrap().items, *before);
+        } else {
+            app.events.borrow_mut().clear();
+            assert!(s.search.borrow().iter().all(|item| item.tags.is_empty()));
+            choose_organize(&s, Msg::HistoryClearCheckedTags);
+            app.dispatch_tag(s.tag_event.take().unwrap());
+            assert_eq!(app.warnings.take(), [tr(Msg::HistoryClearTagsUntagged)]);
+        }
+        finish_tag_test(&app);
     }
 }
 

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
+use lumora_core::annotate::template::AnnotationTemplate;
 use lumora_core::annotate::Document;
 use lumora_core::beautify::BeautifyStyle;
 use lumora_core::geometry::Rect;
@@ -146,11 +147,11 @@ impl App {
     /// Reopen each `.lumora` file in an editor (Finder, Open…).
     pub fn open_documents(self: &Rc<Self>, paths: Vec<PathBuf>) {
         for path in paths {
-            self.open_document(&path);
+            self.open_document(&path, None);
         }
     }
 
-    fn open_document(self: &Rc<Self>, path: &Path) {
+    pub(crate) fn open_document(self: &Rc<Self>, path: &Path, template: Option<AnnotationTemplate>) {
         log::info!("opening document {}", path.display());
         let export = lumora_doc::export_path_for(path);
         // Already open: bring that editor forward.
@@ -159,7 +160,7 @@ impl App {
                 (r.file == export && r.editable.as_ref().is_some_and(|e| e.from_file)).then_some(*id)
             });
         if let Some(id) = open.filter(|id| self.editors.borrow().contains_key(id)) {
-            return self.open_editor(id);
+            return self.open_editor_with_template(id, template);
         }
         let loaded = match load_document(path) {
             Ok(l) => l,
@@ -196,7 +197,7 @@ impl App {
                 }),
             },
         );
-        self.open_editor(id);
+        self.open_editor_with_template(id, template);
     }
 
     /// A `.lumora` file couldn't be read: say so in an alert.

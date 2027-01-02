@@ -29,8 +29,10 @@ use crate::i18n::Msg;
 
 mod browse;
 mod cleanup;
+mod details;
 pub mod duplicates;
 mod markdown;
+mod organize;
 mod saved_filters;
 mod text;
 mod thumbnails;
@@ -39,10 +41,12 @@ pub use browse::{
     HistoryStatus, HistoryTagStatus, HistoryTimeRange, TagChange, ThumbnailCache,
 };
 pub use cleanup::CleanupPreview;
+pub use details::{HistoryDetails, HistoryDetailsEdit};
 pub use markdown::{
     ocr_markdown, ocr_markdown_copy, ocr_markdown_export, CheckedOcr, FavoriteList, FilteredOcrList, OcrMarkdown,
     SelectedOcrList, SelectedPaths,
 };
+pub use organize::CheckedTagRemoval;
 pub use saved_filters::{FilterNameError, HistoryFilters, SavedHistoryFilter, SavedHistoryFilters};
 pub use thumbnails::{visit_thumbnails, write_thumbnail};
 
@@ -199,6 +203,9 @@ pub struct HistoryItem {
     /// Literal tag names, kept unique and in a stable display order.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub tags: BTreeSet<String>,
+    /// User-entered history metadata, independent of source titles and file names.
+    #[serde(default, skip_serializing_if = "HistoryDetails::is_empty")]
+    pub details: HistoryDetails,
     /// Optional window metadata, absent from older indexes and area captures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<CaptureSource>,
@@ -230,6 +237,7 @@ impl HistoryItem {
             height_px: None,
             favorite: false,
             tags: BTreeSet::new(),
+            details: HistoryDetails::default(),
             source: None,
             ocr_text: None,
         }
@@ -262,6 +270,7 @@ impl HistoryItem {
     fn inherit_preferences(&mut self, previous: &Self) {
         self.favorite |= previous.favorite;
         self.tags.extend(previous.tags.iter().cloned());
+        self.details.clone_from(&previous.details);
     }
 
     /// A saved title is valid only for the file it was recorded against.
@@ -362,10 +371,20 @@ impl HistoryItem {
     }
 
     /// Whether the item passes `filter` and contains every term of `query`
-    /// (case-insensitive) in its file names or recognised text. Use
+    /// (case-insensitive) in names, titles, notes, tags or recognised text. Use
     /// [`matching_items`] to search a whole snapshot.
     pub fn matches(&self, filter: Filter, query: &str) -> bool {
         filter.accepts(self) && self.contains_terms(&query_terms(query))
+    }
+
+    // Use the same identity as the indexed snapshot. A search must never
+    // read the live window or probe the file system while the user types.
+    fn metadata_contains(&self, term: &str) -> bool {
+        let contains = |value: &str| value.contains(term) || value.to_lowercase().contains(term);
+        contains(&self.details.title)
+            || contains(&self.details.note)
+            || self.current_source(self.file_identity).is_some_and(|source| contains(&source.window_title))
+            || self.tags.iter().any(|tag| contains(tag))
     }
 
     fn contains_terms(&self, terms: &[String]) -> bool {
@@ -375,19 +394,21 @@ impl HistoryItem {
         // A single term needs each name at most once. Skip both on an
         // immediate OCR hit, and the document when the primary name matches.
         if let [term] = terms {
-            let in_names = || {
-                name_contains(&self.path, term) || self.document.as_deref().is_some_and(|doc| name_contains(doc, term))
+            let in_metadata = || {
+                name_contains(&self.path, term)
+                    || self.document.as_deref().is_some_and(|doc| name_contains(doc, term))
+                    || self.metadata_contains(term)
             };
-            let Some(text) = self.ocr_text.as_deref() else { return in_names() };
+            let Some(text) = self.ocr_text.as_deref() else { return in_metadata() };
             if !term.is_ascii() {
-                return text.contains(term) || in_names() || non_ascii_ocr_fallback(text, term);
+                return text.contains(term) || in_metadata() || non_ascii_ocr_fallback(text, term);
             }
             if term.len() <= ASCII_SCAN_LIMIT {
                 return starts_with_ascii(text.as_bytes(), term.as_bytes())
-                    || in_names()
+                    || in_metadata()
                     || ascii_ocr_after_start(text, term, &mut None);
             }
-            return in_names() || lowercase_ocr(text).contains(term);
+            return in_metadata() || lowercase_ocr(text).contains(term);
         }
         let name = SearchName::new(&self.path);
         let document = self.document.as_deref().map(SearchName::new);
@@ -397,6 +418,7 @@ impl HistoryItem {
         terms.iter().rev().all(|t| {
             name.contains(t)
                 || document.as_ref().is_some_and(|doc| doc.contains(t))
+                || self.metadata_contains(t)
                 || self.ocr_text.as_deref().is_some_and(|text| ocr_contains(text, t, &mut lowered))
         })
     }
@@ -2130,7 +2152,7 @@ impl HistoryIndex {
         let documents: HashMap<_, _> = self
             .items
             .iter()
-            .filter(|i| i.favorite || !i.tags.is_empty() || i.source.is_some())
+            .filter(|i| i.favorite || !i.tags.is_empty() || !i.details.is_empty() || i.source.is_some())
             .filter_map(|i| Some((i.editable_document()?, i)))
             .collect();
         for item in &mut scanned {
@@ -2722,6 +2744,31 @@ mod tests {
         assert_eq!(shot.editable_document(), None);
         assert!(!movie.is_editable() && orphan.is_editable());
         assert!(edited.wants_ocr() && !shot.wants_ocr() && !movie.wants_ocr());
+    }
+
+    #[test]
+    fn history_keyword_search_matches_independent_fields_and_only_the_indexed_title() {
+        let mut shot = item("hidden/shot.png", ItemKind::Screenshot, 10);
+        shot.ocr_text = Some(format!("{}\nNeedle", "前".repeat(2048)));
+        shot.tags.extend(["RéVision".to_owned(), "草稿".to_owned()]);
+        shot.source = CaptureSource::from_window("AppName".into(), "設計 Draft".into());
+        for query in ["設計", "DRA", "évi", "草", "SHOT\t設計  révi\n草稿 NEEDLE"] {
+            assert!(shot.matches(Filter::All, query), "{query}");
+            assert_eq!(matching_items(std::slice::from_ref(&shot), Filter::All, query).count(), 1);
+        }
+        for query in ["hidden", "appname", "draft草稿", "草稿révision", "needle absent"] {
+            assert!(!shot.matches(Filter::All, query), "{query}");
+        }
+        shot.source.as_mut().unwrap().image = Some(SourceFile {
+            #[cfg(unix)]
+            device: 1,
+            #[cfg(unix)]
+            inode: 2,
+            modified: std::time::UNIX_EPOCH,
+            len: 3,
+        });
+        assert!(!shot.matches(Filter::All, "draft"));
+        assert!(shot.matches(Filter::All, "草稿 needle"));
     }
 
     #[test]
@@ -4168,6 +4215,50 @@ mod tests {
         assert_eq!(index, committed);
         assert_eq!(index.save_favorites_count(&file, &paths, false).unwrap(), 2);
         assert!(HistoryIndex::load(&file).unwrap().items.iter().all(|row| !row.favorite));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn organize_checked_tags_freezes_visible_versions_deduplicates_and_rolls_back() {
+        let dir = temp_dir("organize");
+        let file = dir.join("synthetic-index.json");
+        let mut a = item("virtual/a.png", ItemKind::Screenshot, 10);
+        a.tags.extend(["group".to_owned(), "  literal  ".to_owned()]);
+        let mut alias = a.clone();
+        alias.tags.insert("extra".to_owned());
+        let mut hidden = a.clone();
+        hidden.tags.remove("group");
+        let mut b = a.clone();
+        b.path = "virtual/b.png".into();
+        let mut c = a.clone();
+        c.path = "virtual/c.png".into();
+        let mut idx = HistoryIndex::default();
+        idx.items = vec![a, alias, hidden, b, c];
+        let mut search = HistorySearch::new(std::rc::Rc::new(idx.items.clone()), Filter::All, "GROUP");
+        search.set_all_selected(true);
+        let preview = search.checked_tag_removal();
+        assert_eq!(preview.item_count(), 3);
+        assert_eq!(format!("{preview:?}"), "CheckedTagRemoval { count: 3, .. }");
+        search.invert_selection();
+        assert!(search.selected().is_empty());
+        search.set_selected(0, true);
+        search.invert_selection();
+        assert_eq!(search.selected().len(), 2);
+        assert!(!search.selected().contains(&idx.items[0].path));
+        // New tags or a replacement invalidate just those captures.
+        idx.items[3].tags.insert("new".into());
+        idx.items[4].modified_at += 1;
+        idx.items[0].favorite = true;
+        idx.items[0].ocr_text = Some("backfilled".into());
+        let mut expected = idx.items.clone();
+        assert!(idx.clear_checked_tags(&dir, &preview).is_err());
+        assert_eq!(idx.items, expected);
+        assert_eq!(idx.clear_checked_tags(&file, &preview).unwrap(), 1);
+        expected[0].tags.clear();
+        expected[1].tags.clear();
+        assert_eq!(idx.items, expected);
+        assert_eq!(HistoryIndex::load(&file).unwrap().items, expected);
+        assert_eq!(idx.clear_checked_tags(&dir, &preview).unwrap(), 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

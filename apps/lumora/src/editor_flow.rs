@@ -5,7 +5,9 @@
 use std::rc::Rc;
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
-use lumora_core::annotate::template::{TemplateImportOutcome, TemplateLibrary, MAX_TEMPLATES, TEMPLATE_FILE};
+use lumora_core::annotate::template::{
+    AnnotationTemplate, TemplateImportOutcome, TemplateLibrary, MAX_TEMPLATES, TEMPLATE_FILE,
+};
 use lumora_core::geometry::{Rect, Size};
 use lumora_core::i18n::{tr, trf, Msg};
 use lumora_ui::editor::EditorWindow;
@@ -17,6 +19,17 @@ use lumora_ui::util::{choose_file_with_extensions, choose_save_path};
 use crate::app::{on_main, App, Notice};
 
 impl App {
+    /// An explicit history choice only overrides the active tool in this editor.
+    pub(crate) fn open_editor_with_template(self: &Rc<Self>, id: u64, template: Option<AnnotationTemplate>) {
+        self.open_editor(id);
+        if let Some(template) = template {
+            let applied = self.editors.borrow().get(&id).is_some_and(|e| e.apply_history_template(template));
+            if !applied {
+                self.notify(Notice::Warning(Msg::HistoryAnnotateBusy), None);
+            }
+        }
+    }
+
     /// Open (or focus) the editor for capture `id`.
     pub fn open_editor(self: &Rc<Self>, id: u64) {
         if let Some(e) = self.editors.borrow().get(&id) {

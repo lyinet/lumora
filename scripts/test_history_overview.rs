@@ -177,6 +177,9 @@ struct State {
     time_range: Control,
     sort_label: Control,
     sort_menu: Control,
+    preset_menu: Control,
+    organize_menu: Control,
+    preset_event: RefCell<Option<HistoryAction>>,
     grid_revision: Cell<u64>,
     status_label: Control,
     status_filter: Control,
@@ -195,6 +198,7 @@ struct State {
     overview_filtered: Control,
     overview_copy: Control,
     filtered_ocr_copy: Control,
+    visible_text_copy: Control,
     clear_filters: Control,
     selection_label: Control,
     select_all: Control,
@@ -224,6 +228,7 @@ struct State {
     clicked: Cell<Language>,
     list: RefCell<Option<history::FavoriteList>>,
     filtered_ocr: RefCell<Option<history::FilteredOcrList>>,
+    visible_text_event: RefCell<Option<HistoryAction>>,
     selected_ocr_event: RefCell<Option<HistoryAction>>,
     json_event: RefCell<Option<HistoryAction>>,
     tsv_event: RefCell<Option<HistoryAction>>,
@@ -251,6 +256,9 @@ impl State {
     }
     fn emit(&self, action: HistoryAction) {
         match action {
+            HistoryAction::AnnotateWith(..) | HistoryAction::AnnotationHint(_) => {
+                self.preset_event.replace(Some(action));
+            }
             HistoryAction::CopyOverview(counts, lang) => {
                 self.clicked.set(lang);
                 self.copied.set(Some(counts));
@@ -259,6 +267,7 @@ impl State {
                 self.clicked.set(lang);
                 self.filtered_ocr.replace(Some(list));
             }
+            HistoryAction::CopyVisibleText(..) => *self.visible_text_event.borrow_mut() = Some(action),
             HistoryAction::CopySelectedOcr(..) => *self.selected_ocr_event.borrow_mut() = Some(action),
             HistoryAction::CopySelectedJson(..) => *self.json_event.borrow_mut() = Some(action),
             HistoryAction::CopySelectedTsv(..) => *self.tsv_event.borrow_mut() = Some(action),
@@ -277,12 +286,14 @@ impl State {
             HistoryAction::ExportMany { .. } => *self.file_export.borrow_mut() = Some(action),
             HistoryAction::StoreFilters { previous, updated } => {
                 assert_eq!(*self.saved_filters.saved.borrow(), previous);
-                self.saved_filters.saved.replace(updated);
+                self.saved_filters.sync(updated);
             }
             HistoryAction::SetFavorites { .. } | HistoryAction::FavoriteHint(_) => {
                 *self.favorite_event.borrow_mut() = Some(action)
             }
             HistoryAction::SetTag { .. }
+            | HistoryAction::EditDetails(_)
+            | HistoryAction::ClearCheckedTags(_)
             | HistoryAction::ReplaceTag { .. }
             | HistoryAction::TagHint(_)
             | HistoryAction::DeleteTag { .. } => *self.tag_event.borrow_mut() = Some(action),
@@ -315,6 +326,9 @@ fn window(range: HistoryTimeRange, times: &[u64]) -> Rc<State> {
     let state = Rc::new(State { search: RefCell::new(search), limit: Cell::new(PAGE), ..Default::default() });
     State::configure_time_range(&state.time_range, range);
     state.configure_sort();
+    state.configure_presets();
+    state.saved_filters.relabel();
+    state.configure_organize();
     state.tags.relabel(&state.search.borrow());
     state.refresh_overview();
     state
@@ -1047,6 +1061,46 @@ fn calendar_ranges_intersect_search_tags_and_no_text_across_all_pages() {
 }
 
 #[test]
+fn history_keyword_search_combines_metadata_with_full_ocr_filters_and_clear() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let s = window(HistoryTimeRange::All, &[]);
+        let w = HistoryWindow { state: s.clone() };
+        w.relabel();
+        s.update_query("draft");
+        assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryEmptyTitle));
+        let mut data = rows(&(0..PAGE + 3).map(|i| MIDNIGHT - 1 - i as u64).collect::<Vec<_>>());
+        for row in &mut data[..PAGE + 2] {
+            row.source = history::CaptureSource::from_window("Test".into(), "Draft 計畫".into());
+            row.tags.insert("Résumé".into());
+            row.ocr_text = Some(format!("{}\nTotal", "測試".repeat(500)));
+            row.favorite = true;
+        }
+        data[PAGE + 1].ocr_text = None;
+        w.set_snapshot(Rc::new(data), 0, 0);
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&(PAGE + 2)]));
+        s.update_query("DRAFT 計畫 réS");
+        s.update_query("DRAFT 計畫 résumé totaL");
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&(PAGE + 1)]));
+        assert_status(&s, 0, [PAGE + 1, PAGE + 1, PAGE + 1, 0]);
+        s.update_text_filter(HistorySearch::set_text_only, true);
+        assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoMatches));
+        assert!(!s.empty_reset.hidden.get());
+        s.update_query("total");
+        assert_eq!(s.search.borrow().len(), PAGE + 1);
+        s.update_text_filter(HistorySearch::set_no_text, true);
+        s.update_query("draft RÉSUMÉ");
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCountOne, &[&1]));
+        s.update_query("");
+        assert_eq!(s.search.borrow().len(), 2);
+        s.show_all_captures();
+        assert_eq!(s.search.borrow().len(), PAGE + 3);
+        assert_eq!(*s.search_field.help.borrow(), tr(Msg::HistorySearchHelp));
+        assert_eq!(*s.search_field.tip.borrow(), tr(Msg::HistorySearchHelp));
+    }
+}
+
+#[test]
 fn clear_filters_tracks_a_query_even_when_every_result_stays_visible() {
     let s = window(HistoryTimeRange::All, &[MIDNIGHT - 1, MIDNIGHT - 2]);
     s.search.borrow_mut().set_all_selected(false);
@@ -1362,6 +1416,8 @@ fn with_index<R>(shared: &SharedIndex, _: &Path, f: impl FnOnce(&mut HistoryInde
 }
 #[derive(Default)]
 struct App {
+    editors: RefCell<std::collections::HashMap<u64, MockEditorWindow>>,
+    opened: RefCell<Vec<(PathBuf, bool)>>,
     home: PathBuf,
     mtm: (),
     settings: RefCell<Settings>,
@@ -1406,6 +1462,11 @@ impl Settings {
     }
 }
 mod lumora_ui {
+    pub mod quick_access {
+        pub fn open_file(_: &std::path::Path) {
+            panic!("a preset cannot open a recording");
+        }
+    }
     pub mod toast {
         pub enum ToastKind {
             Success,
@@ -1433,7 +1494,26 @@ mod lumora_doc {
         Ok(())
     }
 }
+// Only Vision and image decoding are simulated for single-item text copy.
+mod objc2 {
+    pub mod rc {
+        pub fn autoreleasepool<T>(work: impl FnOnce(()) -> T) -> T {
+            work(())
+        }
+    }
+}
+fn full_image(_: &Path, _: ItemKind) -> Option<()> {
+    Some(())
+}
+thread_local! {
+    static RECOGNIZED: RefCell<Option<String>> = RefCell::new(None);
+}
 mod lumora_capture {
+    pub mod ocr {
+        pub fn recognize_sync(_: &()) -> Result<String, ()> {
+            super::super::RECOGNIZED.with(|value| value.take().ok_or(()))
+        }
+    }
     pub mod clipboard {
         use super::super::{FAIL_WRITE, WRITES};
         pub fn change_count() -> isize {
@@ -3334,7 +3414,7 @@ fn checked_json_drops_late_success_and_warnings_after_close_or_new_copy() {
                 }
                 "queued close" => app.events.borrow_mut().push(UiEvent::History(HistoryAction::Closed)),
                 "queued copy" => {
-                    app.events.borrow_mut().push(UiEvent::History(HistoryAction::CopyText("virtual/a.png".into())))
+                    app.events.borrow_mut().push(UiEvent::History(State::copy_text_action("virtual/a.png".into())))
                 }
                 _ => app.history_copy_overview(s.refresh_overview(), language()),
             }
@@ -3569,6 +3649,115 @@ fn checked_ocr_can_copy_only_placeholders_and_respects_clipboard_and_window_chan
 }
 
 #[test]
+fn visible_text_one_item_uses_full_recognition_and_never_replaces_newer_clipboard() {
+    let path = std::env::temp_dir().join("synthetic-text.png");
+    std::fs::write(&path, b"synthetic image").unwrap();
+    let full = format!("{}\n尾行", "字".repeat(history::OCR_TEXT_MAX_CHARS));
+    for lang in Language::ALL {
+        set_language(lang);
+        for (cached, recognized, expected) in [
+            ("line 1\n第二行", None, Some("line 1\n第二行")),
+            (&full[..history::OCR_TEXT_MAX_CHARS * 3], Some(full.as_str()), Some(full.as_str())),
+            ("", Some("　\t\n "), None),
+        ] {
+            let app = Rc::new(App::default());
+            let mut row = HistoryItem::new(path.clone(), ItemKind::Screenshot, FileMeta::of(&path).unwrap());
+            row.ocr_text = Some(cached.to_owned());
+            let mut index = HistoryIndex::default();
+            index.items = vec![row.clone()];
+            app.history.borrow().index.lock().unwrap().index = Some(index);
+            app.history.borrow_mut().snapshot = Rc::new(vec![row]);
+            RECOGNIZED.with(|value| value.replace(recognized.map(str::to_owned)));
+            app.dispatch_text(State::copy_text_action(path.clone()));
+            finish_work();
+            deliver(&app, 0);
+            assert_eq!(WRITES.with(|w| w.take()), expected.into_iter().collect::<Vec<_>>());
+            if expected.is_some() {
+                assert_eq!(app.notices.take(), [(tr(Msg::ToastTextCopied), String::new())]);
+            } else {
+                assert_eq!(app.warnings.take(), [tr(Msg::ToastNoText)]);
+            }
+            let event = State::copy_text_action(path.clone());
+            assert!(lumora_capture::clipboard::copy_text("later"));
+            app.dispatch_text(event);
+            finish_work();
+            deliver(&app, 0);
+            assert_eq!(WRITES.with(|w| w.take()), ["later"]);
+            assert!(app.notices.borrow().is_empty() && app.warnings.borrow().is_empty());
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn visible_text_freezes_unchecked_pages_sort_and_verbatim_text_at_click() {
+    let app = Rc::new(App::default());
+    let s = window(HistoryTimeRange::All, &[]);
+    let w = HistoryWindow { state: s.clone() };
+    let mut data = rows(&(0..PAGE + 2).map(|i| MIDNIGHT - 1 - i as u64).collect::<Vec<_>>());
+    for row in &mut data[..=PAGE] {
+        row.tags.insert("Scope".into());
+    }
+    data[0].ocr_text = Some("  first\n## 原文".into());
+    data[PAGE].ocr_text = Some("last\trow".into());
+    data[PAGE + 1].ocr_text = Some("unrelated".into());
+    w.set_snapshot(Rc::new(data), 0, 0);
+    s.update_query("scope");
+    choose_sort(&s, HistorySort::OldestFirst);
+    for lang in Language::ALL {
+        set_language(lang);
+        w.relabel();
+        s.update_query("scope");
+        assert_eq!(s.limit.get(), PAGE);
+        assert_eq!(*s.visible_text_copy.title.borrow(), tr(Msg::HistoryCopyVisibleText));
+        assert_eq!(*s.visible_text_copy.help.borrow(), tr(Msg::HistoryCopyVisibleTextHelp));
+        assert!(s.visible_text_copy.enabled.get());
+        s.copy_visible_text();
+        assert!(s.search.borrow().selected().is_empty());
+        s.update_query("unrelated");
+        app.dispatch_checked_copy(s.visible_text_event.take().unwrap());
+        finish_work();
+        deliver(&app, 0);
+        assert_eq!(WRITES.with(|w| w.take()), ["last\trow\n\n  first\n## 原文"]);
+        assert_eq!(app.notices.take(), [(tr(Msg::HistoryVisibleTextCopied), String::new())]);
+    }
+    s.copy_visible_text();
+    assert!(lumora_capture::clipboard::copy_text("external"));
+    app.dispatch_checked_copy(s.visible_text_event.take().unwrap());
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(WRITES.with(|w| w.take()), ["external"]);
+    assert!(app.notices.borrow().is_empty() && app.warnings.borrow().is_empty());
+}
+
+#[test]
+fn visible_text_empty_library_no_matches_and_blank_ocr_explain_without_writes() {
+    let app = Rc::new(App::default());
+    for lang in Language::ALL {
+        set_language(lang);
+        for (times, query, warning) in [
+            (&[][..], "", Msg::HistoryOverviewNoLibrary),
+            (&[APRIL], "absent", Msg::HistoryOverviewCopyNone),
+            (&[APRIL], "", Msg::HistoryFilteredOcrEmpty),
+        ] {
+            let s = window(HistoryTimeRange::All, times);
+            s.update_query(query);
+            s.copy_visible_text();
+            assert_eq!(*s.visible_text_copy.tip.borrow(), tr(warning));
+            app.dispatch_checked_copy(s.visible_text_event.take().unwrap());
+            finish_work();
+            deliver(&app, 0);
+            assert_eq!(app.warnings.take(), [tr(warning)]);
+            assert!(app.notices.borrow().is_empty());
+            assert!(WRITES.with(|w| w.borrow().is_empty()));
+            s.loading.set(true);
+            s.copy_visible_text();
+            assert!(s.visible_text_event.borrow().is_none());
+        }
+    }
+}
+
+#[test]
 fn filtered_ocr_click_freezes_all_pages_after_combined_filters_and_localizes_at_delivery() {
     let app = Rc::new(App::default());
     let now = APRIL + 8 * 3600;
@@ -3775,7 +3964,8 @@ fn queued_copy_or_close_supersedes_a_callback_before_dispatch() {
             state.search.borrow().checked_ocr().unwrap(),
             lumora_capture::clipboard::change_count(),
         ),
-        HistoryAction::CopyText("virtual/text.png".into()),
+        State::copy_text_action("virtual/text.png".into()),
+        HistoryAction::CopyVisibleText(state.search.borrow().filtered_ocr_list(), 0),
         HistoryAction::Copy("virtual/image.png".into()),
         HistoryAction::Closed,
     ] {

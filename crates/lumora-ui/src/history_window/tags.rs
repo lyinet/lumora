@@ -233,6 +233,114 @@ impl TagControls {
 }
 
 impl State {
+    fn organize_commands() -> [Msg; 5] {
+        [
+            Msg::HistoryOrganize,
+            Msg::HistoryEditDetails,
+            Msg::HistoryInvertSelection,
+            Msg::HistoryCheckUntagged,
+            Msg::HistoryClearCheckedTags,
+        ]
+    }
+
+    pub(super) fn configure_organize(&self) {
+        self.organize_menu.removeAllItems();
+        for msg in Self::organize_commands() {
+            self.organize_menu.addItemWithTitle(&NSString::from_str(tr(msg)));
+        }
+        self.organize_menu.selectItemAtIndex(0);
+        self.organize_menu.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::HistoryOrganize))));
+        let help = NSString::from_str(tr(Msg::HistoryOrganizeHelp));
+        self.organize_menu.setToolTip(Some(&help));
+        self.organize_menu.setAccessibilityHelp(Some(&help));
+    }
+
+    pub(super) fn organize(self: &Rc<Self>) {
+        let index = self.organize_menu.indexOfSelectedItem();
+        self.organize_menu.selectItemAtIndex(0);
+        if self.loading.get() || index <= 0 {
+            return;
+        }
+        let Some(&command) = Self::organize_commands().get(index as usize) else { return };
+        self.refresh_overview();
+        let search = self.search.borrow();
+        if !search.has_items() || search.is_empty() {
+            let msg = if search.has_items() { Msg::HistoryNoFilterMatches } else { Msg::HistoryOverviewNoLibrary };
+            drop(search);
+            self.emit(HistoryAction::TagHint(msg));
+            return;
+        }
+        if command == Msg::HistoryEditDetails {
+            let mut checked = search.checked_items();
+            let target =
+                checked.next().filter(|_| checked.next().is_none()).map(|item| (item.file_name(), item.edit_details()));
+            drop(checked);
+            drop(search);
+            let Some((name, mut edit)) = target else {
+                self.emit(HistoryAction::TagHint(Msg::HistoryDetailsOne));
+                return;
+            };
+            let Some((title, note)) = self.prompt_details(&name, &edit.previous) else { return };
+            edit.updated.title = title.trim().into();
+            edit.updated.note = note.trim().into();
+            if edit.updated != edit.previous {
+                self.emit(HistoryAction::EditDetails(edit));
+            }
+            return;
+        }
+        if command == Msg::HistoryClearCheckedTags {
+            let selected = !search.selected().is_empty();
+            let targets = search.checked_tag_removal();
+            drop(search);
+            let count = targets.item_count();
+            if count == 0 {
+                let msg = if selected { Msg::HistoryClearTagsUntagged } else { Msg::HistoryClearTagsNone };
+                self.emit(HistoryAction::TagHint(msg));
+                return;
+            }
+            // The modal loop may change the search, selection or indexed tags.
+            let title = trf(Msg::HistoryClearTagsTitle, &[&count]);
+            if self.confirm_tag_change(&title, tr(Msg::HistoryClearTagsDetail), Msg::HistoryConfirmClearTags) {
+                self.emit(HistoryAction::ClearCheckedTags(targets));
+            }
+            return;
+        }
+        drop(search);
+        if command == Msg::HistoryInvertSelection {
+            self.search.borrow_mut().invert_selection();
+        } else if !self.search.borrow_mut().select_untagged() {
+            self.emit(HistoryAction::TagHint(Msg::HistoryCheckUntaggedNone));
+            return;
+        }
+        self.sync_checks();
+    }
+
+    fn prompt_details(&self, name: &str, current: &lumora_core::history::HistoryDetails) -> Option<(String, String)> {
+        let alert = NSAlert::new(self.mtm);
+        alert.setMessageText(&NSString::from_str(&trf(Msg::HistoryDetailsTitle, &[&name])));
+        alert.setInformativeText(&NSString::from_str(tr(Msg::HistoryDetailsHelp)));
+        let form = NSView::initWithFrame(NSView::alloc(self.mtm), cg_rect(Rect::new(0.0, 0.0, 380.0, 132.0)));
+        let field = |key, value: &str, y: f64, height: f64| {
+            let text = NSString::from_str(tr(key));
+            let label = NSTextField::labelWithString(&text, self.mtm);
+            label.setFrame(cg_rect(Rect::new(0.0, y + height + 3.0, 380.0, 18.0)));
+            form.addSubview(&label);
+            let input = NSTextField::textFieldWithString(&NSString::from_str(value), self.mtm);
+            input.setAccessibilityLabel(Some(&text));
+            input.setFrame(cg_rect(Rect::new(0.0, y, 380.0, height)));
+            form.addSubview(&input);
+            input
+        };
+        let title = field(Msg::HistoryCustomTitle, &current.title, 84.0, 26.0);
+        let note = field(Msg::HistoryNote, &current.note, 0.0, 56.0);
+        alert.setAccessoryView(Some(&form));
+        alert.window().setInitialFirstResponder(Some(&title));
+        alert.addButtonWithTitle(&NSString::from_str(tr(Msg::Save)));
+        alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
+        (alert.runModal() == NSAlertFirstButtonReturn)
+            .then(|| (title.stringValue().to_string(), note.stringValue().to_string()))
+    }
+
     fn update_untagged(self: &Rc<Self>, enabled: bool) {
         self.search.borrow_mut().set_untagged_only(enabled);
         self.tags.sync(&self.search.borrow());

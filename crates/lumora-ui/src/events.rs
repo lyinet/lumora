@@ -262,8 +262,11 @@ pub enum HistoryAction {
     /// Reopen in the editor (its `.lumora` when there is one); recordings
     /// open in the default player.
     Reopen(std::path::PathBuf),
+    /// One explicitly checked capture, independent of the user's default style.
+    AnnotateWith(std::path::PathBuf, lumora_core::annotate::template::AnnotationTemplate),
+    AnnotationHint(lumora_core::i18n::Msg),
     Copy(std::path::PathBuf),
-    CopyText(std::path::PathBuf),
+    CopyText(std::path::PathBuf, isize),
     /// The desired state is explicit so repeated clicks on a stale tile are idempotent.
     SetFavorite {
         path: std::path::PathBuf,
@@ -289,6 +292,9 @@ pub enum HistoryAction {
         from: String,
         to: String,
     },
+    /// Confirmed tagged rows only. The writer skips newer versions.
+    ClearCheckedTags(lumora_core::history::CheckedTagRemoval),
+    EditDetails(lumora_core::history::HistoryDetailsEdit),
     /// Explain an empty or already satisfied batch tag action.
     TagHint(lumora_core::i18n::Msg),
     /// Change the entire library. Merging requires explicit confirmation.
@@ -316,6 +322,8 @@ pub enum HistoryAction {
     CopyOverview(lumora_core::history::HistoryOverview, lumora_core::i18n::Language),
     /// All filtered rows and the language at click time, including unloaded pages.
     CopyFilteredOcr(lumora_core::history::FilteredOcrList, lumora_core::i18n::Language),
+    /// Plain OCR text, including unloaded pages. Guard the pasteboard from click time.
+    CopyVisibleText(lumora_core::history::FilteredOcrList, isize),
     /// Checked rows in display order, language and pasteboard change count at click time.
     CopySelectedOcr(lumora_core::history::SelectedOcrList, lumora_core::i18n::Language, isize),
     /// Checked rows and the pasteboard change count at click time.

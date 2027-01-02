@@ -5,7 +5,7 @@ use lumora_core::history::{FilterNameError, SavedHistoryFilters};
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn};
 
 pub(super) const MENU_WIDTH: f64 = 166.0;
-const FIRST_FILTER: usize = 4;
+const FIRST_FILTER: usize = 5;
 
 pub(super) struct SavedFilterControls {
     popup: Retained<NSPopUpButton>,
@@ -21,7 +21,6 @@ impl SavedFilterControls {
             false,
         );
         popup.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin);
-        popup.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::HistorySavedFilters))));
         let slot = slot.clone();
         let target = ActionTarget::new(mtm, move |_| {
             let Some(state) = slot.borrow().upgrade() else { return };
@@ -45,17 +44,32 @@ impl SavedFilterControls {
     }
 
     fn sync(&self, saved: SavedHistoryFilters) {
+        *self.saved.borrow_mut() = saved;
+        self.relabel();
+    }
+
+    pub(super) fn relabel(&self) {
+        let saved = self.saved.borrow();
+        let empty = saved.entries().is_empty();
+        self.popup.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::HistorySavedFilters))));
+        let help = NSString::from_str(tr(if empty {
+            Msg::HistorySavedFiltersEmptyHelp
+        } else {
+            Msg::HistorySavedFiltersHelp
+        }));
+        self.popup.setToolTip(Some(&help));
+        self.popup.setAccessibilityHelp(Some(&help));
         self.popup.removeAllItems();
         let add = |msg| self.popup.addItemWithTitle(&NSString::from_str(tr(msg)));
-        add(Msg::HistorySavedFilters);
+        add(if empty { Msg::HistorySavedFiltersEmpty } else { Msg::HistorySavedFilters });
         add(Msg::HistorySaveFilter);
-        if !saved.entries().is_empty() {
+        if !empty {
             add(Msg::HistoryRenameFilter);
             add(Msg::HistoryDeleteFilter);
+            add(Msg::HistoryUpdateFilter);
             add_names(&self.popup, &saved);
         }
         self.popup.selectItemAtIndex(0);
-        *self.saved.borrow_mut() = saved;
     }
 }
 
@@ -94,6 +108,9 @@ impl State {
 
         // No RefCell borrow may span a modal dialog and its nested event loop.
         let previous = self.saved_filters.saved.borrow().clone();
+        if index > 1 && previous.entries().is_empty() {
+            return;
+        }
         let mut updated = previous.clone();
         let accepted = match index {
             1 => {
@@ -101,10 +118,16 @@ impl State {
                 edit_name(self.mtm, "", |name| updated.save(name, filters.clone()))
             }
             2 => {
-                let Some(i) = choose(self.mtm, &previous, false) else { return };
-                edit_name(self.mtm, &previous.entries()[i].name, |name| updated.rename(i, name))
+                let Some(i) = choose(self.mtm, &previous, Msg::HistoryRenameFilter) else { return };
+                let Some(entry) = previous.entries().get(i) else { return };
+                edit_name(self.mtm, &entry.name, |name| updated.rename(i, name))
             }
-            3 => choose(self.mtm, &previous, true).is_some_and(|i| updated.delete(i)),
+            3 => choose(self.mtm, &previous, Msg::HistoryDeleteFilter).is_some_and(|i| updated.delete(i)),
+            4 => {
+                let filters = self.search.borrow().filters().clone();
+                let Some(i) = choose(self.mtm, &previous, Msg::HistoryUpdateFilter) else { return };
+                updated.update(i, filters).is_ok()
+            }
             _ => return,
         };
         if accepted && updated != previous {
@@ -113,12 +136,16 @@ impl State {
     }
 }
 
-fn choose(mtm: MainThreadMarker, saved: &SavedHistoryFilters, delete: bool) -> Option<usize> {
+fn choose(mtm: MainThreadMarker, saved: &SavedHistoryFilters, command: Msg) -> Option<usize> {
     let alert = NSAlert::new(mtm);
-    let (prompt, action) = if delete {
-        (Msg::HistoryChooseDeleteFilter, Msg::Delete)
-    } else {
-        (Msg::HistoryChooseRenameFilter, Msg::TemplateConfirmRename)
+    let (prompt, action) = match command {
+        Msg::HistoryDeleteFilter => (Msg::HistoryChooseDeleteFilter, Msg::Delete),
+        Msg::HistoryRenameFilter => (Msg::HistoryChooseRenameFilter, Msg::TemplateConfirmRename),
+        Msg::HistoryUpdateFilter => {
+            alert.setInformativeText(&NSString::from_str(tr(Msg::HistoryUpdateFilterDetail)));
+            (Msg::HistoryChooseUpdateFilter, Msg::HistoryConfirmUpdateFilter)
+        }
+        _ => return None,
     };
     alert.setMessageText(&NSString::from_str(tr(prompt)));
     let popup = NSPopUpButton::initWithFrame_pullsDown(
@@ -132,7 +159,7 @@ fn choose(mtm: MainThreadMarker, saved: &SavedHistoryFilters, delete: bool) -> O
     alert.window().setInitialFirstResponder(Some(&popup));
     alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)));
     let accept = alert.addButtonWithTitle(&NSString::from_str(tr(action)));
-    if delete {
+    if command != Msg::HistoryRenameFilter {
         accept.setHasDestructiveAction(true);
         accept.setKeyEquivalent(&NSString::new());
     }

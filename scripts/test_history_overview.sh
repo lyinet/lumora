@@ -26,10 +26,15 @@ methods() {
 cp scripts/test_history_overview.rs "$out/tests.rs"
 cp scripts/test_history_tags.rs "$out/tags.rs"
 cp scripts/test_history_exports.rs "$out/exports.rs"
+cp scripts/test_history_presets.rs "$out/presets.rs"
 {
     sed -n '/^pub struct ThumbRequest {/,/^}/p; /^pub enum HistoryAction {/,/^}/p' crates/lumora-ui/src/events.rs
     sed -n '/^pub const PAGE: usize = /p' "$window"
     sed -n '/^const FIRST_FILTER: usize = /p' "$saved"
+    sed -n '/^fn add_names(/,/^}$/p' "$saved"
+    echo 'impl SavedFilterControls {'
+    methods "$saved" sync relabel | sed 's/pub(super) fn/fn/'
+    echo '}'
     echo 'mod history_keys { use super::*;'
     sed -n '/^pub(crate) fn restore(/,/^}$/p' crates/lumora-ui/src/history_keys.rs
     echo '}'
@@ -38,6 +43,10 @@ cp scripts/test_history_exports.rs "$out/exports.rs"
     echo '} use history_labels::HistoryLabels;'
     echo 'include!("tags.rs");'
     echo 'include!("exports.rs");'
+    echo 'include!("presets.rs");'
+    echo 'impl MockEditorWindow {'
+    methods crates/lumora-ui/src/editor/mod.rs apply_history_template
+    echo '}'
     echo '#[derive(Default)]'
     sed -n '/^struct VersionedIndex {/,/^}/p; /^type SharedIndex = /p; /^impl VersionedIndex {/,/^}/p' "$flow"
     sed -n '/^enum OcrUpdate {/,/^}/p; /^enum PreferenceEdit {/,/^}/p' "$flow"
@@ -50,15 +59,19 @@ cp scripts/test_history_exports.rs "$out/exports.rs"
     echo '}'
     echo 'impl State {'
     methods "$tags" choose_tag update_untagged delete_tag checked_tag apply_tag replace_tag
+    methods "$tags" organize_commands configure_organize organize | sed 's/pub(super) fn/fn/'
     methods "$saved" saved_filter_action
     methods "$window" select_time_range configure_time_range configure_sort update_sort sync_reset_controls
     methods "$window" update_status update_tag_status update_ocr_length sync_status
+    methods "$window" copy_text_action copy_visible_text
+    methods "$window" configure_presets annotation_target annotate_with_preset
+    methods "$window" sync_checks
     methods "$window" update_result_status show_all_captures sync_filters sync_filter_checkboxes update_text_filter update_query
     methods "$window" selected_paths toggle_cell toggle_selection show_more select_all set_favorites export_selection export_ocr_selection export_selected_markdown export_selected_tsv
     methods "$window" unfavorite_targets unfavorite_checked update_export_controls export_selected_csv export_selected_json export_selected_list
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
-        copy_overview copy_filtered_ocr copy_selected_ocr copy_selected_json copy_selected_tsv copy_selected_csv copy_selected_paths selected_list_action \
+        copy_overview copy_filtered_ocr copy_selected_ocr copy_selected_json copy_selected_tsv copy_selected_csv copy_selected_paths snapshot_copy_action \
         copy_favorite_list copy_ocr_markdown ocr_selection_action update_selection_summary update_selection_controls
     echo '}'
     echo 'impl HistoryWindow {'
@@ -70,10 +83,19 @@ cp scripts/test_history_exports.rs "$out/exports.rs"
     echo 'impl App {'
     methods apps/lumora/src/app.rs pending_history_copy_or_close pending_history_favorite_or_close pending_history_batch_tag_or_close
     echo 'fn dispatch_checked_copy(&self, action: HistoryAction) { match action {'
-    sed -n '/^            HistoryAction::CopySelectedOcr(/,/^            HistoryAction::ExportOcrMarkdown(/{
+    sed -n '/^            HistoryAction::CopyVisibleText(/,/^            HistoryAction::ExportOcrMarkdown(/{
         /HistoryAction::ExportOcrMarkdown(/!p
     }' "$flow"
     echo '_ => panic!("unexpected checked copy action"), } }'
+    echo 'fn dispatch_text(self: &Rc<Self>, action: HistoryAction) { match action {'
+    sed -n '/^            HistoryAction::CopyText(/p' "$flow"
+    echo '_ => panic!("unexpected single OCR action"), } }'
+    methods "$flow" history_item history_copy_text
+    echo 'fn dispatch_preset(self: &Rc<Self>, action: HistoryAction) { match action {'
+    sed -n '/^            HistoryAction::Reopen(/,/^            HistoryAction::AnnotationHint(/p' "$flow"
+    echo '_ => panic!("unexpected preset action"), } }'
+    methods "$flow" history_reopen history_check_exists
+    methods apps/lumora/src/editor_flow.rs open_editor_with_template
     echo 'fn dispatch_checked_export(&self, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::ExportSelectedCsv(/,/^            HistoryAction::DeleteMany(paths)/ { /^            HistoryAction::DeleteMany(paths)/!p; }' "$flow"
     echo '_ => panic!("unexpected checked export action"), } }'

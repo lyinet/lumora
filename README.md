@@ -51,16 +51,18 @@ Need just the words? **Capture Text** (**⌥⇧2**) uses Apple Vision on your Ma
 
 ### Find a screenshot by what it says
 
-Press **⌥⇧H** to browse saved screenshots, recordings and editable documents. If you remember a dialog about a missing font, press **⌘F** and try `font missing`. Each word can match a file name or indexed text. Turn on **Text only** to require every word in the recognized text. Leave the query blank in this mode to see all images with text. Results update as background OCR finishes.
+Press **⌥⇧H** to browse saved screenshots, recordings and editable documents. If you remember a dialog about a missing font, press **⌘F** and try `font missing`. Each word can match a file name, captured window title, custom title, note, tag or any part of the indexed OCR text. The count includes all pages that match every word and the active filters. Clearing the search keeps those filters. Turn on **Text only** to require every word in the recognized text. Leave the query blank in this mode to see all images with text. Results update as background OCR finishes.
 
 | Narrow the results | What to choose |
 | --- | --- |
 | Type and date | Screenshots, Recordings or Editable. Choose Today, This week (from Monday), This month, Last 7 days or Last 30 days. Dates use local time. |
 | Favorites and tags | Combine **Favorites only** with a specific tag or **Untagged**. **Tag status** lets you compare tagged and untagged results. |
-| OCR status | **Quick filter** offers All, Favorites, With OCR text and Without OCR text. Both OCR choices exclude recordings. **With OCR text** still allows file name matches. |
-| OCR length | Lumora trims surrounding whitespace and counts characters (Unicode scalar values). **Short text** covers 1–100 characters and **Long text** covers more than 100. The length filter keeps the search scope unchanged, and its **No text** option includes recordings. The separate **No text** checkbox limits results to screenshots and documents without indexed text and searches file names. |
+| OCR status | **Quick filter** offers All, Favorites, With OCR text and Without OCR text. Both OCR choices exclude recordings. **With OCR text** still allows matches in names, titles, notes and tags. |
+| OCR length | Lumora trims surrounding whitespace and counts characters (Unicode scalar values). **Short text** covers 1–100 characters and **Long text** covers more than 100. The length filter keeps the search scope unchanged, and its **No text** option includes recordings. The separate **No text** checkbox limits results to screenshots and documents without indexed text and searches file names, titles, notes and tags. |
 
 Counts for **Quick filter**, **Tag status** and **OCR length** cover every page and honor the other filters. For a weekly review, combine **This week** with **Long text** and choose **Saved Filters → Save Current Filters…**. Lumora saves the query and filters and recalculates the dates each time you apply them. You can rename or delete a saved filter, or use **Clear Filters** to reset the current view.
+
+To revise a preset, adjust the search, tag and date range, then choose **Saved Filters → Update Saved Filter…**. Pick a name and confirm. The new conditions persist across restarts and keep the same name and menu position. You can save or update a search with zero matches. **Saved Filters (0)** means you can create your first preset.
 
 Use **Sort by** beside **Tag status** to switch from **Newest first** (the default) to **Oldest first** or **File name A–Z**. File names are compared without directories or case differences. Sorting applies across all pages and keeps filter counts and checked items intact. Checked file paths, Markdown, JSON, TSV and CSV lists, copied OCR text, Markdown exports and the file export queue follow the order shown when you click. Clearing or applying filters keeps the current sort order.
 
@@ -68,7 +70,8 @@ Use **Sort by** beside **Tag status** to switch from **Newest first** (the defau
 
 | What you need | Action |
 | --- | --- |
-| Plain text from one image | Focus a screenshot or standalone document and press **⌘⇧C** (**Copy Text**). The index stores up to 20,000 characters per item. If text is missing or may be truncated, Lumora runs OCR again. |
+| Plain text from one image | Click **Copy Text** on a screenshot or standalone document, or focus it and press **⌘⇧C**. The index stores up to 20,000 characters per item. If text is missing or may be truncated, Lumora runs OCR again. |
+| Plain text from all results | Click **Copy Results Text** in the overview. It copies the indexed text of all filtered pages in display order, separated by blank lines. No selection is needed. Recordings and unavailable text are skipped. If no text is available, the clipboard stays unchanged. |
 | Checked items with metadata | The selection bar counts checked items across all pages. **Copy Checked OCR List** copies only those items in display order as Markdown, with file names, UTC times, tags, favorite status and indexed text. Recordings and items without text get distinct placeholders. At zero, Lumora prompts you to check an item and leaves the clipboard unchanged. |
 | Checked items as JSON | **Copy Checked Items as JSON** builds an array from checked items on all pages, in display order. Each object has `file_name` (no directory), `created_at_utc` (ISO 8601), `tags` (array), `favorite` (boolean) and `ocr_summary`. The summary collapses whitespace to a single space and uses at most 160 characters, including `…` when shortened. Recordings, missing text and replaced files get `null` for the summary. Lumora shows the number copied. If nothing is checked, it prompts you and leaves the clipboard unchanged. If you copy something else before the JSON is ready, Lumora keeps the newer clipboard contents. |
 | Checked items as TSV | **Copy Checked Items as TSV** copies a tab-separated table with a header row and one row per checked item across all filtered pages, in display order. The columns are `file_name` (no directory), `created_at_utc` (ISO 8601), `tags` (JSON array), `favorite` (boolean) and `ocr_text` (full indexed text). Recordings, missing text and replaced files leave the last cell empty. File names and OCR text use JSON string escapes without enclosing quotes. Backslashes, double quotes, tabs, carriage returns and line feeds become `\\`, `\"`, `\t`, `\r` and `\n` so each item stays on one line. Lumora shows the number copied. If nothing is checked or no items match, it explains why and leaves the clipboard unchanged. A newer copy takes precedence. |
@@ -92,6 +95,12 @@ After saving, Lumora reports how many items actually changed and refreshes the s
 
 **Unfavorite Checked (0)** explains whether no items match the filters, nothing is checked, or none of the checked items are favorites. It leaves Favorites unchanged in all three cases. **Favorite Selected (0)** also prompts you to check an item. When there are no results, the selection bar hides and the summary bar stays available.
 
+Check one item and choose **Organize… → Edit Title and Note…**. The title appears on the tile and the note appears below it. Both are saved in the local history index and searchable alongside the original file name. Clear the note and save to remove it. Clear the title to display the file name again. Editing these fields leaves the file and its OCR text unchanged.
+
+Use **Organize…** to change which items are checked across all filtered pages. **Invert Selection** swaps checked and unchecked items. **Check Untagged Only** replaces the selection with untagged results, keeping your current checks if none qualify.
+
+**Clear Tags on Checked Items…** previews the number of tagged captures. Confirm to clear their tags in one save. Files, favorites and unchecked captures stay intact. Lumora skips captures whose identity or tags changed after the preview and reports how many items changed.
+
 To tag checked items across all pages of the current results, enter a case-sensitive tag or choose one and click **Add Tag**. Lumora skips items that already have the tag, reports how many items changed, and refreshes the tag filter, counts and overview. If nothing matches, nothing is checked, the tag is blank or all checked items already have it, Lumora explains why and saves nothing.
 
 To remove or replace a tag, enter or choose its exact, case-sensitive name. If an imported tag starts or ends with spaces, choose it from the list to match those spaces exactly. **Remove Tag** removes just that tag. **Replace Tag…** lets you type a new name or choose an existing one. If an item already has both tags, it keeps the destination tag. Other tags stay intact.
@@ -109,6 +118,8 @@ You can also move checked items to the Trash after confirmation. The tag menu’
   <img src="assets/readme/feature-editor-en.jpg" width="48%" alt="Rectangle controls for opacity, translucent fill and dashed outlines.">
   <img src="assets/readme/feature-pin.svg" width="48%" alt="A pinned reference stays above another window while its size and opacity change.">
 </p>
+
+In History, check one screenshot or editable document and choose **Annotate with…**. Pick **Red Arrow**, **Blue Rounded Box** or **Yellow Highlighter** to prepare the next mark. Lumora opens the editable document when available. Existing annotations and your default template stay unchanged. Finish any active text edit, crop or drawing before switching presets.
 
 For a guide with consistent callouts, open **Styles and Templates** in the editor using the sliders button. Start with **Red Arrow**, **Blue Rounded Box** or **Yellow Highlighter**. Adjust opacity, fill, line pattern or arrowheads where supported. **Beautify** adds a background, padding, rounded corners and a shadow.
 

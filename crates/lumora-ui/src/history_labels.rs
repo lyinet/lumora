@@ -10,6 +10,9 @@ use lumora_core::i18n::{format_args_into, Language, Msg};
 /// The tooltip exposes the same line without truncation.
 pub(crate) fn metadata(item: &HistoryItem, date: String) -> String {
     let mut parts: Vec<_> = item.tags.iter().map(|name| format!("#{name}")).collect();
+    if !item.details.note.is_empty() {
+        parts.insert(0, item.details.note.clone());
+    }
     parts.push(date);
     parts.push(format::file_size(item.size_bytes));
     if let Some((w, h)) = item.dimensions() {
@@ -125,7 +128,7 @@ impl HistoryLabels {
     #[inline(never)]
     pub(crate) fn thumbnail(&mut self, item: &HistoryItem, selected: bool) -> &str {
         let action = if item.is_editable() { Msg::HistoryReopen } else { Msg::HistoryPlay };
-        self.action(action.text(self.language), &item.file_name_lossy(), selected)
+        self.action(action.text(self.language), &item.display_title(), selected)
     }
 
     pub(crate) fn action(&mut self, action: &str, name: &str, selected: bool) -> &str {

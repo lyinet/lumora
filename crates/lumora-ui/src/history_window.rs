@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
+use lumora_core::annotate::template::AnnotationTemplate;
 use lumora_core::geometry::Rect;
 use lumora_core::history::{
     Filter, Grid, HistoryDay, HistoryFilters, HistoryItem, HistoryOcrLength, HistoryOverview, HistorySearch,
@@ -201,6 +202,8 @@ struct State {
     time_range: Retained<NSPopUpButton>,
     sort_label: Retained<NSTextField>,
     sort_menu: Retained<NSPopUpButton>,
+    preset_menu: Retained<NSPopUpButton>,
+    organize_menu: Retained<NSPopUpButton>,
     status_label: Retained<NSTextField>,
     status_filter: Retained<NSSegmentedControl>,
     tag_status_label: Retained<NSTextField>,
@@ -218,6 +221,7 @@ struct State {
     overview_filtered: Retained<NSTextField>,
     overview_copy: Retained<NSButton>,
     filtered_ocr_copy: Retained<NSButton>,
+    visible_text_copy: Retained<NSButton>,
     clear_filters: Retained<NSButton>,
     select_all: Retained<NSButton>,
     favorite_selected: Retained<NSButton>,
@@ -381,6 +385,11 @@ impl State {
     }
 
     fn update_selection_summary(&self, visible: &HistorySearch) {
+        let help = NSString::from_str(tr(Self::annotation_target(visible).err().unwrap_or(Msg::HistoryAnnotateHelp)));
+        self.preset_menu.setToolTip(Some(&help));
+        self.preset_menu.setAccessibilityHelp(Some(&help));
+        self.preset_menu.setEnabled(!self.loading.get());
+        self.organize_menu.setEnabled(!self.loading.get());
         let selected_count = visible.selected().len();
         let all_visible = visible.all_selected();
         let has_selection = selected_count > 0;
@@ -600,6 +609,20 @@ impl State {
         }));
         self.filtered_ocr_copy.setToolTip(Some(&help));
         self.filtered_ocr_copy.setAccessibilityHelp(Some(&help));
+
+        self.visible_text_copy.setTitle(&NSString::from_str(tr(Msg::HistoryCopyVisibleText)));
+        self.visible_text_copy.setEnabled(!self.loading.get());
+        let help = NSString::from_str(tr(if overview.library.total == 0 {
+            Msg::HistoryOverviewNoLibrary
+        } else if !can_copy {
+            Msg::HistoryOverviewCopyNone
+        } else if overview.filtered.ocr_text == 0 {
+            Msg::HistoryFilteredOcrEmpty
+        } else {
+            Msg::HistoryCopyVisibleTextHelp
+        }));
+        self.visible_text_copy.setToolTip(Some(&help));
+        self.visible_text_copy.setAccessibilityHelp(Some(&help));
     }
 
     fn item_at(&self, index: Option<usize>) -> Option<(usize, PathBuf)> {
@@ -841,6 +864,9 @@ impl State {
         let hint = NSString::from_str(tr(hint));
         self.search_field.setPlaceholderString(Some(&hint));
         self.search_field.setAccessibilityLabel(Some(&hint));
+        let help = NSString::from_str(tr(Msg::HistorySearchHelp));
+        self.search_field.setAccessibilityHelp(Some(&help));
+        self.search_field.setToolTip(Some(&help));
     }
 
     fn select_time_range(popup: &NSPopUpButton, selected: HistoryTimeRange) {
@@ -875,6 +901,49 @@ impl State {
                 self.sort_menu.selectItemAtIndex(index as isize);
             }
         }
+    }
+
+    fn configure_presets(&self) {
+        self.preset_menu.removeAllItems();
+        let title = NSString::from_str(tr(Msg::HistoryAnnotateWith));
+        self.preset_menu.setAccessibilityLabel(Some(&title));
+        self.preset_menu.addItemWithTitle(&title);
+        for (label, _) in AnnotationTemplate::presets() {
+            self.preset_menu.addItemWithTitle(&NSString::from_str(tr(label)));
+        }
+        self.preset_menu.selectItemAtIndex(0);
+    }
+
+    fn annotation_target(visible: &HistorySearch) -> Result<&HistoryItem, Msg> {
+        if !visible.has_items() {
+            return Err(Msg::HistoryOverviewNoLibrary);
+        }
+        if visible.is_empty() {
+            return Err(Msg::HistoryNoFilterMatches);
+        }
+        if visible.selected().len() != 1 {
+            return Err(Msg::HistoryAnnotateOne);
+        }
+        let item = visible.checked_items().next().ok_or(Msg::HistoryAnnotateOne)?;
+        if item.kind == ItemKind::Recording {
+            return Err(Msg::HistoryAnnotateRecording);
+        }
+        Ok(item)
+    }
+
+    fn annotate_with_preset(self: &Rc<Self>) {
+        let index = self.preset_menu.indexOfSelectedItem();
+        self.preset_menu.selectItemAtIndex(0);
+        if self.loading.get() || index <= 0 {
+            return;
+        }
+        let Some(&(_, template)) = AnnotationTemplate::presets().get(index as usize - 1) else { return };
+        self.refresh_overview();
+        let action = match Self::annotation_target(&self.search.borrow()) {
+            Ok(item) => HistoryAction::AnnotateWith(item.path.clone(), template),
+            Err(reason) => HistoryAction::AnnotationHint(reason),
+        };
+        self.emit(action);
     }
 
     fn update_sort(self: &Rc<Self>) {
@@ -944,6 +1013,10 @@ impl State {
 
     fn select_all(&self, selected: bool) {
         self.search.borrow_mut().set_all_selected(selected);
+        self.sync_checks();
+    }
+
+    fn sync_checks(&self) {
         let visible = self.search.borrow();
         // Preserve native focus and all loaded thumbnails and action targets.
         let focus = self.focused_index();
@@ -951,6 +1024,7 @@ impl State {
         let lang = language();
         let mut labels = HistoryLabels::new(lang);
         for (index, (tile, item)) in self.tiles.borrow().iter().zip(visible.iter()).enumerate() {
+            let selected = visible.selected().contains(&item.path);
             if (tile.check.state() == NSControlStateValueOn) != selected {
                 tile.sync_selection(lang, selected, || NSString::from_str(labels.thumbnail(item, selected)));
                 if focus == Some(index) {
@@ -1035,37 +1109,47 @@ impl State {
         self.emit(HistoryAction::CopyFilteredOcr(list, language()));
     }
 
+    fn copy_text_action(path: PathBuf) -> HistoryAction {
+        HistoryAction::CopyText(path, lumora_capture::clipboard::change_count())
+    }
+
+    fn copy_visible_text(self: &Rc<Self>) {
+        self.snapshot_copy_action(|search, clipboard| {
+            HistoryAction::CopyVisibleText(search.filtered_ocr_list(), clipboard)
+        });
+    }
+
     fn copy_selected_ocr(self: &Rc<Self>) {
-        self.selected_list_action(|search, clipboard| {
+        self.snapshot_copy_action(|search, clipboard| {
             HistoryAction::CopySelectedOcr(search.selected_ocr_list(), language(), clipboard)
         });
     }
 
     fn copy_selected_json(self: &Rc<Self>) {
-        self.selected_list_action(|search, clipboard| {
+        self.snapshot_copy_action(|search, clipboard| {
             HistoryAction::CopySelectedJson(search.selected_ocr_list(), clipboard)
         });
     }
 
     fn copy_selected_tsv(self: &Rc<Self>) {
-        self.selected_list_action(|search, clipboard| {
+        self.snapshot_copy_action(|search, clipboard| {
             HistoryAction::CopySelectedTsv(search.selected_ocr_list(), clipboard)
         });
     }
 
     fn copy_selected_csv(self: &Rc<Self>) {
-        self.selected_list_action(|search, clipboard| {
+        self.snapshot_copy_action(|search, clipboard| {
             HistoryAction::CopySelectedCsv(search.selected_ocr_list(), clipboard)
         });
     }
 
     fn copy_selected_paths(self: &Rc<Self>) {
-        self.selected_list_action(|search, clipboard| {
+        self.snapshot_copy_action(|search, clipboard| {
             HistoryAction::CopySelectedPaths(search.selected_path_list(), clipboard)
         });
     }
 
-    fn selected_list_action(self: &Rc<Self>, action: impl FnOnce(&HistorySearch, isize) -> HistoryAction) {
+    fn snapshot_copy_action(self: &Rc<Self>, action: impl FnOnce(&HistorySearch, isize) -> HistoryAction) {
         if self.loading.get() {
             return;
         }
@@ -1202,7 +1286,7 @@ impl State {
             // Selection is independent from the thumbnail action, so the
             // checkbox sits above the image and never opens the item.
             let selected = visible.selected().contains(&item.path);
-            let file_name = item.file_name_lossy();
+            let file_name = item.display_title();
             let weak = Rc::downgrade(self);
             let selection_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
                 let Some(button) = sender.downcast_ref::<NSButton>() else { return };
@@ -1348,7 +1432,7 @@ impl State {
                 buttons.insert(2, ("link", Some(&mut tips.share), HistoryAction::Share));
             }
             if item.kind != ItemKind::Recording {
-                buttons.insert(2, ("text.viewfinder", Some(&mut tips.copy_text), HistoryAction::CopyText));
+                buttons.insert(2, ("text.viewfinder", Some(&mut tips.copy_text), Self::copy_text_action));
             }
             // Six actions must fit even at the minimum cell width.
             let step = ((cw - BUTTON - 4.0) / (buttons.len() - 1) as f64).min(BUTTON + 10.0);
@@ -1609,8 +1693,7 @@ impl HistoryWindow {
             cg_rect(Rect::new(w - PAD - search_w, h - BAR + 13.0, search_w, 26.0)),
         );
         search.setPlaceholderString(Some(&NSString::from_str(tr(Msg::HistorySearchPlaceholder))));
-        // Search as the user types so OCR and file-name matches do not require
-        // an extra Return key press.
+        // Search all indexed fields as the user types.
         search.setAccessibilityLabel(Some(&NSString::from_str(tr(Msg::HistorySearchPlaceholder))));
         let search_help = NSString::from_str(tr(Msg::HistorySearchHelp));
         search.setAccessibilityHelp(Some(&search_help));
@@ -1666,8 +1749,31 @@ impl HistoryWindow {
         });
         let status_y = h - BAR - OVERVIEW_H - STATUS_H;
         let labels = HistoryStatus::ALL.map(|status| NSString::from_str(&trf(status.msg(), &[&0])));
+        let preset_w = 174.0;
         let (status_label, status_filter) =
-            add_status_row(status_y, Msg::HistoryStatusLabel, &labels, &status_target, 0.0);
+            add_status_row(status_y, Msg::HistoryStatusLabel, &labels, &status_target, preset_w + 12.0);
+        let command_menu = |y: f64, action: fn(&Rc<State>)| {
+            let slot = filter_target_slot.clone();
+            let target = ActionTarget::new(mtm, move |_| {
+                if let Some(s) = slot.borrow().upgrade() {
+                    action(&s);
+                }
+            });
+            let menu = NSPopUpButton::initWithFrame_pullsDown(
+                NSPopUpButton::alloc(mtm),
+                cg_rect(Rect::new(w - PAD - preset_w, y + 3.0, preset_w, 30.0)),
+                false,
+            );
+            // SAFETY: the window retains both targets in _bar_targets.
+            unsafe {
+                menu.setTarget(Some(&target));
+                menu.setAction(Some(ActionTarget::action()));
+            }
+            menu.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewMinXMargin);
+            content.addSubview(&menu);
+            (menu, target)
+        };
+        let (preset_menu, preset_target) = command_menu(status_y, State::annotate_with_preset);
 
         let slot = filter_target_slot.clone();
         let tag_status_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
@@ -1717,8 +1823,10 @@ impl HistoryWindow {
             }
         });
         let labels = HistoryOcrLength::ALL.map(|length| NSString::from_str(&trf(length.msg(), &[&0])));
+        let length_y = status_y - 2.0 * STATUS_H;
         let (ocr_length_label, ocr_length_filter) =
-            add_status_row(status_y - 2.0 * STATUS_H, Msg::HistoryOcrLengthLabel, &labels, &ocr_length_target, 0.0);
+            add_status_row(length_y, Msg::HistoryOcrLengthLabel, &labels, &ocr_length_target, preset_w + 12.0);
+        let (organize_menu, organize_target) = command_menu(length_y, State::organize);
 
         // The tag filter stays reachable even if a search returns no rows.
         let saved_filters = saved_filters::SavedFilterControls::new(mtm, &filter_target_slot, &content, h - TOOLBAR);
@@ -1758,6 +1866,9 @@ impl HistoryWindow {
         let (filtered_ocr_copy, filtered_ocr_target) =
             list_button(Msg::HistoryCopyFilteredOcr, State::copy_filtered_ocr);
         let filtered_ocr_w = localized_button_width(&filtered_ocr_copy, Msg::HistoryCopyFilteredOcr);
+        let (visible_text_copy, visible_text_target) =
+            list_button(Msg::HistoryCopyVisibleText, State::copy_visible_text);
+        let visible_text_w = localized_button_width(&visible_text_copy, Msg::HistoryCopyVisibleText);
         // Keep these commands reachable when zero matches hide the selection bar.
         let (selected_paths_copy, selected_paths_target) =
             list_button(Msg::HistoryCopySelectedPaths, State::copy_selected_paths);
@@ -1826,6 +1937,7 @@ impl HistoryWindow {
             &[
                 (&clear_filters, clear_w),
                 (&unfavorite_checked, unfavorite_w),
+                (&visible_text_copy, visible_text_w),
                 (&filtered_ocr_copy, filtered_ocr_w),
                 (&overview_copy, overview_copy_w),
             ],
@@ -2109,6 +2221,8 @@ impl HistoryWindow {
             time_range,
             sort_label,
             sort_menu,
+            preset_menu,
+            organize_menu,
             status_label,
             status_filter,
             tag_status_label,
@@ -2126,6 +2240,7 @@ impl HistoryWindow {
             overview_filtered,
             overview_copy,
             filtered_ocr_copy,
+            visible_text_copy,
             clear_filters,
             select_all,
             favorite_selected,
@@ -2169,6 +2284,8 @@ impl HistoryWindow {
                 filter_target,
                 time_range_target,
                 sort_target,
+                preset_target,
+                organize_target,
                 status_target,
                 tag_status_target,
                 ocr_length_target,
@@ -2179,6 +2296,7 @@ impl HistoryWindow {
                 search_target,
                 overview_copy_target,
                 filtered_ocr_target,
+                visible_text_target,
                 selected_paths_target,
                 markdown_export_target,
                 tsv_export_target,
@@ -2204,6 +2322,8 @@ impl HistoryWindow {
         });
         state.sync_filter_checkboxes();
         state.configure_sort();
+        state.configure_presets();
+        state.configure_organize();
         *content.ivars().borrow_mut() = Rc::downgrade(&state);
         *filter_target_slot.borrow_mut() = Rc::downgrade(&state);
         *delegate.ivars().state.borrow_mut() = Rc::downgrade(&state);
@@ -2229,9 +2349,12 @@ impl HistoryWindow {
     /// Refresh the overview and Markdown actions immediately, even if a
     /// background scan started before the language changed.
     pub fn relabel(&self) {
+        self.state.saved_filters.relabel();
         self.state.tags.relabel(&self.state.search.borrow());
         self.state.sync_filter_checkboxes();
         self.state.configure_sort();
+        self.state.configure_presets();
+        self.state.configure_organize();
         State::configure_time_range(&self.state.time_range, self.state.search.borrow().time_range());
         self.state.empty_reset.setTitle(&NSString::from_str(tr(Msg::HistoryShowAllCaptures)));
         self.state.empty_reset.sizeToFit();

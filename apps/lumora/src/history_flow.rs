@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use lumora_capture::image::Thumbnailer;
+use lumora_core::annotate::template::AnnotationTemplate;
 use lumora_core::history::{
     self, CaptureSource, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, NameMatcher, OcrPatch,
 };
@@ -150,6 +151,7 @@ impl VersionedIndex {
 }
 
 enum PreferenceEdit {
+    Details,
     Favorite,
     BatchFavorites { favorite: bool },
     BatchTag { success: Msg, unchanged: Msg },
@@ -660,9 +662,11 @@ impl App {
                 drop(w);
             }
             HistoryAction::NeedThumbnails(reqs) => self.history_thumbnails(reqs),
-            HistoryAction::Reopen(path) => self.history_reopen(&path),
+            HistoryAction::Reopen(path) => self.history_reopen(&path, None),
+            HistoryAction::AnnotateWith(path, template) => self.history_reopen(&path, Some(template)),
+            HistoryAction::AnnotationHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::Copy(path) => self.history_copy(&path),
-            HistoryAction::CopyText(path) => self.history_copy_text(&path),
+            HistoryAction::CopyText(path, clipboard) => self.history_copy_text(&path, clipboard),
             HistoryAction::SetFavorite { path, favorite } => {
                 self.history_save_preferences(
                     Msg::HistoryFavoriteFailed,
@@ -706,6 +710,23 @@ impl App {
                     move |index, file| index.edit_checked_tag(file, &paths, &from, Some(&to)),
                 );
             }
+            HistoryAction::ClearCheckedTags(targets) => {
+                self.history_save_preferences(
+                    Msg::HistoryTagFailed,
+                    PreferenceEdit::BatchTag {
+                        success: Msg::HistoryTagsCleared,
+                        unchanged: Msg::HistoryClearTagsUnchanged,
+                    },
+                    move |index, file| index.clear_checked_tags(file, &targets),
+                );
+            }
+            HistoryAction::EditDetails(edit) => {
+                self.history_save_preferences(
+                    Msg::HistoryDetailsFailed,
+                    PreferenceEdit::Details,
+                    move |index, file| index.save_details(file, edit),
+                );
+            }
             HistoryAction::TagHint(message) => self.history_tag_hint(message),
             HistoryAction::RenameTag { from, to, merge } => self.history_edit_tag(from, Some((to, merge))),
             HistoryAction::DeleteTag { name } => self.history_edit_tag(name, None),
@@ -724,6 +745,12 @@ impl App {
             HistoryAction::CopyFavoriteList(list, lang) => self.history_copy_favorite_list(list, lang),
             HistoryAction::CopyOverview(overview, lang) => self.history_copy_overview(overview, lang),
             HistoryAction::CopyFilteredOcr(list, lang) => self.history_copy_filtered_ocr(list, lang),
+            HistoryAction::CopyVisibleText(list, clipboard) => Self::history_copy_list(
+                Msg::HistoryVisibleTextCopied,
+                None,
+                self.history_copy_guard_at(clipboard),
+                move || list.plain_text(),
+            ),
             HistoryAction::CopySelectedOcr(list, lang, clipboard) => {
                 self.history_copy_selected_ocr(list, lang, clipboard)
             }
@@ -810,7 +837,7 @@ impl App {
                     h.editing_library_tag = true;
                     (None, None)
                 }
-                PreferenceEdit::BatchTag { .. } => {
+                PreferenceEdit::BatchTag { .. } | PreferenceEdit::Details => {
                     if h.window.is_none() {
                         return;
                     }
@@ -886,6 +913,8 @@ impl App {
                 }
                 match (result, edit) {
                     (Err(_), _) => app.notify(Notice::Error(failure), None),
+                    (Ok(0), PreferenceEdit::Details) => app.notify(Notice::Warning(Msg::HistoryDetailsStale), None),
+                    (Ok(_), PreferenceEdit::Details) => app.notify(Notice::Success(Msg::HistoryDetailsSaved), None),
                     (Ok(_), PreferenceEdit::LibraryTag(_, success)) => app.notify(Notice::Success(success), None),
                     (Ok(changed), PreferenceEdit::BatchFavorites { favorite }) => {
                         let title = match (favorite, changed) {
@@ -1185,30 +1214,38 @@ impl App {
         });
     }
 
-    fn history_reopen(self: &Rc<Self>, path: &Path) {
+    fn history_reopen(self: &Rc<Self>, path: &Path, template: Option<AnnotationTemplate>) {
         if !self.history_check_exists(path) {
             return;
         }
         let item = self.history_item(path);
+        if template.is_some() && item.is_none() {
+            self.notify(Notice::Warning(Msg::HistoryMissingFile), None);
+            return;
+        }
         let kind = item.as_ref().map_or(ItemKind::Screenshot, |i| i.kind);
         if kind == ItemKind::Recording {
+            if template.is_some() {
+                self.notify(Notice::Warning(Msg::HistoryAnnotateRecording), None);
+                return;
+            }
             lumora_ui::quick_access::open_file(path);
             return;
         }
         // The editable document wins: every annotation stays editable.
         if let Some(doc) = item.as_ref().and_then(|i| i.editable_document()).filter(|d| d.exists()) {
-            self.open_documents(vec![doc.to_path_buf()]);
+            self.open_document(doc, template);
             return;
         }
-        self.open_image_in_editor(path.to_path_buf());
+        self.open_image_in_editor(path.to_path_buf(), template);
     }
 
     /// Open a plain PNG (no `.lumora`) in the editor; saving writes the PNG
     /// back (and a `.lumora` beside it when that setting is on).
-    fn open_image_in_editor(self: &Rc<Self>, path: PathBuf) {
+    fn open_image_in_editor(self: &Rc<Self>, path: PathBuf, template: Option<AnnotationTemplate>) {
         let open = self.captures.borrow().iter().find_map(|(id, r)| (r.file == path && !r.video).then_some(*id));
         if let Some(id) = open.filter(|id| self.editors.borrow().contains_key(id)) {
-            return self.open_editor(id);
+            return self.open_editor_with_template(id, template);
         }
         user_initiated().exec_async(move || {
             let history_file = history::SourceFile::of(&path);
@@ -1233,7 +1270,7 @@ impl App {
                         editable: Some(Editable { history_file, ..Editable::new(image, scale) }),
                     },
                 );
-                app.open_editor(id);
+                app.open_editor_with_template(id, template);
             });
         });
     }
@@ -1258,7 +1295,7 @@ impl App {
         }
     }
 
-    fn history_copy_text(self: &Rc<Self>, path: &Path) {
+    fn history_copy_text(self: &Rc<Self>, path: &Path, clipboard: isize) {
         fn deliver(
             app: &Rc<App>,
             item: HistoryItem,
@@ -1303,11 +1340,15 @@ impl App {
             }
         }
 
-        let Some(item) = self.history_item(path) else { return };
+        let can_copy = self.history_copy_guard_at(clipboard);
+        let Some(item) = self.history_item(path) else {
+            self.notify(Notice::Warning(Msg::HistoryMissingFile), None);
+            return;
+        };
         if item.kind == ItemKind::Recording {
+            self.notify(Notice::Warning(Msg::ToastNoText), None);
             return;
         }
-        let can_copy = self.history_copy_guard();
         let shared = self.history.borrow().index.clone();
         let index_path = self.history_index_path();
         user_initiated().exec_async(move || {

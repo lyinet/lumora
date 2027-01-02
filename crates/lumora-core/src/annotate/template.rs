@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{StrokeWidth, Style, Tool, ToolOptions, OPACITY_MAX, OPACITY_MIN, PALETTE};
 use crate::color::Rgb8;
+use crate::i18n::Msg;
 use crate::lumora_doc::{DashDto, FillDto, HeadsDto, WidthDto};
 
 /// Personal templates live beside the app settings, including legacy single slots.
@@ -73,6 +74,15 @@ impl AnnotationTemplate {
 
     pub fn yellow_highlighter() -> Self {
         Self::new(Kind::Highlighter, Style::new(PALETTE[1], StrokeWidth::Medium))
+    }
+
+    /// Shared menu order for the editor and history window.
+    pub fn presets() -> [(Msg, Self); 3] {
+        [
+            (Msg::TemplateArrow, Self::red_arrow()),
+            (Msg::TemplateBox, Self::blue_box()),
+            (Msg::TemplateHighlighter, Self::yellow_highlighter()),
+        ]
     }
 
     pub(super) fn capture(tool: Tool, style: Style, options: ToolOptions) -> Option<Self> {

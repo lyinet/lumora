@@ -647,6 +647,22 @@ impl HistorySearch {
         }
     }
 
+    /// Invert once per distinct path across all pages of the current view.
+    pub fn invert_selection(&mut self) {
+        self.selected =
+            self.iter().filter(|item| !self.selected.contains(&item.path)).map(|i| i.path.clone()).collect();
+    }
+
+    /// A miss leaves the old selection intact, including offscreen checks.
+    pub fn select_untagged(&mut self) -> bool {
+        let paths: HashSet<_> = self.iter().filter(|item| item.tags.is_empty()).map(|i| i.path.clone()).collect();
+        if paths.is_empty() {
+            return false;
+        }
+        self.selected = paths;
+        true
+    }
+
     /// Resolve keys lazily for the displayed prefix, avoiding repeated
     /// hashing of paths and hex formatting on every grid rebuild.
     pub fn thumbnail_rows(&self, limit: usize) -> impl ExactSizeIterator<Item = (&HistoryItem, Rc<str>)> {
@@ -1255,6 +1271,7 @@ fn same_cell(a: &HistoryItem, b: &HistoryItem) -> bool {
         && a.kind == b.kind
         && a.favorite == b.favorite
         && a.tags == b.tags
+        && a.details == b.details
         && a.document == b.document
         && a.created_at == b.created_at
         && a.modified_at == b.modified_at

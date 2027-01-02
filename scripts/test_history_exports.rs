@@ -193,13 +193,13 @@ fn checked_export_markdown_and_tsv_write_failures_never_claim_success() {
         (
             "directory.md",
             State::export_selected_markdown as fn(&Rc<State>),
-            |s: &State| &s.selected_markdown_export,
+            &s.selected_markdown_export,
             Msg::HistorySelectedMarkdownExportFailed,
         ),
         (
             "directory.tsv",
             State::export_selected_tsv as fn(&Rc<State>),
-            |s: &State| &s.selected_tsv_export,
+            &s.selected_tsv_export,
             Msg::HistorySelectedTsvExportFailed,
         ),
     ] {
@@ -212,7 +212,7 @@ fn checked_export_markdown_and_tsv_write_failures_never_claim_success() {
         assert!(blocked.is_dir());
         assert!(app.notices.borrow().is_empty());
         assert_eq!(app.warnings.take(), [tr(failed)]);
-        assert!(control(&s).enabled.get());
+        assert!(control.enabled.get());
         assert!(app.history.borrow().pending_ocr_export.is_none());
         std::fs::remove_dir(blocked).unwrap();
     }

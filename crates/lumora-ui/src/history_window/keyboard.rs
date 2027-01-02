@@ -176,7 +176,7 @@ impl State {
                 if !self.search.borrow().get(index).is_some_and(|item| item.kind != ItemKind::Recording) {
                     return false;
                 }
-                self.item_action(index, HistoryAction::CopyText);
+                self.item_action(index, Self::copy_text_action);
             }
             Command::Copy | Command::Reveal => {
                 let Some(index) = focus else { return false };
