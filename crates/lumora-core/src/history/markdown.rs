@@ -1,4 +1,4 @@
-//! History clipboard lists (paths, Markdown, JSON, TSV and CSV) and Markdown exports.
+//! History clipboard lists and Markdown, CSV and JSON file exports.
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -228,12 +228,17 @@ impl SelectedPaths {
 }
 
 impl SelectedOcrList {
+    /// Distinguish a filter with no hits from a list with no checkmarks.
+    pub fn no_matches(&self) -> bool {
+        self.no_matches
+    }
+
     /// Count the distinct checked paths in this snapshot, including rows without text.
     pub fn item_count(&self) -> usize {
         self.rows.len()
     }
 
-    /// Keep the clipboard schema independent of the UI language and the index schema.
+    /// Keep the shared clipboard and file schema independent of the UI language and the index.
     pub fn json(&self) -> Result<String, Msg> {
         #[derive(serde::Serialize)]
         struct Entry<'a> {

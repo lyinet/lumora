@@ -38,6 +38,39 @@ mod trash;
 /// Images OCR'd per backfill batch before the window is updated.
 const OCR_BATCH: usize = 12;
 
+/// File exports reuse the clipboard serializers, but have their own panel
+/// defaults and feedback. A render failure must never report a clipboard error.
+struct ListExport {
+    extension: &'static str,
+    default_name: Msg,
+    unchecked: Msg,
+    no_matches: Msg,
+    render: fn(&history::SelectedOcrList) -> Result<String, Msg>,
+    saved: Msg,
+    failed: Msg,
+}
+
+impl ListExport {
+    const CSV: Self = Self {
+        extension: "csv",
+        default_name: Msg::HistorySelectedCsvDefaultName,
+        unchecked: Msg::HistoryExportSelectedCsvNone,
+        no_matches: Msg::HistoryExportSelectedCsvNoMatches,
+        render: history::SelectedOcrList::csv,
+        saved: Msg::HistorySelectedCsvExported,
+        failed: Msg::HistorySelectedCsvExportFailed,
+    };
+    const JSON: Self = Self {
+        extension: "json",
+        default_name: Msg::HistorySelectedJsonDefaultName,
+        unchecked: Msg::HistoryExportSelectedJsonNone,
+        no_matches: Msg::HistoryExportSelectedJsonNoMatches,
+        render: history::SelectedOcrList::json,
+        saved: Msg::HistorySelectedJsonExported,
+        failed: Msg::HistorySelectedJsonExportFailed,
+    };
+}
+
 /// Revisions are local to this process and advance under the index lock,
 /// including for writes that don't immediately update the window.
 #[derive(Default)]
@@ -666,6 +699,8 @@ impl App {
             HistoryAction::CopySelectedPaths(list, clipboard) => self.history_copy_selected_paths(list, clipboard),
             HistoryAction::CopyOcrMarkdown(rows, clipboard) => self.history_copy_ocr_markdown(rows, clipboard),
             HistoryAction::ExportOcrMarkdown(rows) => self.history_export_ocr_markdown(rows),
+            HistoryAction::ExportSelectedCsv(list) => self.history_export_selected(list, ListExport::CSV),
+            HistoryAction::ExportSelectedJson(list) => self.history_export_selected(list, ListExport::JSON),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
             HistoryAction::Trim(path) => {
                 if self.history_check_exists(&path) {
@@ -973,6 +1008,41 @@ impl App {
                     return;
                 };
                 app.notify(notice, Some(report.summary(language())));
+            });
+        });
+    }
+
+    fn history_export_selected(&self, list: history::SelectedOcrList, format: ListExport) {
+        if list.item_count() == 0 {
+            let reason = if list.no_matches() { format.no_matches } else { format.unchecked };
+            self.notify(Notice::Warning(reason), None);
+            return;
+        }
+        // Share the Markdown reservation across the modal panel and the writer.
+        let Some(request) = self.history.borrow_mut().begin_ocr_export() else { return };
+        let dir = self.settings.borrow().save_folder(&self.home);
+        let name = tr(format.default_name);
+        let Some(path) = lumora_ui::util::choose_save_path(self.mtm, &dir, name, format.extension) else {
+            self.history.borrow_mut().finish_ocr_export(request);
+            return;
+        };
+        utility().exec_async(move || {
+            // Every row is serialized once, including rows without current OCR.
+            let written = (format.render)(&list).ok().and_then(|text| {
+                lumora_doc::write_atomic(&path, text.as_bytes()).ok()?;
+                Some(list.item_count())
+            });
+            on_main(move |app| {
+                if !app.history.borrow_mut().finish_ocr_export(request) {
+                    return;
+                }
+                match written {
+                    Some(n) => {
+                        let unit = if n == 1 { Msg::HistoryCountOne } else { Msg::HistoryCount };
+                        app.notify(Notice::Success(format.saved), Some(trf(unit, &[&n])));
+                    }
+                    None => app.notify(Notice::Error(format.failed), None),
+                }
             });
         });
     }

@@ -2,6 +2,7 @@
 # Exercise the production history callbacks without AppKit, a real clock or a pasteboard.
 # Pass a freshly built lumora_core rlib and its dependency directory, for example
 # bash scripts/test_history_overview.sh target/debug/liblumora_core.rlib target/debug/deps
+# Optional arguments after the dependency directory select tests by name.
 # No Cargo invocation, network access, AppKit or user data is required.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,6 +25,7 @@ methods() {
 }
 cp scripts/test_history_overview.rs "$out/tests.rs"
 cp scripts/test_history_tags.rs "$out/tags.rs"
+cp scripts/test_history_exports.rs "$out/exports.rs"
 {
     sed -n '/^pub struct ThumbRequest {/,/^}/p; /^pub enum HistoryAction {/,/^}/p' crates/lumora-ui/src/events.rs
     sed -n '/^pub const PAGE: usize = /p' "$window"
@@ -35,9 +37,11 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     sed '/^#\[cfg(test)\]/,$d' crates/lumora-ui/src/history_labels.rs
     echo '} use history_labels::HistoryLabels;'
     echo 'include!("tags.rs");'
+    echo 'include!("exports.rs");'
     echo '#[derive(Default)]'
     sed -n '/^struct VersionedIndex {/,/^}/p; /^type SharedIndex = /p; /^impl VersionedIndex {/,/^}/p' "$flow"
     sed -n '/^enum OcrUpdate {/,/^}/p; /^enum PreferenceEdit {/,/^}/p' "$flow"
+    sed -n '/^struct ListExport {/,/^}/p; /^impl ListExport {/,/^}/p' "$flow"
     sed -n '/^fn local_capture_dates(/,/^}/p' "$flow"
     sed -n '/^fn tag_commands(/,/^}/p; /^fn replacement_name</,/^}/p; /^fn rename_action(/,/^}/p' "$tags"
     echo 'impl TagControls {'
@@ -50,7 +54,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     methods "$window" update_status update_tag_status update_ocr_length sync_status
     methods "$window" update_result_status show_all_captures sync_filters sync_filter_checkboxes update_text_filter update_query
     methods "$window" selected_paths toggle_cell toggle_selection show_more select_all set_favorites export_selection export_ocr_selection
-    methods "$window" unfavorite_targets unfavorite_checked
+    methods "$window" unfavorite_targets unfavorite_checked update_export_controls export_selected_csv export_selected_json export_selected_list
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
         copy_overview copy_filtered_ocr copy_selected_ocr copy_selected_json copy_selected_tsv copy_selected_csv copy_selected_paths selected_list_action \
@@ -69,6 +73,10 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
         /HistoryAction::ExportOcrMarkdown(/!p
     }' "$flow"
     echo '_ => panic!("unexpected checked copy action"), } }'
+    echo 'fn dispatch_checked_export(&self, action: HistoryAction) { match action {'
+    sed -n '/^            HistoryAction::ExportSelected/p' "$flow"
+    echo '_ => panic!("unexpected checked export action"), } }'
+    methods "$flow" history_export_selected
     echo 'fn dispatch_favorite(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::SetFavorite {/,/^            HistoryAction::SetTag {/ { /HistoryAction::SetTag {/!p; }' "$flow"
     echo '_ => panic!("unexpected favorite action"), } }'
@@ -85,5 +93,5 @@ rustc --edition=2021 --test -C codegen-units=1 -L "dependency=$deps" --extern "l
     "$out/tests.rs" -o "$out/tests"
 # Keep the simulated index under the project, even when invoked from a user shell.
 scratch=$(mktemp -d "$PWD/$out/cases.XXXXXXXX")
-TMPDIR="$scratch" "$out/tests" --test-threads=1
+TMPDIR="$scratch" "$out/tests" --test-threads=1 "${@:3}"
 rmdir "$scratch"

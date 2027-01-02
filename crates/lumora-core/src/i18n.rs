@@ -910,6 +910,13 @@ messages! {
     HistoryCopySelectedJsonHelp => "Copy checked items across all pages in display order as JSON with file names, UTC times, tags, favorite status and OCR summaries of up to 160 characters.", "按显示顺序将所有页面的勾选项复制为 JSON，包含文件名、UTC 时间、标签、收藏状态和最多 160 个字符的 OCR 摘要。", "依顯示順序將所有頁面勾選的項目複製為 JSON，包含檔名、UTC 時間、標籤、最愛狀態和最多 160 個字元的 OCR 摘要。";
     HistorySelectedJsonNone => "Check at least one item to copy a JSON list.", "请至少勾选一项以复制 JSON 清单。", "請至少勾選一個項目以複製 JSON 清單。";
     HistorySelectedJsonCopied => "JSON list copied", "已复制 JSON 清单", "已複製 JSON 清單";
+    HistoryExportSelectedJson => "Export Checked Items as JSON…", "将勾选项导出为 JSON…", "將勾選項目匯出為 JSON…";
+    HistoryExportSelectedJsonHelp => "Save checked items from all filtered pages in display order. The JSON array includes file names, UTC times, tags, favorite status and OCR summaries of up to 160 characters.", "按显示顺序保存筛选后各页的勾选项。JSON 数组包含文件名、UTC 时间、标签、收藏状态和最多 160 个字符的 OCR 摘要。", "依顯示順序儲存篩選後各頁勾選的項目。JSON 陣列包含檔名、UTC 時間、標籤、最愛狀態和最多 160 個字元的 OCR 摘要。";
+    HistoryExportSelectedJsonNone => "Check at least one item to export as JSON. No file was written.", "请至少勾选一项再导出 JSON。未写入文件。", "請至少勾選一個項目再匯出 JSON。未寫入檔案。";
+    HistoryExportSelectedJsonNoMatches => "No items match the current filters. No JSON file was written.", "当前筛选无匹配项，未写入 JSON 文件。", "目前沒有符合篩選條件的項目，未寫入 JSON 檔案。";
+    HistorySelectedJsonDefaultName => "Lumora Checked Items.json", "Lumora 勾选项.json", "Lumora 勾選項目.json";
+    HistorySelectedJsonExported => "JSON file saved", "已保存 JSON 文件", "已儲存 JSON 檔案";
+    HistorySelectedJsonExportFailed => "Couldn’t save the JSON file.", "无法保存 JSON 文件。", "無法儲存 JSON 檔案。";
     HistoryCopySelectedTsv => "Copy Checked Items as TSV", "将勾选项复制为 TSV", "將勾選項目複製為 TSV";
     HistoryCopySelectedTsvHelp => "Copy checked items across all pages in display order as TSV with a header, file names, UTC times, tags, favorite status and full indexed OCR text. Tabs and line breaks are escaped.", "按显示顺序将所有页面的勾选项复制为带表头的 TSV，包含文件名、UTC 时间、标签、收藏状态和完整的已索引 OCR 文字。制表符和换行符会转义。", "依顯示順序將所有頁面勾選的項目複製為含欄名的 TSV，包含檔名、UTC 時間、標籤、最愛狀態和完整的已索引 OCR 文字。定位字元和換行字元會逸出。";
     HistorySelectedTsvNone => "Check at least one item to copy as TSV. The clipboard is unchanged.", "请至少勾选一项再复制为 TSV。剪贴板内容未变。", "請至少勾選一個項目再複製為 TSV。剪貼簿內容未變。";
@@ -920,6 +927,13 @@ messages! {
     HistorySelectedCsvNone => "Check at least one item to copy as CSV. The clipboard is unchanged.", "请至少勾选一项再复制为 CSV。剪贴板内容未变。", "請至少勾選一個項目再複製為 CSV。剪貼簿內容未變。";
     HistorySelectedCsvNoMatches => "No items match the current filters. No CSV was copied. The clipboard is unchanged.", "当前筛选无匹配项，未复制 CSV，剪贴板内容未变。", "目前沒有符合篩選條件的項目，未複製 CSV，剪貼簿內容未變。";
     HistorySelectedCsvCopied => "CSV list copied", "已复制 CSV 清单", "已複製 CSV 清單";
+    HistoryExportSelectedCsv => "Export Checked Items as CSV…", "将勾选项导出为 CSV…", "將勾選項目匯出為 CSV…";
+    HistoryExportSelectedCsvHelp => "Save checked items from all filtered pages in display order. The CSV includes a header, file names, UTC times, tags, favorite status and full indexed OCR text.", "按显示顺序保存筛选后各页的勾选项。CSV 包含表头、文件名、UTC 时间、标签、收藏状态和完整的已索引 OCR 文字。", "依顯示順序儲存篩選後各頁勾選的項目。CSV 包含欄名、檔名、UTC 時間、標籤、最愛狀態和完整的已索引 OCR 文字。";
+    HistoryExportSelectedCsvNone => "Check at least one item to export as CSV. No file was written.", "请至少勾选一项再导出 CSV。未写入文件。", "請至少勾選一個項目再匯出 CSV。未寫入檔案。";
+    HistoryExportSelectedCsvNoMatches => "No items match the current filters. No CSV file was written.", "当前筛选无匹配项，未写入 CSV 文件。", "目前沒有符合篩選條件的項目，未寫入 CSV 檔案。";
+    HistorySelectedCsvDefaultName => "Lumora Checked Items.csv", "Lumora 勾选项.csv", "Lumora 勾選項目.csv";
+    HistorySelectedCsvExported => "CSV file saved", "已保存 CSV 文件", "已儲存 CSV 檔案";
+    HistorySelectedCsvExportFailed => "Couldn’t save the CSV file.", "无法保存 CSV 文件。", "無法儲存 CSV 檔案。";
     HistoryCopySelectedPaths => "Copy Checked File Paths", "复制勾选项文件路径", "複製勾選項目檔案路徑";
     HistoryCopySelectedPathsHelp => "Copy full paths for checked items across all filtered pages in display order, one per line. Backslashes, tabs and line breaks are escaped.", "按显示顺序复制筛选后各页勾选项的完整文件路径，每行一条。反斜杠、制表符和换行符会转义。", "依顯示順序複製篩選後各頁勾選項目的完整檔案路徑，每行一條。反斜線、定位字元和換行字元會逸出。";
     HistorySelectedPathsNone => "Check at least one item to copy file paths. The clipboard is unchanged.", "请至少勾选一项再复制文件路径。剪贴板内容未变。", "請至少勾選一個項目再複製檔案路徑。剪貼簿內容未變。";

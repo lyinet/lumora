@@ -211,6 +211,9 @@ struct State {
     selected_tsv_copy: Control,
     selected_csv_copy: Control,
     selected_paths_copy: Control,
+    selected_csv_export: Control,
+    selected_json_export: Control,
+    list_export: RefCell<Option<HistoryAction>>,
     ocr_export_selected: Control,
     ocr_export_busy: Cell<bool>,
     export_selected: Control,
@@ -265,6 +268,9 @@ impl State {
             }
             HistoryAction::CopyOcrMarkdown(..) => *self.ocr_event.borrow_mut() = Some(action),
             HistoryAction::ExportOcrMarkdown(rows) => *self.ocr_export.borrow_mut() = Some(rows),
+            HistoryAction::ExportSelectedCsv(..) | HistoryAction::ExportSelectedJson(..) => {
+                *self.list_export.borrow_mut() = Some(action)
+            }
             HistoryAction::ExportMany { .. } => *self.file_export.borrow_mut() = Some(action),
             HistoryAction::StoreFilters { previous, updated } => {
                 assert_eq!(*self.saved_filters.saved.borrow(), previous);
@@ -1383,9 +1389,13 @@ impl App {
         }
     }
 }
-// The real export worker and request guards run against an in-memory file.
+// Markdown uses an in-memory file. Checked lists use the real atomic writer
+// on synthetic files in the test runner's private directory.
 thread_local! {
     static EXPORTS: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    static SAVE_PANELS: RefCell<Vec<(PathBuf, String, String)>> = RefCell::new(Vec::new());
+    static SAVE_TO: RefCell<Option<PathBuf>> = RefCell::new(None);
+    static FILE_WRITES: Cell<usize> = Cell::new(0);
 }
 impl Settings {
     fn save_folder(&self, _: &Path) -> PathBuf {
@@ -1400,13 +1410,21 @@ mod lumora_ui {
     }
     pub mod util {
         use std::path::{Path, PathBuf};
-        pub fn choose_save_path(_: (), dir: &Path, _: &str, ext: &str) -> Option<PathBuf> {
-            Some(dir.join("history").with_extension(ext))
+        pub fn choose_save_path(_: (), dir: &Path, name: &str, ext: &str) -> Option<PathBuf> {
+            if ext == "md" {
+                return Some(dir.join("history.md"));
+            }
+            super::super::SAVE_PANELS.with(|log| log.borrow_mut().push((dir.into(), name.into(), ext.into())));
+            super::super::SAVE_TO.with(|path| path.take())
         }
     }
 }
 mod lumora_doc {
     pub fn write_atomic(path: &std::path::Path, text: &[u8]) -> Result<(), ()> {
+        if path.starts_with(std::env::temp_dir()) {
+            super::FILE_WRITES.with(|w| w.set(w.get() + 1));
+            return lumora_core::lumora_doc::write_atomic(path, text).map_err(|_| ());
+        }
         assert_eq!(path, std::path::Path::new("virtual/history.md"));
         super::EXPORTS.with(|files| files.borrow_mut().push(String::from_utf8(text.to_vec()).unwrap()));
         Ok(())

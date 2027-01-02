@@ -54,7 +54,7 @@ use crate::util::{cg_rect, screen_under_mouse, weight, ActionTarget};
 const WIDTH: f64 = 900.0;
 const HEIGHT: f64 = 640.0;
 const BAR: f64 = 52.0;
-const OVERVIEW_H: f64 = 44.0;
+const OVERVIEW_H: f64 = 72.0;
 const STATUS_H: f64 = 36.0;
 const TOOLBAR: f64 = BAR + OVERVIEW_H + 3.0 * STATUS_H + 36.0;
 const BANNER: f64 = 40.0;
@@ -229,6 +229,8 @@ struct State {
     selected_tsv_copy: Retained<NSButton>,
     selected_csv_copy: Retained<NSButton>,
     selected_paths_copy: Retained<NSButton>,
+    selected_csv_export: Retained<NSButton>,
+    selected_json_export: Retained<NSButton>,
     ocr_export_selected: Retained<NSButton>,
     ocr_export_busy: Cell<bool>,
     export_selected: Retained<NSButton>,
@@ -417,6 +419,26 @@ impl State {
                 Msg::HistoryCopySelectedPathsHelp,
                 if visible.is_empty() { Msg::HistorySelectedPathsNoMatches } else { Msg::HistorySelectedPathsNone },
             ),
+            (
+                &self.selected_csv_export,
+                Msg::HistoryExportSelectedCsv,
+                Msg::HistoryExportSelectedCsvHelp,
+                if visible.is_empty() {
+                    Msg::HistoryExportSelectedCsvNoMatches
+                } else {
+                    Msg::HistoryExportSelectedCsvNone
+                },
+            ),
+            (
+                &self.selected_json_export,
+                Msg::HistoryExportSelectedJson,
+                Msg::HistoryExportSelectedJsonHelp,
+                if visible.is_empty() {
+                    Msg::HistoryExportSelectedJsonNoMatches
+                } else {
+                    Msg::HistoryExportSelectedJsonNone
+                },
+            ),
             (&self.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
         ] {
             button.setTitle(&NSString::from_str(tr(title)));
@@ -460,11 +482,18 @@ impl State {
         self.selected_tsv_copy.setEnabled(!self.loading.get());
         self.selected_csv_copy.setEnabled(!self.loading.get());
         self.selected_paths_copy.setEnabled(!self.loading.get());
-        self.ocr_export_selected.setEnabled(has_selection && !self.ocr_export_busy.get());
+        self.update_export_controls(has_selection);
         self.export_selected.setTitle(&NSString::from_str(tr(Msg::HistoryExport)));
         self.trash_selected.setTitle(&NSString::from_str(tr(Msg::HistoryTrashSelected)));
         self.export_selected.setEnabled(has_selection);
         self.trash_selected.setEnabled(has_selection);
+    }
+
+    fn update_export_controls(&self, has_selection: bool) {
+        let ready = !self.loading.get() && !self.ocr_export_busy.get();
+        self.selected_csv_export.setEnabled(ready);
+        self.selected_json_export.setEnabled(ready);
+        self.ocr_export_selected.setEnabled(ready && has_selection);
     }
 
     fn overview_line(label: Msg, stats: HistoryStats) -> String {
@@ -1026,6 +1055,23 @@ impl State {
     fn copy_ocr_markdown(self: &Rc<Self>) {
         let clipboard = lumora_capture::clipboard::change_count();
         self.ocr_selection_action(|rows| HistoryAction::CopyOcrMarkdown(rows, clipboard));
+    }
+
+    fn export_selected_csv(self: &Rc<Self>) {
+        self.export_selected_list(HistoryAction::ExportSelectedCsv);
+    }
+
+    fn export_selected_json(self: &Rc<Self>) {
+        self.export_selected_list(HistoryAction::ExportSelectedJson);
+    }
+
+    fn export_selected_list(self: &Rc<Self>, action: fn(lumora_core::history::SelectedOcrList) -> HistoryAction) {
+        if self.loading.get() || self.ocr_export_busy.get() {
+            return;
+        }
+        self.refresh_overview();
+        let list = self.search.borrow().selected_ocr_list();
+        self.emit(action(list));
     }
 
     fn export_ocr_selection(self: &Rc<Self>) {
@@ -1673,24 +1719,19 @@ impl HistoryWindow {
         };
         let (overview_copy, overview_copy_target) = list_button(Msg::HistoryOverviewCopy, State::copy_overview);
         let overview_copy_w = localized_button_width(&overview_copy, Msg::HistoryOverviewCopy).max(112.0);
-        let overview_copy_x = w - PAD - overview_copy_w;
-        overview_copy.setFrame(cg_rect(Rect::new(overview_copy_x, 7.0, overview_copy_w, 30.0)));
-        overview_copy.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         let (filtered_ocr_copy, filtered_ocr_target) =
             list_button(Msg::HistoryCopyFilteredOcr, State::copy_filtered_ocr);
         let filtered_ocr_w = localized_button_width(&filtered_ocr_copy, Msg::HistoryCopyFilteredOcr);
-        let filtered_ocr_x = overview_copy_x - 8.0 - filtered_ocr_w;
-        filtered_ocr_copy.setFrame(cg_rect(Rect::new(filtered_ocr_x, 7.0, filtered_ocr_w, 30.0)));
-        filtered_ocr_copy.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-        overview_bar.addSubview(&filtered_ocr_copy);
-        // Keep this command reachable when zero matches hide the selection bar.
+        // Keep these commands reachable when zero matches hide the selection bar.
         let (selected_paths_copy, selected_paths_target) =
             list_button(Msg::HistoryCopySelectedPaths, State::copy_selected_paths);
         let paths_w = localized_button_width(&selected_paths_copy, Msg::HistoryCopySelectedPaths);
-        let paths_x = filtered_ocr_x - 8.0 - paths_w;
-        selected_paths_copy.setFrame(cg_rect(Rect::new(paths_x, 7.0, paths_w, 30.0)));
-        selected_paths_copy.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-        overview_bar.addSubview(&selected_paths_copy);
+        let (selected_csv_export, csv_export_target) =
+            list_button(Msg::HistoryExportSelectedCsv, State::export_selected_csv);
+        let csv_export_w = localized_button_width(&selected_csv_export, Msg::HistoryExportSelectedCsv);
+        let (selected_json_export, json_export_target) =
+            list_button(Msg::HistoryExportSelectedJson, State::export_selected_json);
+        let json_export_w = localized_button_width(&selected_json_export, Msg::HistoryExportSelectedJson);
         // Measure counted actions in every language, including a multi-page count.
         let favorite_width = |button: &NSButton, titles: &[Msg]| {
             let mut width: f64 = 0.0;
@@ -1709,10 +1750,6 @@ impl HistoryWindow {
         let (unfavorite_checked, unfavorite_target) =
             list_button(Msg::HistoryUnfavoriteChecked, State::unfavorite_checked);
         let unfavorite_w = favorite_width(&unfavorite_checked, &[Msg::HistoryUnfavoriteChecked]);
-        let unfavorite_x = paths_x - 8.0 - unfavorite_w;
-        unfavorite_checked.setFrame(cg_rect(Rect::new(unfavorite_x, 7.0, unfavorite_w, 30.0)));
-        unfavorite_checked.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-        overview_bar.addSubview(&unfavorite_checked);
         let slot = filter_target_slot.clone();
         let reset_target = ActionTarget::new(mtm, move |_| {
             if let Some(s) = slot.borrow().upgrade() {
@@ -1732,27 +1769,50 @@ impl HistoryWindow {
         };
         clear_filters.setBezelStyle(NSBezelStyle::Push);
         let clear_w = localized_button_width(&clear_filters, Msg::HistoryClearFilters);
-        let clear_x = unfavorite_x - 8.0 - clear_w;
-        // Leave room for the overview counts when all commands are visible.
-        let min_w = min_w.max(w - clear_x + PAD + 8.0 + 240.0);
-        clear_filters.setFrame(cg_rect(Rect::new(clear_x, 7.0, clear_w, 30.0)));
-        clear_filters.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         clear_filters.setHidden(true);
-        overview_bar.addSubview(&clear_filters);
+        let overview_row = |buttons: &[(&NSButton, f64)], y: f64| {
+            let mut right = w - PAD;
+            for &(button, width) in buttons.iter().rev() {
+                button.setFrame(cg_rect(Rect::new(right - width, y, width, 30.0)));
+                button.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+                overview_bar.addSubview(button);
+                right -= width + 8.0;
+            }
+            right
+        };
+        let top_right = overview_row(
+            &[
+                (&clear_filters, clear_w),
+                (&unfavorite_checked, unfavorite_w),
+                (&filtered_ocr_copy, filtered_ocr_w),
+                (&overview_copy, overview_copy_w),
+            ],
+            38.0,
+        );
+        let bottom_right = overview_row(
+            &[
+                (&selected_paths_copy, paths_w),
+                (&selected_csv_export, csv_export_w),
+                (&selected_json_export, json_export_w),
+            ],
+            4.0,
+        );
+        // Leave room for both counts in every supported language.
+        let label_right = top_right.min(bottom_right);
+        let min_w = min_w.max(w - label_right + PAD + 240.0);
         let overview_label = |y: f64| {
             let label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
             label.setFont(Some(&NSFont::systemFontOfSize_weight(typography::CAPTION, weight::REGULAR)));
             label.setTextColor(Some(&NSColor::secondaryLabelColor()));
             label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            label.setFrame(cg_rect(Rect::new(PAD, y, clear_x - PAD - 8.0, 17.0)));
+            label.setFrame(cg_rect(Rect::new(PAD, y, label_right - PAD, 17.0)));
             label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
             overview_bar.addSubview(&label);
             label
         };
         // NSView coordinates start at the bottom. Match the Markdown column order.
-        let overview_library = overview_label(23.0);
-        let overview_filtered = overview_label(4.0);
-        overview_bar.addSubview(&overview_copy);
+        let overview_library = overview_label(44.0);
+        let overview_filtered = overview_label(10.0);
         content.addSubview(&overview_bar);
 
         // Batch actions live below the filters and tag editor.
@@ -2033,6 +2093,8 @@ impl HistoryWindow {
             selected_tsv_copy,
             selected_csv_copy,
             selected_paths_copy,
+            selected_csv_export,
+            selected_json_export,
             ocr_export_selected,
             ocr_export_busy: Cell::new(false),
             export_selected,
@@ -2072,6 +2134,8 @@ impl HistoryWindow {
                 overview_copy_target,
                 filtered_ocr_target,
                 selected_paths_target,
+                csv_export_target,
+                json_export_target,
                 unfavorite_target,
                 select_all_target,
                 favorite_target,
@@ -2138,11 +2202,11 @@ impl HistoryWindow {
         self.state.duplicates.setEnabled(!busy && !self.state.loading.get());
     }
 
-    /// The selection can change while a Markdown save is pending.
+    /// The selection can change while a file save is pending.
     pub fn set_ocr_export_busy(&self, busy: bool) {
         self.state.ocr_export_busy.set(busy);
         let selected = self.state.search.borrow().ocr_selection().is_some();
-        self.state.ocr_export_selected.setEnabled(selected && !busy);
+        self.state.update_export_controls(selected);
     }
 
     /// Show `items` (newest first). `expired` counts eligible captures older

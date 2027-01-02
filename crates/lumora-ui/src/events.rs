@@ -330,6 +330,10 @@ pub enum HistoryAction {
     CopyOcrMarkdown(lumora_core::history::CheckedOcr, isize),
     /// Export OCR text from selected rows into one Markdown file.
     ExportOcrMarkdown(lumora_core::history::CheckedOcr),
+    /// Checked rows in display order, frozen before opening the save panel.
+    ExportSelectedCsv(lumora_core::history::SelectedOcrList),
+    /// Same snapshot as CSV, with the checked JSON clipboard schema.
+    ExportSelectedJson(lumora_core::history::SelectedOcrList),
     /// Move several selected items to the Trash (the app confirms first).
     DeleteMany(Vec<std::path::PathBuf>),
     /// Open the trim / GIF window (recordings).
