@@ -273,7 +273,7 @@ impl State {
             HistoryAction::SetFavorites { .. } | HistoryAction::FavoriteHint(_) => {
                 *self.favorite_event.borrow_mut() = Some(action)
             }
-            HistoryAction::SetTag { .. } | HistoryAction::DeleteTag { .. } => {
+            HistoryAction::SetTag { .. } | HistoryAction::TagHint(_) | HistoryAction::DeleteTag { .. } => {
                 *self.tag_event.borrow_mut() = Some(action)
             }
             _ => panic!("unexpected history event"),
@@ -1329,6 +1329,7 @@ struct History {
     pending_preferences: usize,
     favorite_request: u64,
     favorite_hint_after: u64,
+    batch_tag_request: u64,
     editing_library_tag: bool,
     deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
     window: Option<HistoryWindow>,

@@ -806,6 +806,14 @@ messages! {
     HistoryTagHelp => "Select one or more captures, then enter a new tag or choose an existing one. Tag names are case-sensitive.", "勾选一个或多个项目后，输入新标签或选择已有标签。标签名区分大小写。", "勾選一個或多個項目後，輸入新標籤或選擇現有標籤。標籤名稱區分大小寫。";
     HistoryAddTag => "Add Tag", "添加标签", "加入標籤";
     HistoryRemoveTag => "Remove Tag", "移除标签", "移除標籤";
+    HistoryTagEmpty => "Enter a tag before adding it.", "添加标签前请输入标签。", "加入標籤前請輸入標籤。";
+    HistoryTagNone => "Check at least one item before adding a tag.", "请先勾选至少一项再添加标签。", "請先勾選至少一個項目再加入標籤。";
+    HistoryTagNoMatches => "No items match the current filters. No tag was added.", "当前筛选无匹配项，未添加标签。", "目前沒有符合篩選條件的項目，未加入標籤。";
+    HistoryTagUnchanged => "All checked items already have this tag.", "勾选项均已有该标签。", "勾選的項目均已有此標籤。";
+    HistoryTagNotPresent => "None of the checked items have this tag.", "勾选项均没有该标签。", "勾選的項目均沒有此標籤。";
+    HistoryTagAdded => "Tag added", "已添加标签", "已加入標籤";
+    HistoryTagRemoved => "Tag removed", "已移除标签", "已移除標籤";
+    HistoryTagChangedCount => "Items changed: {0}", "实际更改了 {0} 项", "實際變更了 {0} 項";
     HistoryRenameTag => "Rename or Merge Tag…", "重命名或合并标签…", "重新命名或合併標籤…";
     HistoryRenameTagTitle => "Rename a tag across the library", "在全库中重命名标签", "在整個資料庫中重新命名標籤";
     HistoryRenameTagHelp => "Choose a tag, then type a new name or pick an existing tag to merge. This includes captures outside the current filter. Saved filters keep the original tag name.", "先选择标签，再输入新名称或选择已有标签进行合并。更改也适用于筛选范围外的项目。常用筛选仍保留原标签名。", "先選擇標籤，再輸入新名稱或選擇現有標籤進行合併。變更也適用於篩選範圍外的項目。常用篩選仍保留原標籤名稱。";

@@ -752,6 +752,15 @@ impl App {
         })
     }
 
+    pub(crate) fn pending_history_batch_tag_or_close(&self) -> bool {
+        self.events.borrow().iter().any(|event| {
+            matches!(
+                event,
+                UiEvent::History(HistoryAction::SetTag { .. } | HistoryAction::TagHint(_) | HistoryAction::Closed)
+            )
+        })
+    }
+
     fn drain_events(self: &Rc<Self>) {
         self.drain_scheduled.set(false);
         loop {

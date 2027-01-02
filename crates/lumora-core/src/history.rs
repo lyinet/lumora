@@ -1794,25 +1794,27 @@ impl HistoryIndex {
         Ok(affected_by_path.values().filter(|&&affected| affected).count())
     }
 
-    /// Add or remove one tag across a selection in one atomic write. Only
-    /// changed rows need undoing, including when the selection was mixed.
+    /// Add or remove one tag in one atomic write. Count distinct changed
+    /// paths, but track each changed row separately for rollback.
     pub fn save_tag(
         &mut self,
         index_path: &Path,
         paths: &[PathBuf],
         name: &str,
         present: bool,
-    ) -> std::io::Result<bool> {
+    ) -> std::io::Result<usize> {
         let name = tag_name(name)?;
-        let selected: HashSet<_> = paths.iter().map(PathBuf::as_path).collect();
+        let mut affected_by_path: HashMap<&Path, bool> = paths.iter().map(|path| (path.as_path(), false)).collect();
         let mut changed = Vec::new();
         for (row, item) in self.items.iter_mut().enumerate() {
-            if selected.contains(item.path.as_path()) && item.set_tag(name, present) {
+            let Some(affected) = affected_by_path.get_mut(item.path.as_path()) else { continue };
+            if item.set_tag(name, present) {
                 changed.push(row);
+                *affected = true;
             }
         }
         if changed.is_empty() {
-            return Ok(false);
+            return Ok(0);
         }
         if let Err(error) = self.save(index_path) {
             for row in changed {
@@ -1820,7 +1822,7 @@ impl HistoryIndex {
             }
             return Err(error);
         }
-        Ok(true)
+        Ok(affected_by_path.values().filter(|&&affected| affected).count())
     }
 
     /// Rename a tag throughout the index in one atomic save. A destination
@@ -4133,10 +4135,10 @@ mod tests {
                 std::io::ErrorKind::InvalidInput
             );
         }
-        assert!(!index.save_tag(&file, &[], "unused", true).unwrap());
-        assert!(!index.save_tag(&file, &paths[2..3], "unused", true).unwrap());
+        assert_eq!(index.save_tag(&file, &[], "unused", true).unwrap(), 0);
+        assert_eq!(index.save_tag(&file, &paths[2..3], "unused", true).unwrap(), 0);
         assert!(!file.exists());
-        assert!(index.save_tag(&file, &paths[..1], "  产品 Review  ", true).unwrap());
+        assert_eq!(index.save_tag(&file, &paths[..1], "  产品 Review  ", true).unwrap(), 1);
         let before = index.clone();
         // A directory cannot be replaced by the atomic index file.
         for present in [true, false] {
@@ -4144,23 +4146,23 @@ mod tests {
             assert_eq!(index, before);
             assert_eq!(HistoryIndex::load(&file).unwrap(), before);
         }
-        assert!(index.save_tag(&file, &paths, "产品 Review", true).unwrap());
-        assert!(!index.save_tag(&dir, &paths, "产品 Review", true).unwrap());
-        assert!(index.save_tag(&file, &paths[..1], "Release", true).unwrap());
+        assert_eq!(index.save_tag(&file, &paths, "产品 Review", true).unwrap(), 1);
+        assert_eq!(index.save_tag(&dir, &paths, "产品 Review", true).unwrap(), 0);
+        assert_eq!(index.save_tag(&file, &paths[..1], "Release", true).unwrap(), 1);
         let mut restarted = HistoryIndex::load(&file).unwrap();
         assert_eq!(restarted, index);
         assert_eq!(restarted.items.len(), 3);
         assert_eq!(restarted.items[0].tags, BTreeSet::from(["Release".into(), "产品 Review".into()]));
         assert_eq!(restarted.items[1].tags, BTreeSet::from(["产品 Review".into()]));
         assert!(restarted.items[2].tags.is_empty());
-        assert!(restarted.save_tag(&file, &paths, "产品 Review", false).unwrap());
-        assert!(!restarted.save_tag(&dir, &paths, "产品 Review", false).unwrap());
+        assert_eq!(restarted.save_tag(&file, &paths, "产品 Review", false).unwrap(), 2);
+        assert_eq!(restarted.save_tag(&dir, &paths, "产品 Review", false).unwrap(), 0);
         let mut index = HistoryIndex::load(&file).unwrap();
         assert_eq!(index.items[0].tags, BTreeSet::from(["Release".into()]));
         assert!(index.items[0].favorite);
         assert_eq!(index.items[0].ocr_text.as_deref(), Some("sample"));
         assert!(index.items[1].tags.is_empty());
-        assert!(index.save_tag(&file, &paths, "Release", false).unwrap());
+        assert_eq!(index.save_tag(&file, &paths, "Release", false).unwrap(), 1);
         assert!(!index.to_json().contains("\"tags\""));
         assert_eq!(HistoryIndex::load(&file).unwrap(), index);
         std::fs::remove_dir_all(dir).unwrap();
@@ -4182,7 +4184,7 @@ mod tests {
         let mut view = HistorySearch::new(Rc::new(index.items.clone()), Filter::All, "");
         let selected = |view: &HistorySearch| view.selected().iter().cloned().collect::<Vec<_>>();
         view.set_all_selected(true);
-        assert!(index.save_tag(&file, &selected(&view), "Review", true).unwrap());
+        assert_eq!(index.save_tag(&file, &selected(&view), "Review", true).unwrap(), 247);
         let mut index = HistoryIndex::load(&file).unwrap();
         assert!(index.items.iter().all(|row| row.tags.contains("Review")));
         let mut view = HistorySearch::new(Rc::new(index.items.clone()), Filter::Screenshots, "ready 审核");
@@ -4192,7 +4194,7 @@ mod tests {
         view.set_all_selected(true);
         let matches = selected(&view);
         assert!(matches.len() > 120);
-        assert!(index.save_tag(&file, &matches, "Review", false).unwrap());
+        assert_eq!(index.save_tag(&file, &matches, "Review", false).unwrap(), 131);
         let rows = HistoryIndex::load(&file).unwrap().items;
         for (i, row) in rows.iter().enumerate() {
             assert_eq!(row.tags.contains("Review"), i % 3 == 0 || i % 5 == 0);

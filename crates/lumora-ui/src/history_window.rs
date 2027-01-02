@@ -449,7 +449,9 @@ impl State {
         self.unfavorite_checked.setToolTip(Some(&help));
         self.unfavorite_checked.setAccessibilityHelp(Some(&help));
         self.unfavorite_checked.setEnabled(!self.loading.get());
-        self.tags.set_editable(has_selection);
+        // Keep Add Tag available with no selection so it can explain the
+        // required action instead of silently ignoring the click.
+        self.tags.set_editable(!self.loading.get(), has_selection);
         self.copy_list.setEnabled(has_selection);
         self.ocr_copy_selected.setEnabled(has_selection);
         // Allow an empty click to explain the selection requirement.

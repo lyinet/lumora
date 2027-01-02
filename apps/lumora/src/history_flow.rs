@@ -67,7 +67,7 @@ fn local_capture_dates() -> impl Fn(u64) -> String {
 impl VersionedIndex {
     /// Stars and tags must reach disk before their revision becomes visible.
     /// Run the atomic update under the same lock as scans and OCR. Zero
-    /// means no change. Batch stars count distinct changed paths.
+    /// means no change. Batch stars and tags count distinct changed paths.
     fn save_preferences(
         &mut self,
         update: impl FnOnce(&mut HistoryIndex) -> std::io::Result<usize>,
@@ -85,7 +85,7 @@ impl VersionedIndex {
 enum PreferenceEdit {
     Favorite,
     BatchFavorites { favorite: bool },
-    Tag,
+    BatchTag { present: bool },
     LibraryTag(history::TagChange, Msg),
 }
 
@@ -121,6 +121,9 @@ pub struct HistoryState {
     /// A hint supersedes the notification only. A committed save must still
     /// refresh the window even if no later save will publish its snapshot.
     favorite_hint_after: u64,
+    /// A later Add/Remove Tag click supersedes feedback, including empty
+    /// hints. Committed snapshots are still published in revision order.
+    batch_tag_request: u64,
     editing_library_tag: bool,
     deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
 }
@@ -612,10 +615,13 @@ impl App {
                 );
             }
             HistoryAction::SetTag { paths, name, present } => {
-                self.history_save_preferences(Msg::HistoryTagFailed, PreferenceEdit::Tag, move |index, file| {
-                    index.save_tag(file, &paths, &name, present).map(usize::from)
-                });
+                self.history_save_preferences(
+                    Msg::HistoryTagFailed,
+                    PreferenceEdit::BatchTag { present },
+                    move |index, file| index.save_tag(file, &paths, &name, present),
+                );
             }
+            HistoryAction::TagHint(message) => self.history_tag_hint(message),
             HistoryAction::RenameTag { from, to, merge } => self.history_edit_tag(from, Some((to, merge))),
             HistoryAction::DeleteTag { name } => self.history_edit_tag(name, None),
             HistoryAction::Share(path) => {
@@ -686,30 +692,43 @@ impl App {
         }
     }
 
+    fn history_tag_hint(&self, message: Msg) {
+        self.history.borrow_mut().batch_tag_request += 1;
+        if self.history_open() && !self.pending_history_batch_tag_or_close() {
+            self.notify(Notice::Warning(message), None);
+        }
+    }
+
     fn history_save_preferences(
         &self,
         failure: Msg,
         edit: PreferenceEdit,
         update: impl FnOnce(&mut HistoryIndex, &Path) -> std::io::Result<usize> + Send + 'static,
     ) {
-        let (shared, generation, favorite_request) = {
+        let (shared, generation, favorite_request, batch_tag_request) = {
             let mut h = self.history.borrow_mut();
-            let request = match edit {
+            let (favorite_request, batch_tag_request) = match edit {
                 PreferenceEdit::Favorite | PreferenceEdit::BatchFavorites { .. } => {
                     if h.window.is_none() {
                         return;
                     }
                     h.favorite_request += 1;
-                    Some((h.favorite_request, h.snapshot_revision))
+                    (Some((h.favorite_request, h.snapshot_revision)), None)
                 }
                 PreferenceEdit::LibraryTag(..) => {
                     h.editing_library_tag = true;
-                    None
+                    (None, None)
                 }
-                PreferenceEdit::Tag => None,
+                PreferenceEdit::BatchTag { .. } => {
+                    if h.window.is_none() {
+                        return;
+                    }
+                    h.batch_tag_request += 1;
+                    (None, Some(h.batch_tag_request))
+                }
             };
             h.pending_preferences += 1;
-            (h.index.clone(), h.generation.load(Ordering::SeqCst), request)
+            (h.index.clone(), h.generation.load(Ordering::SeqCst), favorite_request, batch_tag_request)
         };
         let index_path = self.history_index_path();
         preference_queue().exec_async(move || {
@@ -768,6 +787,9 @@ impl App {
                         app.history.borrow().favorite_hint_after == request
                             || app.pending_history_favorite_or_close(true)
                     })
+                    || batch_tag_request.is_some_and(|request| {
+                        app.history.borrow().batch_tag_request != request || app.pending_history_batch_tag_or_close()
+                    })
                 {
                     return;
                 }
@@ -781,6 +803,16 @@ impl App {
                             (false, _) => Msg::HistoryFavoritesRemoved,
                         };
                         let detail = trf(Msg::HistoryFavoritesChangedCount, &[&changed]);
+                        app.notify(Notice::Success(title), Some(detail));
+                    }
+                    (Ok(changed), PreferenceEdit::BatchTag { present }) => {
+                        let title = match (present, changed) {
+                            (true, 0) => Msg::HistoryTagUnchanged,
+                            (false, 0) => Msg::HistoryTagNotPresent,
+                            (true, _) => Msg::HistoryTagAdded,
+                            (false, _) => Msg::HistoryTagRemoved,
+                        };
+                        let detail = trf(Msg::HistoryTagChangedCount, &[&changed]);
                         app.notify(Notice::Success(title), Some(detail));
                     }
                     _ => {}

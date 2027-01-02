@@ -564,6 +564,19 @@ impl HistorySearch {
         &self.selected
     }
 
+    /// Checked captures missing this tag across all filtered pages. Check
+    /// membership before deduplicating: rows for one path can disagree.
+    pub fn selected_paths_missing_tag(&self, name: &str) -> Vec<PathBuf> {
+        let mut seen = HashSet::new();
+        self.iter()
+            .filter(|row| self.selected.contains(&row.path) && !row.tags.contains(name))
+            .map(|row| row.path.as_path())
+            .filter(|&path| seen.insert(path))
+            .take(self.selected.len())
+            .map(Path::to_path_buf)
+            .collect()
+    }
+
     /// The same nonempty selection gates the OCR button and its action.
     pub fn ocr_selection(&self) -> Option<&HashSet<PathBuf>> {
         (!self.selected.is_empty()).then_some(&self.selected)

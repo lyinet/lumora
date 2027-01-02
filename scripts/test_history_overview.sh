@@ -63,7 +63,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     methods "$flow" close_window begin_ocr_export finish_ocr_export
     echo '}'
     echo 'impl App {'
-    methods apps/lumora/src/app.rs pending_history_copy_or_close pending_history_favorite_or_close
+    methods apps/lumora/src/app.rs pending_history_copy_or_close pending_history_favorite_or_close pending_history_batch_tag_or_close
     echo 'fn dispatch_checked_copy(&self, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::CopySelectedOcr(/,/^            HistoryAction::ExportOcrMarkdown(/{
         /HistoryAction::ExportOcrMarkdown(/!p
@@ -75,7 +75,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo 'fn dispatch_tag(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::SetTag {/,/^            HistoryAction::DeleteTag /p' "$flow"
     echo '_ => panic!("unexpected tag action"), } }'
-    methods "$flow" history_open history_edit_tag history_favorite_hint history_save_preferences history_loaded publish_history show_history_snapshot finish_history_ocr
+    methods "$flow" history_open history_edit_tag history_favorite_hint history_tag_hint history_save_preferences history_loaded publish_history show_history_snapshot finish_history_ocr
     methods "$flow" relabel_history history_copy_guard history_copy_guard_at history_copy_overview history_copy_filtered_ocr history_copy_selected_ocr \
         history_copy_selected_json history_copy_selected_tsv history_copy_selected_csv history_copy_selected_paths \
         history_copy_list history_copy_favorite_list history_copy_ocr_markdown history_export_ocr_markdown

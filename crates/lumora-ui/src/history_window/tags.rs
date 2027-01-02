@@ -128,14 +128,14 @@ impl TagControls {
         };
         controls.set_labels();
         controls.filter.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryAllTags)));
-        controls.set_editable(false);
+        controls.set_editable(false, false);
         (controls, min_width)
     }
 
-    pub(super) fn set_editable(&self, enabled: bool) {
-        self.field.setEnabled(enabled);
-        self.add.setEnabled(enabled);
-        self.remove.setEnabled(enabled);
+    pub(super) fn set_editable(&self, loaded: bool, has_selection: bool) {
+        self.field.setEnabled(loaded);
+        self.add.setEnabled(loaded);
+        self.remove.setEnabled(loaded && has_selection);
     }
 
     pub(super) fn follow_change(&self, change: &TagChange) {
@@ -338,17 +338,35 @@ impl State {
         alert.runModal() == NSAlertSecondButtonReturn
     }
 
-    fn apply_tag(&self, present: bool) {
+    fn apply_tag(self: &Rc<Self>, present: bool) {
+        if self.loading.get() {
+            return;
+        }
+        if present {
+            // A relative date filter can expire between refreshes.
+            self.refresh_overview();
+            if self.search.borrow().is_empty() {
+                return self.emit(HistoryAction::TagHint(Msg::HistoryTagNoMatches));
+            }
+            if self.search.borrow().selected().is_empty() {
+                return self.emit(HistoryAction::TagHint(Msg::HistoryTagNone));
+            }
+        }
         let input = self.tags.field.stringValue().to_string();
         let name = input.trim();
         if name.is_empty() {
             // SAFETY: the field belongs to this window and is still alive.
             unsafe { self.tags.field.selectText(None) };
+            if present {
+                self.emit(HistoryAction::TagHint(Msg::HistoryTagEmpty));
+            }
             return;
         }
-        let paths = self.selected_paths();
+        let paths = if present { self.search.borrow().selected_paths_missing_tag(name) } else { self.selected_paths() };
         if !paths.is_empty() {
             self.emit(HistoryAction::SetTag { paths, name: name.to_owned(), present });
+        } else if present {
+            self.emit(HistoryAction::TagHint(Msg::HistoryTagUnchanged));
         }
     }
 }

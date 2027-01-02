@@ -283,6 +283,8 @@ pub enum HistoryAction {
         name: String,
         present: bool,
     },
+    /// Explain an empty or already satisfied batch tag action.
+    TagHint(lumora_core::i18n::Msg),
     /// Change the entire library. Merging requires explicit confirmation.
     RenameTag {
         from: String,
