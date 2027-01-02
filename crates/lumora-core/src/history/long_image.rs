@@ -13,8 +13,8 @@ mod tests;
 pub const MAX_IMAGES: usize = 64;
 pub const MAX_GAP: usize = 4096;
 const MAX_INPUT_BYTES: usize = 256 * 1024 * 1024;
-const MAX_OUTPUT_PIXELS: usize = 128 * 1024 * 1024;
-const MAX_SIDE: usize = 100_000;
+pub(super) const MAX_OUTPUT_PIXELS: usize = 128 * 1024 * 1024;
+pub(super) const MAX_SIDE: usize = 100_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -28,7 +28,7 @@ pub enum Error {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Selection(Vec<(PathBuf, SourceFile)>);
+pub struct Selection(pub(super) Vec<(PathBuf, SourceFile)>);
 
 fn identity(path: &Path) -> Option<SourceFile> {
     SourceFile::from_metadata(&fs::symlink_metadata(path).ok()?)
@@ -53,8 +53,8 @@ impl HistorySearch {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
-    gap: usize,
-    background: [u8; 3],
+    pub(super) gap: usize,
+    pub(super) background: [u8; 3],
 }
 
 impl Layout {
@@ -91,8 +91,19 @@ impl Selection {
     pub fn prepare(
         self,
         layout: Layout,
-        mut decode: impl FnMut(&[u8]) -> Option<(usize, usize, Vec<u8>)>,
+        decode: impl FnMut(&[u8]) -> Option<(usize, usize, Vec<u8>)>,
     ) -> Result<Preview, Error> {
+        let frames = self.decode(decode)?;
+        let suggestions = std::iter::once(0).chain(frames.windows(2).map(|p| overlap(&p[0], &p[1]))).collect();
+        Ok(Preview { selection: self, frames, suggestions, layout })
+    }
+
+    /// Shared with comparison sheets. Validate the opened file and bound
+    /// decoded storage before passing any bytes to the platform decoder.
+    pub(super) fn decode(
+        &self,
+        mut decode: impl FnMut(&[u8]) -> Option<(usize, usize, Vec<u8>)>,
+    ) -> Result<Vec<Frame>, Error> {
         let mut remaining = MAX_INPUT_BYTES;
         let mut frames = Vec::with_capacity(self.0.len());
         for (path, id) in &self.0 {
@@ -131,19 +142,18 @@ impl Selection {
             }
             frames.push(Frame { width, height, bgra });
         }
-        let suggestions = std::iter::once(0).chain(frames.windows(2).map(|p| overlap(&p[0], &p[1]))).collect();
-        Ok(Preview { selection: self, frames, suggestions, layout })
+        Ok(frames)
     }
 }
 
-struct Frame {
-    width: usize,
-    height: usize,
-    bgra: Vec<u8>,
+pub(super) struct Frame {
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) bgra: Vec<u8>,
 }
 
 impl Frame {
-    fn row(&self, y: usize) -> &[u8] {
+    pub(super) fn row(&self, y: usize) -> &[u8] {
         &self.bgra[y * self.width * 4..(y + 1) * self.width * 4]
     }
 }

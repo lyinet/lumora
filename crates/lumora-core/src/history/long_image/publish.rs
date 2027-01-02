@@ -27,6 +27,17 @@ impl Composition {
         path: PathBuf,
         encode: impl FnOnce(&Self, &mut File) -> io::Result<()>,
     ) -> Result<Staged, Error> {
+        self.preview.selection.stage_png(path, self.dimensions(), |file| encode(&self, file))
+    }
+}
+
+impl Selection {
+    pub(in crate::history) fn stage_png(
+        &self,
+        path: PathBuf,
+        size: (u32, u32),
+        encode: impl FnOnce(&mut File) -> io::Result<()>,
+    ) -> Result<Staged, Error> {
         let folder = path.parent().ok_or(Error::Destination)?;
         if classify(&path) != Some(FileClass::Image)
             || !vacant(&path)
@@ -34,17 +45,16 @@ impl Composition {
         {
             return Err(Error::Destination);
         }
-        if !self.preview.selection.current() {
+        if !self.current() {
             return Err(Error::Changed);
         }
         let (temp, mut file) = stage(folder).map_err(|_| Error::Write)?;
-        encode(&self, &mut file).and_then(|_| file.sync_all()).map_err(|_| Error::Write)?;
+        encode(&mut file).and_then(|_| file.sync_all()).map_err(|_| Error::Write)?;
         let id = file.metadata().ok().as_ref().and_then(SourceFile::from_metadata).ok_or(Error::Write)?;
-        let size = self.dimensions();
         if read_dimensions(&temp.0, ItemKind::Screenshot) != Some(size) {
             return Err(Error::Write);
         }
-        Ok(Staged { selection: self.preview.selection, temp, identity: id, path, size })
+        Ok(Staged { selection: self.clone(), temp, identity: id, path, size })
     }
 }
 

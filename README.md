@@ -113,6 +113,20 @@ Lumora stores rules for up to 64 albums in `smart-albums.json` beside the histor
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
 
+### Compare screenshots
+
+In Capture History (⌥⇧H), check 2–9 PNG screenshots across any pages and choose **Organize… → Compare Screenshots…**. Choose **Grid**, **Horizontal** or **Vertical**, set the gap in pixels and enter a background color such as `#FFFFFF`. For each cell, choose **Filename**, **Custom** or **No title**. The live preview shows the output dimensions and any shortened titles.
+
+Choose **Export PNG…** and a new filename. The comparison appears in History alongside the originals. If a file is missing, replaced or unverifiable, Lumora lists its position and name and stops the export. Check those files and refresh History before retrying.
+
+### Color picker and palettes
+
+Check one PNG screenshot and choose **Organize… → Color Picker & Palettes…**. Click or drag on the image, then use the arrow keys to move one pixel at a time. The center of the 9 × 9 grid shows the sampled pixel. Transparent areas use a white background. Choose **Copy HEX**, **Copy RGB** or **Copy HSL**.
+
+Choose **New palette…** to save the current color under a palette name. Pick another pixel and click **Add color**. To edit a saved color, select it, pick a new pixel and choose **Replace selected**. **Remove color** removes only that swatch. **Rename…** and **Delete palette…** act on the entire palette. Palettes reopen from local storage.
+
+For a WCAG check, pick a color or choose a saved swatch and click **Use as text**. Repeat with **Use as background**, or type two HEX values directly. **Check contrast** shows the ratio and separate ratings for normal and large text. See the [History guide](docs/history-keyboard.md#english) for thresholds and limits.
+
 ### Stitch screenshots
 
 Check 2–64 PNG screenshots and choose **Organize… → Stitch Screenshots…**. The order follows the filtered list across pages. Choose a screenshot and its destination, then click **Move**. Images stay centered at their original size. Set the gap to 0–4096 pixels and the background to `#RRGGBB` (defaults are 0 and `#FFFFFF`).

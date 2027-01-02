@@ -84,7 +84,7 @@ mod history_long_image {
     use long_image::dialog::{Input, Input::*, INPUT, PROMPTS};
     use std::fs;
 
-    fn png(path: &Path, width: u32, red: &[u8]) -> HistoryItem {
+    pub(super) fn png(path: &Path, width: u32, red: &[u8]) -> HistoryItem {
         let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), width, red.len() as u32);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
@@ -95,15 +95,15 @@ mod history_long_image {
         HistoryItem::new(path.to_path_buf(), ItemKind::Screenshot, FileMeta::of(path).unwrap())
     }
 
-    struct Case {
-        app: Rc<App>,
-        state: Rc<State>,
-        dir: PathBuf,
-        output: PathBuf,
+    pub(super) struct Case {
+        pub(super) app: Rc<App>,
+        pub(super) state: Rc<State>,
+        pub(super) dir: PathBuf,
+        pub(super) output: PathBuf,
     }
 
     impl Case {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let (app, state) = tag_window(0, false);
             let dir = app.index_path.parent().unwrap().to_owned();
             MOCK_FOLDER.set(Some(dir.clone()));
@@ -141,7 +141,7 @@ mod history_long_image {
             assert!(self.app.history.borrow().long_image_running);
         }
 
-        fn finish(self) {
+        pub(super) fn finish(self) {
             assert!(!self.app.history.borrow().long_image_running);
             assert!(INPUT.take().is_empty() && WORK.take().is_empty() && MAIN.take().is_empty());
             assert!(SAVE_TO.take().is_none());

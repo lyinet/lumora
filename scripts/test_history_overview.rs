@@ -292,6 +292,8 @@ impl State {
             | HistoryAction::RenameHint(_)
             | HistoryAction::RenameScreenshots(_)
             | HistoryAction::UndoRename
+            | HistoryAction::PickColors(_)
+            | HistoryAction::CompareScreenshots(_)
             | HistoryAction::StitchScreenshots(_)
             | HistoryAction::MaskScreenshots(_)
             | HistoryAction::ReviewOcrTable(_)
@@ -1425,6 +1427,7 @@ struct History {
     last_rename: Option<history::RenameUndo>,
     last_ocr_replace: Option<Arc<history::ocr_replace::ReplacePlan>>,
     integrity_running: bool,
+    palette_running: bool,
     long_image_running: bool,
     mask_running: bool,
     refresh_running: bool,

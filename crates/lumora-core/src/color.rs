@@ -8,6 +8,21 @@ pub struct Rgb8 {
     pub b: u8,
 }
 
+/// Highest WCAG text contrast level met for the given text size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grade {
+    BelowAA,
+    AA,
+    AAA,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contrast {
+    pub ratio: f64,
+    pub normal: Grade,
+    pub large: Grade,
+}
+
 impl Rgb8 {
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Rgb8 { r, g, b }
@@ -46,11 +61,58 @@ impl Rgb8 {
         Some(if bgra { Rgb8::new(p[2], p[1], p[0]) } else { Rgb8::new(p[0], p[1], p[2]) })
     }
 
+    pub fn css_rgb(self) -> String {
+        format!("rgb({}, {}, {})", self.r, self.g, self.b)
+    }
+
+    /// CSS HSL in degrees and percentages. Define hue as zero for gray.
+    pub fn hsl(self) -> (f64, f64, f64) {
+        let [r, g, b] = [self.r, self.g, self.b].map(f64::from);
+        let high = r.max(g).max(b);
+        let low = r.min(g).min(b);
+        let diff = high - low;
+        let sum = high + low;
+        let lightness = 100.0 * sum / 510.0;
+        if diff == 0.0 {
+            return (0.0, 0.0, lightness);
+        }
+        let hue = if high == r {
+            ((g - b) / diff).rem_euclid(6.0)
+        } else if high == g {
+            (b - r) / diff + 2.0
+        } else {
+            (r - g) / diff + 4.0
+        };
+        (hue * 60.0, 100.0 * diff / (255.0 - (sum - 255.0).abs()), lightness)
+    }
+
+    pub fn css_hsl(self) -> String {
+        let (h, s, l) = self.hsl();
+        let format_value = |amount: f64| ((amount * 100.0).round() / 100.0).to_string();
+        format!("hsl({}, {}%, {}%)", format_value(h), format_value(s), format_value(l))
+    }
+
+    /// WCAG 2.2 SC 1.4.3 and 1.4.6. Always classify before formatting.
+    pub fn contrast(self, other: Self) -> Contrast {
+        let (a, b) = (self.luminance(), other.luminance());
+        let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        let grade = |aa, aaa| {
+            if ratio >= aaa {
+                Grade::AAA
+            } else if ratio >= aa {
+                Grade::AA
+            } else {
+                Grade::BelowAA
+            }
+        };
+        Contrast { ratio, normal: grade(4.5, 7.0), large: grade(3.0, 4.5) }
+    }
+
     /// WCAG relative luminance (0–1).
     pub fn luminance(self) -> f64 {
         fn lin(c: u8) -> f64 {
             let c = f64::from(c) / 255.0;
-            if c <= 0.039_28 {
+            if c <= 0.040_45 {
                 c / 12.92
             } else {
                 ((c + 0.055) / 1.055).powf(2.4)

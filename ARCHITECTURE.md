@@ -346,6 +346,26 @@ window open ─▶ OCR backfill in batches of 12 (Vision, newest first) ─▶ h
 captures, editor saves, .lumora writes, recordings, Quick Access Save ─▶ history_note
 ```
 
+**Comparison sheets and color palettes · 拼版与配色板 · 拼版與調色盤**
+
+| Language | Compare 2–9 PNGs | Sample one PNG |
+|---|---|---|
+| English | **Organize… → Compare Screenshots…** | **Organize… → Color Picker & Palettes…** |
+| 简体中文 | **批量整理… → 多图拼版对比…** | **批量整理… → 取色与配色板…** |
+| 繁體中文 | **批次整理… → 多圖拼版對比…** | **批次整理… → 取色與調色盤…** |
+
+- **English** — Both actions use the bounded PNG decoder and verify the file identity. In `history::collage`, AppKit supplies caption pixels before `Composition::row` generates the preview and streamed PNG. `stage_png` and `Staged::commit` recheck sources before publication and registration. In `history::palette`, `Screenshot` samples the original pixels on white. `Rgb8::contrast` grades the unrounded ratio. `Library::apply` checks the previous bytes and atomically saves named palettes in `color-palettes.json` beside settings.
+- **简体中文** — 两个入口共用有尺寸上限的 PNG 解码器并核验文件身份。拼版先用 AppKit 绘制标题，预览与 PNG 流编码共用同一行像素计算。发布和入库前复核源图。取色使用白底合成的原图像素，按完整比值判级。配色板保存前核对磁盘内容，以原子方式写入设置目录中的 `color-palettes.json`。
+- **繁體中文** — 兩個入口共用有尺寸上限的 PNG 解碼器並驗證檔案身分。拼版先以 AppKit 繪製標題，預覽與 PNG 串流編碼共用相同的逐列像素計算。發佈和加入歷史庫前再次檢查來源圖片。取色使用白底合成的原圖像素，依完整比值判定等級。調色盤儲存前核對磁碟內容，以原子方式寫入設定目錄中的 `color-palettes.json`。
+
+Offline filters · 离线测试筛选器 · 離線測試篩選器
+
+```bash
+cargo test -p lumora-core history::collage:: -- --test-threads=1
+cargo test -p lumora-core history::palette:: -- --test-threads=1
+PNG_RLIB="$png_rlib" bash scripts/test_history_overview.sh "$core_rlib" "$deps" history_collage:: history_palette::
+```
+
 **Checked PNG workflows**
 
 | Language | Vertical stitching | Local batch redaction | Restore original entries |

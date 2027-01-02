@@ -1029,6 +1029,67 @@ messages! {
     HistoryMaskWrite => "Couldn’t save the redacted copies. Originals remain in History.", "无法保存打码副本，原图仍在历史列表。", "無法儲存打碼副本，原圖仍在歷史列表。";
     HistoryMaskRollback => "History wasn’t updated. Check the selected folder for remaining copies.", "历史库未更新，请检查所选目录中是否留有副本。", "歷史庫未更新，請檢查所選目錄中是否留有副本。";
     HistoryMaskDone => "Redacted copies saved. Originals are in the archive.", "已保存打码副本，原图可从归档区恢复。", "已儲存打碼副本，原圖可從封存區還原。";
+    HistoryPalette => "Color Picker & Palettes…", "取色与配色板…", "取色與調色盤…";
+    HistoryPaletteSelect => "Check one PNG screenshot to pick colors.", "请勾选一张 PNG 截图取色。", "請勾選一張 PNG 截圖取色。";
+    HistoryPaletteChanged => "The screenshot is missing or changed. Refresh History and try again.", "截图缺失或已变更，请刷新历史库后重试。", "截圖遺失或已變更，請重新整理歷史庫後再試。";
+    HistoryPaletteSize => "This screenshot is too large to sample.", "这张截图过大，无法取色。", "這張截圖過大，無法取色。";
+    HistoryPaletteHelp => "Click or drag to pick a pixel at the center of the grid. Use the arrow keys to move one pixel. Transparent areas appear on white.", "点按或拖动截图，取放大网格中心的颜色。方向键每次移动一个像素。透明区域按白底显示。", "點按或拖移截圖，擷取放大格線中央的顏色。方向鍵每次移動一個像素。透明區域以白底顯示。";
+    HistoryPalettePoint => "Pixel ({0}, {1})", "像素 ({0}, {1})", "像素 ({0}, {1})";
+    HistoryPaletteGrid => "9 × 9 pixel magnifier", "9 × 9 像素放大镜", "9 × 9 像素放大鏡";
+    HistoryPaletteCopyHex => "Copy HEX", "复制 HEX", "複製 HEX";
+    HistoryPaletteCopyRgb => "Copy RGB", "复制 RGB", "複製 RGB";
+    HistoryPaletteCopyHsl => "Copy HSL", "复制 HSL", "複製 HSL";
+    HistoryPaletteCopied => "Copied {0}", "已复制 {0}", "已複製 {0}";
+    HistoryPaletteText => "Use as text", "设为文字色", "設為文字色";
+    HistoryPaletteBackground => "Use as background", "设为背景色", "設為背景色";
+    HistoryPaletteCheck => "Check contrast", "检查对比度", "檢查對比度";
+    HistoryPaletteExample => "Sample text", "示例文字", "範例文字";
+    HistoryPaletteInvalid => "Enter two HEX colors such as #336699 and #FFF.", "请输入两个 HEX 色值，如 #336699 和 #FFF。", "請輸入兩個 HEX 色值，例如 #336699 和 #FFF。";
+    HistoryPaletteRatio => "WCAG {0}∶1  ·  Normal text {1}  ·  Large text {2}", "WCAG {0}∶1  ·  普通文字 {1}  ·  大号文字 {2}", "WCAG {0}∶1  ·  一般文字 {1}  ·  大字 {2}";
+    HistoryPaletteBelow => "Below AA", "未达到 AA", "未達 AA";
+    HistoryPaletteList => "Saved palettes", "已存配色板", "已存調色盤";
+    HistoryPaletteEmpty => "No palettes yet", "暂无配色板", "尚無調色盤";
+    HistoryPaletteColors => "Saved colors", "已存颜色", "已存顏色";
+    HistoryPaletteLoad => "Choose a saved color", "选择已存颜色", "選取已存顏色";
+    HistoryPaletteNew => "New palette…", "新建配色板…", "新增調色盤…";
+    HistoryPaletteRename => "Rename…", "重命名…", "重新命名…";
+    HistoryPaletteDelete => "Delete palette…", "删除配色板…", "刪除調色盤…";
+    HistoryPaletteConfirm => "Delete “{0}” and all its colors?", "删除“{0}”及其中所有颜色？", "刪除「{0}」及其中所有顏色？";
+    HistoryPaletteDeleteNow => "Delete palette", "删除配色板", "刪除調色盤";
+    HistoryPaletteName => "Palette name", "配色板名称", "調色盤名稱";
+    HistoryPaletteNewHelp => "The new palette starts with {0}. Changes are saved on this Mac.", "将用 {0} 创建配色板。更改保存在本机。", "將以 {0} 建立調色盤。變更儲存在這台 Mac。";
+    HistoryPaletteAdd => "Add color", "添加颜色", "加入顏色";
+    HistoryPaletteReplace => "Replace selected", "替换选中色", "替換所選顏色";
+    HistoryPaletteRemove => "Remove color", "移除颜色", "移除顏色";
+    HistoryPaletteSaved => "Palette saved on this Mac", "配色板已保存在本机", "調色盤已儲存在這台 Mac";
+    HistoryPaletteNameInvalid => "Use a single-line name of 1–{0} characters.", "请使用 1–{0} 个字符的单行名称。", "請使用 1–{0} 個字元的單行名稱。";
+    HistoryPaletteDuplicateName => "A palette already uses this name.", "已存在同名配色板。", "已有同名調色盤。";
+    HistoryPaletteDuplicateColor => "This color is already in the palette.", "配色板中已有该颜色。", "調色盤中已有此顏色。";
+    HistoryPaletteLimit => "You can save up to {0} palettes.", "最多可保存 {0} 个配色板。", "最多可儲存 {0} 個調色盤。";
+    HistoryPaletteColorLimit => "Each palette holds up to {0} colors.", "每个配色板最多可存 {0} 种颜色。", "每個調色盤最多可存 {0} 種顏色。";
+    HistoryPaletteRead => "Palettes unavailable. You can still pick, compare and copy colors.", "配色板不可用，仍可取色、比较和复制色值。", "調色盤無法使用，仍可取色、比較及複製色值。";
+    HistoryPaletteConflict => "Palettes changed on disk. Reopen the picker to reload them.", "配色板文件已变更，请重新打开取色面板加载。", "調色盤檔案已變更，請重新開啟取色面板載入。";
+    HistoryPaletteWrite => "Couldn’t save palette changes. Your previous colors are intact.", "无法保存配色板更改，已保留原有颜色。", "無法儲存調色盤變更，已保留原有顏色。";
+    HistoryCollage => "Compare Screenshots…", "多图拼版对比…", "多圖拼版對比…";
+    HistoryCollageHelp => "Screenshots stay at their original size. Choose titles and check the preview for shortened text. The exported PNG is added to History.", "截图保留原尺寸。可逐格设置标题，请在预览中检查过长的标题是否被省略。导出的 PNG 会加入历史库。", "截圖保留原始尺寸。可逐格設定標題，請在預覽中檢查過長的標題是否被省略。匯出的 PNG 會加入歷史庫。";
+    HistoryCollageLayout => "Layout", "布局", "版面配置";
+    HistoryCollageGrid => "Grid", "网格", "格狀";
+    HistoryCollageHorizontal => "Horizontal", "横排", "橫排";
+    HistoryCollageVertical => "Vertical", "竖排", "直排";
+    HistoryCollageTitle => "Cell title", "单格标题", "單格標題";
+    HistoryCollageNone => "No title", "无标题", "無標題";
+    HistoryCollageFile => "Filename", "文件名", "檔名";
+    HistoryCollageCustom => "Custom", "自定义", "自訂";
+    HistoryCollageInvalidTitle => "Cell {0} needs a single line of 1–{1} characters.", "请为第 {0} 格输入 1–{1} 个字符的单行标题。", "請為第 {0} 格輸入 1–{1} 個字元的單行標題。";
+    HistoryCollagePreview => "Live preview · {0} × {1} px", "实时预览 · {0} × {1} px", "即時預覽 · {0} × {1} px";
+    HistoryCollageRender => "Couldn’t draw the preview. Try smaller screenshots.", "无法绘制预览，请尝试较小的截图。", "無法繪製預覽，請嘗試較小的截圖。";
+    HistoryCollageSources => "Check the marked sources and refresh History before exporting.", "请检查标记的源图，刷新历史库后再导出。", "請檢查標記的來源圖片，重新整理歷史庫後再匯出。";
+    HistoryCollageMissing => "Missing", "源图缺失", "來源圖片遺失";
+    HistoryCollageReplaced => "Replaced or modified", "源图已被替换或修改", "來源圖片已被替換或修改";
+    HistoryCollageUnverified => "Couldn’t verify source", "无法核验源图", "無法驗證來源圖片";
+    HistoryCollageName => "Screenshot Comparison.png", "截图对比.png", "截圖對比.png";
+    HistoryCollageWrite => "Couldn’t save the comparison PNG and history entry.", "无法保存对比图和历史记录。", "無法儲存對比圖和歷史記錄。";
+    HistoryCollageSaved => "Comparison PNG saved and added to History", "对比图已保存并加入历史库", "對比圖已儲存並加入歷史庫";
     HistoryLongImage => "Stitch Screenshots…", "多图拼接长图…", "多圖拼接長圖…";
     HistoryLongSelect => "Check 2–{0} PNG screenshots only.", "请只勾选 2–{0} 张 PNG 截图。", "請只勾選 2–{0} 張 PNG 截圖。";
     HistoryLongHelp => "Images stack from top to bottom, centered at original size. Choose a screenshot and a position, then click Move to change the order.", "按列表从上到下拼接，原尺寸居中。选择截图和目标位置后点“移动”即可调序。", "依清單由上往下拼接，原尺寸置中。選擇截圖和目標位置後按「移動」即可調整順序。";
@@ -1208,7 +1269,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Stitch screenshots, redact batches, group similar screenshots, review OCR words, translate OCR text offline, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、离线翻译 OCR 文字、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、離線翻譯 OCR 文字、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Pick colors, manage palettes, compare or stitch screenshots, redact batches, group similar screenshots, review OCR words, translate OCR text offline, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "取色、管理配色板、多图拼版对比、拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、离线翻译 OCR 文字、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "取色、管理調色盤、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、離線翻譯 OCR 文字、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1672,6 +1733,16 @@ mod tests {
             (Msg::LayersInvalid, 1),
             (Msg::LayersConfirm, 1),
             (Msg::LayersVersion, 2),
+            (Msg::HistoryPalettePoint, 2),
+            (Msg::HistoryPaletteCopied, 1),
+            (Msg::HistoryPaletteRatio, 3),
+            (Msg::HistoryPaletteConfirm, 1),
+            (Msg::HistoryPaletteNewHelp, 1),
+            (Msg::HistoryPaletteNameInvalid, 1),
+            (Msg::HistoryPaletteLimit, 1),
+            (Msg::HistoryPaletteColorLimit, 1),
+            (Msg::HistoryCollageInvalidTitle, 2),
+            (Msg::HistoryCollagePreview, 2),
             (Msg::HistoryLongSelect, 1),
             (Msg::HistoryMaskSelect, 1),
             (Msg::HistoryMaskReview, 2),

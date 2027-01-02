@@ -42,6 +42,7 @@ mod notes;
 mod ocr_entities;
 mod ocr_replace;
 mod ocr_translation;
+mod palette;
 mod retention;
 mod trash;
 
@@ -202,6 +203,7 @@ pub struct HistoryState {
     /// A confirmed OCR batch has its own undo slot, independent of file renames.
     last_ocr_replace: Option<Arc<history::ocr_replace::ReplacePlan>>,
     integrity_running: bool,
+    palette_running: bool,
     long_image_running: bool,
     mask_running: bool,
     /// A hint supersedes the notification only. A committed save must still
@@ -703,6 +705,8 @@ impl App {
             HistoryAction::RenameScreenshots(plan) => self.history_rename_screenshots(plan),
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::UndoRename => self.history_undo_rename(),
+            HistoryAction::PickColors(path) => self.history_palette(path),
+            HistoryAction::CompareScreenshots(selection) => self.history_collage(selection),
             HistoryAction::StitchScreenshots(selection) => self.history_stitch(selection),
             HistoryAction::MaskScreenshots(selection) => self.history_mask(selection),
             HistoryAction::ReviewOcrWords(path) => self.history_review_ocr(path),

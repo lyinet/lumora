@@ -12,6 +12,16 @@ Use spaces or `AND` to require every keyword. Separate alternatives with `OR`. F
 
 Click **Copy Text** below a screenshot or a standalone document to copy plain text with line breaks. If the text is missing or may be truncated, Lumora recognizes the saved image again. History keeps up to 20,000 characters per item in the local `history.json` index. Recordings have no Copy Text action.
 
+**Compare screenshots**  Press **Space** to check 2–9 PNG screenshots. Choose **Organize… → Compare Screenshots…**. The filtered list determines the order across pages. **Grid** uses two columns for 2–4 images and three for 5–9. **Horizontal** and **Vertical** use one row or column. Images stay centered at original size. **Gap (px)** accepts 0–4096 (default 16). **Background** takes `#RRGGBB` (default `#FFFFFF`).
+
+Each cell starts with **Filename**. Choose **No title** or **Custom** for a single line of 1–120 characters. Long titles may be shortened in the middle. Check the live preview and pixel dimensions, then choose **Export PNG…** with an unused name. The new image joins History. Missing, replaced or unverifiable files are listed by position and name. Refresh History and select again. No cell is silently dropped.
+
+**Color picker and palettes**  Check one PNG screenshot and choose **Organize… → Color Picker & Palettes…**. Click or drag on the image and use **← ↑ → ↓** for single-pixel steps. The 9 × 9 grid centers on the original pixel, starting at (0, 0) in the top left. Transparency is composited over white. **Copy HEX**, **Copy RGB** and **Copy HSL** give values such as `#336699`, `rgb(51, 102, 153)` and `hsl(210, 50%, 40%)`.
+
+**New palette…** saves the sampled color under a unique palette name (1–48 characters). Switch palettes with the upper menu. Use **Add color**, or choose a saved color in the lower menu, sample a replacement and click **Replace selected**. **Remove color** removes the selected swatch. **Rename…** and **Delete palette…** apply to the palette. Changes persist locally in `color-palettes.json` beside settings, up to 64 palettes with 64 distinct colors each. Reopen the picker if another process changes the file.
+
+For two sampled or saved colors, choose **Use as text** and **Use as background** in turn. Alternatively, enter two HEX values. **Check contrast** reports the WCAG ratio and the highest level met, or **Below AA**. Normal text needs 4.5∶1 for AA and 7∶1 for AAA. Large text needs 3∶1 and 4.5∶1 respectively. Grades use the full ratio before display truncation.
+
 **Stitch screenshots**  Check 2–64 PNG screenshots and choose **Organize… → Stitch Screenshots…**. The order follows the filtered list across pages. Choose a screenshot and its destination, then click **Move**. Images stay centered at their original size. Set the gap to 0–4096 pixels and the background to `#RRGGBB` (defaults are 0 and `#FFFFFF`).
 
 Choose **Review Overlaps**. Suggestions compare exact rows along the edges of neighboring images of equal width. Enter the number of pixels to remove from the top of each subsequent image. Leaving 0 keeps the entire image. Choose **Export PNG…** and a new filename. The stitched PNG appears in History and the sources stay unchanged.
@@ -68,6 +78,16 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 点按截图或独立文档下方的**复制文字**，可复制保留换行的纯文本。若缺少识别结果或文字可能被截断，Lumora 会重新识别已保存的图像。本地 `history.json` 索引每项最多保存 20,000 个字符。录屏不提供复制文字操作。
 
+**多图拼版对比**  用**空格**勾选 2–9 张 PNG 截图，选择**批量整理… → 多图拼版对比…**。跨页顺序跟随筛选列表。**网格**在 2–4 张时排两列，5–9 张时排三列。**横排**和**竖排**分别为一行和一列。原图按原尺寸居中。**间距 (px)** 可设为 0–4096，默认 16。**背景色**使用 `#RRGGBB`，默认 `#FFFFFF`。
+
+每格默认显示**文件名**，也可选**无标题**或**自定义**。自定义标题为 1–120 个字符的单行文字，过长时可能省略中间部分。确认实时预览和像素尺寸后，点**导出 PNG…** 并选择未占用的名称。新图会加入历史库。若源图缺失、被替换或无法核验，面板会按格号和文件名列出问题并停止导出。请刷新历史库后重新勾选。
+
+**取色与配色板**  勾选一张 PNG 截图，选择**批量整理… → 取色与配色板…**。点按或拖动截图，用 **← ↑ → ↓** 逐像素微调。9 × 9 网格中心对应原图像素，左上角坐标为 (0, 0)。透明区域按白底合成。**复制 HEX**、**复制 RGB** 和**复制 HSL** 分别可得到 `#336699`、`rgb(51, 102, 153)` 和 `hsl(210, 50%, 40%)`。
+
+点**新建配色板…**，输入不重复的名称（1–48 个字符），当前颜色会自动加入。上方菜单可切换配色板。取色后点**添加颜色**，或先在下方菜单选择已存颜色，再取新色并点**替换选中色**。**移除颜色**作用于选中色块。**重命名…** 和**删除配色板…** 作用于整套配色板。更改自动保存到设置文件同目录的 `color-palettes.json`，最多 64 套，每套最多 64 种不同颜色。若文件在外部被修改，请重新打开取色面板。
+
+从截图或已存颜色中依次选两色，分别点**设为文字色**和**设为背景色**，也可直接输入两个 HEX 色值。**检查对比度**会显示 WCAG 比值和最高达标等级，低于门槛时显示**未达到 AA**。普通文字的 AA、AAA 门槛分别为 4.5∶1、7∶1，大号文字分别为 3∶1、4.5∶1。判级使用截断显示前的完整比值。
+
 **多图拼接长图**  勾选 2–64 张 PNG 截图，选择**批量整理… → 多图拼接长图…**。初始顺序与筛选列表一致，支持跨页勾选。选择截图和目标位置，点**移动**调序。图片按原尺寸居中。间距可设为 0–4096 像素，背景色使用 `#RRGGBB`，默认间距为 0，背景色为 `#FFFFFF`。
 
 点**检查重叠区域**。建议值来自相邻等宽图片边缘完全一致的像素行。从第二张起，填写每张顶部要裁掉的像素数，保留 0 即不裁剪。点**导出 PNG…**，选择新文件名。长图自动加入历史库，原图保持不变。
@@ -121,6 +141,16 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 以空格分隔關鍵字，每個詞可比對檔名、截圖時記錄的視窗標題、自訂標題、備註、標籤或 OCR 全文。清空搜尋會保留其他篩選。勾選**僅搜尋文字**後，所有關鍵字都須在辨識文字中出現。搜尋欄留空可列出有文字的影像。切換此選項會清除選取，背景辨識完成後會自動顯示新符合的項目。
 
 按一下截圖或獨立文件下方的**複製文字**，即可複製保留換行的純文字。若缺少辨識結果或文字可能遭到截斷，Lumora 會重新辨識已儲存的影像。本機 `history.json` 索引每個項目最多儲存 20,000 個字元。錄影不提供複製文字操作。
+
+**多圖拼版對比**  用**空白鍵**勾選 2–9 張 PNG 截圖，選擇**批次整理… → 多圖拼版對比…**。跨頁順序依篩選清單而定。**格狀**在 2–4 張時排成兩欄，5–9 張時排成三欄。**橫排**和**直排**分別為一列及一欄。圖片依原始尺寸置中。**間距 (px)** 可設為 0–4096，預設 16。**背景色**使用 `#RRGGBB`，預設 `#FFFFFF`。
+
+每格預設顯示**檔名**，也可選**無標題**或**自訂**。自訂標題為 1–120 個字元的單行文字，過長時可能省略中間部分。確認即時預覽與像素尺寸後，按**匯出 PNG…** 並選擇未使用的檔名。新圖會加入歷史庫。若來源圖片遺失、遭替換或無法驗證，面板會依格號和檔名列出問題並停止匯出。請重新整理歷史庫後再勾選。
+
+**取色與調色盤**  勾選一張 PNG 截圖，選擇**批次整理… → 取色與調色盤…**。點按或拖移截圖，用 **← ↑ → ↓** 逐像素微調。9 × 9 格線中央對應原圖像素，左上角座標為 (0, 0)。透明區域以白底合成。**複製 HEX**、**複製 RGB** 和**複製 HSL** 分別可取得 `#336699`、`rgb(51, 102, 153)` 和 `hsl(210, 50%, 40%)`。
+
+按**新增調色盤…**，輸入不重複的名稱（1–48 個字元），目前顏色會自動加入。上方選單可切換調色盤。取色後按**加入顏色**，或先在下方選單選取已存顏色，再取新色並按**替換所選顏色**。**移除顏色**只移除所選色塊。**重新命名…** 與**刪除調色盤…** 作用於整個調色盤。變更會自動儲存至設定檔同一目錄的 `color-palettes.json`，最多 64 組，每組最多 64 種不同顏色。若檔案遭外部修改，請重新開啟取色面板。
+
+從截圖或已存顏色中依序選兩色，分別按**設為文字色**及**設為背景色**，也可直接輸入兩個 HEX 色值。**檢查對比度**會顯示 WCAG 比值和最高達標等級，低於門檻時顯示**未達 AA**。一般文字的 AA、AAA 門檻分別為 4.5∶1、7∶1，大字分別為 3∶1、4.5∶1。判定等級時採用截斷顯示前的完整比值。
 
 **多圖拼接長圖**  勾選 2–64 張 PNG 截圖，選擇**批次整理… → 多圖拼接長圖…**。初始順序與篩選清單一致，支援跨頁勾選。選擇截圖與目標位置，按**移動**調整順序。圖片依原尺寸置中。間距可設為 0–4096 像素，背景色使用 `#RRGGBB`，預設間距為 0，背景色為 `#FFFFFF`。
 
