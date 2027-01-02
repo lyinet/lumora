@@ -211,6 +211,36 @@ from disk remain editable even when automatic document creation is off.
 Capture History prefers the associated document in `App::history_reopen`.
 **Open…** and Finder can also open a document directly.
 
+#### Annotation layer management
+
+| Language | Editor toolbar | Visibility | Protection | Name | Batch deletion |
+| --- | --- | --- | --- | --- | --- |
+| English | **Annotation Layers…** | **Show** / **Hide** | **Lock** / **Unlock** | **Rename…** | **Delete Checked…** → **Delete Layers** |
+| 简体中文 | **标注图层…** | **显示** / **隐藏** | **锁定** / **解锁** | **重命名…** | **删除勾选图层…** → **删除图层** |
+| 繁體中文 | **標註圖層…** | **顯示** / **隱藏** | **鎖定** / **解鎖** | **重新命名…** | **刪除勾選圖層…** → **刪除圖層** |
+
+`ToolbarAction::Layers` opens `editor::layer_manager::show`. Each page
+shows eight objects in reverse paint order. The controller tracks checks
+by `AnnotationId` across pages and reorders. It releases editor borrows
+before modal input and checks the revision again after confirmation.
+`Editor::edit_layer` rejects active gestures and pending crops. A locked
+object can change visibility or be unlocked. A delete validates every ID
+and removes from the top down in one undoable `Command::Batch`.
+
+`Annotation::layer` holds a single-line name of up to 64 characters,
+`hidden` and `locked`. Hidden or locked items cannot be selected on the
+canvas. `render_into` clears the live display list for a hidden object,
+while `Document::for_each_rendered` skips it during flattening. This also
+applies to redactions. Hiding one can expose the underlying pixels.
+Visible locked objects still draw. Badge numbers follow creation order.
+
+The optional `AnnotationDto::layer` is shared by the current header and
+saved versions. Default values are omitted. Older documents open with
+visible, unlocked, unnamed layers. `AnnotationVersion` reports hidden
+and locked counts. Restoring a snapshot replaces layer state, order and
+crop together. Undo restores the displaced state. Persistence requires
+an editable `.lumora` document.
+
 #### Annotation versions
 
 | Language | Editor toolbar | Preview | Restore |
@@ -389,6 +419,55 @@ bash scripts/test_annotation_versions.sh target/debug/liblumora_core.rlib target
 The tests use synthetic captures. Verify Vision confidence, the native
 picker, side-by-side image rendering and keyboard undo separately on macOS.
 See the [trilingual guide](docs/history-keyboard.md) for the exact actions.
+
+#### Offline OCR translation
+
+| Language | Capture History | Direction | Terms | Line | All pages |
+| --- | --- | --- | --- | --- | --- |
+| English | **Organize… → Translate OCR Text…** | **Switch Direction** | **Glossary…** | **Copy** | **Copy All Translations** |
+| 简体中文 | **批量整理… → OCR 文字翻译对照…** | **切换方向** | **术语表…** | **复制** | **复制全部译文** |
+| 繁體中文 | **批次整理… → OCR 文字翻譯對照…** | **切換方向** | **術語表…** | **複製** | **複製全部譯文** |
+
+`HistoryAction::TranslateOcr` carries one checked path. The app validates
+the source and index and gives `history_window::ocr_translation::Panel`
+the saved OCR text, including corrections. The panel always identifies
+the offline dictionary and rules. It makes no network, AI or Vision
+request. The first alphabetic character suggests a direction. Switching
+always starts from the original. Both Chinese scripts are recognized.
+The Traditional Chinese UI prefers Traditional Chinese output.
+
+`history::ocr_translation::Translation` preserves empty rows across CRLF,
+CR, LF and Unicode line breaks. Twelve rows share a page. Row copies
+contain the translation alone. Whole copies join all pages with LF.
+The 20,000-character index limit triggers a warning. A source change,
+index edit, closed window or newer clipboard write blocks stale delivery.
+
+`ocr-glossary.txt` lives beside settings. Each line gives an English
+term and its Chinese counterpart separated by `=`. Both columns must
+be unique. Validation limits the list to 128 pairs, 96 characters per
+term and 128 KiB in total. Custom matches take precedence over built-in
+phrases in both directions. The matcher does not translate its own output.
+The editor rechecks the previous draft before atomic replacement. If
+loading fails, the panel labels its overrides as temporary and leaves the
+unreadable file untouched.
+
+#### Targeted checks for offline translation and annotation layers
+
+Run from the repository root with synthetic inputs. Substitute the actual
+library and dependency paths when using an isolated build.
+
+```sh
+cargo test -p lumora-core --lib -- --test-threads=1 history::ocr_translation:: annotate::editor::layers:: lumora_doc::versions::tests::layer_metadata i18n::tests::language_resolution i18n::tests::every_key_has_all_languages i18n::tests::placeholders_match_across_languages
+cargo build -p lumora-core
+bash scripts/test_history_overview.sh target/debug/liblumora_core.rlib target/debug/deps ocr_translation::tests::
+bash scripts/test_annotation_versions.sh target/debug/liblumora_core.rlib target/debug/deps layer_manager::dialog::
+```
+
+The fixtures exercise production menu dispatch, clipboard guards, layer
+cache operations and versioned document writes. They substitute modal
+input and platform services. On macOS, check wrapped rows, repeated
+copies, layer visibility in exported pixels and reopening the editable
+document. See the [three-language guide](docs/history-keyboard.md).
 
 #### OCR table review
 

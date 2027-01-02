@@ -38,6 +38,14 @@ impl AnnotationVersion {
         self.annotations.len()
     }
 
+    pub fn hidden_layers(&self) -> usize {
+        self.annotations.iter().filter(|a| a.layer.hidden).count()
+    }
+
+    pub fn locked_layers(&self) -> usize {
+        self.annotations.iter().filter(|a| a.layer.locked).count()
+    }
+
     pub fn strokes(&self) -> usize {
         self.annotations
             .iter()

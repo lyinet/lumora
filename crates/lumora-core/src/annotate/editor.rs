@@ -24,6 +24,9 @@ use super::template::AnnotationTemplate;
 use crate::color::Rgb8;
 use crate::selection::constrain_aspect;
 
+mod layers;
+pub use layers::{LayerAction, LayerError};
+
 /// Editor tools, in toolbar order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Tool {
@@ -442,7 +445,7 @@ impl Editor {
 
     /// Select an annotation (or none) programmatically.
     pub fn select(&mut self, id: Option<AnnotationId>) -> Effect {
-        let id = id.filter(|i| self.doc.get(*i).is_some());
+        let id = id.filter(|i| self.doc.get(*i).is_some_and(|a| a.layer.editable()));
         if self.selected == id {
             return Effect::None;
         }
@@ -560,6 +563,7 @@ impl Editor {
         let text = text.trim_end_matches('\n');
         let empty = text.trim().is_empty();
         match id.and_then(|i| self.doc.get(i)) {
+            Some(before) if !before.layer.editable() => Effect::None,
             Some(before) => {
                 let id = before.id;
                 if empty {
@@ -685,7 +689,7 @@ impl Editor {
         // 5. Every other tool draws.
         let shape = self.initial_shape(at);
         let id = self.doc.new_id();
-        self.doc.insert_untracked(Annotation { id, shape, style: self.style });
+        self.doc.insert_untracked(Annotation { layer: Default::default(), id, shape, style: self.style });
         self.selected = None;
         self.gesture = Gesture::Creating { id, anchor: at, preview: StrokePreview::default() };
         Effect::Redraw
@@ -746,7 +750,7 @@ impl Editor {
                     }
                 } else {
                     let shape = self.extend_shape(&item.shape, anchor, at, shift);
-                    self.doc.set_untracked(Annotation { shape, ..*item });
+                    self.doc.set_untracked(Annotation { shape, layer: item.layer.clone(), ..*item });
                 }
                 Effect::Redraw
             }
@@ -1695,6 +1699,7 @@ mod tests {
     #[test]
     fn replay_clears_selection_even_with_unordered_sparse_ids() {
         let items = [12, 90, 2].map(|id| Annotation {
+            layer: Default::default(),
             id,
             shape: Shape::Step { center: p(10.0, 20.0) },
             style: Style::default(),

@@ -1451,7 +1451,7 @@ mod tests {
             };
             for index in 0..=items.len() {
                 for shape in [shape.clone(), Shape::Step { center: Point::ZERO }] {
-                    let item = Annotation { id, shape, style: Style::default() };
+                    let item = Annotation { layer: Default::default(), id, shape, style: Style::default() };
                     edits.push(Command::Insert { index, item });
                 }
             }
@@ -1459,13 +1459,20 @@ mod tests {
         }
 
         let size = Size::new(160.0, 90.0);
-        let simple: Vec<_> =
-            (0..3).map(|i| Annotation { id: i as u64, shape: redaction(i), style: Style::default() }).collect();
+        let simple: Vec<_> = (0..3)
+            .map(|i| Annotation {
+                layer: Default::default(),
+                id: i as u64,
+                shape: redaction(i),
+                style: Style::default(),
+            })
+            .collect();
         // Insertions 100 and 101 fall between badges in creation order.
         // Include ID zero and the case where both badges disappear.
         let mixed = [300, 32, 0, 200]
             .into_iter()
             .map(|id| Annotation {
+                layer: Default::default(),
                 id,
                 shape: if id == 32 { redaction(0) } else { Shape::Step { center: Point::ZERO } },
                 style: Style::default(),
@@ -1473,13 +1480,23 @@ mod tests {
             .collect();
         let badges = [300, 0]
             .into_iter()
-            .map(|id| Annotation { id, shape: Shape::Step { center: Point::ZERO }, style: Style::default() })
+            .map(|id| Annotation {
+                layer: Default::default(),
+                id,
+                shape: Shape::Step { center: Point::ZERO },
+                style: Style::default(),
+            })
             .collect();
         // Both inserted badges can also be newer than every survivor,
         // with the second insertion older than the first.
         let early = [20, 0]
             .into_iter()
-            .map(|id| Annotation { id, shape: Shape::Step { center: Point::ZERO }, style: Style::default() })
+            .map(|id| Annotation {
+                layer: Default::default(),
+                id,
+                shape: Shape::Step { center: Point::ZERO },
+                style: Style::default(),
+            })
             .collect();
         for (items, second_id) in [(simple, 101), (mixed, 101), (badges, 101), (early, 99)] {
             let fresh = || Document::from_parts(size, items.clone(), None).unwrap();
@@ -1562,7 +1579,8 @@ mod tests {
                 let ids = doc.add_many(vec![redaction(0), badge, redaction(1), redaction(2)], Style::default());
                 let mut check = check_reloads();
                 check(&doc, 1.0, None, &[1, 2, 3, 4]);
-                let item = Annotation { id: 100, shape: redaction(3), style: Style::default() };
+                let item =
+                    Annotation { layer: Default::default(), id: 100, shape: redaction(3), style: Style::default() };
                 let index = to + usize::from(insert_first && from < to);
                 let insert = Command::Insert { index, item };
                 if insert_first {

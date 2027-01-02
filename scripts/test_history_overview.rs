@@ -295,6 +295,7 @@ impl State {
             | HistoryAction::StitchScreenshots(_)
             | HistoryAction::MaskScreenshots(_)
             | HistoryAction::ReviewOcrTable(_)
+            | HistoryAction::TranslateOcr(_)
             | HistoryAction::ReviewOcrWords(_)
             | HistoryAction::FindNearDuplicates
             | HistoryAction::ExtractEntities(_)
@@ -1511,6 +1512,7 @@ mod lumora_ui {
         pub use super::super::ocr_replace;
         pub use super::super::ocr_review;
         pub use super::super::ocr_table;
+        pub use super::super::ocr_translation;
         pub use super::super::rename;
     }
     pub mod quick_access {

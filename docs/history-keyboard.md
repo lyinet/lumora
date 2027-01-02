@@ -26,6 +26,14 @@ The original files and editable documents remain in their original locations. On
 
 Watch the progress count and check the highlighted word in context. **Confirm** keeps it or accepts your edit. Enter one nonblank line of up to 256 characters. **Ignore** skips just this occurrence. **Accept Remaining** keeps this and all following words unchanged. Confirmations and skips last for this review. If you made corrections, compare the text and choose **Apply OCR Changes** to update `history.json` and refresh search. The result must fit within 20,000 characters. Cancelling or a source or index conflict leaves the review unsaved. **Organize… → Undo Last OCR Replacement** reverses the latest successful review or find-and-replace edit in this session.
 
+**Translate indexed OCR offline.** Check one screenshot with **Space** and choose **Organize… → Translate OCR Text…**. Original and translated lines stay aligned. **Switch Direction** rereads the original in the other direction. The offline dictionary and rules leave unknown words unchanged and send nothing online. **Copy** takes one translated line. **Copy All Translations** includes every page and blank line. The index may stop at 20,000 characters.
+
+In **Glossary…**, enter one English and Chinese pair per line, such as `Save = 存档`. Use each term once per column, with up to 128 pairs and 96 characters per term. **Save** keeps the overrides locally for both directions. Clear and save to reset. If the glossary is unavailable, **Apply** affects only the open panel.
+
+**Manage annotation layers.** Press **Return** to open a screenshot in the editor and click **Annotation Layers…**. The top row is in front. **Hide** excludes the layer from the canvas, copies and exports. Hiding a redaction reveals the original content. Use **Show** to bring it back. **Lock** protects against edits, reordering and deletion. You can still toggle visibility. Choose **Unlock** to edit, ↑ or ↓ to move one place, or **Rename…** to set a single-line name of up to 64 characters. Clear it to reset.
+
+Check unlocked layers across pages, choose **Delete Checked…** and confirm with **Delete Layers**. One **⌘Z** undoes the batch. **Done** closes the list. Save an editable `.lumora` document with **⌘S** to keep names, order, visibility and locks. The versions list shows hidden and locked counts when applicable. Restoring a version restores these properties too.
+
 **Compare saved annotations.** Focus a screenshot with an editable `.lumora` document and press **Return**. Click **Annotation Versions…** on the editor toolbar next to Save. For new captures, enable **Save to disk** and **Also save an editable .lumora document** in **Settings… → General**. Each document shares one original image across up to 32 versions, including the current save, within a 64 MiB header.
 
 Pick a version and choose **Compare**. The list shows the newest version first, UTC time, layers, pen and highlighter strokes, and crop status. **Earlier document** marks a save with no recorded time. Compare **Original image** on the left with **Saved annotations** on the right. **Back to Versions** keeps the selection. When the editor differs, **Restore Version** replaces the layers and crop while keeping beautify settings. **⌘Z** undoes the restore and **⇧⌘Z** redoes it. **⌘S** saves a new version. Closing with unsaved document edits also saves. Merely comparing makes no changes.
@@ -74,6 +82,14 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 查看进度与高亮词的上下文。点**确认**保留原文，先编辑再确认即可修正。修正限一行，不能为空，最多 256 个字符。**忽略**只跳过此处，**接受剩余项**保留当前及后续词的原文。确认与忽略只对本次质检有效。有修正时核对修改前后的文字，点**确认修改 OCR**写入 `history.json` 并刷新搜索。单项结果最多 20,000 个字符。取消、源文件变更或索引冲突时不写入。**批量整理… → 撤销上次 OCR 替换**可撤销本次运行中最近一次成功的质检修正或查找替换。
 
+**离线翻译 OCR 文字。** 按**空格**勾选一张有 OCR 索引文字的截图，选择**批量整理… → OCR 文字翻译对照…**。原文与译文逐行对齐。点**切换方向**可从原文重新进行中英互译。面板标明离线模式，本机词典和规则未收录的词保留原文，文字不会上传。**复制**只复制一行译文，**复制全部译文**涵盖所有页面并保留空行。索引可能只保留前 20,000 个字符。
+
+在**术语表…**中每行填写一组，例如 `Save = 存档`。左边英文，右边中文，每列不能重复。最多 128 组，每个术语最多 96 个字符。点**保存**即可在本机双向覆盖内置译法，清空后保存可重置。本机术语表不可用时，**应用**仅对本次面板生效。
+
+**管理标注图层。** 按**回车键**在编辑器打开截图，点**标注图层…**。最上层排在首行。**隐藏**会让该图层从画布、复制图像及导出图像中消失，隐藏打码会露出原文。点**显示**可恢复。**锁定**后仍可切换显隐，但不能编辑、调序或删除。点**解锁**恢复编辑，用 ↑ 或 ↓ 移动一层。点**重命名…**输入最多 64 个字符的单行名称，留空可恢复默认名称。
+
+跨页勾选未锁定图层，点**删除勾选图层…**，再点**删除图层**确认。按一次 **⌘Z** 可撤销整批删除。点**完成**关闭列表。用 **⌘S** 保存可编辑的 `.lumora` 文档以保留名称、顺序、显隐和锁定状态。版本列表会在有隐藏或锁定图层时显示数量，恢复版本会一并恢复这些属性。
+
 **对比标注版本。** 聚焦有关联可编辑 `.lumora` 文档的截图，按**回车键**。点击编辑器工具栏保存按钮旁的**标注版本历史…**。要为新截图保留版本，请在**设置… → 通用**中勾选**保存到磁盘**和**同时保存可编辑的 .lumora 文档**。每份文档共用一份原图，含当前版本在内最多保留 32 个版本，受 64 MiB 文件头上限约束。
 
 选择版本并点**对比**。列表从新到旧显示版本号、UTC 时间、图层数、画笔与荧光笔总笔画数和裁剪标记。缺少保存时间时显示**旧版文档**。左侧是**原图**，右侧是**已保存的标注**。点**返回版本列表**可保留当前选择。图层或裁剪有差异时，点**恢复此版本**替换两者，当前美化设置保持不变。按 **⌘Z** 撤销整次恢复，按 **⇧⌘Z** 重做。按 **⌘S** 会保存为新版本，关闭窗口时若有未保存的文档修改也会保存。仅查看对比不会修改文件。
@@ -119,6 +135,14 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 **核對 OCR 索引文字。** 先完成搜尋，用**空白鍵**勾選一張已有 OCR 文字的截圖，選擇**批次整理… → OCR 詞語檢查…**。佇列會標出損壞的字元，以及字母和數字可能混淆的詞，例如 `he11o`。本機 Vision 辨識結果與索引文字完全一致時，也會標出信賴度低於 80% 的辨識片段中的詞。分數屬於整個片段。缺少分數或文字不一致時，仍會依字元規則篩選。同一處只核對一次，相同的詞在不同位置可分別處理。
 
 查看進度與反白詞的上下文。按**確認**保留原文，先編輯再確認即可修正。修正限一行，不能留白，最多 256 個字元。**忽略**只略過此處，**接受剩餘項目**保留目前及後續詞的原文。確認與忽略只對本次檢查有效。有修正時，核對修改前後的文字，按**確認修改 OCR**寫入 `history.json` 並更新搜尋結果。單筆結果最多 20,000 個字元。取消、來源檔案變更或索引衝突時不會寫入。**批次整理… → 復原上次 OCR 取代**可復原本次執行中最近一次成功的詞語修正或尋找與取代。
+
+**離線翻譯 OCR 文字。** 按**空白鍵**勾選一張有 OCR 索引文字的截圖，選擇**批次整理… → OCR 文字翻譯對照…**。原文與譯文逐行對齊。按**切換方向**可從原文重新進行中英互譯。面板會標示離線模式，只使用本機詞典和規則，未收錄的詞保留原文，文字不會上傳。**複製**只複製一行譯文，**複製全部譯文**涵蓋所有頁面並保留空行。索引可能只保留前 20,000 個字元。
+
+在**術語表…**中每行填一組，例如 `Save = 存檔`。左邊英文，右邊中文，每欄不可重複。最多 128 組，每個術語最多 96 個字元。按**儲存**即可在本機雙向覆寫內建譯法，清空後儲存可重設。本機術語表無法使用時，**套用**僅對本次面板生效。
+
+**管理標註圖層。** 按 **Return** 在編輯器開啟截圖，按**標註圖層…**。最上層排在首行。**隱藏**會讓圖層從畫布、複製影像和匯出影像中消失，隱藏遮蔽圖層會露出原始內容。按**顯示**可還原。**鎖定**後仍可切換顯示狀態，但不能編輯、調整順序或刪除。按**解鎖**恢復編輯，用 ↑ 或 ↓ 移動一層。按**重新命名…**輸入最多 64 個字元的單行名稱，留空可還原預設名稱。
+
+跨頁勾選未鎖定圖層，按**刪除勾選圖層…**，再按**刪除圖層**確認。按一次 **⌘Z** 可復原整批刪除。按**完成**關閉清單。用 **⌘S** 儲存可編輯的 `.lumora` 文件以保留名稱、順序、顯示和鎖定狀態。有隱藏或鎖定的圖層時，版本清單會顯示數量，還原版本會一併還原這些屬性。
 
 **比較標註版本。** 將焦點移到有關聯可編輯 `.lumora` 文件的截圖，按 **Return**。按一下編輯器工具列儲存按鈕旁的**標註版本記錄…**。若要為新截圖保留版本，請在**設定… → 一般**勾選**儲存到磁盤**和**同時儲存可編輯的 .lumora 文檔**。每份文件的版本共用一份原圖，含目前版本在內最多保留 32 個版本，受 64 MiB 檔頭上限限制。
 

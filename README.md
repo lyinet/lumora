@@ -137,6 +137,16 @@ In Capture History (⌥⇧H), finish your search, check one screenshot with inde
 
 The result must fit within 20,000 characters. A changed source or conflicting index blocks the save. **Organize… → Undo Last OCR Replacement** reverses the most recent successful review or find-and-replace edit in this app session. [繁體中文操作指南](docs/history-keyboard.md#繁體中文)
 
+### Translate OCR text offline
+
+In Capture History (⌥⇧H), check one screenshot with indexed OCR text and choose **Organize… → Translate OCR Text…**. The panel pairs each original line with its translation, including blank lines. **Switch Direction** translates the original again from English to Chinese or Chinese to English. The offline notice means Lumora uses only its local dictionary and rules. Unknown words remain in the text. No text is uploaded.
+
+- **Copy** copies one translation and returns to that row. **Copy All Translations** copies the translated lines across every page, preserving blank lines. At the 20,000-character index limit the panel warns that the source may be incomplete.
+- Open **Glossary…** and enter one pair per line, such as `Save = 存档`. Always put English first. Each term must be unique in its column. Up to 128 pairs of 96 characters per term override the dictionary in both directions.
+- **Save** keeps the glossary on this Mac for later comparisons. Clear it and save to reset. If local storage is unavailable, the panel explains that **Apply** lasts only for this session. The screenshot and indexed OCR text stay unchanged.
+
+[繁體中文操作指南](docs/history-keyboard.md#繁體中文)
+
 ### Extract an OCR table
 
 In Capture History (⌥⇧H), check one screenshot and choose **Organize… → Extract OCR Table…**. Lumora looks for tabs or columns separated by at least two spaces of visual width. If spacing was lost, it can check the positions of text runs locally with Vision. A new reading must match the stored excerpt. An explicitly blank OCR entry stays blank.
@@ -257,6 +267,17 @@ For new screenshots, enable **Save to disk** and **Also save an editable .lumora
 2. Pick a version and choose **Compare**. Newest saves appear first with a version number, UTC time, layer count, pen and highlighter stroke count, and a crop indicator when relevant. Older documents without a save time show **Earlier document**.
 3. Compare **Original image** on the left with **Saved annotations** on the right. **Back to Versions** keeps your selection. **Restore Version** is available when the layers or crop differ. It replaces both in the editor and keeps the current beautify settings.
 4. Press **⌘Z** to undo the entire restore or **⇧⌘Z** to redo it. **⌘S** saves a new version. Closing with unsaved document edits also saves. Comparing alone leaves the files unchanged.
+
+[繁體中文操作指南](docs/history-keyboard.md#繁體中文)
+
+## Annotation layers
+
+In the editor toolbar, click **Annotation Layers…** beside the clock. The frontmost object appears first. Changes take effect immediately.
+
+1. Use **Hide** or **Show** to control visibility in the editor, copies and exported images. **Hiding a redaction exposes the content underneath.** Check the image before sharing.
+2. **Lock** protects a layer from canvas edits, renaming, moving and deletion. You can still change its visibility. Choose **Unlock** to edit it. Use ↑ or ↓ to move one position. **Rename…** accepts a single line of up to 64 characters. Clear the name to restore its default.
+3. Check unlocked layers across pages, choose **Delete Checked…**, then confirm with **Delete Layers**. Press **⌘Z** once to undo the whole deletion. **Done** closes the list.
+4. Press **⌘S** with editable document saving enabled. Reopening the `.lumora` document restores names, order, visibility and locks. **Annotation Versions…** shows hidden and locked counts when applicable. **Restore Version** brings back that version’s layers and crop.
 
 [繁體中文操作指南](docs/history-keyboard.md#繁體中文)
 

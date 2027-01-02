@@ -97,7 +97,7 @@ fn fixture(count: usize) -> Document {
             _ => Shape::Redact { rect, mode: RedactMode::Blur },
         };
         let style = Style { fill: Fill::Translucent, opacity: 75, ..Style::default() };
-        items.push(Annotation { id: i as u64 * 3 + 1, shape, style });
+        items.push(Annotation { layer: Default::default(), id: i as u64 * 3 + 1, shape, style });
     }
     // Non-contiguous creation ids, with the newest half sent behind the oldest.
     items.rotate_left(count / 2);

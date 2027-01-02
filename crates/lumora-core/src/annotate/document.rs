@@ -17,12 +17,37 @@ use super::style::Style;
 
 pub type AnnotationId = u64;
 
-/// One annotation: identity, geometry, style.
+/// Presentation and editing flags belong to the object, so moving an
+/// annotation or replaying a snapshot never gives them to a different ID.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct LayerState {
+    pub name: String,
+    pub hidden: bool,
+    pub locked: bool,
+}
+
+impl LayerState {
+    pub const MAX_NAME: usize = 64;
+
+    pub fn valid_name(name: &str) -> bool {
+        name.chars().count() <= Self::MAX_NAME
+            && !name.chars().any(char::is_control)
+            && !name.contains(['\u{2028}', '\u{2029}'])
+            && name == name.trim()
+    }
+
+    pub fn editable(&self) -> bool {
+        !self.hidden && !self.locked
+    }
+}
+
+/// One annotation: identity, geometry, style and layer state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Annotation {
     pub id: AnnotationId,
     pub shape: Shape,
     pub style: Style,
+    pub layer: LayerState,
 }
 
 impl Annotation {
@@ -449,6 +474,10 @@ impl Document {
     pub(super) fn removed_by_replay(&self, before: u64, id: AnnotationId) -> bool {
         match self.layer_changes_since(before) {
             LayerChanges::Single(LayerEdit::Remove { id: removed, .. }) => return removed == id,
+            LayerChanges::Single(LayerEdit::Replace(i)) => {
+                let item = &self.items()[i];
+                return item.id == id && !item.layer.editable();
+            }
             LayerChanges::Single(_) | LayerChanges::Unchanged => return false,
             LayerChanges::Reconcile => {}
         }
@@ -467,7 +496,7 @@ impl Document {
             }
         }
         // An arbitrary batch can remove and reinsert the same ID.
-        self.get(id).is_none()
+        self.get(id).is_none_or(|a| !a.layer.editable())
     }
 
     /// Index of the only annotation that may have changed in place since
@@ -508,7 +537,7 @@ impl Document {
 
     /// The topmost annotation under `p`.
     pub fn hit_test(&self, p: Point, slop: f64) -> Option<AnnotationId> {
-        self.items().iter().rev().find(|a| a.shape.hit(p, &a.style, slop)).map(|a| a.id)
+        self.items().iter().rev().find(|a| a.layer.editable() && a.shape.hit(p, &a.style, slop)).map(|a| a.id)
     }
 
     // -- steps ---------------------------------------------------------------
@@ -572,7 +601,10 @@ impl Document {
     /// Display list for the whole document, bottom → top.
     pub fn render_all(&self) -> Vec<(AnnotationId, Vec<RenderOp>)> {
         let canvas = self.canvas();
-        self.items_with_steps().map(|(a, step)| (a.id, render(a, canvas, step))).collect()
+        self.items_with_steps()
+            .filter(|(a, _)| !a.layer.hidden)
+            .map(|(a, step)| (a.id, render(a, canvas, step)))
+            .collect()
     }
 
     /// Replay in paint order without keeping every path and text string alive
@@ -581,6 +613,9 @@ impl Document {
         let canvas = self.canvas();
         let mut ops = Vec::new();
         for (item, step) in self.items_with_steps() {
+            if item.layer.hidden {
+                continue;
+            }
             render_into(item, canvas, step, &mut ops);
             visit(item.id, &ops);
         }
@@ -721,7 +756,7 @@ impl DocumentState {
                 // The slot still owns the same command. Move only its geometry.
                 if insert {
                     let shape = cached.detached.take().unwrap_or_else(|| item.shape.clone());
-                    self.insert_at(index, Annotation { shape, ..*item });
+                    self.insert_at(index, Annotation { shape, layer: item.layer.clone(), ..*item });
                 } else {
                     if self.items.get(index).map(|a| a.id) != Some(item.id) {
                         return false;
@@ -939,7 +974,7 @@ impl Document {
     pub fn add(&mut self, shape: Shape, style: Style) -> AnnotationId {
         let id = self.new_id();
         let index = self.state.items.len();
-        self.execute(Command::Insert { index, item: Annotation { id, shape, style } });
+        self.execute(Command::Insert { index, item: Annotation { layer: Default::default(), id, shape, style } });
         id
     }
 
@@ -956,7 +991,7 @@ impl Document {
         for shape in shapes {
             let id = self.new_id();
             ids.push(id);
-            self.state.items.push(Annotation { id, shape, style });
+            self.state.items.push(Annotation { layer: Default::default(), id, shape, style });
         }
         self.push_tail(start, ids.clone(), Vec::new());
         ids
@@ -972,6 +1007,9 @@ impl Document {
 
     pub fn remove(&mut self, id: AnnotationId) -> bool {
         let Some(index) = self.index_of(id) else { return false };
+        if self.state.items[index].layer.locked {
+            return false;
+        }
         let Some(item) = self.state.remove_at(index, id) else { return false };
         if item.stroke_len().is_some() {
             self.history.push_applied(Command::Delete { index, item: item.clone() }, self.state.revision);
@@ -992,6 +1030,16 @@ impl Document {
     /// Replace an annotation's contents as one undo step.
     pub fn update(&mut self, id: AnnotationId, f: impl FnOnce(&mut Annotation)) -> bool {
         let Some(index) = self.index_of(id) else { return false };
+        if self.state.items[index].layer.locked {
+            return false;
+        }
+        self.update_at(index, f)
+    }
+
+    // The layer manager can unlock a protected item. Normal content
+    // edits go through update(), including keyboard and toolbar edits.
+    pub(super) fn update_at(&mut self, index: usize, f: impl FnOnce(&mut Annotation)) -> bool {
+        let id = self.state.items[index].id;
         let mut after = self.state.items[index].clone();
         f(&mut after);
         after.id = id;
@@ -1020,14 +1068,14 @@ impl Document {
     }
 
     pub fn bring_to_front(&mut self, id: AnnotationId) -> bool {
-        match self.index_of(id) {
+        match self.index_of(id).filter(|&i| !self.state.items[i].layer.locked) {
             Some(from) => self.execute(Command::Reorder { id, from, to: self.state.items.len() - 1 }),
             None => false,
         }
     }
 
     pub fn send_to_back(&mut self, id: AnnotationId) -> bool {
-        match self.index_of(id) {
+        match self.index_of(id).filter(|&i| !self.state.items[i].layer.locked) {
             Some(from) => self.execute(Command::Reorder { id, from, to: 0 }),
             None => false,
         }
@@ -1040,6 +1088,9 @@ impl Document {
 
     /// Delete everything (one undo step).
     pub fn clear(&mut self) -> bool {
+        if self.items().iter().any(|a| a.layer.locked) {
+            return false;
+        }
         let count = self.state.items.len();
         if count == 0 {
             return false;
@@ -1121,7 +1172,8 @@ mod tests {
     #[test]
     fn only_synchronized_gestures_and_crops_can_skip_layer_work() {
         let mut d = doc();
-        let item = Annotation { id: d.new_id(), shape: rect_shape(0.0), style: Style::default() };
+        let item =
+            Annotation { layer: Default::default(), id: d.new_id(), shape: rect_shape(0.0), style: Style::default() };
         d.insert_untracked(item.clone());
         let drawn = d.revision();
         d.record(Command::Insert { index: 0, item: item.clone() });
@@ -1201,7 +1253,7 @@ mod tests {
         let earlier = d.revision();
         d.remove_untracked(old).unwrap();
         let new = d.new_id();
-        d.insert_untracked(Annotation { id: new, shape: rect_shape(3.0), style });
+        d.insert_untracked(Annotation { layer: Default::default(), id: new, shape: rect_shape(3.0), style });
         assert!(d.redo());
         let attached = d.revision();
         assert!(d.undo());
@@ -1217,7 +1269,12 @@ mod tests {
         let prefix = d.add(rect_shape(0.0), style);
         // Model the group directly so this also runs with overflow checks on.
         let ids = vec![AnnotationId::MAX, 0];
-        d.state.items.extend(ids.iter().map(|&id| Annotation { id, shape: rect_shape(1.0), style }));
+        d.state.items.extend(ids.iter().map(|&id| Annotation {
+            layer: Default::default(),
+            id,
+            shape: rect_shape(1.0),
+            style,
+        }));
         d.push_tail(1, ids, Vec::new());
         let before = d.revision();
         assert!(d.undo());
@@ -1225,7 +1282,7 @@ mod tests {
         assert!(d.removed_by_replay(before, AnnotationId::MAX));
         assert!(d.removed_by_replay(before, 0));
         d.remove_untracked(prefix).unwrap();
-        d.insert_untracked(Annotation { id: 0, shape: rect_shape(2.0), style });
+        d.insert_untracked(Annotation { layer: Default::default(), id: 0, shape: rect_shape(2.0), style });
         assert!(!d.redo());
         assert!(d.history().can_redo());
     }
@@ -1341,7 +1398,7 @@ mod tests {
         assert_eq!(d.layer_edit_since(rev + 2), Some(removed));
 
         let id = d.new_id();
-        let item = Annotation { id, shape: rect_shape(40.0), style: Style::default() };
+        let item = Annotation { layer: Default::default(), id, shape: rect_shape(40.0), style: Style::default() };
         d.insert_untracked(item.clone());
         assert_eq!(d.layer_edit_since(rev + 3), Some(LayerEdit::Insert(1)));
         d.insert_untracked(item.clone());
@@ -1532,7 +1589,7 @@ mod tests {
     fn live_gestures_record_one_step() {
         let mut d = doc();
         let id = d.new_id();
-        let mut item = Annotation { id, shape: rect_shape(0.0), style: Style::default() };
+        let mut item = Annotation { layer: Default::default(), id, shape: rect_shape(0.0), style: Style::default() };
         d.insert_untracked(item.clone());
         for x in 1..20 {
             item.shape = rect_shape(x as f64);
@@ -1964,7 +2021,12 @@ mod tests {
     #[test]
     fn caller_snapshots_and_untracked_changes_override_stroke_reuse() {
         let mut d = doc();
-        let actual = Annotation { id: 3, shape: Shape::Pen { points: vec![Point::ZERO] }, style: Style::default() };
+        let actual = Annotation {
+            layer: Default::default(),
+            id: 3,
+            shape: Shape::Pen { points: vec![Point::ZERO] },
+            style: Style::default(),
+        };
         let saved = Annotation { shape: Shape::Highlighter { points: vec![Point::new(8.0, 4.0)] }, ..actual.clone() };
         d.insert_untracked(actual.clone());
         d.record(Command::Insert { index: 0, item: saved.clone() });
@@ -1994,8 +2056,14 @@ mod tests {
 
     #[test]
     fn consecutive_removals_replay_in_reverse_order_without_reusing_live_ids() {
-        let items: Vec<_> =
-            (0..5).map(|id| Annotation { id, shape: rect_shape(id as f64), style: Style::default() }).collect();
+        let items: Vec<_> = (0..5)
+            .map(|id| Annotation {
+                layer: Default::default(),
+                id,
+                shape: rect_shape(id as f64),
+                style: Style::default(),
+            })
+            .collect();
         for order in [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0]] {
             let mut d = Document::from_parts(doc().size(), items.clone(), None).unwrap();
             for id in order {
@@ -2150,7 +2218,12 @@ mod tests {
     #[test]
     fn verified_splices_track_sparse_ids_across_eviction_and_partial_replay() {
         let items: Vec<_> = (0..=HISTORY_LIMIT)
-            .map(|i| Annotation { id: i as u64 * 3, shape: rect_shape(i as f64), style: Style::default() })
+            .map(|i| Annotation {
+                layer: Default::default(),
+                id: i as u64 * 3,
+                shape: rect_shape(i as f64),
+                style: Style::default(),
+            })
             .collect();
         let mut d = Document::from_parts(doc().size(), items.clone(), None).unwrap();
         for item in items.iter().rev() {
@@ -2214,7 +2287,8 @@ mod tests {
     #[test]
     fn failed_nested_undo_reapplies_the_completed_suffix_in_forward_order() {
         let mut d = doc();
-        let item = |id| Annotation { id, shape: rect_shape(id as f64), style: Style::default() };
+        let item =
+            |id| Annotation { layer: Default::default(), id, shape: rect_shape(id as f64), style: Style::default() };
         let first = item(1);
         let second = item(2);
         let changed = Annotation { shape: rect_shape(40.0), ..second.clone() };
@@ -2251,7 +2325,7 @@ mod tests {
 
     #[test]
     fn inverse_is_an_involution() {
-        let item = Annotation { id: 7, shape: rect_shape(0.0), style: Style::default() };
+        let item = Annotation { layer: Default::default(), id: 7, shape: rect_shape(0.0), style: Style::default() };
         let cmds = [
             Command::Insert { index: 0, item: item.clone() },
             Command::Reorder { id: 7, from: 0, to: 2 },
@@ -2427,7 +2501,7 @@ mod tests {
         assert!(d.clear());
         assert!(d.undo());
         assert!(d.redo());
-        let extra = Annotation { id: d.new_id(), shape: rect_shape(40.0), style };
+        let extra = Annotation { layer: Default::default(), id: d.new_id(), shape: rect_shape(40.0), style };
         d.insert_untracked(extra.clone());
         let revision = d.revision();
         assert!(!d.undo());
@@ -2454,7 +2528,7 @@ mod tests {
         let base = d.add(rect_shape(0.0), style);
         let ids = d.add_many(vec![rect_shape(1.0), rect_shape(2.0)], style);
         let last = d.remove_untracked(ids[1]).unwrap();
-        let extra = Annotation { id: d.new_id(), shape: rect_shape(3.0), style };
+        let extra = Annotation { layer: Default::default(), id: d.new_id(), shape: rect_shape(3.0), style };
         d.insert_untracked(extra.clone());
         let before = d.items().to_vec();
         let revision = d.revision();

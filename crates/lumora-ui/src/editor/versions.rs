@@ -19,6 +19,11 @@ enum Choice {
 fn label(version: &AnnotationVersion) -> String {
     let when = version.saved_at.map(format_utc).unwrap_or_else(|| tr(Msg::VersionsLegacy).to_owned());
     let mut row = trf(Msg::VersionsRow, &[&version.number, &when, &version.layers(), &version.strokes()]);
+    let (hidden, locked) = (version.hidden_layers(), version.locked_layers());
+    if hidden != 0 || locked != 0 {
+        row.push_str(" · ");
+        row.push_str(&trf(Msg::LayersVersion, &[&hidden, &locked]));
+    }
     if version.cropped() {
         row.push_str(" · ");
         row.push_str(tr(Msg::VersionsCropped));

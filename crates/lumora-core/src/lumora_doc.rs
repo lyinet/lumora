@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::annotate::{
-    Annotation, AnnotationId, ArrowHeads, Dash, Document, Fill, RedactMode, Shape, StrokeWidth, Style,
+    Annotation, AnnotationId, ArrowHeads, Dash, Document, Fill, LayerState, RedactMode, Shape, StrokeWidth, Style,
 };
 use crate::beautify::BeautifyStyle;
 use crate::color::Rgb8;
@@ -357,11 +357,28 @@ impl From<ShapeDto> for Shape {
     }
 }
 
+/// Optional since schema 2. Absence means visible, unlocked and unnamed.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayerDto {
+    pub name: String,
+    pub hidden: bool,
+    pub locked: bool,
+}
+
+impl LayerDto {
+    fn is_default(&self) -> bool {
+        !self.hidden && !self.locked && self.name.is_empty()
+    }
+}
+
 /// One annotation: identity, style and geometry. The id is kept because
 /// step badges are numbered by creation (id) order, not z-order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnnotationDto {
     pub id: AnnotationId,
+    #[serde(default, skip_serializing_if = "LayerDto::is_default")]
+    pub layer: LayerDto,
     /// `#RRGGBB`.
     pub color: String,
     pub width: WidthDto,
@@ -389,6 +406,7 @@ impl From<&Annotation> for AnnotationDto {
     fn from(a: &Annotation) -> Self {
         AnnotationDto {
             id: a.id,
+            layer: LayerDto { name: a.layer.name.clone(), hidden: a.layer.hidden, locked: a.layer.locked },
             color: a.style.color.hex(),
             width: a.style.width.into(),
             opacity: a.style.opacity,
@@ -416,7 +434,11 @@ impl TryFrom<AnnotationDto> for Annotation {
             heads: d.heads.into(),
             dash: d.dash.into(),
         };
-        Ok(Annotation { id: d.id, shape: d.shape.into(), style })
+        if !LayerState::valid_name(&d.layer.name) {
+            return Err(DocError::Invalid(format!("annotation {}: invalid layer name", d.id)));
+        }
+        let layer = LayerState { name: d.layer.name, hidden: d.layer.hidden, locked: d.layer.locked };
+        Ok(Annotation { id: d.id, shape: d.shape.into(), style, layer })
     }
 }
 
@@ -881,6 +903,7 @@ mod tests {
     fn dto_conversions_are_inverse_per_kind() {
         for (i, shape) in every_kind().into_iter().enumerate() {
             let a = Annotation {
+                layer: Default::default(),
                 id: i as u64 + 1,
                 shape,
                 style: Style {

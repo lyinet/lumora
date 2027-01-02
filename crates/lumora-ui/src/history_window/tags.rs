@@ -233,7 +233,7 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 24] {
+    fn organize_commands() -> [Msg; 25] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
@@ -243,6 +243,7 @@ impl State {
             Msg::HistoryMask,
             Msg::HistoryNear,
             Msg::HistoryReview,
+            Msg::HistoryTranslate,
             Msg::HistoryTable,
             Msg::HistoryEntities,
             Msg::HistoryOcrReplace,
@@ -302,7 +303,7 @@ impl State {
                 return self.emit(HistoryAction::MaskScreenshots(selection));
             }
             Msg::HistoryNear => return self.emit(HistoryAction::FindNearDuplicates),
-            Msg::HistoryReview | Msg::HistoryTable => {
+            Msg::HistoryReview | Msg::HistoryTranslate | Msg::HistoryTable => {
                 self.refresh_overview();
                 let path = self
                     .search
@@ -310,10 +311,10 @@ impl State {
                     .ocr_selection()
                     .filter(|paths| paths.len() == 1)
                     .and_then(|paths| paths.iter().next().cloned());
-                return self.emit(if command == Msg::HistoryReview {
-                    HistoryAction::ReviewOcrWords(path)
-                } else {
-                    HistoryAction::ReviewOcrTable(path)
+                return self.emit(match command {
+                    Msg::HistoryReview => HistoryAction::ReviewOcrWords(path),
+                    Msg::HistoryTranslate => HistoryAction::TranslateOcr(path),
+                    _ => HistoryAction::ReviewOcrTable(path),
                 });
             }
             Msg::HistoryEntities | Msg::HistoryOcrReplace => {

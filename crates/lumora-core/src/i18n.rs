@@ -509,6 +509,31 @@ messages! {
     Undo => "Undo (⌘Z)", "撤销（⌘Z）", "復原（⌘Z）";
     Redo => "Redo (⇧⌘Z)", "重做（⇧⌘Z）", "重做（⇧⌘Z）";
     CopyImage => "Copy (⌘C)", "拷贝（⌘C）", "複製（⌘C）";
+    LayersTitle => "Annotation Layers…", "标注图层…", "標註圖層…";
+    LayersHeading => "Annotation layers", "标注图层", "標註圖層";
+    LayersHelp => "Frontmost first. Changes apply immediately. Hidden layers, including redactions, are excluded from copies and exports.", "最上层排在首行，更改立即生效。复制和导出时会忽略隐藏图层，包括打码图层。", "最上層排在首行，變更立即生效。複製和匯出時會忽略隱藏圖層，包括遮蔽圖層。";
+    LayersEmpty => "There are no annotations on this capture.", "当前截图上没有标注。", "目前截圖上沒有標註。";
+    LayersBusy => "The editor changed or is busy. Finish the current edit and reopen Layers.", "编辑器已变化或正在忙碌，请完成当前编辑后重新打开图层。", "編輯器已變更或正在忙碌，請完成目前編輯後重新開啟圖層。";
+    LayersRange => "Layers {0}–{1} of {2}", "第 {0}–{1} 层，共 {2} 层", "第 {0}–{1} 層，共 {2} 層";
+    LayersPrevious => "Previous", "上一页", "上一頁";
+    LayersNext => "Next", "下一页", "下一頁";
+    LayersShow => "Show", "显示", "顯示";
+    LayersHide => "Hide", "隐藏", "隱藏";
+    LayersLock => "Lock", "锁定", "鎖定";
+    LayersUnlock => "Unlock", "解锁", "解鎖";
+    LayersLocked => "Unlock this layer before editing, reordering or deleting it.", "请先解锁该图层，再编辑、调序或删除。", "請先解鎖此圖層，再編輯、調整順序或刪除。";
+    LayersRaise => "Move up", "上移一层", "上移一層";
+    LayersLower => "Move down", "下移一层", "下移一層";
+    LayersRename => "Rename…", "重命名…", "重新命名…";
+    LayersRenameHelp => "Enter a name for {0}. Leave it blank to restore the default name.", "为「{0}」输入名称。留空可恢复默认名称。", "為「{0}」輸入名稱。留空可還原預設名稱。";
+    LayersInvalid => "Use a single line of up to {0} characters.", "请输入不超过 {0} 个字符的单行名称。", "請輸入不超過 {0} 個字元的單行名稱。";
+    LayersCheck => "Mark for deletion", "勾选以删除", "勾選以刪除";
+    LayersDelete => "Delete Checked…", "删除勾选图层…", "刪除勾選圖層…";
+    LayersSelect => "Check one or more unlocked layers to delete.", "请勾选一个或多个未锁定图层进行删除。", "請勾選一個或多個未鎖定圖層進行刪除。";
+    LayersConfirm => "Delete the checked layers across all pages ({0})? You can undo this as one edit.", "删除所有页面勾选的 {0} 个图层？可以一次撤销。", "刪除所有頁面勾選的 {0} 個圖層？可以一次復原。";
+    LayersRemove => "Delete Layers", "删除图层", "刪除圖層";
+    LayersDone => "Done", "完成", "完成";
+    LayersVersion => "Hidden {0} · Locked {1}", "隐藏 {0} · 锁定 {1}", "隱藏 {0} · 鎖定 {1}";
     VersionsTitle => "Annotation Versions…", "标注版本历史…", "標註版本記錄…";
     VersionsHelp => "Choose a save to compare with the original image. Newest first. Times are in UTC.", "选择一个保存版本与原图对比。最新版本在前，时间为 UTC。", "選擇一個儲存版本與原圖比較。最新版本在前，時間為 UTC。";
     VersionsRow => "v{0} · {1} · {2} layers · {3} strokes", "v{0} · {1} · {2} 个图层 · {3} 笔", "v{0} · {1} · {2} 個圖層 · {3} 筆";
@@ -1042,6 +1067,38 @@ messages! {
     HistoryReviewInvalid => "Enter a different, nonblank correction on one line, up to 256 characters.", "请输入不同于原文的非空修正，限一行，最多 256 个字符。", "請輸入與原文不同的非空修正，限一行，最多 256 個字元。";
     HistoryReviewSummary => "Reviewed {0} · Confirmed {1} · Corrected {2} · Ignored {3}", "已核对 {0} · 确认 {1} · 修正 {2} · 忽略 {3}", "已核對 {0} · 確認 {1} · 修正 {2} · 忽略 {3}";
     HistoryReviewSave => "Save corrections to the searchable OCR text? The original image stays unchanged.", "将修正保存到可搜索的 OCR 文字中吗？原图保持不变。", "要將修正儲存至可搜尋的 OCR 文字嗎？原圖保持不變。";
+    HistoryTranslate => "Translate OCR Text…", "OCR 文字翻译对照…", "OCR 文字翻譯對照…";
+    HistoryTranslateSelect => "Check one capture to translate its OCR text.", "请只勾选一张截图来翻译 OCR 文字。", "請只勾選一張截圖來翻譯 OCR 文字。";
+    HistoryTranslateEmpty => "This capture has no indexed OCR text to translate.", "此截图没有可翻译的 OCR 索引文字。", "此截圖沒有可翻譯的 OCR 索引文字。";
+    HistoryTranslateLarge => "The text is too long. Shorten the glossary entries or choose a smaller capture.", "文字过长，请缩短术语或选择较小的截图。", "文字過長，請縮短術語或選擇較小的截圖。";
+    HistoryTranslateTitle => "OCR comparison · {0}", "OCR 翻译对照 · {0}", "OCR 翻譯對照 · {0}";
+    HistoryTranslateOffline => "Offline · Local dictionary and rules only. Unknown words stay unchanged. Nothing is sent online.", "离线翻译 · 仅使用本机词典和规则。未收录的词保留原文，文字不会上传。", "離線翻譯 · 僅使用本機詞典和規則。未收錄的詞保留原文，文字不會上傳。";
+    HistoryTranslateLimit => "The OCR index may contain only part of the capture. Copy All includes only the displayed translation across all pages.", "OCR 索引可能仅含部分文字。复制全文只包含所有对照页中的译文。", "OCR 索引可能僅含部分文字。複製全文只包含所有對照頁中的譯文。";
+    HistoryTranslateChinese => "English → Chinese", "英文 → 中文", "英文 → 中文";
+    HistoryTranslateEnglish => "Chinese → English", "中文 → 英文", "中文 → 英文";
+    HistoryTranslateSwitch => "Switch Direction", "切换方向", "切換方向";
+    HistoryTranslateOriginal => "Original", "原文", "原文";
+    HistoryTranslateResult => "Translation", "译文", "譯文";
+    HistoryTranslatePage => "Lines {0}–{1} of {2}", "第 {0}–{1} 行，共 {2} 行", "第 {0}–{1} 行，共 {2} 行";
+    HistoryTranslatePrevious => "Previous", "上一页", "上一頁";
+    HistoryTranslateNext => "Next", "下一页", "下一頁";
+    HistoryTranslateCopy => "Copy", "复制", "複製";
+    HistoryTranslateCopyRow => "Copy translation of line {0}", "复制第 {0} 行译文", "複製第 {0} 行譯文";
+    HistoryTranslateAll => "Copy All Translations", "复制全部译文", "複製全部譯文";
+    HistoryTranslateCopied => "Translation copied", "已复制译文", "已複製譯文";
+    HistoryTranslateCopiedRow => "Copied line {0}", "已复制第 {0} 行", "已複製第 {0} 行";
+    HistoryTranslateClose => "Close", "关闭", "關閉";
+    HistoryTranslateGlossary => "Glossary…", "术语表…", "術語表…";
+    HistoryTranslateEdit => "Bilingual glossary", "双语术语表", "雙語術語表";
+    HistoryTranslateHelp => "One pair per line, e.g. Save = 存档. Enter English on the left and Chinese on the right. Pairs override the dictionary in both directions.", "每行一组，左边英文，右边中文，例如 Save = 存档。术语在两个翻译方向都优先于内置词典。", "每行一組，左邊英文，右邊中文，例如 Save = 存檔。術語在兩個翻譯方向都優先於內建詞典。";
+    HistoryTranslateLocal => "Save on this Mac for future translations. Clear the list to use only the built-in dictionary.", "保存在本机，后续翻译自动使用。清空列表可恢复为仅使用内置词典。", "儲存在本機，後續翻譯自動使用。清空清單可恢復為僅使用內建詞典。";
+    HistoryTranslateTemporary => "The local glossary is unavailable. Edits apply to this panel only.", "本机术语表不可用。更改仅在本次面板中生效。", "本機術語表無法使用。變更僅在本次面板中生效。";
+    HistoryTranslateApply => "Apply", "应用", "套用";
+    HistoryTranslateInvalid => "Check line {0}. Use one = and two nonblank terms of at most {1} characters each.", "请检查第 {0} 行。用一个 = 分隔两个非空术语，每个最多 {1} 个字符。", "請檢查第 {0} 行。用一個 = 分隔兩個非空術語，每個最多 {1} 個字元。";
+    HistoryTranslateDuplicate => "Line {0} repeats an English or Chinese term. Use each term once.", "第 {0} 行的英文或中文术语重复。每个术语只能出现一次。", "第 {0} 行的英文或中文術語重複。每個術語只能出現一次。";
+    HistoryTranslateFull => "Glossary too large. Use up to {0} pairs and reduce extra spaces.", "术语表过大。请限制在 {0} 组以内并减少多余空格。", "術語表過大。請限制在 {0} 組以內並減少多餘空格。";
+    HistoryTranslateChanged => "The glossary changed or cannot be read. Reopen the panel to reload it.", "术语表已更改或无法读取。请重新打开面板以载入术语表。", "術語表已變更或無法讀取。請重新開啟面板以載入術語表。";
+    HistoryTranslateSaveFailed => "Could not save the glossary. Your previous terms are unchanged.", "无法保存术语表，原术语保持不变。", "無法儲存術語表，原術語保持不變。";
     HistoryTable => "Extract OCR Table…", "提取 OCR 表格…", "擷取 OCR 表格…";
     HistoryTableSelect => "Check one capture to extract a table.", "请只勾选一张截图来提取表格。", "請只勾選一張截圖來擷取表格。";
     HistoryTableEmpty => "No table found. Look for at least two rows with aligned columns.", "未检测到表格。请选择至少有两行且列对齐的截图。", "未偵測到表格。請選擇至少有兩列且欄位對齊的截圖。";
@@ -1151,7 +1208,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Stitch screenshots, redact batches, group similar screenshots, review OCR words, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Stitch screenshots, redact batches, group similar screenshots, review OCR words, translate OCR text offline, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、离线翻译 OCR 文字、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、離線翻譯 OCR 文字、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1610,11 +1667,23 @@ mod tests {
         // against the calling dialogs as well as against one another.
         for (key, count) in [
             (Msg::TemplateConflict, 1),
+            (Msg::LayersRange, 3),
+            (Msg::LayersRenameHelp, 1),
+            (Msg::LayersInvalid, 1),
+            (Msg::LayersConfirm, 1),
+            (Msg::LayersVersion, 2),
             (Msg::HistoryLongSelect, 1),
             (Msg::HistoryMaskSelect, 1),
             (Msg::HistoryMaskReview, 2),
             (Msg::HistoryMaskRegions, 1),
             (Msg::HistoryMaskPreview, 3),
+            (Msg::HistoryTranslateTitle, 1),
+            (Msg::HistoryTranslatePage, 3),
+            (Msg::HistoryTranslateCopyRow, 1),
+            (Msg::HistoryTranslateCopiedRow, 1),
+            (Msg::HistoryTranslateInvalid, 2),
+            (Msg::HistoryTranslateDuplicate, 1),
+            (Msg::HistoryTranslateFull, 1),
             (Msg::HistoryLongInvalid, 1),
             (Msg::HistoryLongSuggestion, 1),
             (Msg::TemplateNoSpace, 1),

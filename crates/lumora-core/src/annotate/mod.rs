@@ -23,8 +23,8 @@ pub mod shape;
 pub mod style;
 pub mod template;
 
-pub use document::{Annotation, AnnotationId, Command, Document};
-pub use editor::{Editor, Effect, Input, Key, Tool, ToolOptions};
+pub use document::{Annotation, AnnotationId, Command, Document, LayerState};
+pub use editor::{Editor, Effect, Input, Key, LayerAction, LayerError, Tool, ToolOptions};
 pub use render::RenderOp;
 pub use shape::{EditHandle, RedactMode, Shape};
 pub use style::{ArrowHeads, Dash, Fill, StrokeWidth, Style, OPACITY_MAX, OPACITY_MIN, PALETTE};

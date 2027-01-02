@@ -242,6 +242,11 @@ pub fn apply_opacity(ops: &mut [RenderOp], alpha: f64) {
 /// Replace the previous layer, including when the new shape draws nothing.
 pub(super) fn render_into(a: &Annotation, canvas: Rect, step: Option<u32>, ops: &mut Vec<RenderOp>) {
     ops.clear();
+    // Live CALayers retain an empty slot for a hidden item. Flattened
+    // exports can skip that slot entirely without changing z-order.
+    if a.layer.hidden {
+        return;
+    }
     let style = &a.style;
     let w = style.width.points();
     match &a.shape {
@@ -370,7 +375,7 @@ mod tests {
     use crate::geometry::Size;
 
     fn ann(shape: Shape) -> Annotation {
-        Annotation { id: 1, shape, style: Style::new(PALETTE[3], StrokeWidth::Medium) }
+        Annotation { layer: Default::default(), id: 1, shape, style: Style::new(PALETTE[3], StrokeWidth::Medium) }
     }
 
     const CANVAS: Rect = Rect::new(0.0, 0.0, 400.0, 300.0);

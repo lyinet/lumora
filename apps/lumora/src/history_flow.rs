@@ -41,6 +41,7 @@ mod mask;
 mod notes;
 mod ocr_entities;
 mod ocr_replace;
+mod ocr_translation;
 mod retention;
 mod trash;
 
@@ -705,6 +706,7 @@ impl App {
             HistoryAction::StitchScreenshots(selection) => self.history_stitch(selection),
             HistoryAction::MaskScreenshots(selection) => self.history_mask(selection),
             HistoryAction::ReviewOcrWords(path) => self.history_review_ocr(path),
+            HistoryAction::TranslateOcr(path) => self.history_translate_ocr(path),
             HistoryAction::ReviewOcrTable(path) => self.history_table(path),
             HistoryAction::FindNearDuplicates => self.history_find_duplicates(true),
             HistoryAction::ExtractEntities(checked) => self.history_entities(checked),

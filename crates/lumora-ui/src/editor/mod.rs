@@ -30,6 +30,7 @@
 
 mod beautify_panel;
 mod composite;
+mod layer_manager;
 mod layers;
 mod render;
 pub mod template_import;
@@ -954,6 +955,11 @@ impl State {
                     drop(ed);
                     this.copy();
                     Effect::None
+                }
+                ToolbarAction::Layers => {
+                    drop(ed);
+                    layer_manager::show(this);
+                    return;
                 }
                 ToolbarAction::Versions => {
                     let revision = ed.document().revision();

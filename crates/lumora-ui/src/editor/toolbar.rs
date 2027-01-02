@@ -75,6 +75,7 @@ pub enum ToolbarAction {
     Copy,
     Save,
     Versions,
+    Layers,
     /// Show / hide the beautify panel.
     Beautify,
     /// Open the AI writing menu.
@@ -115,7 +116,7 @@ fn as_view<T: AsRef<NSView> + ?Sized>(v: &T) -> Retained<NSView> {
 
 pub type ToolbarHandler = Rc<dyn Fn(ToolbarAction)>;
 
-fn tool_tip(t: Tool) -> Msg {
+pub(super) fn tool_tip(t: Tool) -> Msg {
     match t {
         Tool::Select => Msg::ToolSelect,
         Tool::Arrow => Msg::ToolArrow,
@@ -529,6 +530,7 @@ impl Toolbar {
             b
         };
         let _save = trailing("square.and.arrow.down", Msg::SaveImage, ToolbarAction::Save, &mut targets);
+        let _layers = trailing("square.3.layers.3d", Msg::LayersTitle, ToolbarAction::Layers, &mut targets);
         let _versions = trailing("clock.arrow.circlepath", Msg::VersionsTitle, ToolbarAction::Versions, &mut targets);
         let _copy = trailing("doc.on.doc", Msg::CopyImage, ToolbarAction::Copy, &mut targets);
         right.set(right.get() - 8.0);

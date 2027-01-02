@@ -278,6 +278,7 @@ pub enum HistoryAction {
     MaskScreenshots(Option<lumora_core::history::mask::Selection>),
     ReviewOcrWords(Option<std::path::PathBuf>),
     ReviewOcrTable(Option<std::path::PathBuf>),
+    TranslateOcr(Option<std::path::PathBuf>),
     FindNearDuplicates,
     ExtractEntities(Option<lumora_core::history::CheckedOcr>),
     ReplaceCheckedOcr(Option<lumora_core::history::CheckedOcr>),

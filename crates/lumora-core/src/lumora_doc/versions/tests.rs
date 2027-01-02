@@ -179,3 +179,44 @@ fn malformed_older_version_cannot_be_restored_or_break_sequence_validation() {
     doc.header.versions.as_mut().unwrap().number = 0;
     assert!(matches!(LumoraDoc::decode(&doc.encode()), Err(DocError::Invalid(_))));
 }
+
+#[test]
+fn layer_metadata_reopens_restores_and_resaves_without_changing_original_or_legacy_defaults() {
+    use crate::annotate::{LayerAction::*, LayerState};
+    let f = Case::new();
+    let d = drawing();
+    let old = snapshot(&d);
+    assert!(!serde_json::to_string(&old.header).unwrap().contains("\"layer\""));
+    let legacy = LumoraDoc::decode(&old.encode()).unwrap().to_document().unwrap();
+    assert!(legacy.items().iter().all(|a| a.layer == LayerState::default()));
+    old.save_versioned(&f.0, 10).unwrap();
+    let (a, b, c) = (d.items()[0].id, d.items()[1].id, d.items()[2].id);
+    let mut editor = Editor::with_document(legacy);
+    for change in [Raise(a), Rename(a, "Ink · 画笔".into()), Visible(b, false), Locked(c, true)] {
+        assert_eq!(editor.edit_layer(change), Ok(Effect::Redraw));
+    }
+    snapshot(editor.document()).save_versioned(&f.0, 11).unwrap();
+    let saved = crate::lumora_doc::read(&f.0).unwrap();
+    assert_eq!(saved.png, PNG);
+    let reopened = saved.to_document().unwrap();
+    assert_eq!(reopened.items(), editor.document().items());
+    assert_eq!(reopened.render_all(), editor.document().render_all());
+    assert_eq!(reopened.get(a).unwrap().layer.name, "Ink · 画笔");
+    assert_eq!(reopened.items()[0].id, b);
+    let versions = f.versions();
+    let current = &versions.entries()[0];
+    assert_eq!((current.layers(), current.hidden_layers(), current.locked_layers()), (3, 1, 1));
+    let mut editor = Editor::with_document(reopened.clone());
+    assert_eq!(editor.restore_version(&versions.document(1).unwrap()), Effect::Redraw);
+    assert_eq!(editor.document().items(), d.items());
+    editor.undo();
+    assert_eq!(editor.document().items(), reopened.items());
+    editor.redo();
+    snapshot(editor.document()).save_versioned(&f.0, 12).unwrap();
+    let list = f.versions();
+    assert_eq!(list.document(1).unwrap().items(), reopened.items());
+    assert_eq!(list.document(0).unwrap().items(), d.items());
+    let mut invalid = saved;
+    invalid.header.annotations[0].layer.name = "broken\nlabel".into();
+    assert!(invalid.to_document().is_err());
+}
