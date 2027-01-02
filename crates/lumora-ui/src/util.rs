@@ -617,6 +617,22 @@ pub const KEY_ESCAPE: u16 = 53;
 // Open panel and alerts
 // ---------------------------------------------------------------------------
 
+/// Choose one existing or newly created folder for a history export.
+pub fn choose_export_directory(mtm: MainThreadMarker, message: &str, prompt: &str) -> Option<std::path::PathBuf> {
+    objc2_app_kit::NSApplication::sharedApplication(mtm).activate();
+    let panel = objc2_app_kit::NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseDirectories(true);
+    panel.setCanChooseFiles(false);
+    panel.setAllowsMultipleSelection(false);
+    panel.setCanCreateDirectories(true);
+    panel.setPrompt(Some(&NSString::from_str(prompt)));
+    panel.setMessage(Some(&NSString::from_str(message)));
+    if panel.runModal() != objc2_app_kit::NSModalResponseOK {
+        return None;
+    }
+    panel.URL().and_then(|url| url.path()).map(|path| std::path::PathBuf::from(path.to_string()))
+}
+
 /// Run a modal open panel for files with `extension` (several may be
 /// chosen). Activates the app first so the panel comes to the front of a
 /// menu-bar app. Returns the chosen paths (empty when cancelled).

@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::{classify, FileClass, HistoryIndex, HistoryItem, ItemKind, SourceFile};
+use super::{classify, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, SourceFile};
 use crate::lumora_doc::doc_path_for;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -123,7 +123,14 @@ impl Member {
 
     fn current(&self, index: &HistoryIndex, owners: &HashMap<PathBuf, usize>, deleting: bool) -> bool {
         let Some(now) = index.get(&self.item.path) else { return false };
-        (!deleting || !protected(now)) && unique(now, owners) && Files::read(now) == Some(self.files)
+        (!deleting
+            || (!protected(now)
+                && now.details == self.item.details
+                && now.annotation_template == self.item.annotation_template))
+            && !now.archived
+            && now.created_at == self.item.created_at
+            && unique(now, owners)
+            && Files::read(now) == Some(self.files)
     }
 
     fn identical(&self, other: &Self) -> bool {
@@ -183,7 +190,7 @@ impl Text {
     }
 }
 
-/// The first choice is protected if possible, then newest, then lexical path.
+/// Protected rows appear first in the review. Newest is independent of protection.
 pub struct Group {
     members: Vec<Member>,
     similar: bool,
@@ -203,6 +210,16 @@ impl Group {
         self.members.iter().filter(|m| m.protected()).count()
     }
 
+    /// Groups are nonempty. Break timestamp ties by the same path order as History.
+    pub fn newest_index(&self) -> usize {
+        self.members
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| a.item.cmp_newest_first(&b.item))
+            .expect("a duplicate group has at least two members")
+            .0
+    }
+
     fn size(&self) -> u64 {
         self.members[0].item.size_bytes
     }
@@ -213,6 +230,7 @@ pub fn find(items: &[HistoryItem]) -> Vec<Group> {
     let counts = owners(items);
     let mut rows: Vec<_> = items
         .iter()
+        .filter(|item| !item.archived)
         .filter_map(|item| {
             let files = Files::read(item)?;
             unique(item, &counts).then(|| Member { item: item.clone(), files, contents: None })
@@ -220,15 +238,32 @@ pub fn find(items: &[HistoryItem]) -> Vec<Group> {
         .collect();
     rows.sort_by(|a, b| b.item.size_bytes.cmp(&a.item.size_bytes).then_with(|| a.item.cmp_newest_first(&b.item)));
 
-    // Join exact copies first, even if OCR has finished for only one copy.
+    // Hash only repeated sizes. Verify each hash match byte for byte, including
+    // when OCR has finished for only one copy. Retain the discovery digest for
+    // the later confirmation check, never replace it with a newer observation.
     let mut exact: Vec<Group> = Vec::new();
-    for row in rows {
-        let mut same_size = exact.iter_mut().rev().take_while(|g| g.size() == row.item.size_bytes);
-        if let Some(group) = same_size.find(|g| row.identical(&g.members[0])) {
-            group.members.push(row);
-        } else {
-            exact.push(Group { members: vec![row], similar: false });
+    let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut size = None;
+    let mut rows = rows.into_iter().peekable();
+    while let Some(mut row) = rows.next() {
+        let len = row.item.size_bytes;
+        if size != Some(len) {
+            buckets.clear();
+            size = Some(len);
+            if !rows.peek().is_some_and(|next| next.item.size_bytes == len) {
+                exact.push(Group { members: vec![row], similar: false });
+                continue;
+            }
         }
+        let Some(contents) = Contents::read(&row.item, row.files) else { continue };
+        row.contents = Some(contents);
+        let bucket = buckets.entry(contents.image).or_default();
+        if let Some(&i) = bucket.iter().find(|&&i| row.identical(&exact[i].members[0])) {
+            exact[i].members.push(row);
+            continue;
+        }
+        bucket.push(exact.len());
+        exact.push(Group { members: vec![row], similar: false });
     }
 
     // Compare against every distinct content in a group. A≈B and B≈C must
@@ -254,9 +289,11 @@ pub fn find(items: &[HistoryItem]) -> Vec<Group> {
         .into_iter()
         .filter(|(g, _)| g.members.len() > 1)
         .map(|(mut g, _)| {
-            // Only read contents for actual matches, before showing the group.
+            // Unique sizes only need checksums if they made a similar group.
             g.members.retain_mut(|m| {
-                m.contents = Contents::read(&m.item, m.files);
+                if m.contents.is_none() {
+                    m.contents = Contents::read(&m.item, m.files);
+                }
                 m.contents.is_some()
             });
             g.members.sort_by(|a, b| b.protected().cmp(&a.protected()).then_with(|| a.item.cmp_newest_first(&b.item)));
@@ -306,6 +343,7 @@ impl Plan {
     pub fn apply(self, index: &mut HistoryIndex, mut trash: impl FnMut(&Path) -> bool) -> Report {
         let counts = owners(&index.items);
         let mut moved = Vec::new();
+        let mut partial = Vec::new();
         let mut failures = Vec::new();
         for (keeper, targets) in self.groups {
             for target in targets {
@@ -320,11 +358,13 @@ impl Plan {
                 } else if !trash(&target.item.path) {
                     failures.push(Failure::Trash(target.item.path));
                 } else {
-                    if let Some(doc) = target.item.document {
+                    if let Some(doc) = target.item.document.as_ref() {
                         // The system may run other work while trashing the PNG.
-                        let current = target.files.document.and_then(|id| checksum(&doc, id));
-                        if current.is_none() || current != target.contents.and_then(|c| c.document) || !trash(&doc) {
-                            failures.push(Failure::Document(doc));
+                        let current = target.files.document.and_then(|id| checksum(doc, id));
+                        let unchanged = current.is_some() && current == target.contents.and_then(|c| c.document);
+                        if !unchanged || !trash(doc) {
+                            failures.push(Failure::Document(doc.clone()));
+                            partial.push((target, unchanged));
                             continue;
                         }
                     }
@@ -333,6 +373,24 @@ impl Plan {
             }
         }
         index.remove_many(&moved);
+        // The PNG is already in Trash even if its sibling could not be moved.
+        // Reindex a surviving regular document immediately, without rebinding
+        // the old PNG's OCR or attaching its note to a replacement document.
+        for (target, unchanged) in partial {
+            index.remove(&target.item.path);
+            let doc = target.item.document.as_ref().unwrap();
+            let Some(meta) = fs::symlink_metadata(doc).ok().and_then(|m| FileMeta::from_metadata(&m)) else {
+                continue;
+            };
+            let mut orphan = HistoryItem::new(doc.clone(), ItemKind::Document, meta);
+            if unchanged
+                && orphan.file_identity == target.files.document
+                && target.files.document.and_then(|id| checksum(doc, id)) == target.contents.and_then(|c| c.document)
+            {
+                orphan.inherit_from_counterpart(&target.item);
+            }
+            index.upsert(orphan);
+        }
         Report { moved: moved.len(), failures }
     }
 }
@@ -349,6 +407,13 @@ pub enum Failure {
 pub struct Report {
     pub moved: usize,
     pub failures: Vec<Failure>,
+}
+
+impl Report {
+    /// A lone partial move also needs a revision bump and an index save.
+    pub fn index_changed(&self) -> bool {
+        self.moved != 0 || self.failures.iter().any(|f| matches!(f, Failure::Document(_)))
+    }
 }
 
 #[cfg(test)]

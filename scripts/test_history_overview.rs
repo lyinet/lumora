@@ -148,10 +148,14 @@ enum UiEvent {
 }
 #[derive(Default)]
 struct Tile {
+    snippet: RefCell<Option<history::SearchSnippet>>,
     check: Control,
     notifications: Cell<usize>,
 }
 impl Tile {
+    fn sync_snippet(&self, hit: Option<history::SearchSnippet>) {
+        self.snippet.replace(hit);
+    }
     fn sync_selection(&self, _: Language, selected: bool, make: impl FnOnce() -> NSString) {
         self.check.setState(if selected { NSControlStateValueOn } else { NSControlStateValueOff });
         self.check.label.replace(make().0);
@@ -253,10 +257,11 @@ impl State {
         self.focus.set(focus);
         self.update_selection_controls(&self.search.borrow());
         self.update_result_status(&self.search.borrow());
+        self.sync_snippets(&self.search.borrow());
     }
     fn emit(&self, action: HistoryAction) {
         match action {
-            HistoryAction::AnnotateWith(..) | HistoryAction::AnnotationHint(_) => {
+            HistoryAction::AnnotateWith(..) | HistoryAction::AnnotationHint(_) | HistoryAction::ApplyTemplates(..) => {
                 self.preset_event.replace(Some(action));
             }
             HistoryAction::CopyOverview(counts, lang) => {
@@ -280,6 +285,11 @@ impl State {
             HistoryAction::CopyOcrMarkdown(..) => *self.ocr_event.borrow_mut() = Some(action),
             HistoryAction::ExportOcrMarkdown(rows) => *self.ocr_export.borrow_mut() = Some(rows),
             HistoryAction::ExportSelectedCsv(..)
+            | HistoryAction::ArchiveRules
+            | HistoryAction::RestoreArchived(..)
+            | HistoryAction::BackupIndex
+            | HistoryAction::RestoreIndex
+            | HistoryAction::ExportPackage(..)
             | HistoryAction::ExportSelectedJson(..)
             | HistoryAction::ExportSelectedMarkdown(..)
             | HistoryAction::ExportSelectedTsv(..) => *self.list_export.borrow_mut() = Some(action),
@@ -1391,6 +1401,8 @@ struct History {
     index: SharedIndex,
     snapshot_revision: u64,
     pending_preferences: usize,
+    cleanup_running: bool,
+    refresh_running: bool,
     favorite_request: u64,
     favorite_hint_after: u64,
     batch_tag_request: u64,
@@ -1416,6 +1428,7 @@ fn with_index<R>(shared: &SharedIndex, _: &Path, f: impl FnOnce(&mut HistoryInde
 }
 #[derive(Default)]
 struct App {
+    settings_path: Option<PathBuf>,
     editors: RefCell<std::collections::HashMap<u64, MockEditorWindow>>,
     opened: RefCell<Vec<(PathBuf, bool)>>,
     home: PathBuf,
@@ -1458,10 +1471,15 @@ thread_local! {
 }
 impl Settings {
     fn save_folder(&self, _: &Path) -> PathBuf {
-        "virtual".into()
+        MOCK_FOLDER.with(|p| p.borrow().clone()).unwrap_or_else(|| "virtual".into())
     }
 }
 mod lumora_ui {
+    pub mod history_window {
+        pub use super::super::mock_archive as archive;
+        pub use super::super::mock_backup as backup;
+        pub use super::super::mock_batch_templates as batch_templates;
+    }
     pub mod quick_access {
         pub fn open_file(_: &std::path::Path) {
             panic!("a preset cannot open a recording");
@@ -1474,6 +1492,15 @@ mod lumora_ui {
     }
     pub mod util {
         use std::path::{Path, PathBuf};
+        pub fn choose_file_with_extensions(_: (), extensions: &[&str]) -> Option<PathBuf> {
+            assert_eq!(extensions, ["lumorabackup"]);
+            super::super::SAVE_TO.with(|p| p.take())
+        }
+        pub fn choose_export_directory(_: (), message: &str, prompt: &str) -> Option<PathBuf> {
+            super::super::SAVE_PANELS
+                .with(|log| log.borrow_mut().push((PathBuf::new(), message.into(), prompt.into())));
+            super::super::SAVE_TO.with(|path| path.take())
+        }
         pub fn choose_save_path(_: (), dir: &Path, name: &str, ext: &str) -> Option<PathBuf> {
             if ext == "md" && name == super::super::tr(super::super::Msg::HistoryOcrDefaultName) {
                 return Some(dir.join("history.md"));
@@ -4370,5 +4397,40 @@ fn history_sort_queued_checked_copies_never_replace_a_newer_clipboard() {
             assert_eq!(lumora_capture::clipboard::change_count(), 1);
         }
         assert_eq!(WRITES.with(|w| w.take()), ["newer clipboard"]);
+    }
+}
+
+#[test]
+fn history_keyword_search_boolean_snippets_refresh_without_replacing_tiles() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let s = window(HistoryTimeRange::All, &[]);
+        let w = HistoryWindow { state: s.clone() };
+        s.tiles.borrow_mut().push(Tile::default());
+        let mut data = rows(&[MIDNIGHT - 1, MIDNIGHT - 2]);
+        data[0].ocr_text = Some("🙂图 Alpha Beta".into());
+        data[1].details.note = "Gamma".into();
+        w.set_snapshot(Rc::new(data.clone()), 0, 0);
+        s.update_query("alpha OR gamma");
+        assert_status(&s, 0, [2, 0, 1, 1]);
+        let first = || s.tiles.borrow()[0].snippet.borrow().clone().unwrap();
+        assert_eq!(history_labels::highlight_ranges(&first()).collect::<Vec<_>>(), [(4, 5)]);
+        s.update_query("alpha AND beta OR gamma");
+        assert_eq!(history_labels::highlight_ranges(&first()).collect::<Vec<_>>(), [(4, 5), (10, 4)]);
+        s.update_text_filter(HistorySearch::set_text_only, true);
+        assert_eq!(s.search.borrow().len(), 1);
+        s.update_query("alpha");
+        let grid = s.grid_revision.get();
+        s.update_query("alpha beta");
+        assert_eq!(grid, s.grid_revision.get());
+        assert_eq!(first().highlights.len(), 2);
+        data[0].ocr_text = Some("Beta then Alpha".into());
+        w.set_snapshot(Rc::new(data), 0, 0);
+        assert_eq!(first().text, "Beta then Alpha");
+        s.update_query("absent OR missing");
+        assert_eq!(s.empty_title.stringValue(), tr(Msg::HistoryNoMatches));
+        assert_eq!(s.empty_detail.stringValue(), tr(Msg::HistorySearchEmptyHelp));
+        s.show_all_captures();
+        assert!(s.tiles.borrow()[0].snippet.borrow().is_none());
     }
 }

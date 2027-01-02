@@ -264,6 +264,10 @@ pub enum HistoryAction {
     Reopen(std::path::PathBuf),
     /// One explicitly checked capture, independent of the user's default style.
     AnnotateWith(std::path::PathBuf, lumora_core::annotate::template::AnnotationTemplate),
+    ApplyTemplates(
+        lumora_core::history::annotation::CheckedAnnotations,
+        Option<lumora_core::annotate::AnnotationTemplate>,
+    ),
     AnnotationHint(lumora_core::i18n::Msg),
     Copy(std::path::PathBuf),
     CopyText(std::path::PathBuf, isize),
@@ -346,6 +350,13 @@ pub enum HistoryAction {
     ExportSelectedMarkdown(lumora_core::history::SelectedOcrList, lumora_core::i18n::Language),
     /// Checked rows in display order with the shared TSV clipboard schema.
     ExportSelectedTsv(lumora_core::history::SelectedOcrList),
+    /// Original screenshots and their indexed text and display metadata.
+    ExportPackage(lumora_core::export::ScreenshotPackage),
+    /// Whole-library operations, independent of the current filters and selection.
+    BackupIndex,
+    RestoreIndex,
+    ArchiveRules,
+    RestoreArchived(lumora_core::history::ArchivePlan),
     /// Move several selected items to the Trash (the app confirms first).
     DeleteMany(Vec<std::path::PathBuf>),
     /// Open the trim / GIF window (recordings).

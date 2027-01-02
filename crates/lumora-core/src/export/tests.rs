@@ -56,6 +56,128 @@ fn drain(queue: &mut ExportQueue) {
     assert_eq!(done, queue.saved() + queue.cancelled() + queue.failed().len());
 }
 
+fn package_shot(d: &Scratch, name: &str, data: &[u8]) -> HistoryItem {
+    let path = d.source(name, data).path;
+    let meta = FileMeta::of(&path).unwrap();
+    HistoryItem::new(path, ItemKind::Screenshot, meta)
+}
+
+fn package_selection(items: Vec<HistoryItem>) -> ScreenshotPackage {
+    let mut search = HistorySearch::new(Rc::new(items), Filter::All, "");
+    search.set_all_selected(true);
+    search.screenshot_package()
+}
+
+#[test]
+fn package_writes_independent_files_full_ocr_and_relative_manifest_without_clobbering() {
+    let d = Scratch::new();
+    let mut first = package_shot(&d, "first/截图.png", b"first bytes");
+    first.details.title = "../custom/title".into();
+    first.details.note = "note with \n\"quotes\" and 繁體".into();
+    first.ocr_text = Some("全文\t\r\nOCR".repeat(400));
+    first.document = Some(d.0.join("first/截图.lumora"));
+    first.tags.insert("not exported".into());
+    let second = package_shot(&d, "second/截图.png", b"second bytes");
+    let mut movie = second.clone();
+    movie.kind = ItemKind::Recording;
+    movie.path = d.0.join("other.mov");
+    let mut doc = second.clone();
+    doc.kind = ItemKind::Document;
+    doc.path = first.document.clone().unwrap();
+    let package = package_selection(vec![first.clone(), first.clone(), movie, second, doc]);
+    assert_eq!((package.item_count(), package.skipped()), (2, 2));
+    let debug = format!("{package:?}");
+    for private in ["截图", "custom", "note", "全文", "first"] {
+        assert!(!debug.contains(private));
+    }
+    fs::write(d.out().join("Lumora"), "occupied").unwrap();
+    fs::create_dir(d.out().join("Lumora (2)")).unwrap();
+    let report = package.clone().write(&d.out()).unwrap();
+    assert_eq!(
+        report,
+        PackageReport { folder: "Lumora (3)".into(), saved: 2, skipped: 2, renamed: 1, without_text: 1 }
+    );
+    assert_eq!(package.write(&d.out()).unwrap().folder, "Lumora (4)");
+    assert_eq!(fs::read(d.out().join("Lumora")).unwrap(), b"occupied");
+    let folder = d.out().join(report.folder);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 5);
+    fs::write(&first.path, b"changed after export").unwrap();
+    assert_eq!(fs::read(folder.join("截图.png")).unwrap(), b"first bytes");
+    assert_eq!(fs::read(folder.join("截图 (2).png")).unwrap(), b"second bytes");
+    let raw = fs::read_to_string(folder.join("manifest.json")).unwrap();
+    assert!(!raw.contains(&*d.0.to_string_lossy()) && !raw.contains("not exported") && !raw.contains("lumora_doc"));
+    let manifest: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(manifest.as_array().unwrap().len(), 2);
+    assert_eq!(manifest[0]["file_name"], "截图.png");
+    assert_eq!(manifest[0]["text_file"], "截图.txt");
+    assert_eq!(manifest[0]["title"], first.details.title);
+    assert_eq!(manifest[0]["note"], first.details.note);
+    assert_eq!(manifest[0]["created_at"], first.created_at);
+    assert_eq!(manifest[0]["ocr_text"], first.ocr_text.as_deref().unwrap());
+    assert_eq!(fs::read_to_string(folder.join("截图.txt")).unwrap(), first.ocr_text.unwrap());
+    assert_eq!(manifest[1]["title"], "截图.png");
+    assert_eq!(manifest[1]["note"], "");
+    assert_eq!(manifest[1]["file_name"], "截图 (2).png");
+    assert_eq!(manifest[1]["text_file"], "截图 (2).txt");
+    assert_eq!(manifest[1]["ocr_text"], Value::Null);
+    assert!(fs::read(folder.join("截图 (2).txt")).unwrap().is_empty());
+}
+
+#[test]
+fn package_distinguishes_empty_unsupported_and_invalid_destination() {
+    let d = Scratch::new();
+    assert_eq!(package_selection(vec![]).write(&d.out()), Err(PackageError::Empty));
+    let shot = package_shot(&d, "saved.png", b"data");
+    let mut doc = shot.clone();
+    doc.path = d.0.join("saved.lumora");
+    doc.kind = ItemKind::Document;
+    assert_eq!(package_selection(vec![doc]).write(&d.out()), Err(PackageError::NoScreenshots));
+    assert_eq!(package_selection(vec![shot.clone()]).write(&shot.path), Err(PackageError::Destination));
+    assert_eq!(fs::read(&shot.path).unwrap(), b"data");
+    assert_eq!(d.outputs(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn package_rejects_identical_timestamp_replacement_and_rolls_back_earlier_files() {
+    let d = Scratch::new();
+    let first = package_shot(&d, "valid.png", b"first");
+    let mut second = package_shot(&d, "stale.png", b"old");
+    second.ocr_text = Some("original text".into());
+    let package = package_selection(vec![first.clone(), second.clone()]);
+    let stamp = fs::metadata(&second.path).unwrap().modified().unwrap();
+    let replacement = d.0.join("new.png");
+    fs::write(&replacement, b"new").unwrap();
+    fs::File::options().write(true).open(&replacement).unwrap().set_modified(stamp).unwrap();
+    fs::rename(&replacement, &second.path).unwrap();
+    assert_eq!(package.clone().write(&d.out()), Err(PackageError::Source));
+    assert_eq!(d.outputs(), 0);
+    fs::remove_file(&second.path).unwrap();
+    assert_eq!(package.clone().write(&d.out()), Err(PackageError::Source));
+    std::os::unix::fs::symlink(&first.path, &second.path).unwrap();
+    assert_eq!(package.write(&d.out()), Err(PackageError::Source));
+    assert_eq!(fs::read(first.path).unwrap(), b"first");
+    assert_eq!(d.outputs(), 0);
+}
+
+#[test]
+fn package_manifest_tracks_collision_of_text_names_and_empty_ocr() {
+    let d = Scratch::new();
+    let mut one = package_shot(&d, "A/n.png", b"one");
+    one.ocr_text = Some(String::new());
+    let mut two = package_shot(&d, "B/n.PNG", b"two");
+    two.ocr_text = Some("two".into());
+    let report = package_selection(vec![one, two]).write(&d.out()).unwrap();
+    assert_eq!(report.renamed, 1);
+    let folder = d.out().join(report.folder);
+    let rows: Value = serde_json::from_slice(&fs::read(folder.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(rows[0]["ocr_text"], "");
+    assert_eq!(rows[0]["text_file"], "n.txt");
+    assert_eq!(rows[1]["text_file"], "n (2).txt");
+    assert_eq!(fs::read(folder.join("n (2).txt")).unwrap(), b"two");
+    assert!(fs::read(folder.join("n.txt")).unwrap().is_empty());
+}
+
 #[test]
 fn selection_is_ordered_unique_and_never_exports_sidecars_or_documents() {
     let item = |name: &str, kind| HistoryItem::new(name.into(), kind, FileMeta { len: 7, modified: 2, created: 1 });

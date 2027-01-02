@@ -32,6 +32,8 @@ use objc2_core_graphics::CGImage;
 use crate::app::{on_main, App, CaptureRecord, Editable, Notice};
 use crate::system;
 
+mod archive;
+mod backup;
 mod duplicates;
 mod retention;
 mod trash;
@@ -183,6 +185,7 @@ pub struct HistoryState {
     pending_ocr_export: Option<u64>,
     refresh_running: bool,
     refresh_again: bool,
+    archive_on_open: bool,
     cleanup_running: bool,
     pending_preferences: usize,
     /// Only actual star edits supersede earlier snapshots.
@@ -351,6 +354,7 @@ impl App {
         window.set_saved_filters(self.settings.borrow().history_filters.clone());
         window.set_ocr_export_busy(self.history.borrow().pending_ocr_export.is_some());
         self.history.borrow_mut().window = Some(window);
+        self.history.borrow_mut().archive_on_open = true;
         self.refresh_history();
     }
 
@@ -394,13 +398,14 @@ impl App {
                 .into_iter()
                 .filter_map(|p| lumora_capture::recorder::video_dimensions(&p).map(|d| (p, d)))
                 .collect();
-            let snapshot = with_index(&shared, &path, |idx, _| {
+            let ((items, archive_rules), revision) = with_index(&shared, &path, |idx, _| {
                 let mut changed = false;
                 for (p, (w, h)) in &dims {
                     changed |= idx.set_dimensions(p, *w, *h);
                 }
-                (idx.items.clone(), changed)
+                ((idx.items.clone(), idx.archive_rules.clone()), changed)
             });
+            let snapshot = (items, revision);
             let live: HashSet<String> = snapshot.0.iter().map(HistoryItem::thumb_key).collect();
             let pruned = history::prune_thumbnails(&thumbs_dir, &live);
             if pruned > 0 {
@@ -415,6 +420,11 @@ impl App {
                 app.history_loaded(snapshot);
                 if again {
                     app.refresh_history();
+                } else {
+                    let review = std::mem::take(&mut app.history.borrow_mut().archive_on_open);
+                    if review {
+                        app.review_archive(archive_rules, true);
+                    }
                 }
             });
         });
@@ -664,6 +674,7 @@ impl App {
             HistoryAction::NeedThumbnails(reqs) => self.history_thumbnails(reqs),
             HistoryAction::Reopen(path) => self.history_reopen(&path, None),
             HistoryAction::AnnotateWith(path, template) => self.history_reopen(&path, Some(template)),
+            HistoryAction::ApplyTemplates(targets, initial) => self.history_apply_templates(targets, initial),
             HistoryAction::AnnotationHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::Copy(path) => self.history_copy(&path),
             HistoryAction::CopyText(path, clipboard) => self.history_copy_text(&path, clipboard),
@@ -766,6 +777,11 @@ impl App {
                 self.history_export_selected(list, ListExport::MARKDOWN, lang)
             }
             HistoryAction::ExportSelectedTsv(list) => self.history_export_selected(list, ListExport::TSV, language()),
+            HistoryAction::ExportPackage(package) => self.history_export_package(package),
+            HistoryAction::BackupIndex => self.history_index_transfer(false),
+            HistoryAction::RestoreIndex => self.history_index_transfer(true),
+            HistoryAction::ArchiveRules => self.history_archive_rules(),
+            HistoryAction::RestoreArchived(plan) => self.history_restore_archived(plan),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
             HistoryAction::Trim(path) => {
                 if self.history_check_exists(&path) {
@@ -1079,6 +1095,58 @@ impl App {
         });
     }
 
+    fn history_export_package(&self, package: lumora_core::export::ScreenshotPackage) {
+        use lumora_core::export::PackageError;
+        if package.item_count() == 0 {
+            let reason =
+                if package.skipped() == 0 { Msg::HistoryPackageEmpty } else { Msg::HistoryPackageNoScreenshots };
+            self.notify(Notice::Warning(reason), None);
+            return;
+        }
+        // A previous title/note edit may still be queued. Do not export the
+        // old details, or borrow the history state across the modal loop.
+        if self.history.borrow().pending_preferences != 0 {
+            self.notify(Notice::Warning(Msg::HistoryPackagePending), None);
+            return;
+        }
+        let Some(request) = self.history.borrow_mut().begin_ocr_export() else {
+            self.notify(Notice::Warning(Msg::HistoryPackageBusy), None);
+            return;
+        };
+        let message = trf(Msg::HistoryPackageChoose, &[&package.item_count(), &package.skipped()]);
+        let Some(folder) = lumora_ui::util::choose_export_directory(self.mtm, &message, tr(Msg::ExportPrompt)) else {
+            self.history.borrow_mut().finish_ocr_export(request);
+            return;
+        };
+        utility().exec_async(move || {
+            let result = package.write(&folder);
+            on_main(move |app| {
+                if !app.history.borrow_mut().finish_ocr_export(request) {
+                    return;
+                }
+                match result {
+                    Ok(report) => {
+                        let detail = trf(
+                            Msg::HistoryPackageSummary,
+                            &[&report.folder, &report.saved, &report.renamed, &report.without_text, &report.skipped],
+                        );
+                        app.notify(Notice::Success(Msg::HistoryPackageSaved), Some(detail));
+                    }
+                    Err(error) => {
+                        let msg = match error {
+                            PackageError::Empty => Msg::HistoryPackageEmpty,
+                            PackageError::NoScreenshots => Msg::HistoryPackageNoScreenshots,
+                            PackageError::Source => Msg::HistoryPackageSource,
+                            PackageError::Destination => Msg::HistoryPackageDestination,
+                            PackageError::Incomplete => Msg::HistoryPackageIncomplete,
+                        };
+                        app.notify(Notice::Error(msg), None);
+                    }
+                }
+            });
+        });
+    }
+
     fn history_export_selected(&self, list: history::SelectedOcrList, format: ListExport, lang: Language) {
         if list.item_count() == 0 {
             let reason = if list.no_matches() { format.no_matches } else { format.unchecked };
@@ -1214,6 +1282,90 @@ impl App {
         });
     }
 
+    fn history_apply_templates(
+        self: &Rc<Self>,
+        targets: history::annotation::CheckedAnnotations,
+        initial: Option<AnnotationTemplate>,
+    ) {
+        use lumora_core::annotate::template::{TemplateLibrary, TEMPLATE_FILE};
+        use lumora_ui::history_window::batch_templates;
+        if targets.eligible() == 0 {
+            let reason = if targets.is_empty() { Msg::HistoryAnnotateOne } else { Msg::HistoryAnnotateRecording };
+            self.notify(Notice::Warning(reason), None);
+            return;
+        }
+        let generation = {
+            let h = self.history.borrow();
+            if h.window.is_none() {
+                return;
+            }
+            if h.pending_preferences != 0 {
+                drop(h);
+                self.notify(Notice::Warning(Msg::HistoryBatchPending), None);
+                return;
+            }
+            h.generation.load(Ordering::SeqCst)
+        };
+        let library = self
+            .settings_path
+            .as_ref()
+            .map(|path| TemplateLibrary::load(&path.with_file_name(TEMPLATE_FILE), tr(Msg::TemplateMine)))
+            .transpose();
+        let library = match library {
+            Ok(saved) => saved.unwrap_or_default(),
+            Err(_) => {
+                self.notify(Notice::Warning(Msg::HistoryBatchLibraryFailed), None);
+                TemplateLibrary::default()
+            }
+        };
+        let Some(style) = batch_templates::choose(self.mtm, &targets, initial, &library) else { return };
+        let shared = {
+            let mut h = self.history.borrow_mut();
+            if h.window.is_none() || h.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            if h.pending_preferences != 0 {
+                drop(h);
+                self.notify(Notice::Warning(Msg::HistoryBatchPending), None);
+                return;
+            }
+            h.pending_preferences += 1;
+            h.index.clone()
+        };
+        let path = self.history_index_path();
+        preference_queue().exec_async(move || {
+            let (report, snapshot) = {
+                let mut state = shared.lock().unwrap_or_else(|p| p.into_inner());
+                let mut report = None;
+                let saved = state.save_preferences(|index| {
+                    let outcomes = targets.apply(index, &path, style);
+                    let changed = outcomes.count(history::annotation::Outcome::Applied);
+                    report = Some(outcomes);
+                    Ok(changed)
+                });
+                let snapshot = saved
+                    .ok()
+                    .filter(|n| *n != 0)
+                    .and_then(|_| state.index.as_ref().map(|index| (index.items.clone(), state.revision)));
+                (report, snapshot)
+            };
+            on_main(move |app| {
+                app.history.borrow_mut().pending_preferences -= 1;
+                if let Some(snapshot) = snapshot {
+                    app.history_loaded(snapshot);
+                }
+                if !app.history_open() || app.history.borrow().generation.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                if let Some(report) = report {
+                    batch_templates::result(app.mtm, &report);
+                } else {
+                    app.notify(Notice::Error(Msg::HistoryBatchSaveFailed), None);
+                }
+            });
+        });
+    }
+
     fn history_reopen(self: &Rc<Self>, path: &Path, template: Option<AnnotationTemplate>) {
         if !self.history_check_exists(path) {
             return;
@@ -1233,6 +1385,8 @@ impl App {
             return;
         }
         // The editable document wins: every annotation stays editable.
+        // An explicit single-use preset takes priority over the saved batch style.
+        let template = template.or_else(|| item.as_ref().and_then(|i| i.annotation_template));
         if let Some(doc) = item.as_ref().and_then(|i| i.editable_document()).filter(|d| d.exists()) {
             self.open_document(doc, template);
             return;

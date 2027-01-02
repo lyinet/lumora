@@ -11,7 +11,7 @@ use super::{expired_count_sorted, FileMeta, HistoryItem, HistorySettings, ItemKi
 
 impl HistorySettings {
     fn protected(self, item: &HistoryItem) -> bool {
-        (self.protect_favorites && item.favorite) || (self.protect_tagged && !item.tags.is_empty())
+        item.archived || (self.protect_favorites && item.favorite) || (self.protect_tagged && !item.tags.is_empty())
     }
 
     /// Count eligible rows in the history window without doing filesystem I/O.

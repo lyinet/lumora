@@ -28,7 +28,7 @@ impl VersionedIndex {
         let index = self.index.as_mut().ok_or(Msg::HistoryCleanupChanged)?;
         let report = plan.apply(index, trash);
         let mut saved = true;
-        if report.moved != 0 {
+        if report.index_changed() {
             self.revision += 1;
             // Keep individual failures visible even if saving the index fails.
             saved = index.save(path).is_ok();
@@ -145,16 +145,20 @@ impl App {
         };
         user_initiated().exec_async(move || {
             let items = shared.lock().unwrap_or_else(|p| p.into_inner()).index.as_ref().map(|idx| idx.items.clone());
-            let Some(items) = items else {
-                on_main(move |app| {
-                    app.end_duplicate_review();
-                    if app.history_open() && app.history.borrow().generation.load(Ordering::SeqCst) == generation {
-                        dialogs::message(app.mtm, Msg::HistoryCleanupUnavailable);
-                    }
-                });
-                return;
+            let groups = match items {
+                Some(rows) if !rows.is_empty() => find(&rows),
+                other => {
+                    let msg =
+                        if other.is_some() { Msg::HistoryDuplicatesEmpty } else { Msg::HistoryCleanupUnavailable };
+                    on_main(move |app| {
+                        app.end_duplicate_review();
+                        if app.history_open() && app.history.borrow().generation.load(Ordering::SeqCst) == generation {
+                            dialogs::message(app.mtm, msg);
+                        }
+                    });
+                    return;
+                }
             };
-            let groups = find(&items);
             Review { generation, total: groups.len(), groups: groups.into_iter(), plan: Plan::default() }.next();
         });
     }
@@ -173,6 +177,49 @@ mod tests {
     use super::*;
     use lumora_core::history::{FileMeta, HistoryIndex, HistoryItem, ItemKind};
     use std::fs;
+
+    #[test]
+    fn only_partial_move_saves_surviving_document_instead_of_missing_png() {
+        let dir = std::env::temp_dir().join(format!("lumora-duplicate-partial-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut index = HistoryIndex::default();
+        let doc = dir.join("old.lumora");
+        fs::write(&doc, b"editable").unwrap();
+        for name in ["old.png", "latest.png"] {
+            let path = dir.join(name);
+            fs::write(&path, b"synthetic").unwrap();
+            let mut row = HistoryItem::new(path.clone(), ItemKind::Screenshot, FileMeta::of(&path).unwrap());
+            if name == "old.png" {
+                row.created_at = 1;
+                row.document = Some(doc.clone());
+                row.details.note = "keep with edits".into();
+                row.ocr_text = Some("PNG only".into());
+            }
+            index.items.push(row);
+        }
+        let mut plan = Plan::default();
+        let group = find(&index.items).pop().unwrap();
+        let latest = group.newest_index();
+        plan.keep(group, latest);
+        let file = dir.join("history.json");
+        index.save(&file).unwrap();
+        let mut state = VersionedIndex { index: Some(index), revision: 1 };
+        let (report, saved) = state
+            .apply_duplicates(plan, &file, |p| {
+                p.ends_with("old.png") && fs::rename(p, dir.join("synthetic-trash")).is_ok()
+            })
+            .unwrap();
+        assert_eq!((report.moved, report.failures.len(), saved, state.revision), (0, 1, true, 2));
+        let reloaded = HistoryIndex::load(&file).unwrap();
+        assert_eq!(reloaded.items.len(), 2);
+        assert!(reloaded.get(&dir.join("old.png")).is_none());
+        let orphan = reloaded.get(&doc).unwrap();
+        assert_eq!(orphan.kind, ItemKind::Document);
+        assert_eq!(orphan.details.note, "keep with edits");
+        assert!(orphan.ocr_text.is_none());
+        assert!(reloaded.items.iter().all(|i| i.path.is_file()));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn save_only_successful_rows_and_keep_errors_on_save_failure() {

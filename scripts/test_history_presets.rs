@@ -3,6 +3,32 @@
 use lumora_core::annotate::{AnnotationTemplate, Editor, Effect, Input, Tool};
 use lumora_core::geometry::{Point, Size};
 
+pub mod mock_batch_templates {
+    use super::*;
+    use history::annotation::{CheckedAnnotations, Report};
+    use lumora_core::annotate::template::TemplateLibrary;
+    thread_local! {
+        pub static PICK: Cell<Option<usize>> = const { Cell::new(None) };
+        pub static PREVIEW: RefCell<Option<(String, Option<AnnotationTemplate>, Vec<String>)>> = const { RefCell::new(None) };
+        pub static RESULT: RefCell<Option<(String, Vec<String>)>> = const { RefCell::new(None) };
+    }
+    pub fn choose(
+        _: (),
+        targets: &CheckedAnnotations,
+        initial: Option<AnnotationTemplate>,
+        saved: &TemplateLibrary,
+    ) -> Option<Option<AnnotationTemplate>> {
+        let options = batch_labels::choices(saved, targets.assigned());
+        PREVIEW.with(|p| {
+            p.replace(Some((batch_labels::preview(targets), initial, options.iter().map(|v| v.0.clone()).collect())))
+        });
+        options.get(PICK.take()?).map(|v| v.1)
+    }
+    pub fn result(_: (), report: &Report) {
+        RESULT.with(|p| p.replace(Some(batch_labels::summary(report))));
+    }
+}
+
 struct MockEditorWindow {
     state: MockEditorState,
 }
@@ -48,6 +74,120 @@ fn click_preset(s: &Rc<State>, index: isize) -> HistoryAction {
 }
 
 #[test]
+fn history_batch_templates_preview_personal_apply_reopen_and_clear_across_pages() {
+    use lumora_core::annotate::template::{TemplateLibrary, TEMPLATE_FILE};
+    use mock_batch_templates::{PICK, PREVIEW, RESULT};
+    use std::fs;
+    for language in Language::ALL {
+        set_language(language);
+        let (mut app, s) = tag_window(0, false);
+        let dir = app.index_path.parent().unwrap().to_path_buf();
+        Rc::get_mut(&mut app).unwrap().settings_path = Some(dir.join("virtual.toml"));
+        let mut library = TemplateLibrary::default();
+        let style = AnnotationTemplate::yellow_highlighter();
+        assert!(library.add("my style", style));
+        assert!(library.set_default_index(Some(0)));
+        library.store(&dir.join(TEMPLATE_FILE)).unwrap();
+        let mut data = rows(&(0..=PAGE as u64).rev().collect::<Vec<_>>());
+        data[0] = package_item(&dir, "first.png", PAGE as u64);
+        data[1].kind = ItemKind::Recording;
+        data[1].path = dir.join("clip.mov");
+        data[2] = package_item(&dir, "missing.png", PAGE as u64 - 2);
+        data[PAGE] = package_item(&dir, "last.png", 0);
+        let first = data[0].path.clone();
+        let last = data[PAGE].path.clone();
+        data[PAGE].document = Some(last.with_extension("lumora"));
+        fs::write(last.with_extension("lumora"), b"editable").unwrap();
+        app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = data.clone();
+        app.history_loaded((data, 2));
+        app.history.borrow().index.lock().unwrap().revision = 2;
+        for i in [0, 1, 2, PAGE] {
+            s.toggle_selection(i, true);
+        }
+        assert_eq!(s.limit.get(), PAGE);
+        let preview = trf(Msg::HistoryBatchPreview, &[&4, &3, &1, &0]);
+        app.dispatch_preset(click_preset(&s, 2)); // Cancel the preselected built-in.
+        let (text, initial, names) = PREVIEW.with(|p| p.take().unwrap());
+        assert_eq!(text, preview);
+        assert_eq!(initial, Some(AnnotationTemplate::blue_box()));
+        assert!(names[3].contains("my style"));
+        assert!(!app.index_path.exists() && WORK.with(|q| q.borrow().is_empty()));
+        let event = click_preset(&s, 4);
+        s.select_all(false);
+        PICK.set(Some(3));
+        app.dispatch_preset(event);
+        assert_eq!(PREVIEW.with(|p| p.take().unwrap().0), preview);
+        fs::remove_file(dir.join("missing.png")).unwrap();
+        finish_work();
+        assert!(RESULT.with(|r| r.borrow().is_none()));
+        deliver(&app, 0);
+        let (summary, lines) = RESULT.with(|r| r.take().unwrap());
+        assert_eq!(summary, trf(Msg::HistoryBatchSummary, &[&2, &0, &2]));
+        assert_eq!(lines.len(), 4);
+        for (line, label) in lines.iter().zip([
+            Msg::HistoryBatchApplied,
+            Msg::HistoryBatchRecording,
+            Msg::HistoryBatchMissing,
+            Msg::HistoryBatchApplied,
+        ]) {
+            assert!(line.starts_with(tr(label)));
+        }
+        let reloaded = HistoryIndex::load(&app.index_path).unwrap();
+        for path in [&first, &last] {
+            let row = reloaded.get(path).unwrap();
+            assert_eq!(row.annotation_template, Some(style));
+            assert!(history_labels::metadata(row, String::new()).contains(tr(Msg::TemplateHighlighter)));
+            assert_eq!(fs::read(path).unwrap(), PACKAGE_PNG);
+            app.dispatch_preset(HistoryAction::Reopen(path.clone()));
+        }
+        assert_eq!(app.opened.take(), [(first.clone(), false), (last.with_extension("lumora"), true)]);
+        for id in [1, 2] {
+            assert_eq!(app.editors.borrow()[&id].state.editor.borrow().annotation_template(), Some(style));
+        }
+        s.toggle_selection(0, true);
+        app.dispatch_preset(click_preset(&s, 1));
+        assert_eq!(app.editors.borrow()[&1].state.editor.borrow().tool(), Tool::Arrow);
+        PICK.set(Some(4));
+        app.dispatch_preset(click_preset(&s, 4));
+        assert_eq!(PREVIEW.with(|p| p.take().unwrap().2.pop().unwrap()), tr(Msg::HistoryBatchClear));
+        finish_work();
+        deliver(&app, 0);
+        assert_eq!(RESULT.with(|r| r.take().unwrap().0), trf(Msg::HistoryBatchSummary, &[&1, &0, &0]));
+        let saved = HistoryIndex::load(&app.index_path).unwrap();
+        assert!(saved.get(&first).unwrap().annotation_template.is_none());
+        assert_eq!(saved.get(&last).unwrap().annotation_template, Some(style));
+        assert_eq!(TemplateLibrary::load(&dir.join(TEMPLATE_FILE), "test").unwrap(), library);
+        assert!(app.warnings.borrow().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn history_batch_templates_conflicts_pending_and_failed_save_do_not_claim_success() {
+    use mock_batch_templates::{PICK, RESULT};
+    let (app, s) = tag_window(0, true);
+    let row = package_item(&app.index_path, "synthetic.png", 1);
+    app.history.borrow().index.lock().unwrap().index.as_mut().unwrap().items = vec![row.clone()];
+    app.history_loaded((vec![row.clone()], 1));
+    s.select_all(true);
+    app.history.borrow_mut().pending_preferences = 1;
+    app.dispatch_preset(click_preset(&s, 4));
+    assert_eq!(app.warnings.take(), [tr(Msg::HistoryBatchPending)]);
+    app.history.borrow_mut().pending_preferences = 0;
+    PICK.set(Some(0));
+    app.dispatch_preset(click_preset(&s, 4));
+    finish_work();
+    deliver(&app, 0);
+    let (title, lines) = RESULT.with(|r| r.take().unwrap());
+    assert_eq!(title, trf(Msg::HistoryBatchSummary, &[&0, &0, &1]));
+    assert!(lines[0].starts_with(tr(Msg::HistoryBatchSaveFailed)));
+    assert_eq!(app.history.borrow().snapshot[0], row);
+    assert_eq!(app.history.borrow().index.lock().unwrap().revision, 1);
+    std::fs::remove_file(row.path).unwrap();
+    finish_tag_test(&app);
+}
+
+#[test]
 fn history_preset_routes_the_checked_row_to_the_editor_without_changing_marks() {
     let png = std::env::temp_dir().join("preset.png");
     let doc = png.with_extension("lumora");
@@ -72,7 +212,13 @@ fn history_preset_routes_the_checked_row_to_the_editor_without_changing_marks() 
         for lang in Language::ALL {
             set_language(lang);
             w.relabel();
-            let labels = [Msg::HistoryAnnotateWith, Msg::TemplateArrow, Msg::TemplateBox, Msg::TemplateHighlighter];
+            let labels = [
+                Msg::HistoryAnnotateWith,
+                Msg::TemplateArrow,
+                Msg::TemplateBox,
+                Msg::TemplateHighlighter,
+                Msg::HistoryBatchTemplates,
+            ];
             assert_eq!(*s.preset_menu.items.borrow(), labels.map(tr));
             assert_eq!(*s.preset_menu.help.borrow(), tr(Msg::HistoryAnnotateHelp));
             for (i, tool) in [Tool::Arrow, Tool::Rect, Tool::Highlighter].into_iter().enumerate() {
@@ -119,7 +265,7 @@ fn history_preset_protects_in_progress_text_and_crop_and_normal_reopen() {
 }
 
 #[test]
-fn history_preset_empty_zero_unchecked_multiple_recording_and_expired_are_inert() {
+fn history_preset_empty_zero_unchecked_recording_and_expired_are_inert() {
     for lang in Language::ALL {
         set_language(lang);
         let app = Rc::new(App::default());
@@ -136,7 +282,7 @@ fn history_preset_empty_zero_unchecked_multiple_recording_and_expired_are_inert(
         w.set_snapshot(Rc::new(data), 0, 0);
         expect(Msg::HistoryAnnotateOne);
         s.select_all(true);
-        expect(Msg::HistoryAnnotateOne);
+        assert!(matches!(click_preset(&s, 1), HistoryAction::ApplyTemplates(_, Some(_))));
         s.search.borrow_mut().set_selected(1, false);
         expect(Msg::HistoryAnnotateRecording);
         s.update_query("absent");

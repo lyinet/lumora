@@ -6,10 +6,24 @@ use lumora_core::format;
 use lumora_core::history::HistoryItem;
 use lumora_core::i18n::{format_args_into, Language, Msg};
 
+/// Cocoa indexes strings by UTF-16 code units, including surrogate pairs.
+pub(crate) fn highlight_ranges(hit: &lumora_core::history::SearchSnippet) -> impl Iterator<Item = (usize, usize)> + '_ {
+    hit.highlights
+        .iter()
+        .map(|range| (hit.text[..range.start].encode_utf16().count(), hit.text[range.clone()].encode_utf16().count()))
+}
+
 /// Lead with tags so the first one remains visible on a narrow tile.
 /// The tooltip exposes the same line without truncation.
 pub(crate) fn metadata(item: &HistoryItem, date: String) -> String {
     let mut parts: Vec<_> = item.tags.iter().map(|name| format!("#{name}")).collect();
+    if let Some(style) = item.annotation_template {
+        let label = lumora_core::annotate::AnnotationTemplate::presets()
+            .into_iter()
+            .find_map(|(msg, preset)| (preset == style).then_some(msg))
+            .unwrap_or(Msg::HistoryPersonalStyle);
+        parts.insert(0, lumora_core::i18n::tr(label).to_owned());
+    }
     if !item.details.note.is_empty() {
         parts.insert(0, item.details.note.clone());
     }

@@ -83,7 +83,12 @@ fn open_source(source: &ExportSource) -> io::Result<(File, Metadata)> {
     let file = options.open(&source.path)?;
     let meta = file.metadata()?;
     let modified = meta.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    if !meta.is_file() || meta.len() == 0 || meta.len() != source.size || modified != source.modified {
+    if !meta.is_file()
+        || meta.len() == 0
+        || meta.len() != source.size
+        || modified != source.modified
+        || source.identity.is_some_and(|id| Some(id) != crate::history::SourceFile::from_metadata(&meta))
+    {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok((file, meta))
@@ -175,6 +180,22 @@ impl Copier {
             Ok(None) => ManifestOutcome::Cancelled,
             Err(_) => ManifestOutcome::Failed(self.folder.clone()),
         }
+    }
+
+    /// Generated package files use the same private staging and exclusive
+    /// publication as copied media. Only pass a basename, never a user title.
+    pub(super) fn publish_generated(
+        &mut self,
+        name: &str,
+        write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+    ) -> io::Result<PathBuf> {
+        let (temp, file) = stage(&self.folder)?;
+        let mut output = BufWriter::new(file);
+        write(&mut output)?;
+        output.flush()?;
+        output.get_ref().sync_all()?;
+        drop(output);
+        self.link(&temp, name, || false)?.ok_or_else(|| io::ErrorKind::Interrupted.into())
     }
 
     fn destination(&self, name: &str, suffix: u64) -> io::Result<PathBuf> {

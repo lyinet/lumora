@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Msg;
 
-use super::{ocr_contains, query_terms, Filter, HistoryFilters, HistoryItem, ItemKind, OcrPatch};
+use super::query::{matches_group, Query, SearchSnippet};
+use super::{Filter, HistoryFilters, HistoryItem, ItemKind, OcrPatch};
 
 /// A committed library edit. A deletion has no replacement name.
 pub struct TagChange {
@@ -330,7 +331,7 @@ fn matches_result(
     item: &HistoryItem,
     filters: &HistoryFilters,
     time_bounds: Option<(u64, u64)>,
-    terms: &[String],
+    terms: &Query,
 ) -> bool {
     filters.tag_status.accepts(item)
         && filters.status.accepts(item)
@@ -344,7 +345,7 @@ fn matches_candidate(
     item: &HistoryItem,
     filters: &HistoryFilters,
     time_bounds: Option<(u64, u64)>,
-    terms: &[String],
+    terms: &Query,
 ) -> bool {
     let in_time = time_bounds.map_or(true, |(start, end)| item.created_at >= start && item.created_at <= end);
     in_time
@@ -353,16 +354,7 @@ fn matches_candidate(
         && (!filters.no_text || HistoryStatus::WithoutOcr.accepts(item))
         && (!filters.untagged_only || item.tags.is_empty())
         && filters.tag_filter.as_deref().map_or(true, |name| item.tags.contains(name))
-        && matches_terms(item, terms, filters.text_only)
-}
-
-fn matches_terms(item: &HistoryItem, terms: &[String], text_only: bool) -> bool {
-    if !text_only {
-        return item.contains_terms(terms);
-    }
-    let Some(text) = indexed_text(item) else { return false };
-    let mut lowered = None;
-    terms.iter().rev().all(|term| ocr_contains(text, term, &mut lowered))
+        && terms.matches(item, filters.text_only)
 }
 
 type ThumbnailSlot = Option<(usize, Rc<str>)>;
@@ -379,7 +371,8 @@ pub struct HistorySearch {
     items: Rc<Vec<HistoryItem>>,
     filters: HistoryFilters,
     time_bounds: Option<(u64, u64)>,
-    terms: Vec<String>,
+    terms: Query,
+    archive: bool,
     sort: HistorySort,
     hits: Vec<usize>,
     ocr_changes: Vec<OcrChange>,
@@ -394,7 +387,7 @@ pub struct HistorySearch {
 impl HistorySearch {
     pub fn new(items: Rc<Vec<HistoryItem>>, filter: Filter, query: &str) -> Self {
         let filters = HistoryFilters { filter, query: query.to_owned(), ..HistoryFilters::default() };
-        let mut search = Self { items, filters, terms: query_terms(query), ..Self::default() };
+        let mut search = Self { items, filters, terms: Query::parse(query), ..Self::default() };
         search.rescan();
         search
     }
@@ -426,10 +419,13 @@ impl HistorySearch {
             && self.filters.time_range == HistoryTimeRange::All
             && !self.has_query()
         {
-            self.hits.extend(0..self.items.len());
+            self.hits.extend(
+                self.items.iter().enumerate().filter_map(|(i, row)| (row.archived == self.archive).then_some(i)),
+            );
         } else {
             self.hits.extend(self.items.iter().enumerate().filter_map(|(i, item)| {
-                matches_result(item, &self.filters, self.time_bounds, &self.terms).then_some(i)
+                (item.archived == self.archive && matches_result(item, &self.filters, self.time_bounds, &self.terms))
+                    .then_some(i)
             }));
         }
         if self.sort != HistorySort::NewestFirst {
@@ -474,7 +470,7 @@ impl HistorySearch {
         if !self.filters.has_status_filter() {
             self.iter().for_each(count);
         } else {
-            for item in self.items.iter() {
+            for item in self.items.iter().filter(|item| item.archived == self.archive) {
                 if matches_candidate(item, &self.filters, self.time_bounds, &self.terms) {
                     count(item);
                 }
@@ -529,7 +525,11 @@ impl HistorySearch {
     pub fn overview(&self, now: u64, local_day: impl Fn(u64) -> HistoryDay) -> HistoryOverview {
         let recent_start = HistoryTimeRange::Last7Days.bounds(now, local_day).map_or(0, |(start, _)| start);
         HistoryOverview {
-            library: HistoryStats::from_items(self.items.iter(), recent_start, now),
+            library: HistoryStats::from_items(
+                self.items.iter().filter(|item| item.archived == self.archive),
+                recent_start,
+                now,
+            ),
             filtered: HistoryStats::from_items(self.hits.iter().map(|&i| &self.items[i]), recent_start, now),
         }
     }
@@ -722,8 +722,34 @@ impl HistorySearch {
         })
     }
 
+    pub fn has_archived_items(&self) -> bool {
+        self.items.iter().any(|row| row.archived)
+    }
+
+    pub fn in_archive(&self) -> bool {
+        self.archive
+    }
+
+    /// Switching sections clears filters and checks. Keep the original snapshot
+    /// positions so OCR batches can still patch either section in place.
+    pub fn set_archive(&mut self, archive: bool) {
+        if self.archive == archive {
+            return;
+        }
+        self.archive = archive;
+        self.selected.clear();
+        if !self.reset_filters() {
+            self.rescan();
+        }
+    }
+
     pub fn has_items(&self) -> bool {
-        !self.items.is_empty()
+        self.items.iter().any(|item| item.archived == self.archive)
+    }
+
+    /// Produce just the matching context for a displayed item.
+    pub fn snippet(&self, item: &HistoryItem) -> Option<SearchSnippet> {
+        self.terms.snippet(item, self.filters.text_only)
     }
 
     pub fn has_query(&self) -> bool {
@@ -752,7 +778,8 @@ impl HistorySearch {
             item.ocr_text = Some(text);
             // Re-evaluate the current combination at delivery time. Backfill
             // can add a text hit or remove a previously checked blank row.
-            let matches = matches_result(item, &self.filters, self.time_bounds, &self.terms);
+            let matches =
+                item.archived == self.archive && matches_result(item, &self.filters, self.time_bounds, &self.terms);
             match (matches, self.sort.locate(&self.hits, items, position)) {
                 (false, Ok(slot)) => {
                     self.hits.remove(slot);
@@ -779,7 +806,7 @@ impl HistorySearch {
     /// matching selections, just like the manual controls.
     pub fn apply_filters(&mut self, filters: &HistoryFilters, now: u64, local_day: impl Fn(u64) -> HistoryDay) {
         let filters = filters.clone().normalized();
-        let terms = query_terms(&filters.query);
+        let terms = Query::parse(&filters.query);
         let keep_selection = self.filters.filter == filters.filter
             && self.filters.favorites_only == filters.favorites_only
             && self.filters.tag_filter == filters.tag_filter
@@ -875,7 +902,7 @@ impl HistorySearch {
         if changed {
             self.filters = HistoryFilters::default();
             self.time_bounds = None;
-            self.terms.clear();
+            self.terms = Query::default();
             self.selected.clear();
             self.rescan();
         }
@@ -919,7 +946,11 @@ impl HistorySearch {
     }
 
     fn tag_set(&self) -> BTreeSet<&str> {
-        self.items.iter().flat_map(|item| item.tags.iter().map(String::as_str)).collect()
+        self.items
+            .iter()
+            .filter(|item| item.archived == self.archive)
+            .flat_map(|item| item.tags.iter().map(String::as_str))
+            .collect()
     }
 
     /// Only names that can actually be edited, excluding stale saved filters.
@@ -993,7 +1024,7 @@ impl HistorySearch {
     /// Return false if the same cells and empty-state message still apply.
     pub fn set_query(&mut self, query: &str) -> bool {
         query.clone_into(&mut self.filters.query);
-        let next = query_terms(query);
+        let next = Query::parse(query);
         if self.terms == next {
             return false;
         }
@@ -1001,20 +1032,13 @@ impl HistorySearch {
         self.selected.clear();
         let empty_message_changed = self.is_empty() && self.terms.is_empty() != next.is_empty();
 
-        // Only narrow when the *lowercased* terms prove every new match
-        // was an old match. Appending to Greek text can change a final sigma.
-        let common = self.terms.iter().zip(&next).take_while(|(a, b)| a == b).count();
-        let narrows = common == self.terms.len()
-            || (common + 1 == self.terms.len() && next.get(common).is_some_and(|t| t.starts_with(&self.terms[common])));
-        self.terms = next;
-        if !narrows {
+        let old = std::mem::replace(&mut self.terms, next);
+        let Some(remaining) = self.terms.narrowing(&old) else {
             self.rescan();
             return true;
-        }
-
+        };
         let count = self.len();
-        let remaining = &self.terms[common..];
-        self.hits.retain(|&i| matches_terms(&self.items[i], remaining, self.filters.text_only));
+        self.hits.retain(|&i| matches_group(&self.items[i], remaining, self.filters.text_only));
         // Retain preserves order. An unchanged count proves no row moved.
         empty_message_changed || self.len() != count
     }
@@ -1047,6 +1071,7 @@ impl HistorySearch {
         let mut next = Self {
             items,
             sort: self.sort,
+            archive: self.archive,
             filters: std::mem::take(&mut self.filters),
             time_bounds,
             terms: std::mem::take(&mut self.terms),
@@ -1272,6 +1297,7 @@ fn same_cell(a: &HistoryItem, b: &HistoryItem) -> bool {
         && a.favorite == b.favorite
         && a.tags == b.tags
         && a.details == b.details
+        && a.annotation_template == b.annotation_template
         && a.document == b.document
         && a.created_at == b.created_at
         && a.modified_at == b.modified_at

@@ -17,6 +17,230 @@ fn dispatch_export(app: &App, s: &State) {
     app.dispatch_checked_export(s.list_export.take().unwrap());
 }
 
+// Synthetic 1×1 RGB PNG with a single yellow pixel.
+const PACKAGE_PNG: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83,
+    222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 120, 184, 71, 6, 0, 4, 59, 1, 186, 13, 73, 63, 37, 0, 0, 0, 0, 73,
+    69, 78, 68, 174, 66, 96, 130,
+];
+
+fn package_item(parent: &Path, name: &str, created_at: u64) -> HistoryItem {
+    let path = parent.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, PACKAGE_PNG).unwrap();
+    let meta = FileMeta::of(&path).unwrap();
+    let mut row = HistoryItem::new(path, ItemKind::Screenshot, meta);
+    row.created_at = created_at;
+    row
+}
+
+#[test]
+fn checked_package_after_duplicate_cleanup_ignores_late_scans_and_registrations() {
+    use history::duplicates::{find, Plan};
+    use std::fs;
+    let parent = export_destination("package-after-cleanup");
+    let mut kept = package_item(&parent, "kept.png", 3);
+    kept.details.title = "selected keeper".into();
+    kept.ocr_text = Some("verified keeper text".into());
+    let gone = package_item(&parent, "gone.png", 2);
+    let mut partial = package_item(&parent, "partial.png", 1);
+    let doc = parent.join("partial.lumora");
+    fs::write(&doc, b"synthetic document").unwrap();
+    partial.document = Some(doc.clone());
+    partial.details.note = "retained document".into();
+    let mut index = HistoryIndex::default();
+    index.items = vec![kept.clone(), gone.clone(), partial.clone()];
+    let scan_started_before_cleanup = index.items.clone();
+    let mut plan = Plan::default();
+    let group = find(&index.items).pop().unwrap();
+    let newest = group.newest_index();
+    plan.keep(group, newest);
+    let report = plan.apply(&mut index, |p| p != doc && fs::rename(p, p.with_extension("synthetic-trash")).is_ok());
+    assert_eq!((report.moved, report.failures.len()), (1, 1));
+    assert_eq!(index.items.len(), 2);
+    // The scanner and registration tasks read files outside the index lock.
+    // An older task may reach the lock after the confirmed move.
+    let mut registered = index.clone();
+    let accepted = registered.upsert_if_current(partial.clone());
+    index.refresh(scan_started_before_cleanup, FileMeta::of);
+    assert_eq!((index.items.len(), accepted), (2, false));
+    assert_eq!(registered.items, index.items);
+    assert!(index.get(&gone.path).is_none() && index.get(&partial.path).is_none());
+    assert_eq!(index.get(&doc).unwrap().details.note, "retained document");
+    let file = parent.join("synthetic-index.json");
+    index.save(&file).unwrap();
+    let reloaded = HistoryIndex::load(&file).unwrap();
+    let (app, s) = export_window(HistoryTimeRange::All, &[]);
+    HistoryWindow { state: s.clone() }.set_snapshot(Rc::new(reloaded.items), 0, 0);
+    s.select_all(true);
+    choose_organize(&s, Msg::HistoryExportPackage);
+    dispatch_export(&app, &s);
+    finish_work();
+    deliver(&app, 0);
+    assert!(app.warnings.borrow().is_empty());
+    let folder = parent.join("Lumora");
+    assert_eq!(fs::read(folder.join("kept.png")).unwrap(), PACKAGE_PNG);
+    assert_eq!(fs::read_to_string(folder.join("kept.txt")).unwrap(), "verified keeper text");
+    let manifest = fs::read_to_string(folder.join("manifest.json")).unwrap();
+    assert!(manifest.contains("selected keeper") && !manifest.contains("retained document"));
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 3);
+    fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
+fn checked_package_window_freezes_cross_page_order_and_exports_the_displayed_details() {
+    use std::fs;
+    for lang in Language::ALL {
+        set_language(lang);
+        let (app, s) = export_window(HistoryTimeRange::All, &[]);
+        let parent = export_destination("package");
+        let mut data = rows(&(0..=PAGE as u64).rev().collect::<Vec<_>>());
+        data[0] = package_item(&parent, "first/图.png", PAGE as u64);
+        data[0].details.title = "newer".into();
+        data[0].details.note = "note before dialog".into();
+        data[0].ocr_text = Some("收藏\n全文".into());
+        data[PAGE] = package_item(&parent, "second/图.png", 0);
+        data[1].kind = ItemKind::Recording;
+        data[1].path = parent.join("skip.mp4");
+        fs::create_dir(parent.join("Lumora")).unwrap();
+        let w = HistoryWindow { state: s.clone() };
+        w.set_snapshot(Rc::new(data), 0, 0);
+        choose_sort(&s, HistorySort::OldestFirst);
+        for index in [0, PAGE - 1, PAGE] {
+            s.toggle_selection(index, true);
+        }
+        assert_eq!(s.limit.get(), PAGE);
+        choose_organize(&s, Msg::HistoryExportPackage);
+        assert_eq!(s.search.borrow().selected().len(), 3);
+        s.update_query("no longer matches");
+        w.set_snapshot(Rc::new(vec![]), 0, 0);
+        dispatch_export(&app, &s);
+        assert_eq!(
+            SAVE_PANELS.with(|p| p.take()),
+            [(PathBuf::new(), trf(Msg::HistoryPackageChoose, &[&2, &1]), tr(Msg::ExportPrompt).into(),)]
+        );
+        assert!(s.ocr_export_busy.get());
+        let folder = parent.join("Lumora (2)");
+        assert!(!folder.exists());
+        finish_work();
+        assert!(app.notices.borrow().is_empty());
+        let manifest = fs::read_to_string(folder.join("manifest.json")).unwrap();
+        assert_name_order(&manifest, &["图.png", "图 (2).png", "newer", "note before dialog"]);
+        assert!(!manifest.contains("skip.mp4") && !manifest.contains("first/"));
+        assert_eq!(fs::read(folder.join("图.png")).unwrap(), PACKAGE_PNG);
+        assert_eq!(fs::read(folder.join("图 (2).png")).unwrap(), PACKAGE_PNG);
+        assert_eq!(fs::read_to_string(folder.join("图 (2).txt")).unwrap(), "收藏\n全文");
+        assert!(fs::read(folder.join("图.txt")).unwrap().is_empty());
+        deliver(&app, 0);
+        assert_eq!(
+            app.notices.take(),
+            [(tr(Msg::HistoryPackageSaved), trf(Msg::HistoryPackageSummary, &[&"Lumora (2)", &2, &1, &1, &1]))]
+        );
+        assert!(!s.ocr_export_busy.get());
+        assert!(app.warnings.borrow().is_empty());
+        assert!(WRITES.with(|w| w.borrow().is_empty()));
+        fs::remove_dir_all(parent).unwrap();
+    }
+}
+
+#[test]
+fn checked_package_close_and_reopen_keeps_confirmed_write_and_suppresses_stale_feedback() {
+    use std::fs;
+    let (app, s) = export_window(HistoryTimeRange::All, &[]);
+    let parent = export_destination("package-reopen");
+    let row = package_item(&parent, "selected.png", 2);
+    HistoryWindow { state: s.clone() }.set_snapshot(Rc::new(vec![row]), 0, 0);
+    s.select_all(true);
+    choose_organize(&s, Msg::HistoryExportPackage);
+    dispatch_export(&app, &s);
+    app.history.borrow_mut().close_window();
+    let next = window(HistoryTimeRange::All, &[1]);
+    let reopened = HistoryWindow { state: next.clone() };
+    reopened.set_ocr_export_busy(true);
+    app.history.borrow_mut().window = Some(reopened);
+    finish_work();
+    assert!(next.ocr_export_busy.get());
+    deliver(&app, 0);
+    assert_eq!(fs::read(parent.join("Lumora/selected.png")).unwrap(), PACKAGE_PNG);
+    assert!(parent.join("Lumora/manifest.json").is_file());
+    assert!(app.history.borrow().pending_ocr_export.is_none());
+    assert!(!next.ocr_export_busy.get());
+    assert!(app.warnings.borrow().is_empty() && app.notices.borrow().is_empty());
+    fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
+fn checked_package_empty_unsupported_pending_and_cancel_never_enqueue() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let (app, s) = export_window(HistoryTimeRange::All, &[9, 8]);
+        s.select_all(false);
+        let click = || {
+            choose_organize(&s, Msg::HistoryExportPackage);
+            dispatch_export(&app, &s);
+        };
+        click();
+        assert_eq!(app.warnings.take(), [tr(Msg::HistoryPackageEmpty)]);
+        let mut doc = rows(&[10]).pop().unwrap();
+        doc.kind = ItemKind::Document;
+        doc.path = "virtual/only.lumora".into();
+        let w = HistoryWindow { state: s.clone() };
+        w.set_snapshot(Rc::new(vec![doc]), 0, 0);
+        s.select_all(true);
+        click();
+        assert_eq!(app.warnings.take(), [tr(Msg::HistoryPackageNoScreenshots)]);
+        w.set_snapshot(Rc::new(rows(&[1])), 0, 0);
+        s.select_all(true);
+        app.history.borrow_mut().pending_preferences = 1;
+        click();
+        assert_eq!(app.warnings.take(), [tr(Msg::HistoryPackagePending)]);
+        assert!(SAVE_PANELS.with(|p| p.borrow().is_empty()));
+        app.history.borrow_mut().pending_preferences = 0;
+        click(); // No destination supplied, simulating Cancel.
+        assert_eq!(SAVE_PANELS.with(|p| p.take()).len(), 1);
+        assert!(!s.ocr_export_busy.get());
+        assert!(app.history.borrow().pending_ocr_export.is_none());
+        assert!(WORK.with(|q| q.borrow().is_empty()));
+        assert!(app.notices.borrow().is_empty());
+    }
+}
+
+#[test]
+fn checked_package_reentry_missing_source_and_destination_failure_release_the_writer() {
+    use std::fs;
+    let (app, s) = export_window(HistoryTimeRange::All, &[]);
+    let parent = export_destination("package-fail");
+    let row = package_item(&parent, "a.png", 1);
+    let w = HistoryWindow { state: s.clone() };
+    w.set_snapshot(Rc::new(vec![row.clone()]), 0, 0);
+    s.select_all(true);
+    let click = || {
+        choose_organize(&s, Msg::HistoryExportPackage);
+        dispatch_export(&app, &s);
+    };
+    click();
+    click();
+    assert_eq!(app.warnings.take(), [tr(Msg::HistoryPackageBusy)]);
+    assert_eq!(SAVE_PANELS.with(|p| p.take()).len(), 1);
+    assert_eq!(WORK.with(|q| q.borrow().len()), 1);
+    fs::remove_file(&row.path).unwrap();
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(app.warnings.take(), [tr(Msg::HistoryPackageSource)]);
+    assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+    assert!(!s.ocr_export_busy.get());
+    fs::write(&row.path, b"occupied").unwrap();
+    SAVE_TO.with(|p| p.replace(Some(row.path.clone())));
+    click();
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(app.warnings.take(), [tr(Msg::HistoryPackageDestination)]);
+    assert_eq!(fs::read(row.path).unwrap(), b"occupied");
+    assert!(app.notices.borrow().is_empty());
+    assert!(!s.ocr_export_busy.get());
+    fs::remove_dir_all(parent).unwrap();
+}
+
 #[test]
 fn checked_export_csv_matches_copy_bytes_across_pages_and_counts_records_after_save() {
     let (app, s) = export_window(HistoryTimeRange::All, &[]);

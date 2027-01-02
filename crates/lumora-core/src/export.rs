@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use crate::history::{classify, find_primary, FileClass, HistoryItem, ItemKind};
+use crate::history::{classify, find_primary, FileClass, HistoryItem, ItemKind, SourceFile};
 #[cfg(unix)]
 use crate::history::{export_probe, ExportProbe, EXPORT_FOLDER_MIN};
 
 mod copy;
+mod package;
+pub use package::{PackageError, PackageReport, ScreenshotPackage};
 #[cfg(test)]
 mod tests;
 
@@ -20,6 +22,7 @@ pub struct ExportSource {
     path: PathBuf,
     size: u64,
     modified: u64,
+    identity: Option<SourceFile>,
     created_at: u64,
     tags: Vec<String>,
     ocr_text: Option<String>,
@@ -70,6 +73,7 @@ impl ExportSource {
                     path,
                     size: item.size_bytes,
                     modified: item.modified_at,
+                    identity: item.file_identity,
                     created_at: item.created_at,
                     tags: item.tags.iter().cloned().collect(),
                     ocr_text: item.ocr_text.clone(),

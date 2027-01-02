@@ -378,9 +378,15 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
         let labels = [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
+            Msg::HistoryExportPackage,
             Msg::HistoryInvertSelection,
             Msg::HistoryCheckUntagged,
             Msg::HistoryClearCheckedTags,
+            Msg::HistoryBackup,
+            Msg::HistoryRestore,
+            Msg::HistoryArchiveRules,
+            Msg::HistoryArchiveView,
+            Msg::HistoryArchiveRestore,
         ];
         assert_eq!(*s.organize_menu.items.borrow(), labels.map(tr));
         assert_eq!(*s.organize_menu.help.borrow(), tr(Msg::HistoryOrganizeHelp));
@@ -439,6 +445,7 @@ fn organize_empty_untagged_no_matches_and_expired_do_not_confirm_or_write() {
             };
             if count == 0 {
                 expect(Msg::HistoryClearCheckedTags, Msg::HistoryOverviewNoLibrary);
+                expect(Msg::HistoryExportPackage, Msg::HistoryOverviewNoLibrary);
             } else {
                 expect(Msg::HistoryClearCheckedTags, Msg::HistoryClearTagsNone);
                 s.select_all(true);
@@ -447,6 +454,7 @@ fn organize_empty_untagged_no_matches_and_expired_do_not_confirm_or_write() {
                 s.update_query("absent");
                 expect(Msg::HistoryInvertSelection, Msg::HistoryNoFilterMatches);
                 expect(Msg::HistoryClearCheckedTags, Msg::HistoryNoFilterMatches);
+                expect(Msg::HistoryExportPackage, Msg::HistoryNoFilterMatches);
                 s.update_query("");
                 NOW.with(|t| t.set(MIDNIGHT - 1));
                 s.update_time_range(HistoryTimeRange::Today);

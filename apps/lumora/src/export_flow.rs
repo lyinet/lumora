@@ -12,7 +12,7 @@ use lumora_ui::util::cg_rect;
 use objc2::MainThreadOnly;
 use objc2_app_kit::{
     NSAlert, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn, NSApplication, NSAutoresizingMaskOptions,
-    NSModalResponseOK, NSOpenPanel, NSScrollView, NSTextView,
+    NSScrollView, NSTextView,
 };
 use objc2_foundation::NSString;
 
@@ -64,19 +64,11 @@ impl App {
             self.notify(Notice::Warning(Msg::ExportNone), None);
             return;
         }
-        NSApplication::sharedApplication(self.mtm).activate();
-        let panel = NSOpenPanel::openPanel(self.mtm);
-        panel.setCanChooseDirectories(true);
-        panel.setCanChooseFiles(false);
-        panel.setAllowsMultipleSelection(false);
-        panel.setCanCreateDirectories(true);
-        panel.setPrompt(Some(&NSString::from_str(tr(Msg::ExportPrompt))));
-        panel.setMessage(Some(&NSString::from_str(&trf(Msg::ExportChoose, &[&sources.len(), &skipped]))));
-        if panel.runModal() != NSModalResponseOK {
+        let message = trf(Msg::ExportChoose, &[&sources.len(), &skipped]);
+        let Some(folder) = lumora_ui::util::choose_export_directory(self.mtm, &message, tr(Msg::ExportPrompt)) else {
             return;
-        }
-        let Some(folder) = panel.URL().and_then(|url| url.path()) else { return };
-        self.exports.borrow_mut().enqueue(PathBuf::from(folder.to_string()), sources);
+        };
+        self.exports.borrow_mut().enqueue(folder, sources);
         self.notify(Notice::Success(Msg::ExportAdded), None);
         self.drive_exports();
     }

@@ -668,29 +668,29 @@ mod tests {
             (
                 Language::En,
                 concat!(
-                    "# Capture History Summary\n\n| Metric | Entire library | Current filter |\n| --- | ---: | ---: |\n",
+                    "# Capture History Summary\n\n| Metric | Before filtering | Current filter |\n| --- | ---: | ---: |\n",
                     "| Total | 12 | 5 |\n| Favorites | 7 | 2 |\n| OCR text | 8 | 3 |\n",
                     "| Distinct tags | 6 | 4 |\n| Last 7 days (local calendar) | 9 | 1 |\n",
                 ),
-                "12 in the library · 5 in the current filter",
+                "12 before filtering · 5 in the current filter",
             ),
             (
                 Language::ZhHans,
                 concat!(
-                    "# 截图历史概览\n\n| 指标 | 全库 | 当前筛选 |\n| --- | ---: | ---: |\n",
+                    "# 截图历史概览\n\n| 指标 | 筛选前 | 当前筛选 |\n| --- | ---: | ---: |\n",
                     "| 总数 | 12 | 5 |\n| 收藏数 | 7 | 2 |\n| 有 OCR 文本 | 8 | 3 |\n",
                     "| 标签种类 | 6 | 4 |\n| 最近 7 天（本地日历） | 9 | 1 |\n",
                 ),
-                "全库 12 项 · 当前筛选 5 项",
+                "筛选前 12 项 · 当前筛选 5 项",
             ),
             (
                 Language::ZhHant,
                 concat!(
-                    "# 截圖歷史概覽\n\n| 指標 | 全庫 | 目前篩選 |\n| --- | ---: | ---: |\n",
+                    "# 截圖歷史概覽\n\n| 指標 | 篩選前 | 目前篩選 |\n| --- | ---: | ---: |\n",
                     "| 總數 | 12 | 5 |\n| 最愛數 | 7 | 2 |\n| 有 OCR 文字 | 8 | 3 |\n",
                     "| 標籤種類 | 6 | 4 |\n| 最近 7 天（本地日曆） | 9 | 1 |\n",
                 ),
-                "全庫 12 項 · 目前篩選 5 項",
+                "篩選前 12 項 · 目前篩選 5 項",
             ),
         ] {
             assert_eq!(overview.markdown(lang), table);

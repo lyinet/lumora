@@ -25,6 +25,8 @@ methods() {
 }
 cp scripts/test_history_overview.rs "$out/tests.rs"
 cp scripts/test_history_tags.rs "$out/tags.rs"
+cp scripts/test_history_archive.rs "$out/archive_tests.rs"
+cp scripts/test_history_backup.rs "$out/backup_tests.rs"
 cp scripts/test_history_exports.rs "$out/exports.rs"
 cp scripts/test_history_presets.rs "$out/presets.rs"
 {
@@ -43,7 +45,22 @@ cp scripts/test_history_presets.rs "$out/presets.rs"
     echo '} use history_labels::HistoryLabels;'
     echo 'include!("tags.rs");'
     echo 'include!("exports.rs");'
+    echo 'include!("backup_tests.rs");'
+    echo 'include!("archive_tests.rs");'
+    echo 'mod archive { use super::lumora_ui;'
+    sed '/^\/\/!/d' apps/lumora/src/history_flow/archive.rs
+    echo '}'
+    echo 'mod archive_labels { use super::*; use history::{ArchiveRules,ArchivePlan};'
+    sed -n '/^fn preview_text(/,/^}/p' crates/lumora-ui/src/history_window/archive.rs | sed 's/^fn /pub(super) fn /'
+    echo '}'
+    echo 'mod backup { use super::lumora_ui;'
+    sed '/^\/\/!/d' apps/lumora/src/history_flow/backup.rs
+    echo '}'
+    sed -n '/^fn preview_text(/,/^}/p' crates/lumora-ui/src/history_window/backup.rs
     echo 'include!("presets.rs");'
+    echo 'mod batch_labels { use super::*; use lumora_core::annotate::template::TemplateLibrary; use history::annotation::{CheckedAnnotations, Outcome, Report};'
+    sed -n '/^fn choices(/,/^}/p; /^fn preview(/,/^}/p; /^fn summary(/,/^}/p' crates/lumora-ui/src/history_window/batch_templates.rs | sed 's/^fn /pub(super) fn /'
+    echo '}'
     echo 'impl MockEditorWindow {'
     methods crates/lumora-ui/src/editor/mod.rs apply_history_template
     echo '}'
@@ -66,7 +83,7 @@ cp scripts/test_history_presets.rs "$out/presets.rs"
     methods "$window" copy_text_action copy_visible_text
     methods "$window" configure_presets annotation_target annotate_with_preset
     methods "$window" sync_checks
-    methods "$window" update_result_status show_all_captures sync_filters sync_filter_checkboxes update_text_filter update_query
+    methods "$window" update_result_status show_all_captures sync_filters sync_filter_checkboxes update_text_filter sync_snippets update_query
     methods "$window" selected_paths toggle_cell toggle_selection show_more select_all set_favorites export_selection export_ocr_selection export_selected_markdown export_selected_tsv
     methods "$window" unfavorite_targets unfavorite_checked update_export_controls export_selected_csv export_selected_json export_selected_list
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
@@ -94,12 +111,12 @@ cp scripts/test_history_presets.rs "$out/presets.rs"
     echo 'fn dispatch_preset(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::Reopen(/,/^            HistoryAction::AnnotationHint(/p' "$flow"
     echo '_ => panic!("unexpected preset action"), } }'
-    methods "$flow" history_reopen history_check_exists
+    methods "$flow" history_reopen history_check_exists history_apply_templates
     methods apps/lumora/src/editor_flow.rs open_editor_with_template
     echo 'fn dispatch_checked_export(&self, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::ExportSelectedCsv(/,/^            HistoryAction::DeleteMany(paths)/ { /^            HistoryAction::DeleteMany(paths)/!p; }' "$flow"
     echo '_ => panic!("unexpected checked export action"), } }'
-    methods "$flow" history_export_selected
+    methods "$flow" history_export_selected history_export_package
     echo 'fn dispatch_favorite(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::SetFavorite {/,/^            HistoryAction::SetTag {/ { /HistoryAction::SetTag {/!p; }' "$flow"
     echo '_ => panic!("unexpected favorite action"), } }'

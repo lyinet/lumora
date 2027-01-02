@@ -51,7 +51,9 @@ Need just the words? **Capture Text** (**⌥⇧2**) uses Apple Vision on your Ma
 
 ### Find a screenshot by what it says
 
-Press **⌥⇧H** to browse saved screenshots, recordings and editable documents. If you remember a dialog about a missing font, press **⌘F** and try `font missing`. Each word can match a file name, captured window title, custom title, note, tag or any part of the indexed OCR text. The count includes all pages that match every word and the active filters. Clearing the search keeps those filters. Turn on **Text only** to require every word in the recognized text. Leave the query blank in this mode to see all images with text. Results update as background OCR finishes.
+Press **⌥⇧H** to browse capture history and **⌘F** to search. Use spaces or `AND` to require every keyword. Separate alternatives with `OR`. For example, `font AND missing OR error` finds items containing both “font” and “missing”, or items containing “error”. Each word can match a file name, captured window title, custom title, note, tag or any part of the indexed OCR text. Operators are case-insensitive and need spaces on both sides. Cards highlight the matching context, preferring OCR. Hover over a clipped snippet to read it.
+
+**Text only** limits the expression to recognized text. Leave the query blank in this mode to see all images with text. Counts cover all filtered pages. Clearing the search keeps other filters. Results update as background OCR finishes.
 
 | Narrow the results | What to choose |
 | --- | --- |
@@ -81,8 +83,28 @@ Use **Sort by** beside **Tag status** to switch from **Newest first** (the defau
 | Save checked items to a file | In the history overview, choose **Export Checked Items as Markdown…**, **Export Checked Items as TSV…**, **Export Checked Items as CSV…** or **Export Checked Items as JSON…**, then choose a name and location. Each file uses UTF-8 and the same fields as its matching copy command. The `.md` file contains file names, UTC times, tags, favorite status, indexed OCR text and placeholders for unavailable text. The `.tsv` file keeps the header and full `ocr_text`, escaping tabs and line breaks. The `.csv` file keeps the header, full `ocr_text` and formula protection. The `.json` file keeps `ocr_summary` (up to 160 characters or `null`). |
 | Export order and count | Lumora saves checked items across all filtered pages in the order shown when you click. Each path counts once. Files with the same name in different folders count separately. The count appears only after the file is written and excludes a table header. If nothing is checked or no items match, Lumora explains why without opening a save dialog or writing a file. Cancelling also leaves files untouched. Export leaves the clipboard unchanged. |
 | OCR Markdown file | **Export OCR Markdown…** saves checked items with UTC times and, when available, the source app and window title. **Select All** includes every filtered page. Missing text and text from replaced files are marked as skipped. Repeated clicks are disabled while saving. |
-| All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the library and the current results in Markdown. |
+| All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
+
+### Archive older or tagged items
+
+In Capture History, choose **Organize… → Auto-Archive Rules…**. Enter a positive number of days, one exact case-sensitive tag, or both. A capture qualifies when it is strictly older than that many 24-hour days **or** has that tag. Favorites never qualify, even when they match both conditions.
+
+Choose **Review Rules…** to see how many items would move and how many matching favorites are protected. **Save Rules and Archive** applies the preview to the whole main list, including filtered-out items. **Save Rules Only** saves the settings without moving anything. Clear both fields and save to turn checks off. Each time you open History, Lumora checks saved rules and asks for confirmation if there are matches. Cancel leaves items in place.
+
+**Organize… → View Archive** opens a separate searchable list. Check items across pages and choose **Archive → Restore Checked to History**, then **Archive → Back to History**. Switching lists clears filters and checks. The files stay in place. Restored items can appear in the next preview if they still qualify. A changed selection of eligible items, including a new favorite, requires a new review.
+
+### Back up and restore history
+
+Choose **Organize… → Back Up History…** to save the entire library in one `.lumorabackup` file, even when a filter hides some items. It contains the index, screenshots, editable documents, recordings and available recording sidecars (events, steps, tutorial images and transcripts). It includes archived items, archive rules, original paths, OCR, titles, notes, tags, favorites and per-item annotation templates. Keep the unencrypted file private. An empty library or a missing required file stops the backup.
+
+Choose **Organize… → Restore History…** even in an empty library. Check the counts before continuing. **Merge** skips matching original file or document paths and keeps local edits and archive rules. **Replace…** asks again before replacing the entire index, including local metadata and archive rules. Lumora copies restored files into separate subfolders of a new `Lumora Restore N` folder in your save location. Existing files stay on disk and a later scan may list them again. If copying, verification or saving fails, Lumora keeps the old index and removes its new copies. A warning identifies incomplete cleanup.
+
+### Export a screenshot package
+
+Check screenshots across filtered pages, choose **Organize… → Export Screenshot Package…** and select a destination. Lumora creates a new `Lumora` folder. Existing names get a number such as `Lumora (2)` or `Capture (2).png`. Nothing is overwritten. The panel shows how many recordings and documents will be skipped. An empty selection or a selection without screenshots shows a message before the panel opens.
+
+Each PNG has a UTF-8 `.txt` file with its full indexed OCR text, empty if no text is available. In click-time display order, `manifest.json` lists the final relative names (`file_name`, `text_file`), capture time (`created_at`, Unix seconds), display title (`title`), `note` and `ocr_text`. Review notes and OCR before sharing. If a source changes or a write fails, Lumora stops and attempts to remove only the files it just created.
 
 ### Organize and clean up
 
@@ -107,10 +129,10 @@ To remove or replace a tag, enter or choose its exact, case-sensitive name. If a
 
 Both actions use checked items across all pages of the current results, in display order. Lumora skips items without the source tag, reports how many items actually changed on disk, and refreshes the tag filter, counts and overview. If nothing matches, nothing is checked, the tag is blank or none of the checked items have it, Lumora explains why and saves nothing.
 
-You can also move checked items to the Trash after confirmation. The tag menu’s rename, merge and delete commands affect the **entire library**, including hidden results. Saved filters keep the original tag name.
+You can also move checked items to the Trash after confirmation. The tag menu’s rename, merge and delete commands affect the **entire library**, including hidden results. Saved filters and archive rules keep the original tag name.
 
-- **Find Duplicates…** groups identical and similar screenshots for review. Choose one to keep or skip the group. Favorites and tagged screenshots are protected. Check editable documents before confirming removal, since identical PNGs can have different edits.
-- **Settings → General → Keep history** defaults to **Keep everything**. Choose 30, 90 or 180 days to review older items. Favorites and tagged items are protected by default. **Preview Cleanup…** shows the count and size across the entire library, including associated files. Only confirmation moves files to the Trash.
+- **Find Duplicates…** scans unarchived history. Lumora checks same-size PNGs by content hash and verifies matching bytes. Similar images need identical pixel dimensions, file sizes within 5% and at least 90% OCR text similarity. Review each group, use **Keep Newest** or pick a numbered image, then choose **Use Choice**. You can also skip a group. Favorites and tagged images stay protected. Check the final list before confirming **Move to Trash**. Identical PNGs may have different editable documents. If only the PNG moves, the surviving document stays in history.
+- **Settings → General → Keep history** defaults to **Keep everything**. Choose 30, 90 or 180 days to review older items. Favorites and tagged items are protected by default. **Preview Cleanup…** shows the count and size of eligible unarchived items, including associated files. Only confirmation moves files to the Trash.
 
 ## Annotation templates
 
@@ -120,6 +142,10 @@ You can also move checked items to the Trash after confirmation. The tag menu’
 </p>
 
 In History, check one screenshot or editable document and choose **Annotate with…**. Pick **Red Arrow**, **Blue Rounded Box** or **Yellow Highlighter** to prepare the next mark. Lumora opens the editable document when available. Existing annotations and your default template stay unchanged. Finish any active text edit, crop or drawing before switching presets.
+
+To use the same style across filtered pages, check items and choose **Annotate with… → Apply Template to Checked Items…**. Pick a built-in preset or a saved personal template. With multiple items checked, picking a preset directly opens the same preview with that style selected. Review the counts for checked items, eligible captures, unsupported recordings and existing assignments. Cancel to leave everything unchanged, or choose **Apply to Checked Items**.
+
+The results list shows each file and the totals for updated, unchanged and failed items. Missing files, recordings and conflicting edits do not block other captures. History saves a copy of the style for each successful item. Reopen it from History to use the style for the next mark. Open editors, existing marks, original files and your default template stay unchanged. To remove an assignment, check the item and choose **Remove the assigned template** in the same preview.
 
 For a guide with consistent callouts, open **Styles and Templates** in the editor using the sliders button. Start with **Red Arrow**, **Blue Rounded Box** or **Yellow Highlighter**. Adjust opacity, fill, line pattern or arrowheads where supported. **Beautify** adds a background, padding, rounded corners and a shadow.
 

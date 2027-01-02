@@ -6,7 +6,9 @@
 
 Open Capture History with **⌥⇧H**. The first thumbnail gets a thicker focus border when the first results arrive, unless you have already focused another control. **⌘F** selects the search text. **⌘⇧F** moves to the first result. While composing text, finish the composition first.
 
-Separate keywords with spaces. Each keyword can match a file name, captured window title, custom title, note, tag or any part of the indexed OCR text. Clearing the search keeps other filters. Select **Text only** to match every keyword in the recognized text. Leave the field blank to list images with text. Changing this option clears the selection. New matches appear as background recognition finishes.
+Use spaces or `AND` to require every keyword. Separate alternatives with `OR`. For example, `font AND missing OR error` finds items containing both “font” and “missing”, or items containing “error”. Each word can match a file name, captured window title, custom title, note, tag or any part of the indexed OCR text. Operators are case-insensitive and need spaces on both sides. Cards highlight the matching context, preferring OCR. Hover over a clipped snippet to read it.
+
+**Text only** limits the expression to recognized text. Leave the query blank in this mode to see all images with text. Counts cover all filtered pages. Clearing the search keeps other filters. Results update as background OCR finishes.
 
 Click **Copy Text** below a screenshot or a standalone document to copy plain text with line breaks. If the text is missing or may be truncated, Lumora recognizes the saved image again. History keeps up to 20,000 characters per item in the local `history.json` index. Recordings have no Copy Text action.
 
@@ -30,7 +32,9 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 按 **⌥⇧H** 打开截图历史。首批结果到达时，第一张缩略图的焦点边框会加粗。若你已聚焦其他控件，焦点会留在原处。按 **⌘F** 选中搜索文字，按 **⌘⇧F** 转到首个结果。输入法正在组字时，请先完成输入。
 
-用空格分隔关键词，每个词可匹配文件名、截图时记录的窗口标题、自定义标题、备注、标签或 OCR 全文。清空搜索会保留其他筛选。勾选**只搜文字**后，所有关键词都须在识别文字中出现。搜索框留空可列出有文字的图像。切换此选项会清空选择，后台识别完成后会自动显示新匹配项。
+用空格或 `AND` 要求同时匹配，用 `OR` 分隔备选组合。例如 `字体 AND 缺少 OR 错误` 可以找到同时包含「字体」与「缺少」的项目，或含「错误」的项目。每个关键词可匹配文件名、截图时记录的窗口标题、自定义标题、备注、标签或 OCR 全文。运算符不区分大小写，两侧需留空格。卡片优先显示 OCR 上下文并高亮命中词，悬停可查看被截短的片段。
+
+勾选**只搜文字**后，组合查询仅匹配识别文字。此时留空可查看所有有文字的图片。计数包含筛选后的所有页面。清空搜索会保留其他筛选。后台 OCR 完成后，结果会随之更新。
 
 点按截图或独立文档下方的**复制文字**，可复制保留换行的纯文本。若缺少识别结果或文字可能被截断，Lumora 会重新识别已保存的图像。本地 `history.json` 索引每项最多保存 20,000 个字符。录屏不提供复制文字操作。
 

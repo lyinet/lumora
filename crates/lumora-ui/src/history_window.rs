@@ -12,6 +12,9 @@
 //! Cells are built a page at a time ([`PAGE`] per "Show More") so a folder
 //! with thousands of captures still opens at once.
 
+pub mod archive;
+pub mod backup;
+pub mod batch_templates;
 pub mod duplicates;
 mod keyboard;
 mod saved_filters;
@@ -167,6 +170,7 @@ pub struct HistoryThumbnails(Rc<RefCell<ThumbnailCache<Retained<NSImage>>>>);
 
 struct Tile {
     thumb: Retained<NSButton>,
+    snippet: Retained<NSTextField>,
     check: Retained<NSButton>,
     labels: ThumbnailLabels<Retained<NSString>>,
 }
@@ -179,6 +183,34 @@ impl HistoryLabels {
 }
 
 impl Tile {
+    fn sync_snippet(&self, hit: Option<lumora_core::history::SearchSnippet>) {
+        use objc2_foundation::{NSMutableAttributedString, NSRange};
+        let frame = self.snippet.frame();
+        let height = if hit.is_some() { frame.origin.y } else { frame.origin.y + frame.size.height };
+        self.thumb.setFrame(cg_rect(Rect::new(0.0, 0.0, frame.size.width, height)));
+        self.snippet.setHidden(hit.is_none());
+        let Some(hit) = hit else { return };
+        let text = NSString::from_str(&hit.text);
+        let styled = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &text);
+        let font = NSFont::systemFontOfSize_weight(typography::CAPTION, weight::REGULAR);
+        let all = NSRange::new(0, hit.text.encode_utf16().count());
+        // SAFETY: all ranges refer to the same NSString in UTF-16 units.
+        // AppKit supplies the attribute keys and their typed color/font values.
+        unsafe {
+            use objc2_app_kit::{NSBackgroundColorAttributeName, NSFontAttributeName, NSForegroundColorAttributeName};
+            styled.addAttribute_value_range(NSFontAttributeName, &font, all);
+            styled.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), all);
+            for (start, length) in crate::history_labels::highlight_ranges(&hit) {
+                let range = NSRange::new(start, length);
+                styled.addAttribute_value_range(NSBackgroundColorAttributeName, &NSColor::systemYellowColor(), range);
+                styled.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::blackColor(), range);
+            }
+        }
+        self.snippet.setAttributedStringValue(&styled);
+        self.snippet.setToolTip(Some(&text));
+        self.snippet.setAccessibilityLabel(Some(&NSString::from_str(&trf(Msg::HistoryMatchContext, &[&hit.text]))));
+    }
+
     fn notify_selection(&self) {
         // SAFETY: the focused thumbnail is a live accessibility element.
         unsafe { NSAccessibilityPostNotification(&self.thumb, NSAccessibilityTitleChangedNotification) };
@@ -343,7 +375,7 @@ impl State {
         let content = self.window.contentView().map(|v| v.frame().size).unwrap_or(CGSize::new(WIDTH, HEIGHT));
         let bar_h = self.selection_bar.frame().size.height;
         let selection_h = if self.selection_bar.isHidden() { 0.0 } else { bar_h };
-        let show_expired = self.expired.get().0 > 0;
+        let show_expired = self.expired.get().0 > 0 && !self.search.borrow().in_archive();
         let top = TOOLBAR + selection_h + if show_expired { BANNER } else { 0.0 };
         self.selection_bar.setFrame(cg_rect(Rect::new(0.0, content.height - TOOLBAR - bar_h, content.width, bar_h)));
         self.overview_bar.setFrame(cg_rect(Rect::new(
@@ -554,7 +586,12 @@ impl State {
         let reset_help = NSString::from_str(tr(Msg::HistoryClearFiltersHelp));
         self.clear_filters.setToolTip(Some(&reset_help));
         self.clear_filters.setAccessibilityHelp(Some(&reset_help));
-        let library = if overview.library.total == 0 {
+        let archive = self.search.borrow().in_archive();
+        let library = if archive && overview.library.total == 0 {
+            tr(Msg::HistoryArchiveEmpty).to_owned()
+        } else if archive {
+            Self::overview_line(Msg::HistoryArchiveLabel, overview.library)
+        } else if overview.library.total == 0 {
             tr(Msg::HistoryOverviewNoLibrary).to_owned()
         } else {
             Self::overview_line(Msg::HistoryOverviewLibrary, overview.library)
@@ -669,6 +706,13 @@ impl State {
         self.update_layout();
     }
 
+    // A query or OCR backfill can change a snippet without moving any tile.
+    fn sync_snippets(&self, search: &HistorySearch) {
+        for (tile, item) in self.tiles.borrow().iter().zip(search.iter()) {
+            tile.sync_snippet(search.snippet(item));
+        }
+    }
+
     fn update_query(self: &Rc<Self>, query: &str) {
         let mut search = self.search.borrow_mut();
         let had_selection = !search.selected().is_empty();
@@ -676,6 +720,9 @@ impl State {
         let cleared = had_selection && search.selected().is_empty();
         let has_date_filter = search.time_range() != HistoryTimeRange::All;
         drop(search);
+        if !changed && !cleared {
+            self.sync_snippets(&self.search.borrow());
+        }
         if changed || cleared {
             self.limit.set(PAGE);
             self.rebuild();
@@ -713,6 +760,10 @@ impl State {
         }
         let (title, detail) = if loading {
             (Msg::HistoryLoading, "")
+        } else if !visible.has_items() && visible.in_archive() {
+            (Msg::HistoryArchiveEmpty, tr(Msg::HistoryArchiveEmptyHelp))
+        } else if !visible.has_items() && visible.has_archived_items() {
+            (Msg::HistoryArchiveActiveEmpty, tr(Msg::HistoryArchiveActiveHelp))
         } else if !visible.has_items() {
             (Msg::HistoryEmptyTitle, tr(Msg::HistoryEmptyDetail))
         } else if filters.filter == Filter::Recordings
@@ -738,8 +789,11 @@ impl State {
         } else if filters.tag_filter.is_some() && filters.tag_status == HistoryTagStatus::Untagged {
             (Msg::HistoryNoFilterMatches, tr(Msg::HistoryTagStatusNamedConflict))
         } else {
-            let title = if visible.has_query() { Msg::HistoryNoMatches } else { Msg::HistoryNoFilterMatches };
-            (title, tr(Msg::HistoryNoFilterMatchesDetail))
+            if visible.has_query() {
+                (Msg::HistoryNoMatches, tr(Msg::HistorySearchEmptyHelp))
+            } else {
+                (Msg::HistoryNoFilterMatches, tr(Msg::HistoryNoFilterMatchesDetail))
+            }
         };
         self.empty_title.setStringValue(&NSString::from_str(tr(title)));
         self.empty_detail.setStringValue(&NSString::from_str(detail));
@@ -911,6 +965,7 @@ impl State {
         for (label, _) in AnnotationTemplate::presets() {
             self.preset_menu.addItemWithTitle(&NSString::from_str(tr(label)));
         }
+        self.preset_menu.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryBatchTemplates)));
         self.preset_menu.selectItemAtIndex(0);
     }
 
@@ -921,11 +976,11 @@ impl State {
         if visible.is_empty() {
             return Err(Msg::HistoryNoFilterMatches);
         }
-        if visible.selected().len() != 1 {
+        if visible.selected().is_empty() {
             return Err(Msg::HistoryAnnotateOne);
         }
         let item = visible.checked_items().next().ok_or(Msg::HistoryAnnotateOne)?;
-        if item.kind == ItemKind::Recording {
+        if item.kind == ItemKind::Recording && visible.selected().len() == 1 {
             return Err(Msg::HistoryAnnotateRecording);
         }
         Ok(item)
@@ -937,12 +992,31 @@ impl State {
         if self.loading.get() || index <= 0 {
             return;
         }
-        let Some(&(_, template)) = AnnotationTemplate::presets().get(index as usize - 1) else { return };
+        let presets = AnnotationTemplate::presets();
+        let slot = index as usize - 1;
+        if slot > presets.len() {
+            return;
+        }
+        let selected = presets.get(slot).map(|&(_, template)| template);
         self.refresh_overview();
-        let action = match Self::annotation_target(&self.search.borrow()) {
-            Ok(item) => HistoryAction::AnnotateWith(item.path.clone(), template),
+        let search = self.search.borrow();
+        let action = match Self::annotation_target(&search) {
+            Ok(item) => match selected {
+                Some(template) if search.selected().len() == 1 => {
+                    HistoryAction::AnnotateWith(item.path.clone(), template)
+                }
+                _ => {
+                    let targets = search.checked_annotations();
+                    if targets.eligible() == 0 {
+                        HistoryAction::AnnotationHint(Msg::HistoryAnnotateRecording)
+                    } else {
+                        HistoryAction::ApplyTemplates(targets, selected)
+                    }
+                }
+            },
             Err(reason) => HistoryAction::AnnotationHint(reason),
         };
+        drop(search);
         self.emit(action);
     }
 
@@ -1329,7 +1403,12 @@ impl State {
             let thumb = self.thumbnail(i, &open);
             thumb.setImage(image.as_deref());
             thumb.setAccessibilityHelp(Some(&keyboard_help));
+            let snippet = NSTextField::labelWithString(&NSString::new(), mtm);
+            snippet.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            snippet.setFrame(cg_rect(Rect::new(0.0, thumb_h - 19.0, cw, 19.0)));
+            cell.addSubview(&snippet);
             let tile = Tile {
+                snippet,
                 thumb: thumb.clone(),
                 check: checkbox.clone(),
                 labels: ThumbnailLabels::new(lang, NSString::from_str(labels.plain(open_action, &file_name))),
@@ -1339,7 +1418,7 @@ impl State {
             thumb.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
             thumb.setToolTip(Some(&NSString::from_str(&format!("{open_tip}\n{keyboard_help}"))));
             thumb.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
-            thumb.setFrame(cg_rect(Rect::new(0.0, 0.0, cw, thumb_h)));
+            tile.sync_snippet(visible.snippet(item));
             thumb.setWantsLayer(true);
             if let Some(l) = thumb.layer() {
                 l.setCornerRadius(8.0);
@@ -2440,6 +2519,9 @@ impl HistoryWindow {
             s.rebuild_grid(focus);
         } else {
             s.update_selection_controls(&s.search.borrow());
+            if s.search.borrow().has_query() {
+                s.sync_snippets(&s.search.borrow());
+            }
             s.relayout_if_needed();
         }
     }

@@ -39,6 +39,40 @@ fn review(index: &HistoryIndex, keep: usize) -> Plan {
 }
 
 #[test]
+fn newest_ignores_protected_sort_and_breaks_ties_by_path() {
+    assert!(find(&[]).is_empty());
+    let f = Fixture::new("newest");
+    let mut index = f.index(&["older", "z", "a", "favorite"]);
+    index.items[1].created_at = 5;
+    index.items[2].created_at = 5;
+    index.items[3].favorite = true;
+    let group = find(&index.items).pop().unwrap();
+    let newest = group.newest_index();
+    assert!(group.members()[0].protected());
+    assert_eq!(group.members()[newest].item().file_name(), "a.png");
+    let mut plan = Plan::default();
+    plan.keep(group, newest);
+    assert_eq!(plan.targets().map(|item| item.file_name()).collect::<Vec<_>>(), ["z.png", "older.png"]);
+    let report = plan.apply(&mut index, |path| fs::rename(path, path.with_extension("trashed")).is_ok());
+    assert!(report.index_changed());
+    assert_eq!(report.moved, 2);
+    assert!(index.items.iter().all(|item| item.path.exists()));
+    assert_eq!(index.items.len(), 2);
+}
+
+#[test]
+fn edited_note_after_confirmation_is_not_discarded() {
+    let f = Fixture::new("new-note");
+    let mut index = f.index(&["a", "b"]);
+    let plan = review(&index, 0);
+    index.items[1].details.note = "new note".into();
+    let report = plan.apply(&mut index, |_| panic!("note changed"));
+    assert!(!report.index_changed());
+    assert_eq!(report.failures, [Failure::Changed(f.0.join("b.png"))]);
+    assert_eq!(index.items.len(), 2);
+}
+
+#[test]
 fn exact_copies_and_hard_links_work_without_dimensions_or_ocr() {
     let f = Fixture::new("exact");
     let a = f.shot("a", &[1; 8200]);
@@ -253,6 +287,7 @@ fn replacing_the_document_while_moving_its_png_leaves_the_new_document_alone() {
     let doc = doc_path_for(&index.items[1].path);
     fs::write(&doc, b"initial").unwrap();
     index.items[1].document = Some(doc.clone());
+    index.items[1].details.title = "old title".into();
     let plan = review(&index, 0);
     let report = plan.apply(&mut index, |path| {
         assert_eq!(path.extension().unwrap(), "png");
@@ -262,8 +297,11 @@ fn replacing_the_document_while_moving_its_png_leaves_the_new_document_alone() {
         true
     });
     assert_eq!(report.moved, 1);
-    assert_eq!(report.failures, [Failure::Document(doc)]);
-    assert!(index.get(&f.0.join("b.png")).is_some());
+    assert_eq!(report.failures, [Failure::Document(doc.clone())]);
+    assert!(index.get(&f.0.join("b.png")).is_none());
+    let orphan = index.get(&doc).unwrap();
+    assert_eq!(orphan.kind, ItemKind::Document);
+    assert!(orphan.details.is_empty());
     assert!(index.get(&f.0.join("c.png")).is_none());
 }
 

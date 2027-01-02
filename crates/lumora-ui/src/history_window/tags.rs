@@ -233,19 +233,31 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 5] {
+    fn organize_commands() -> [Msg; 11] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
+            Msg::HistoryExportPackage,
             Msg::HistoryInvertSelection,
             Msg::HistoryCheckUntagged,
             Msg::HistoryClearCheckedTags,
+            Msg::HistoryBackup,
+            Msg::HistoryRestore,
+            Msg::HistoryArchiveRules,
+            Msg::HistoryArchiveView,
+            Msg::HistoryArchiveRestore,
         ]
     }
 
     pub(super) fn configure_organize(&self) {
         self.organize_menu.removeAllItems();
+        let archive = self.search.borrow().in_archive();
         for msg in Self::organize_commands() {
+            let msg = match msg {
+                Msg::HistoryArchiveView if archive => Msg::HistoryArchiveExit,
+                Msg::HistoryOrganize if archive => Msg::HistoryArchiveLabel,
+                _ => msg,
+            };
             self.organize_menu.addItemWithTitle(&NSString::from_str(tr(msg)));
         }
         self.organize_menu.selectItemAtIndex(0);
@@ -262,12 +274,42 @@ impl State {
             return;
         }
         let Some(&command) = Self::organize_commands().get(index as usize) else { return };
+        // Restore must be reachable even in an empty library.
+        match command {
+            Msg::HistoryBackup => return self.emit(HistoryAction::BackupIndex),
+            Msg::HistoryRestore => return self.emit(HistoryAction::RestoreIndex),
+            Msg::HistoryArchiveRules => return self.emit(HistoryAction::ArchiveRules),
+            Msg::HistoryArchiveView => {
+                let archive = !self.search.borrow().in_archive();
+                self.search.borrow_mut().set_archive(archive);
+                self.configure_organize();
+                let (now, local_day) = local_clock();
+                self.sync_filters(now, local_day, None);
+                return;
+            }
+            Msg::HistoryArchiveRestore => {
+                self.refresh_overview();
+                let targets = self.search.borrow().restore_checked();
+                return self.emit(if targets.count() == 0 {
+                    HistoryAction::TagHint(Msg::HistoryArchiveCheck)
+                } else {
+                    HistoryAction::RestoreArchived(targets)
+                });
+            }
+            _ => {}
+        }
         self.refresh_overview();
         let search = self.search.borrow();
         if !search.has_items() || search.is_empty() {
             let msg = if search.has_items() { Msg::HistoryNoFilterMatches } else { Msg::HistoryOverviewNoLibrary };
             drop(search);
             self.emit(HistoryAction::TagHint(msg));
+            return;
+        }
+        if command == Msg::HistoryExportPackage {
+            let package = search.screenshot_package();
+            drop(search);
+            self.emit(HistoryAction::ExportPackage(package));
             return;
         }
         if command == Msg::HistoryEditDetails {

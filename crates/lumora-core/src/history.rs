@@ -27,12 +27,18 @@ use thiserror::Error;
 
 use crate::i18n::Msg;
 
+pub mod annotation;
+pub mod archive;
+pub use archive::{ArchiveError, ArchivePlan, ArchiveRules};
+pub mod backup;
 mod browse;
 mod cleanup;
 mod details;
 pub mod duplicates;
 mod markdown;
 mod organize;
+mod query;
+pub use query::SearchSnippet;
 mod saved_filters;
 mod text;
 mod thumbnails;
@@ -120,7 +126,7 @@ impl SourceFile {
         Self::from_metadata(&std::fs::metadata(path).ok()?)
     }
 
-    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
+    pub(crate) fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         if !meta.is_file() {
@@ -183,6 +189,9 @@ pub struct HistoryItem {
     /// The primary file: the PNG, the movie, or an orphaned `.lumora`.
     pub path: PathBuf,
     pub kind: ItemKind,
+    /// Original path for merge conflict detection only. Never open this path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_from: Option<PathBuf>,
     /// The editable `.lumora` next to a screenshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document: Option<PathBuf>,
@@ -197,6 +206,9 @@ pub struct HistoryItem {
     pub width_px: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_px: Option<u32>,
+    /// Archived items retain their files and metadata outside the main list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
     /// Explicit user preference, independent of edits, OCR and retention.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favorite: bool,
@@ -206,6 +218,9 @@ pub struct HistoryItem {
     /// User-entered history metadata, independent of source titles and file names.
     #[serde(default, skip_serializing_if = "HistoryDetails::is_empty")]
     pub details: HistoryDetails,
+    /// Per-capture drawing defaults for the next mark when reopened from History.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotation_template: Option<crate::annotate::AnnotationTemplate>,
     /// Optional window metadata, absent from older indexes and area captures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<CaptureSource>,
@@ -230,14 +245,17 @@ impl HistoryItem {
             path,
             kind,
             document: None,
+            restored_from: None,
             created_at: meta.created,
             modified_at: meta.modified,
             size_bytes: meta.len,
             width_px: None,
             height_px: None,
             favorite: false,
+            archived: false,
             tags: BTreeSet::new(),
             details: HistoryDetails::default(),
+            annotation_template: None,
             source: None,
             ocr_text: None,
         }
@@ -269,8 +287,11 @@ impl HistoryItem {
 
     fn inherit_preferences(&mut self, previous: &Self) {
         self.favorite |= previous.favorite;
+        self.archived = previous.archived;
+        self.restored_from.clone_from(&previous.restored_from);
         self.tags.extend(previous.tags.iter().cloned());
         self.details.clone_from(&previous.details);
+        self.annotation_template = previous.annotation_template;
     }
 
     /// A saved title is valid only for the file it was recorded against.
@@ -370,11 +391,11 @@ impl HistoryItem {
         out
     }
 
-    /// Whether the item passes `filter` and contains every term of `query`
+    /// Whether the item passes `filter` and matches the AND/OR `query`
     /// (case-insensitive) in names, titles, notes, tags or recognised text. Use
     /// [`matching_items`] to search a whole snapshot.
     pub fn matches(&self, filter: Filter, query: &str) -> bool {
-        filter.accepts(self) && self.contains_terms(&query_terms(query))
+        !self.archived && filter.accepts(self) && query::Query::parse(query).matches(self, false)
     }
 
     // Use the same identity as the indexed snapshot. A search must never
@@ -456,8 +477,8 @@ pub fn matching_items<'a>(
     filter: Filter,
     query: &str,
 ) -> impl Iterator<Item = &'a HistoryItem> {
-    let terms = query_terms(query);
-    items.iter().filter(move |item| filter.accepts(item) && item.contains_terms(&terms))
+    let terms = query::Query::parse(query);
+    items.iter().filter(move |item| !item.archived && filter.accepts(item) && terms.matches(item, false))
 }
 
 fn search_file_name(path: &Path) -> &std::ffi::OsStr {
@@ -1657,6 +1678,8 @@ pub enum IndexError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoryIndex {
     pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "ArchiveRules::disabled")]
+    pub archive_rules: ArchiveRules,
     #[serde(default)]
     pub items: Vec<HistoryItem>,
 }
@@ -1667,7 +1690,7 @@ pub struct OcrPatch(Vec<(usize, HistoryItem, String)>);
 
 impl Default for HistoryIndex {
     fn default() -> Self {
-        HistoryIndex { schema_version: SCHEMA_VERSION, items: Vec::new() }
+        HistoryIndex { schema_version: SCHEMA_VERSION, items: Vec::new(), archive_rules: ArchiveRules::default() }
     }
 }
 
@@ -2004,7 +2027,9 @@ impl HistoryIndex {
                 previous.verify_source(file);
                 return true;
             }
-            if item.source.is_some() {
+            // A registration may have started before a confirmed Trash move.
+            // Do not recreate the missing primary or displace its surviving document.
+            if item.source.is_some() || (item.file_identity.is_some() && file.is_none()) {
                 return false;
             }
             item.refresh_identity(file);
@@ -2152,7 +2177,14 @@ impl HistoryIndex {
         let documents: HashMap<_, _> = self
             .items
             .iter()
-            .filter(|i| i.favorite || !i.tags.is_empty() || !i.details.is_empty() || i.source.is_some())
+            .filter(|i| {
+                i.favorite
+                    || i.archived
+                    || !i.tags.is_empty()
+                    || !i.details.is_empty()
+                    || i.annotation_template.is_some()
+                    || i.source.is_some()
+            })
             .filter_map(|i| Some((i.editable_document()?, i)))
             .collect();
         for item in &mut scanned {
@@ -2167,6 +2199,11 @@ impl HistoryIndex {
         let mut items = Vec::with_capacity(scanned.len() + old.len());
         for mut item in scanned {
             let file = item.file_on_disk();
+            // Scans run outside the index lock. A once-observed file that
+            // disappeared since the scan must not claim a surviving sidecar.
+            if item.file_identity.is_some() && file.is_none() {
+                continue;
+            }
             if let Some(prev) = old.remove(&item.path) {
                 // A scan launched before a new capture was registered can
                 // reach the lock afterwards. Keep the already current row.
@@ -2187,7 +2224,9 @@ impl HistoryIndex {
                 continue;
             }
             let Some(meta) = stat(&path) else { continue };
-            if !item.matches_capture(meta) {
+            // A restored copy has a new birth time. verify_source below
+            // still requires its newly bound, exact file identity.
+            if item.restored_from.is_none() && !item.matches_capture(meta) {
                 item.source = None;
             }
             if (meta.len, meta.modified) != (item.size_bytes, item.modified_at) {
