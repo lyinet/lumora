@@ -1,7 +1,7 @@
 use super::*;
 
 fn custom() -> Draft {
-    Draft { phone: false, email: false, id: false, keywords: String::new(), pattern: String::new() }
+    Draft { phone: false, email: false, id: false, bank_card: false, keywords: String::new(), pattern: String::new() }
 }
 
 #[test]
@@ -52,6 +52,58 @@ fn builtins_cover_synthetic_ocr_variations_including_invalid_id_checksums() {
         Draft { keywords: "示例，EXAMPLE".into(), pattern: r"test\+\d+".into(), ..custom() }.validate().unwrap();
     assert_eq!(rules.labels("test+1@example.invalid"), [Msg::HistoryMaskKeyword, Msg::HistoryMaskRegex]);
     assert!(rules.labels("000000000000000000").is_empty());
+}
+
+#[test]
+fn reviewed_cards_require_issuer_length_and_luhn_without_needing_a_nearby_label() {
+    let rules = Draft { bank_card: true, ..custom() }.validate().unwrap();
+    for value in ["4242424242424242", "4242 4242 4242 4242", "４２４２－４２４２－４２４２－４２４２"]
+    {
+        assert_eq!(rules.labels(value), [Msg::RedactBankCard]);
+    }
+    for value in [
+        "4242 4242 4242 4243",
+        "0000000000000000",
+        "424242424242",
+        "42424242424242420",
+        "订单 4242424242424242",
+        "tracking: 4242 4242 4242 4242",
+        "x4242424242424242",
+        "4242424242424242z",
+    ] {
+        assert!(rules.labels(value).is_empty());
+    }
+    let boxes: Vec<_> = (0..4).map(|i| TextBox::new("4242", Rect::new(i as f64 * 25., 1., 22., 8.))).collect();
+    let regions = rules.regions(&boxes, 100, 10).unwrap();
+    assert_eq!(regions, [Region { left: 0, top: 0, right: 99, bottom: 10, labels: vec![Msg::RedactBankCard] }]);
+    let off = Draft { bank_card: false, ..Draft::default() }.validate().unwrap();
+    assert!(off.regions(&boxes, 100, 10).unwrap().is_empty());
+}
+
+#[test]
+fn each_builtin_can_be_switched_off_without_suppressing_other_categories() {
+    for (label, value, misses) in [
+        (Msg::RedactPhone, "１３８ ００００ ００００", ["12800000000", "138000000000", "x13800000000"]),
+        (Msg::RedactEmail, "demo+1 @ example.invalid", ["a@b", "@example.invalid", "a@example..invalid"]),
+        (Msg::RedactIdCard, "000000 00000000 000x", ["00000000000000", "00000000000000000", "00000000000000000Z"]),
+        (Msg::RedactBankCard, "4242424242424242", ["4242424242424243", "0000000000000000", "424242424242"]),
+    ] {
+        let mut draft = Draft::default();
+        match label {
+            Msg::RedactPhone => draft.phone = false,
+            Msg::RedactEmail => draft.email = false,
+            Msg::RedactIdCard => draft.id = false,
+            Msg::RedactBankCard => draft.bank_card = false,
+            _ => unreachable!(),
+        }
+        let all = Draft::default().validate().unwrap();
+        let disabled = draft.validate().unwrap();
+        assert_eq!(all.labels(value), [label]);
+        assert!(disabled.labels(value).is_empty());
+        for miss in misses {
+            assert!(!all.labels(miss).contains(&label));
+        }
+    }
 }
 
 #[test]

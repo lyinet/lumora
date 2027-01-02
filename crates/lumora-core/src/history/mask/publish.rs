@@ -58,7 +58,7 @@ impl Preview {
     ) -> Result<Staged, Error> {
         if checked.len() != self.photos.len()
             || !checked.contains(&true)
-            || self.photos.iter().zip(checked).any(|(p, &yes)| yes && p.regions.is_empty())
+            || self.photos.iter().zip(checked).any(|(p, &yes)| yes && p.active.is_empty())
         {
             return Err(Error::Changed);
         }
@@ -103,8 +103,8 @@ impl Pending {
 
 impl Staged {
     /// Caller holds the same lock as scans, OCR updates and archive restore.
-    /// Register the copies and archive the originals in one index revision.
-    pub fn commit(self, index: &mut HistoryIndex, file: &Path) -> Result<usize, Error> {
+    /// Register copies and optionally archive originals in one index revision.
+    pub fn commit(self, index: &mut HistoryIndex, file: &Path, archive: bool) -> Result<usize, Error> {
         let mut next = index.clone();
         for entry in &self.files {
             let mut rows = next.items.iter_mut().filter(|r| r.path == entry.original);
@@ -119,7 +119,7 @@ impl Staged {
             {
                 return Err(Error::Changed);
             }
-            row.archived = true;
+            row.archived = archive;
         }
         let mut linked = 0;
         let publish = (|| {

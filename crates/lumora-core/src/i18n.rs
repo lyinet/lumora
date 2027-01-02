@@ -1027,17 +1027,21 @@ messages! {
     HistoryOrganize => "Organize…", "批量整理…", "批次整理…";
     HistoryMask => "Batch Redact…", "批量敏感信息打码…", "批次敏感資訊打碼…";
     HistoryMaskSelect => "Check 1–{0} PNG screenshots in the main History list.", "请在历史主列表中勾选 1–{0} 张 PNG 截图。", "請在歷史主列表中勾選 1–{0} 張 PNG 截圖。";
-    HistoryMaskRules => "Scan locally using the checked rules and optional fields. ID matching includes 15- and 18-character patterns without validating the checksum. Keywords ignore case. Regex is case-sensitive and supports character classes, \\d, \\s, \\w, . ^ $ | ? * + and counted repeats. Groups are unavailable.", "在本机按勾选规则和可选输入检测。身份证号按 15 或 18 位样式匹配，不验证校验位。关键词忽略大小写。正则区分大小写，支持字符类、\\d、\\s、\\w、. ^ $ | ? * + 和次数量词，不支持括号分组。", "在本機依勾選規則和選填內容偵測。身分證號碼依 15 或 18 位樣式比對，不驗證檢查碼。關鍵字忽略大小寫。正規表示式區分大小寫，支援字元類別、\\d、\\s、\\w、. ^ $ | ? * + 和次數量詞，不支援括號分組。";
+    HistoryMaskRules => "Scan locally using the checked rules and optional fields. Card matching checks the issuer prefix, length and Luhn checksum. ID matching includes 15- and 18-character patterns without validating the checksum. Keywords ignore case. Regex is case-sensitive and supports character classes, \\d, \\s, \\w, . ^ $ | ? * + and counted repeats. Groups are unavailable.", "在本机按勾选规则和可选输入检测。银行卡号检查发卡前缀、长度和 Luhn 校验位。身份证号按 15 或 18 位样式匹配，不验证校验位。关键词忽略大小写。正则区分大小写，支持字符类、\\d、\\s、\\w、. ^ $ | ? * + 和次数量词，不支持括号分组。", "在本機依勾選規則和選填內容偵測。銀行卡號檢查發卡前綴、長度和 Luhn 檢查碼。身分證號碼依 15 或 18 位樣式比對，不驗證檢查碼。關鍵字忽略大小寫。正規表示式區分大小寫，支援字元類別、\\d、\\s、\\w、. ^ $ | ? * + 和次數量詞，不支援括號分組。";
     HistoryMaskKeyword => "Keywords", "关键词", "關鍵字";
     HistoryMaskKeywordInput => "Keywords separated by commas (optional)", "关键词，用逗号分隔（可选）", "關鍵字，以逗號分隔（選填）";
     HistoryMaskRegex => "Regular expression", "正则表达式", "正規表示式";
     HistoryMaskRegexInput => "Regular expression (optional) · e.g. REF-\\d+", "正则表达式（可选），例如 REF-\\d+", "正規表示式（選填），例如 REF-\\d+";
     HistoryMaskInvalid => "Choose at least one rule. Use up to 32 keywords (512 characters total) and a valid regex of at most 128 characters that cannot match empty text.", "请至少选择一条规则。关键词最多 32 个、共 512 字符。正则须有效，最多 128 个字符，且不能匹配空文本。", "請至少選擇一條規則。關鍵字最多 32 個、共 512 字元。正規表示式須有效，最多 128 個字元，且不能比對空文字。";
     HistoryMaskScan => "Preview Matches", "预览命中区域", "預覽命中區域";
-    HistoryMaskPreview => "{0} of {1} screenshots matched · {2} regions", "{1} 张截图中有 {0} 张命中，共 {2} 处", "{1} 張截圖中有 {0} 張符合，共 {2} 處";
-    HistoryMaskReview => "Red areas cover whole OCR text blocks. Checked images get new PNGs with solid black masks. Review before sharing. Original files stay in place and their entries move to the archive. Restore via {0} → {1}.", "红色标出整个命中文字块。勾选的图片会生成黑色实心打码 PNG，分享前请复核。原文件保留在原处，原记录移入归档区。恢复路径为「{0} → {1}」。", "紅色標出整個符合的文字區塊。勾選的圖片會產生黑色實心打碼 PNG，分享前請複核。原始檔案保留在原處，原記錄移入封存區。還原路徑為「{0} → {1}」。";
-    HistoryMaskRegions => "Regions · {0}", "命中 {0} 处", "符合 {0} 處";
-    HistoryMaskNone => "No matching regions. OCR can miss text. Check the images before sharing.", "没有命中区域。OCR 可能漏识别，分享前请检查图片。", "沒有符合的區域。OCR 可能漏辨識，分享前請檢查圖片。";
+    HistoryMaskPreview => "{0} of {1} screenshots with masks · {2} regions", "{1} 张截图中有 {0} 张含遮罩，共 {2} 处", "{1} 張截圖中有 {0} 張含遮罩，共 {2} 處";
+    HistoryMaskReview => "Uncheck a region or image to skip it. Drag on a preview to add masks. Review changes before applying. Only checked images with black masks get copies. Originals stay in History unless archived. Restore via {0} → {1}.", "可逐区或整图取消勾选，在预览上拖框补充遮罩。修改后请再次核对。仅为勾选且有黑色遮罩的图片生成副本。原图默认留在历史列表，若选择归档，可通过「{0} → {1}」恢复。", "可逐區或整張取消勾選，在預覽上拖曳補上遮罩。修改後請再次核對。僅為勾選且有黑色遮罩的圖片產生副本。原圖預設留在歷史列表，若選擇封存，可透過「{0} → {1}」還原。";
+    HistoryMaskArchive => "Archive originals after saving copies", "保存副本后归档原图", "儲存副本後封存原圖";
+    HistoryMaskManual => "Manual masks · x,y,width,height (px from top left) · use semicolons", "手动遮罩 · 左上角起算，x,y,宽,高（像素）· 多处用分号分隔", "手動遮罩 · 左上角起算，x,y,寬,高（像素）· 多處用分號分隔";
+    HistoryMaskAreaInvalid => "Check image {0}. Enter up to 64 rectangles as x,y,width,height separated by semicolons. Use whole pixels within the image and positive sizes. Preview still shows the last valid masks.", "请检查第 {0} 张图。最多输入 64 个矩形，格式为 x,y,宽,高，多处用分号分隔。请使用图内整数像素和正宽高。预览仍显示上次有效的遮罩。", "請檢查第 {0} 張圖。最多輸入 64 個矩形，格式為 x,y,寬,高，多處用分號分隔。請使用圖內整數像素和正寬高。預覽仍顯示上次有效的遮罩。";
+    HistoryMaskRefresh => "Refresh Preview", "刷新预览", "重新整理預覽";
+    HistoryMaskRegions => "Masks · {0}", "遮罩 {0} 处", "遮罩 {0} 處";
+    HistoryMaskNone => "No active masks. OCR may miss text. Drag to cover any missed areas.", "当前没有遮罩。OCR 可能漏识别，可拖框补充。", "目前沒有遮罩。OCR 可能漏辨識，可拖曳補上遮罩。";
     HistoryMaskFolder => "Lumora Redacted", "Lumora 打码副本", "Lumora 打碼副本";
     HistoryMaskChoose => "Choose a parent folder for a new folder containing only the masked PNGs.", "请选择保存位置。新建的文件夹中仅包含打码后的 PNG。", "請選擇儲存位置。新建的資料夾中僅包含打碼後的 PNG。";
     HistoryMaskFailed => "Couldn’t scan every screenshot. No masks applied.", "无法完成所有截图的识别，未应用打码。", "無法完成所有截圖的辨識，未套用打碼。";
@@ -1045,7 +1049,7 @@ messages! {
     HistoryMaskLarge => "This batch is too large. Try fewer or smaller screenshots.", "本批图片过大，请减少截图数量或尺寸。", "本批圖片過大，請減少截圖數量或尺寸。";
     HistoryMaskWrite => "Couldn’t save the redacted copies. Originals remain in History.", "无法保存打码副本，原图仍在历史列表。", "無法儲存打碼副本，原圖仍在歷史列表。";
     HistoryMaskRollback => "History wasn’t updated. Check the selected folder for remaining copies.", "历史库未更新，请检查所选目录中是否留有副本。", "歷史庫未更新，請檢查所選目錄中是否留有副本。";
-    HistoryMaskDone => "Redacted copies saved. Originals are in the archive.", "已保存打码副本，原图可从归档区恢复。", "已儲存打碼副本，原圖可從封存區還原。";
+    HistoryMaskDone => "Redacted copies added to History. Original files kept.", "打码副本已入库，原图文件已保留。", "打碼副本已加入歷史庫，原圖檔案已保留。";
     HistoryPalette => "Color Picker & Palettes…", "取色与配色板…", "取色與調色盤…";
     HistoryPaletteSelect => "Check one PNG screenshot to pick colors.", "请勾选一张 PNG 截图取色。", "請勾選一張 PNG 截圖取色。";
     HistoryPaletteChanged => "The screenshot is missing or changed. Refresh History and try again.", "截图缺失或已变更，请刷新历史库后重试。", "截圖遺失或已變更，請重新整理歷史庫後再試。";
@@ -1218,10 +1222,11 @@ messages! {
     HistoryTableEmpty => "No table found. Look for at least two rows with aligned columns.", "未检测到表格。请选择至少有两行且列对齐的截图。", "未偵測到表格。請選擇至少有兩列且欄位對齊的截圖。";
     HistoryTableLarge => "This table exceeds 1,024 cells. Capture a smaller area.", "表格超过 1,024 个单元格，请截取较小区域。", "表格超過 1,024 個儲存格，請擷取較小的範圍。";
     HistoryTableTitle => "Review OCR table", "核对 OCR 表格", "核對 OCR 表格";
-    HistoryTableSummary => "{0} · {1} rows × {2} columns\nEdit cells for this copy only. Markdown uses the first row as the header.", "{0} · {1} 行 × {2} 列\n可逐格修正，仅影响本次复制。Markdown 将首行用作表头。", "{0} · {1} 列 × {2} 欄\n可逐格修正，僅影響本次複製。Markdown 會將第一列用作標題列。";
+    HistoryTableSummary => "{0} · {1} rows × {2} columns\nMerged text starts in the leftmost cell. Missing cells stay blank. Edit any cell for this copy only. Markdown uses the first row as the header.", "{0} · {1} 行 × {2} 列\n跨列文字放在最左格，缺失的单元格留空。逐格修正仅影响本次复制。Markdown 将首行用作表头。", "{0} · {1} 列 × {2} 欄\n跨欄文字放在最左格，缺少的儲存格留空。逐格修正僅影響本次複製。Markdown 會將第一列用作標題列。";
     HistoryTableCell => "Row {0}, column {1}", "第 {0} 行，第 {1} 列", "第 {0} 列，第 {1} 欄";
     HistoryTableFormat => "Copy format", "复制格式", "複製格式";
     HistoryTableTsv => "TSV (spreadsheet)", "TSV（电子表格）", "TSV（試算表）";
+    HistoryTableCsv => "CSV (comma-separated)", "CSV（逗号分隔）", "CSV（逗號分隔）";
     HistoryTableMarkdown => "Markdown table", "Markdown 表格", "Markdown 表格";
     HistoryTableCopy => "Copy Table", "复制表格", "複製表格";
     HistoryTableCopied => "OCR table copied", "已复制 OCR 表格", "已複製 OCR 表格";
@@ -1809,6 +1814,7 @@ mod tests {
             (Msg::HistoryLongSelect, 1),
             (Msg::HistoryMaskSelect, 1),
             (Msg::HistoryMaskReview, 2),
+            (Msg::HistoryMaskAreaInvalid, 1),
             (Msg::HistoryMaskRegions, 1),
             (Msg::HistoryMaskPreview, 3),
             (Msg::HistoryTranslateTitle, 1),

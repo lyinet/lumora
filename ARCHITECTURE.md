@@ -386,9 +386,19 @@ PNG_RLIB="$png_rlib" bash scripts/test_history_overview.sh "$core_rlib" "$deps" 
 | 简体中文 | **批量整理… → 多图拼接长图…** | **批量整理… → 批量敏感信息打码…** | **批量整理… → 查看归档区** → **归档区 → 将勾选项恢复到历史列表** |
 | 繁體中文 | **批次整理… → 多圖拼接長圖…** | **批次整理… → 批次敏感資訊打碼…** | **批次整理… → 檢視封存區** → **封存區 → 將勾選項目還原到歷史列表** |
 
-- **English** — `HistorySearch::checked_items` freezes display order and file identities. `history::long_image` compares adjacent rows, validates manual trims and streams centered RGB via `write_long_png`. `history::mask` uses fresh Vision boxes and local rules. Preview and black fill use the same padded rectangles. `Staged::commit` checks identities again and uses `checked_edit::persist` to register copies and archive originals in one revision. Original PNGs and documents stay in place. `ArchivePlan` restores their visibility.
-- **简体中文** — 两项操作按列表顺序保存勾选路径和文件身份。长图比较相邻边缘，校验手动裁剪量，逐行输出居中的 RGB。打码用新识别的 Vision 文字框和本机规则，红色预览和黑色填充共用向外扩展的矩形。提交前再次核对文件身份，一次写入副本记录和原图归档状态。原 PNG 和文档留在原处，恢复归档条目即可重新显示。
-- **繁體中文** — 兩項操作依清單順序保存勾選路徑和檔案身分。長圖比對相鄰邊緣，驗證手動裁剪量，逐列輸出置中的 RGB。打碼使用新辨識的 Vision 文字框和本機規則，紅色預覽與黑色填滿共用向外擴展的矩形。寫入前再次核對檔案身分，一次寫入副本記錄和原圖封存狀態。原 PNG 和文件留在原處，還原封存項目即可重新顯示。
+- **English** — `HistorySearch::checked_items` freezes display order and file identities. `history::long_image` compares adjacent rows, validates manual trims and streams centered RGB via `write_long_png`. `history::mask` uses fresh Vision boxes and local rules. The review retains all scans under one 256 MiB pixel budget. Preview and PNG share the active rectangles and opaque black fill. Each change requires a fresh preview. `Staged::commit` checks identities again and uses `checked_edit::persist` to register copies and optionally archive originals in one revision. Original PNGs and documents stay in place. `ArchivePlan` restores their visibility.
+- **简体中文** — 两项操作按列表顺序保存勾选路径和文件身份。长图比较相邻边缘，校验手动裁剪量，逐行输出居中的 RGB。打码用新识别的 Vision 文字框和本机规则，预览和导出共用已勾选及手动补充的黑色遮罩，修改后需再次核对。提交前再次核对文件身份，一次写入副本记录及可选的原图归档状态。原 PNG 和文档留在原处，恢复归档条目即可重新显示。
+- **繁體中文** — 兩項操作依清單順序保存勾選路徑和檔案身分。長圖比對相鄰邊緣，驗證手動裁剪量，逐列輸出置中的 RGB。打碼使用新辨識的 Vision 文字框和本機規則，預覽和匯出共用已勾選及手動補上的黑色遮罩，修改後需再次核對。寫入前再次核對檔案身分，一次寫入副本記錄及選用的原圖封存狀態。原 PNG 和文件留在原處，還原封存項目即可重新顯示。
+
+The mask preview keeps automatic proposals separate from active rectangles.
+`Preview::update` validates all per-image checkboxes and up to 64 manual
+rectangles per image before replacing any active set. Coordinates are
+top-left source pixels with exclusive right and bottom edges. Dragging
+rounds outwards. The thumbnail projects the same rectangles outwards to
+keep thin masks visible. An invalid edit leaves the last valid preview
+intact and prevents confirmation. The writer skips unchecked images and
+rejects any requested output without an active mask. Copies start with
+fresh history entries and carry no OCR text, tags or editable documents.
 
 Both workflows stage files privately and publish with exclusive hard links. On index failure, cleanup checks file identities before removing outputs. For offline testing, set `PNG_RLIB` to the capture crate’s png library. Pass the core rlib, dependency directory and filters `history_long_image:: history_mask::` to `scripts/test_history_overview.sh`. The harness supplies synthetic pixels, Vision boxes and modal input.
 
@@ -512,12 +522,21 @@ visual spacing. It can also group Vision rectangles with
 excerpt. A missing entry can trigger recognition. A stored blank stays
 blank. At the 20,000-character limit the flow requests the full reading.
 
-Column positions use median left and right edges from complete rows.
+Vision columns use horizontal bands. Narrow runs seed bands before wider
+runs. Repeated bands establish the outer bounds. A distinct band inside
+those bounds can hold a single value, preserving sparse columns even
+when no row is complete. A run overlapping several bands stays
+in the first covered cell and the remaining slots are editable blanks.
+An adjoining full-width title or total stays in the grid. If evidence is
+sparse, median edges from the widest rows provide fallback positions.
 The largest block by multi-column row count wins, with the first winning
 ties. At least two rows must show alignment. The 1,024-cell limit applies
 after padding. `history_window::ocr_table::review` returns row-major edits
-and a format. `Table::render` produces TSV or a Markdown table with a
-header. The copy guard checks the window, committed row and pasteboard.
+and a format. `Table::render` produces TSV, CSV with CRLF record breaks,
+or Markdown with a header. TSV is the default. All formats consume the
+same corrected grid. CSV shares field quoting with history export and
+preserves empty columns, including those under a spanning label.
+The copy guard checks the window, committed row and pasteboard.
 The worker rechecks file identity. Corrections never write to history.
 
 #### Visual duplicate review

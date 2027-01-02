@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 mod pattern;
 mod publish;
+mod review;
 pub use publish::Staged;
+pub use review::{drag_area, Edit};
 #[cfg(test)]
 mod tests;
 
@@ -33,13 +35,14 @@ pub struct Draft {
     pub phone: bool,
     pub email: bool,
     pub id: bool,
+    pub bank_card: bool,
     pub keywords: String,
     pub pattern: String,
 }
 
 impl Default for Draft {
     fn default() -> Self {
-        Self { phone: true, email: true, id: true, keywords: String::new(), pattern: String::new() }
+        Self { phone: true, email: true, id: true, bank_card: true, keywords: String::new(), pattern: String::new() }
     }
 }
 
@@ -47,6 +50,7 @@ pub struct Rules {
     phone: bool,
     email: bool,
     id: bool,
+    bank_card: bool,
     keywords: Vec<String>,
     pattern: Option<Pattern>,
 }
@@ -59,10 +63,12 @@ impl Draft {
         let keywords: Vec<_> =
             self.keywords.split([',', '，']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase).collect();
         let pattern = (!self.pattern.is_empty()).then(|| Pattern::parse(&self.pattern)).transpose()?;
-        if keywords.len() > 32 || !(self.phone || self.email || self.id || !keywords.is_empty() || pattern.is_some()) {
+        if keywords.len() > 32
+            || !(self.phone || self.email || self.id || self.bank_card || !keywords.is_empty() || pattern.is_some())
+        {
             return Err(Error::Rules);
         }
-        Ok(Rules { phone: self.phone, email: self.email, id: self.id, keywords, pattern })
+        Ok(Rules { phone: self.phone, email: self.email, id: self.id, bank_card: self.bank_card, keywords, pattern })
     }
 }
 
@@ -110,6 +116,11 @@ impl Rules {
     fn labels(&self, text: &str) -> Vec<Msg> {
         let mut labels = Vec::new();
         let normalized = normalize(text);
+        // Check the complete context once. Retrying isolated words would
+        // drop a preceding order or tracking label.
+        if self.bank_card && redact::detect::review_bank_card(&normalized) {
+            add(&mut labels, Msg::RedactBankCard);
+        }
         self.builtins(&normalized, &mut labels);
         // Vision can split one identifier into runs, or put two independent
         // phone numbers next to one another on the same baseline.
@@ -238,7 +249,7 @@ pub struct Scan {
     pub boxes: Vec<TextBox>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Region {
     pub left: usize,
     pub top: usize,
@@ -254,6 +265,7 @@ pub struct Photo {
     height: usize,
     pixels: Vec<u8>,
     regions: Vec<Region>,
+    active: Vec<Region>,
 }
 
 pub struct Preview {
@@ -261,8 +273,8 @@ pub struct Preview {
 }
 
 impl Selection {
-    /// One bounded file at a time. Keep only matching pixels and geometry
-    /// until confirmation. Never fall back to stale cached OCR text.
+    /// Retain all images inside one budget so an OCR miss can be covered
+    /// manually. Never fall back to stale cached OCR text.
     pub fn preview(self, rules: &Rules, mut scan: impl FnMut(&[u8]) -> Option<Scan>) -> Result<Preview, Error> {
         let mut photos = Vec::new();
         let mut budget = MAX_BYTES;
@@ -299,13 +311,8 @@ impl Selection {
                 return Err(Error::Recognition);
             }
             let regions = rules.regions(&boxes, width, height)?;
-            let pixels = if regions.is_empty() {
-                Vec::new()
-            } else {
-                budget -= size;
-                bgra
-            };
-            photos.push(Photo { path, id, width, height, pixels, regions });
+            budget -= size;
+            photos.push(Photo { path, id, width, height, pixels: bgra, active: regions.clone(), regions });
         }
         Ok(Preview { photos })
     }
@@ -317,7 +324,7 @@ impl Preview {
     }
 
     pub fn matched(&self) -> usize {
-        self.photos.iter().filter(|p| !p.regions.is_empty()).count()
+        self.photos.iter().filter(|p| !p.active.is_empty()).count()
     }
 }
 
@@ -332,10 +339,7 @@ impl Photo {
 
     /// Project each hit outwards onto the thumbnail, so a thin mask
     /// remains visible even when the source is downsampled heavily.
-    pub fn thumbnail(&self) -> Option<(usize, usize, Vec<u8>)> {
-        if self.regions.is_empty() {
-            return None;
-        }
+    pub fn thumbnail(&self) -> (usize, usize, Vec<u8>) {
         let scale = (480.0 / self.width as f64).min(320.0 / self.height as f64).min(1.);
         let w = (self.width as f64 * scale).round().max(1.) as usize;
         let h = (self.height as f64 * scale).round().max(1.) as usize;
@@ -346,26 +350,12 @@ impl Photo {
                 pixels.extend_from_slice(&self.pixels[src..src + 4]);
             }
         }
-        for r in &self.regions {
-            let left = r.left * w / self.width;
-            let right = (r.right * w).div_ceil(self.width);
-            for y in r.top * h / self.height..(r.bottom * h).div_ceil(self.height) {
-                for px in pixels[(y * w + left) * 4..(y * w + right) * 4].chunks_exact_mut(4) {
-                    px.copy_from_slice(&[45, 45, 235, 255]);
-                }
-            }
-        }
-        Some((w, h, pixels))
+        review::fill(&mut pixels, (w, h), self.size(), &self.active);
+        (w, h, pixels)
     }
 
     fn mask(&mut self) {
-        for r in &self.regions {
-            for y in r.top..r.bottom {
-                let row = y * self.width;
-                for px in self.pixels[(row + r.left) * 4..(row + r.right) * 4].chunks_exact_mut(4) {
-                    px.copy_from_slice(&[0, 0, 0, 255]);
-                }
-            }
-        }
+        let size = self.size();
+        review::fill(&mut self.pixels, size, size, &self.active);
     }
 }

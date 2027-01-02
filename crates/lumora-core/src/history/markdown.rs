@@ -383,11 +383,15 @@ pub(super) fn looks_like_formula(value: &str) -> bool {
 /// Quoting protects cell boundaries, but spreadsheets can still evaluate the
 /// decoded value. Put the text marker inside the quotes, before any whitespace.
 fn csv_field(out: &mut String, value: &str) {
+    write_csv_field(out, value, looks_like_formula(value) || value.starts_with(['\t', '\r', '\n']));
+}
+
+pub(super) fn write_csv_field(out: &mut String, value: &str, mark_as_text: bool) {
     let quoted = value.contains([',', '"', '\r', '\n', '\t', '\u{85}', '\u{2028}', '\u{2029}']);
     if quoted {
         out.push('"');
     }
-    if looks_like_formula(value) || value.starts_with(['\t', '\r', '\n']) {
+    if mark_as_text {
         out.push('\'');
     }
     for part in value.split_inclusive('"') {

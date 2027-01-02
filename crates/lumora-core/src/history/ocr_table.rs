@@ -14,6 +14,7 @@ pub const MAX_CELLS: usize = 1024;
 pub enum Format {
     Tsv,
     Markdown,
+    Csv,
 }
 
 pub struct Table {
@@ -81,14 +82,18 @@ impl Table {
         let mut out = String::new();
         for (r, row) in self.rows.iter().enumerate() {
             if r != 0 {
-                out.push('\n');
+                out.push_str(if format == Format::Csv { "\r\n" } else { "\n" });
             }
             if format == Format::Markdown {
                 out.push_str("| ");
             }
             for (c, cell) in row.iter().enumerate() {
                 if c != 0 {
-                    out.push_str(if format == Format::Markdown { " | " } else { "\t" });
+                    out.push_str(match format {
+                        Format::Tsv => "\t",
+                        Format::Markdown => " | ",
+                        Format::Csv => ",",
+                    });
                 }
                 append_cell(&mut out, cell, format);
             }
@@ -110,9 +115,11 @@ fn append_cell(out: &mut String, value: &str, format: Format) {
     let value = value.trim();
     // Spreadsheet pastes should treat OCR formulas as text, while ordinary
     // signed amounts must remain numbers.
-    if format == Format::Tsv
-        && (value.starts_with('"') || (super::markdown::looks_like_formula(value) && value.parse::<f64>().is_err()))
-    {
+    let formula = super::markdown::looks_like_formula(value) && value.parse::<f64>().is_err();
+    if format == Format::Csv {
+        return super::markdown::write_csv_field(out, value, formula);
+    }
+    if format == Format::Tsv && (value.starts_with('"') || formula) {
         out.push('\'');
     }
     for ch in value.chars() {

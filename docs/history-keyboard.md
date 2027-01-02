@@ -38,11 +38,13 @@ For two sampled or saved colors, choose **Use as text** and **Use as background*
 
 Choose **Review Overlaps**. Suggestions compare exact rows along the edges of neighboring images of equal width. Enter the number of pixels to remove from the top of each subsequent image. Leaving 0 keeps the entire image. Choose **Export PNG…** and a new filename. The stitched PNG appears in History and the sources stay unchanged.
 
-**Batch redaction**  In the main list, check 1–32 PNG screenshots and choose **Organize… → Batch Redact…**. Select phone numbers, email addresses or 15- and 18-character ID patterns. ID matching does not require a valid checksum. You can also enter comma-separated keywords (case-insensitive) or a case-sensitive regular expression such as `REF-\d+`. Matching runs locally on fresh OCR. The regex supports character classes, anchors, repetition and `|`, without groups or empty matches.
+**Batch redaction**  In the main list, check 1–32 PNG screenshots and choose **Organize… → Batch Redact…**. Turn **Phone numbers**, **Email addresses**, **ID card numbers** and **Bank card numbers** on or off independently. ID matching accepts 15- or 18-character patterns even if the checksum fails. Card matching checks the issuer prefix, length and Luhn checksum. A nearby order or tracking label can suppress a card match. You can also enter comma-separated keywords (case-insensitive) or a case-sensitive regular expression such as `REF-\d+`. Matching runs locally on fresh OCR. The regex supports character classes, anchors, repetition and `|`, without groups or empty matches.
 
-Choose **Preview Matches**. Red marks cover whole matching text blocks. Uncheck any images to skip, then choose **Apply Redactions** and a parent folder. Lumora adds numbered PNG copies with solid black masks to History and saves them in a new **Lumora Redacted** folder. OCR can miss text. Check each copy before sharing.
+Choose **Preview Matches**. Black masks cover matching OCR blocks. Uncheck individual regions or entire images. Drag to add a mask even if OCR found nothing, or enter up to 64 rectangles per image as `x,y,width,height` in pixels from the top left, separated by semicolons. For example, `10,20,80,30` covers 80 × 30 pixels starting 10 pixels from the left and 20 from the top. To remove a manual mask, delete its coordinates.
 
-The original files and editable documents remain in their original locations. Only the processed entries move to the archive. Choose **Organize… → View Archive**, check the originals and choose **Archive → Restore Checked to History**. Restoring keeps the masked copies.
+Choose **Refresh Preview** and inspect the black areas. Invalid coordinates leave the last valid preview in place and block saving. Choose **Apply Redactions** and a parent folder. If you changed a mask since the last preview, review it again before confirming. Images without active masks are skipped. Lumora adds numbered PNG copies with solid black masks to History and saves them in a new **Lumora Redacted** folder. OCR can miss text. Check each copy before sharing.
+
+The original files and editable documents remain in their original locations. The original entries stay in History by default. If you select **Archive originals after saving copies**, only processed entries move to the archive. To restore them, choose **Organize… → View Archive**, check the originals and choose **Archive → Restore Checked to History**. Restoring keeps the masked copies.
 
 **Review indexed OCR text.** Finish your search, check one screenshot with **Space** and choose **Organize… → Review OCR Words…**. Damaged characters and letter–digit mix-ups such as `he11o` are flagged. If the local Vision reading exactly matches the stored text, words in runs scoring below 80% are also flagged. The score covers the run. Without matching scores, character checks still work. Each occurrence appears once, even when both rules match.
 
@@ -60,7 +62,7 @@ Check unlocked layers across pages, choose **Delete Checked…** and confirm wit
 
 Pick a version and choose **Compare**. The list shows the newest version first, UTC time, layers, pen and highlighter strokes, and crop status. **Earlier document** marks a save with no recorded time. Compare **Original image** on the left with **Saved annotations** on the right. **Back to Versions** keeps the selection. When the editor differs, **Restore Version** replaces the layers and crop while keeping beautify settings. **⌘Z** undoes the restore and **⇧⌘Z** redoes it. **⌘S** saves a new version. Closing with unsaved document edits also saves. Merely comparing makes no changes.
 
-For a table, check one screenshot with **Space**, then choose **Organize… → Extract OCR Table…**. In **Review OCR table**, correct cells and choose **TSV (spreadsheet)** or **Markdown table** before **Copy Table**. The first row becomes the Markdown header. Corrections affect this copy only.
+For a table, check one screenshot with **Space**, then choose **Organize… → Extract OCR Table…**. In **Review OCR table**, merged text goes in the leftmost covered cell. Fill any missing cells or leave them blank. Under **Copy format**, keep **TSV (spreadsheet)** by default or choose **Markdown table** or **CSV (comma-separated)**. Choose **Copy Table** to copy the edited grid. Markdown uses the first row as the header. A missing middle cell in CSV looks like `Tea,,4.50`. Edits leave the OCR index unchanged.
 
 **Organize… → Group Similar Screenshots…** compares all unarchived screenshots. Pick a keeper by favorite, time, file size or number. Check only the images to remove, then choose **Include Checked** or **Skip Group**. Favorites and tagged items stay protected. Confirm **Move to Trash** after reviewing paths. Use **Undo Moves** in the result window when available, or restore files from the Finder Trash.
 
@@ -116,11 +118,13 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 点**检查重叠区域**。建议值来自相邻等宽图片边缘完全一致的像素行。从第二张起，填写每张顶部要裁掉的像素数，保留 0 即不裁剪。点**导出 PNG…**，选择新文件名。长图自动加入历史库，原图保持不变。
 
-**批量敏感信息打码**  在历史主列表勾选 1–32 张 PNG 截图，选择**批量整理… → 批量敏感信息打码…**。可检测手机号、邮箱及 15 或 18 位身份证号样式，无需校验位正确。还可输入逗号分隔的关键词（忽略大小写）或区分大小写的正则表达式，例如 `REF-\d+`。识别和匹配均在本机进行，每次重新识别。正则支持字符类、锚点、重复量词和 `|` 分支，不支持括号分组或空匹配。
+**批量敏感信息打码**  在历史主列表勾选 1–32 张 PNG 截图，选择**批量整理… → 批量敏感信息打码…**。可分别启停**电话号码**、**邮箱地址**、**身份证号**和**银行卡号**检测。身份证号按 15 或 18 位样式匹配，不验证校验位。银行卡号检查发卡前缀、长度和 Luhn 校验位。号码前有订单或运单标签时可能跳过银行卡匹配。还可输入逗号分隔的关键词（忽略大小写）或区分大小写的正则表达式，例如 `REF-\d+`。识别和匹配均在本机进行，每次重新识别。正则支持字符类、锚点、重复量词和 `|` 分支，不支持括号分组或空匹配。
 
-点**预览命中区域**。红色标出完整的命中文字块。取消勾选想跳过的图片，点**应用打码**并选择父目录。Lumora 在新建的 **Lumora 打码副本** 文件夹中保存带黑色实心遮盖的编号 PNG，并将副本加入历史库。OCR 可能漏识别，分享前请逐张复核。
+点**预览命中区域**。黑色遮罩覆盖命中文字块。可逐区或整图取消勾选，即使没有命中也能拖框补区。也可按左上角起算的像素输入 `x,y,宽,高`，每图最多 64 处，用分号分隔。例如 `10,20,80,30` 从距左边 10 像素、距顶部 20 像素处开始，遮盖 80 × 30 像素。删除对应坐标即可移除手动遮罩。
 
-原文件及可编辑文档保留在原处，仅已处理的原图记录移入归档区。选择**批量整理… → 查看归档区**，勾选原图，再选**归档区 → 将勾选项恢复到历史列表**。恢复后打码副本仍保留。
+点**刷新预览**核对黑色区域。坐标无效时保留上次有效的预览，修正前无法保存。点**应用打码**并选择父目录。修改遮罩后需再次核对确认。无有效遮罩的图片会跳过。Lumora 在新建的 **Lumora 打码副本** 文件夹中保存带黑色实心遮盖的编号 PNG，并将副本加入历史库。OCR 可能漏识别，分享前请逐张复核。
+
+原文件及可编辑文档保留在原处，原图默认留在历史列表。勾选**保存副本后归档原图**时，仅已处理的原图记录移入归档区。选择**批量整理… → 查看归档区**，勾选原图，再选**归档区 → 将勾选项恢复到历史列表**。恢复后打码副本仍保留。
 
 **核对 OCR 索引文字。** 先完成搜索，用**空格**勾选一张已有 OCR 文字的截图，选择**批量整理… → OCR 词语质检…**。队列会标出损坏的字符和疑似字母数字混淆的词，例如 `he11o`。本机 Vision 复核结果与索引文字完全一致时，也会标出置信度低于 80% 的识别片段中的词。分数属于整个片段。缺少分数或文字不一致时仍按字符规则筛选。同一处只核对一次，同词在不同位置可分别处理。
 
@@ -138,7 +142,7 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 选择版本并点**对比**。列表从新到旧显示版本号、UTC 时间、图层数、画笔与荧光笔总笔画数和裁剪标记。缺少保存时间时显示**旧版文档**。左侧是**原图**，右侧是**已保存的标注**。点**返回版本列表**可保留当前选择。图层或裁剪有差异时，点**恢复此版本**替换两者，当前美化设置保持不变。按 **⌘Z** 撤销整次恢复，按 **⇧⌘Z** 重做。按 **⌘S** 会保存为新版本，关闭窗口时若有未保存的文档修改也会保存。仅查看对比不会修改文件。
 
-按**空格**勾选一张截图，选择**批量整理… → 提取 OCR 表格…**。在**核对 OCR 表格**中修正单元格，选择 **TSV（电子表格）** 或 **Markdown 表格**，再点**复制表格**。Markdown 使用首行作为表头。修正仅影响本次复制。
+按**空格**勾选一张截图，选择**批量整理… → 提取 OCR 表格…**。在**核对 OCR 表格**中，跨列文字放在最左格，空格可补填或留空。在**复制格式**中保留默认的 **TSV（电子表格）**，或选择 **Markdown 表格**、**CSV（逗号分隔）**，再点**复制表格**。Markdown 使用首行作为表头。CSV 中间缺一格时形如 `Tea,,4.50`。修正不会修改 OCR 索引。
 
 **批量整理… → 近重复截图分组…** 会比较全部未归档截图。按收藏、时间、文件大小或编号选择保留项，只勾选要移走的截图，再点**加入勾选项**或**跳过此组**。收藏和带标签的截图始终受保护。核对路径后确认**移到废纸篓**。可用时请在结果窗口点**撤销移除**，也可从访达的废纸篓恢复文件。
 
@@ -192,11 +196,13 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 
 按**檢查重疊區域**。建議值來自相鄰等寬圖片邊緣完全相同的像素列。從第二張起，填寫每張頂端要裁掉的像素數，保留 0 即不裁剪。按**匯出 PNG…**，選擇新檔名。長圖會加入歷史庫，原圖保持不變。
 
-**批次敏感資訊打碼**  在歷史主列表勾選 1–32 張 PNG 截圖，選擇**批次整理… → 批次敏感資訊打碼…**。可偵測手機號碼、電子郵件及 15 或 18 位身分證號碼樣式，無須檢查碼正確。也可輸入逗號分隔的關鍵字（忽略大小寫）或區分大小寫的正規表示式，例如 `REF-\d+`。辨識及比對均在本機進行，每次重新辨識。正規表示式支援字元類別、錨點、重複量詞及 `|` 分支，不支援括號分組或空比對。
+**批次敏感資訊打碼**  在歷史主列表勾選 1–32 張 PNG 截圖，選擇**批次整理… → 批次敏感資訊打碼…**。可分別啟用或停用**電話號碼**、**電子郵件地址**、**身分證號碼**和**銀行卡號**偵測。身分證號碼依 15 或 18 位樣式比對，不驗證檢查碼。銀行卡號檢查發卡前綴、長度和 Luhn 檢查碼。號碼前有訂單或運單標籤時可能略過銀行卡比對。也可輸入逗號分隔的關鍵字（忽略大小寫）或區分大小寫的正規表示式，例如 `REF-\d+`。辨識及比對均在本機進行，每次重新辨識。正規表示式支援字元類別、錨點、重複量詞及 `|` 分支，不支援括號分組或空比對。
 
-按**預覽命中區域**。紅色標示完整的命中文字區塊。取消勾選想略過的圖片，按**套用打碼**並選擇上層資料夾。Lumora 在新建的 **Lumora 打碼副本** 資料夾中儲存帶黑色實心遮蓋的編號 PNG，並將副本加入歷史庫。OCR 可能漏辨識，分享前請逐張複核。
+按**預覽命中區域**。黑色遮罩涵蓋符合的文字區塊。可逐區或整張取消勾選，即使沒有符合的區域也能拖曳補上遮罩。也可依左上角起算的像素輸入 `x,y,寬,高`，每張圖最多 64 處，用分號分隔。例如 `10,20,80,30` 從距左側 10 像素、距頂部 20 像素處開始，遮蓋 80 × 30 像素。刪除對應座標即可移除手動遮罩。
 
-原始檔案及可編輯文件保留在原處，僅已處理的原圖記錄移入封存區。選擇**批次整理… → 檢視封存區**，勾選原圖，再選**封存區 → 將勾選項目還原到歷史列表**。還原後打碼副本仍保留。
+按**重新整理預覽**核對黑色區域。座標無效時保留上次有效的預覽，修正前無法儲存。按**套用打碼**並選擇上層資料夾。修改遮罩後需再次核對確認。沒有有效遮罩的圖片會略過。Lumora 在新建的 **Lumora 打碼副本** 資料夾中儲存帶黑色實心遮蓋的編號 PNG，並將副本加入歷史庫。OCR 可能漏辨識，分享前請逐張複核。
+
+原始檔案及可編輯文件保留在原處，原圖預設留在歷史列表。勾選**儲存副本後封存原圖**時，僅已處理的原圖記錄移入封存區。選擇**批次整理… → 檢視封存區**，勾選原圖，再選**封存區 → 將勾選項目還原到歷史列表**。還原後打碼副本仍保留。
 
 **核對 OCR 索引文字。** 先完成搜尋，用**空白鍵**勾選一張已有 OCR 文字的截圖，選擇**批次整理… → OCR 詞語檢查…**。佇列會標出損壞的字元，以及字母和數字可能混淆的詞，例如 `he11o`。本機 Vision 辨識結果與索引文字完全一致時，也會標出信賴度低於 80% 的辨識片段中的詞。分數屬於整個片段。缺少分數或文字不一致時，仍會依字元規則篩選。同一處只核對一次，相同的詞在不同位置可分別處理。
 
@@ -214,7 +220,7 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 
 選擇版本後按**比較**。清單由新到舊顯示版本號、UTC 時間、圖層數、畫筆與螢光筆總筆畫數和裁切標記。缺少儲存時間時顯示**舊版文件**。左側是**原圖**，右側是**已儲存的標註**。按**返回版本列表**可保留目前的選擇。圖層或裁切範圍有差異時，按**還原此版本**取代兩者，保留目前的美化設定。按 **⌘Z** 復原整次還原，按 **⇧⌘Z** 重做。按 **⌘S** 會儲存為新版本，關閉視窗時若有未儲存的文件修改也會儲存。只查看比較不會修改檔案。
 
-按**空白鍵**勾選一張截圖，選擇**批次整理… → 擷取 OCR 表格…**。在**核對 OCR 表格**中修正儲存格，選擇 **TSV（試算表）** 或 **Markdown 表格**，再按**複製表格**。Markdown 會將第一列用作標題列。修正僅影響本次複製。
+按**空白鍵**勾選一張截圖，選擇**批次整理… → 擷取 OCR 表格…**。在**核對 OCR 表格**中，跨欄文字放在最左格，空白儲存格可補填或留空。在**複製格式**中保留預設的 **TSV（試算表）**，或選擇 **Markdown 表格**、**CSV（逗號分隔）**，再按**複製表格**。Markdown 會將第一列用作標題列。CSV 中間缺一格時形如 `Tea,,4.50`。修正不會變更 OCR 索引。
 
 **批次整理… → 近似截圖分組…** 會比較全部未封存的截圖。依收藏、時間、檔案大小或編號選擇保留項目，只勾選要移走的截圖，再按**加入勾選項目**或**略過此組**。收藏和有標籤的截圖一律保留。核對路徑後確認**移到垃圾桶**。若結果視窗提供**復原移除**，可立即復原，也可從 Finder 的垃圾桶還原檔案。
 

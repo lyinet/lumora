@@ -143,11 +143,13 @@ Choose **Review Overlaps**. Suggestions compare exact rows along the edges of ne
 
 ### Batch redaction
 
-In the main list, check 1–32 PNG screenshots and choose **Organize… → Batch Redact…**. Select phone numbers, email addresses or 15- and 18-character ID patterns. ID matching does not require a valid checksum. You can also enter comma-separated keywords (case-insensitive) or a case-sensitive regular expression such as `REF-\d+`. Matching runs locally on fresh OCR. The regex supports character classes, anchors, repetition and `|`, without groups or empty matches.
+In the main list, check 1–32 PNG screenshots and choose **Organize… → Batch Redact…**. Turn **Phone numbers**, **Email addresses**, **ID card numbers** and **Bank card numbers** on or off independently. ID matching accepts 15- or 18-character patterns even if the checksum fails. Card matching checks the issuer prefix, length and Luhn checksum. A nearby order or tracking label can suppress a card match. You can also enter comma-separated keywords (case-insensitive) or a case-sensitive regular expression such as `REF-\d+`. Matching runs locally on fresh OCR. The regex supports character classes, anchors, repetition and `|`, without groups or empty matches.
 
-Choose **Preview Matches**. Red marks cover whole matching text blocks. Uncheck any images to skip, then choose **Apply Redactions** and a parent folder. Lumora adds numbered PNG copies with solid black masks to History and saves them in a new **Lumora Redacted** folder. OCR can miss text. Check each copy before sharing.
+Choose **Preview Matches**. Black masks cover matching OCR blocks. Uncheck individual regions or entire images. Drag to add a mask even if OCR found nothing, or enter up to 64 rectangles per image as `x,y,width,height` in pixels from the top left, separated by semicolons. For example, `10,20,80,30` covers 80 × 30 pixels starting 10 pixels from the left and 20 from the top. To remove a manual mask, delete its coordinates.
 
-The original files and editable documents remain in their original locations. Only the processed entries move to the archive. Choose **Organize… → View Archive**, check the originals and choose **Archive → Restore Checked to History**. Restoring keeps the masked copies.
+Choose **Refresh Preview** and inspect the black areas. Invalid coordinates leave the last valid preview in place and block saving. Choose **Apply Redactions** and a parent folder. If you changed a mask since the last preview, review it again before confirming. Images without active masks are skipped. Lumora adds numbered PNG copies with solid black masks to History and saves them in a new **Lumora Redacted** folder. OCR can miss text. Check each copy before sharing.
+
+The original files and editable documents remain in their original locations. The original entries stay in History by default. If you select **Archive originals after saving copies**, only processed entries move to the archive. To restore them, choose **Organize… → View Archive**, check the originals and choose **Archive → Restore Checked to History**. Restoring keeps the masked copies.
 
 ### Review OCR words
 
@@ -173,9 +175,9 @@ In Capture History (⌥⇧H), check one screenshot with indexed OCR text and cho
 
 In Capture History (⌥⇧H), check one screenshot and choose **Organize… → Extract OCR Table…**. Lumora looks for tabs or columns separated by at least two spaces of visual width. If spacing was lost, it can check the positions of text runs locally with Vision. A new reading must match the stored excerpt. An explicitly blank OCR entry stays blank.
 
-In **Review OCR table**, scroll across the grid and click any cell to correct it. Check blank cells and merged labels in particular. Choose **TSV (spreadsheet)** or **Markdown table**, then **Copy Table**. Markdown uses the first row as the header. TSV adds an apostrophe before formula-like text and cells starting with a double quote. Edits apply only to this copy.
+In **Review OCR table**, scroll across the grid and click any cell to correct it. Under **Copy format**, keep the default **TSV (spreadsheet)** or select **Markdown table** or **CSV (comma-separated)**. Choose **Copy Table** to put the edited grid on the clipboard. Cancel to leave the clipboard unchanged. Markdown uses the first row as the header. TSV and CSV prefix potential formulas with an apostrophe. TSV also protects leading double quotes. CSV quotes fields containing commas, quotes or line breaks. Edits apply only to this copy.
 
-The preview picks the block with the most multi-column rows, taking the first in a tie. A table needs at least two rows with aligned columns. A merged label occupies one cell and skipped columns stay blank. If no table qualifies or the grid exceeds 1,024 cells, Lumora explains why and leaves the clipboard unchanged. To isolate one table, capture just that area.
+The preview picks the block with the most multi-column rows, taking the first in a tie. A table needs at least two rows with aligned columns. Repeating positions can reveal columns even when every row has gaps. A merged label goes in the leftmost covered cell. Skipped columns stay blank and editable. For example, a row with an item and a price but no quantity copies as `Tea,,4.50` in CSV. Filling in the quantity updates all three formats without changing the indexed OCR text. If no table qualifies or the grid exceeds 1,024 cells, Lumora explains why and leaves the clipboard unchanged. To isolate one table, capture just that area.
 
 ### Extract OCR entities
 

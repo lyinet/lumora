@@ -66,12 +66,8 @@ impl App {
             return None;
         }
         let failed = |e| self.notify(Notice::Error(failure(e)), None);
-        let preview = result.map_err(failed).ok()?;
-        if preview.matched() == 0 {
-            self.notify(Notice::Warning(Msg::HistoryMaskNone), None);
-            return None;
-        }
-        let checked = mask::review(self.mtm, &preview).map_err(failed).ok()??;
+        let mut preview = result.map_err(failed).ok()?;
+        let confirmed = mask::review(self.mtm, &mut preview).map_err(failed).ok()??;
         if !self.mask_current(generation) {
             return None;
         }
@@ -83,7 +79,7 @@ impl App {
         let shared = self.history.borrow().index.clone();
         let file = self.history_index_path();
         user_initiated().exec_async(move || {
-            let staged = preview.stage(&parent, &checked, |w, h, pixels| {
+            let staged = preview.stage(&parent, &confirmed.checked, |w, h, pixels| {
                 objc2::rc::autoreleasepool(|_| {
                     let masked = image::from_bgra(w, h, pixels).ok()?;
                     image::png_bytes(&masked, 1.0).ok()
@@ -92,7 +88,7 @@ impl App {
             let result = staged.and_then(|batch| {
                 let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
                 let index = state.index.as_mut().ok_or(Error::Changed)?;
-                batch.commit(index, &file)?;
+                batch.commit(index, &file, confirmed.archive)?;
                 let items = index.items.clone();
                 state.revision += 1;
                 Ok((items, state.revision))

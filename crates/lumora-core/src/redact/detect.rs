@@ -455,6 +455,20 @@ fn is_bank_card(s: &[char], run: &NumberRun) -> bool {
     }
 }
 
+/// A reviewed batch can contain a bare card in a table cell with the
+/// label on another line. Require an issuer/length match and checksum
+/// even for grouped digits. Keep stricter unattended detection unchanged.
+pub(crate) fn review_bank_card(text: &str) -> bool {
+    let chars: Vec<_> = text.chars().collect();
+    number_runs(&chars).iter().any(|run| {
+        !run.plus
+            && !run.x_check
+            && card_network_ok(&run.digits)
+            && luhn_valid(&run.digits)
+            && card_context(&chars, run.range.start) != CardContext::Veto
+    })
+}
+
 fn card_groups_ok(groups: &[usize]) -> bool {
     match groups.len() {
         1 => true,

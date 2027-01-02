@@ -48,7 +48,7 @@ mod history_table {
     }
 
     #[test]
-    fn localized_menu_grid_corrections_and_both_formats_leave_index_intact() {
+    fn localized_menu_grid_corrections_and_three_formats_leave_index_intact() {
         for lang in Language::ALL {
             set_language(lang);
             let text = "Name      Qty    Cost\nOolong           42";
@@ -63,6 +63,7 @@ mod history_table {
             for (format, output) in [
                 (0, "Name\tQty\tCost\nTea|茶\t2\t42"),
                 (1, "| Name | Qty | Cost |\n| --- | --- | --- |\n| Tea\\|茶 | 2 | 42 |"),
+                (2, "Name,Qty,Cost\r\nTea|茶,2,42"),
             ] {
                 ocr_table::INPUT.replace(Some((format, vec![(3, "Tea|茶".into()), (4, "2".into())])));
                 open(&app, &s);
@@ -75,6 +76,28 @@ mod history_table {
             }
             close(&app, &path);
         }
+    }
+
+    #[test]
+    fn sparse_vision_grid_can_be_filled_and_exported_after_review() {
+        let boxes = vec![
+            TextBox::new("3", Rect::new(120., 40., 10., 10.)),
+            TextBox::new("Tea", Rect::new(0., 20., 20., 10.)),
+            TextBox::new("Qty", Rect::new(60., 20., 20., 10.)),
+            TextBox::new("2", Rect::new(60., 40., 10., 10.)),
+            TextBox::new("Name", Rect::new(0., 0., 22., 10.)),
+            TextBox::new("Cost", Rect::new(120., 0., 24., 10.)),
+        ];
+        let (app, s, path) = fixture(&lumora_core::ocr::assemble(&boxes));
+        ocr_table::BOXES.replace(Some(boxes));
+        ocr_table::INPUT.replace(Some((2, vec![(1, "Count".into()), (6, "Tea,iced".into())])));
+        open(&app, &s);
+        assert_eq!(ocr_table::PREVIEW.take().unwrap().1, "Name\t\tCost\nTea\tQty\t\n\t2\t3");
+        assert!(WRITES.take().is_empty());
+        finish_maintenance(&app);
+        assert_eq!(WRITES.take(), ["Name,Count,Cost\r\nTea,Qty,\r\n\"Tea,iced\",2,3"]);
+        assert_eq!(fs::read(&path).unwrap(), b"synthetic");
+        close(&app, &path);
     }
 
     #[test]
@@ -182,13 +205,32 @@ mod history_table {
 
     #[test]
     fn guides_use_the_actual_menu_and_format_labels() {
-        for (lang, path) in [(Language::En, "README.md"), (Language::ZhHans, "README.zh-CN.md")] {
-            let doc = fs::read_to_string(path).unwrap();
+        let guide = fs::read_to_string("docs/history-keyboard.md").unwrap();
+        for (lang, heading, readme) in [
+            (Language::En, "English", Some("README.md")),
+            (Language::ZhHans, "简体中文", Some("README.zh-CN.md")),
+            (Language::ZhHant, "繁體中文", None),
+        ] {
+            let section = guide.split_once(&format!("## {heading}\n")).unwrap().1.split("\n## ").next().unwrap();
+            let mut pages = vec![("docs/history-keyboard.md", section.to_owned())];
+            if let Some(path) = readme {
+                pages.push((path, fs::read_to_string(path).unwrap()));
+            }
             let menu = format!("**{} → {}**", Msg::HistoryOrganize.text(lang), Msg::HistoryTable.text(lang));
-            let section = doc.split_once(&menu).unwrap().1.split_once("\n### ").unwrap().0;
-            for key in [Msg::HistoryTableTitle, Msg::HistoryTableTsv, Msg::HistoryTableMarkdown, Msg::HistoryTableCopy]
-            {
-                assert!(section.contains(&format!("**{}**", key.text(lang))), "{path} {key:?}");
+            for (path, page) in pages {
+                let table = page.split_once(&menu).unwrap_or_else(|| panic!("{path} {menu}")).1;
+                let table = table.split("\n### ").next().unwrap().split("\n\n**").next().unwrap();
+                for key in [
+                    Msg::HistoryTableTitle,
+                    Msg::HistoryTableFormat,
+                    Msg::HistoryTableTsv,
+                    Msg::HistoryTableMarkdown,
+                    Msg::HistoryTableCsv,
+                    Msg::HistoryTableCopy,
+                ] {
+                    assert!(table.contains(&format!("**{}**", key.text(lang))), "{path} {lang:?} {key:?}");
+                }
+                assert!(table.contains("`Tea,,4.50`"), "{path} {lang:?}");
             }
         }
     }

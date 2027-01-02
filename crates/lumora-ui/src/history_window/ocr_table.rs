@@ -10,6 +10,7 @@ pub fn review(mtm: MainThreadMarker, name: &str, mut table: Table) -> Result<Opt
     let format = match choice {
         0 => Format::Tsv,
         1 => Format::Markdown,
+        2 => Format::Csv,
         _ => return Ok(None),
     };
     table.correct(edits)?;
@@ -63,7 +64,7 @@ fn edit(mtm: MainThreadMarker, summary: &str, table: &Table) -> Option<(isize, V
         false,
     );
     format.setAccessibilityLabel(Some(&title));
-    for key in [Msg::HistoryTableTsv, Msg::HistoryTableMarkdown] {
+    for key in [Msg::HistoryTableTsv, Msg::HistoryTableMarkdown, Msg::HistoryTableCsv] {
         format.addItemWithTitle(&NSString::from_str(tr(key)));
     }
     format.selectItemAtIndex(0);
