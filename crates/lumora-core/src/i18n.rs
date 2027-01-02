@@ -780,6 +780,37 @@ messages! {
     HistoryFilterScreenshots => "Screenshots", "截图", "截圖";
     HistoryFilterRecordings => "Recordings", "录屏", "錄影";
     HistoryFilterDocuments => "Editable", "可编辑", "可編輯";
+    HistoryAlbums => "Smart Albums", "智能相册", "智慧相簿";
+    HistoryAlbumsEmpty => "Smart Albums (0)", "智能相册（0）", "智慧相簿（0）";
+    HistoryAlbumsEmptyHelp => "Choose New Smart Album to collect matching captures automatically, even if there are no matches yet.", "选择「新建智能相册」自动归集符合规则的项目。暂时没有匹配项也可以创建。", "選擇「新增智慧相簿」自動收集符合規則的項目。目前沒有符合項目也能建立。";
+    HistoryAlbumsHelp => "Choose an album to open, edit or delete it. Counts cover every page of the current section before other filters.", "选择相册后可浏览、编辑或删除。计数涵盖当前分区所有页面，不受其他筛选条件影响。", "選擇相簿後可瀏覽、編輯或刪除。計數涵蓋目前分區所有頁面，不受其他篩選條件影響。";
+    HistoryAlbumRow => "{0}. {1} ({2})", "{0}. {1}（{2}）", "{0}. {1}（{2}）";
+    HistoryAlbumLeave => "Leave Smart Album", "退出智能相册", "離開智慧相簿";
+    HistoryAlbumNew => "New Smart Album…", "新建智能相册…", "新增智慧相簿…";
+    HistoryAlbumEdit => "Edit Smart Album…", "编辑智能相册…", "編輯智慧相簿…";
+    HistoryAlbumDelete => "Delete Smart Album…", "删除智能相册…", "刪除智慧相簿…";
+    HistoryAlbumConfirm => "Delete “{0}” and its rules? All captures will stay in your library.", "删除「{0}」和相册规则？所有项目都会保留在历史库中。", "刪除「{0}」和相簿規則？所有項目都會保留在歷史庫中。";
+    HistoryAlbumReload => "Reload Smart Albums", "重新加载智能相册", "重新載入智慧相簿";
+    HistoryAlbumRuleHelp => "All filled conditions must match. OCR supports AND and OR. Tags are exact. Dates include both days in UTC. Use YYYY-MM-DD or leave either date blank.", "所有已填条件须同时满足。OCR 支持 AND 和 OR，标签精确匹配。日期按 UTC 计算，含首尾两天。格式为 YYYY-MM-DD，任一日期可留空。", "所有已填條件須同時符合。OCR 支援 AND 和 OR，標籤精確比對。日期以 UTC 計算，含首尾兩天。格式為 YYYY-MM-DD，任一日期可留空。";
+    HistoryAlbumName => "Album name", "相册名称", "相簿名稱";
+    HistoryAlbumKeywords => "OCR keywords", "OCR 关键词", "OCR 關鍵字";
+    HistoryAlbumTag => "Exact tag", "精确标签", "精確標籤";
+    HistoryAlbumFrom => "From (UTC)", "起始日期（UTC）", "起始日期（UTC）";
+    HistoryAlbumThrough => "Through (UTC)", "截止日期（UTC）", "截止日期（UTC）";
+    HistoryAlbumPreview => "Matches in this section: {0}", "当前分区匹配数：{0}", "目前分區符合數：{0}";
+    HistoryAlbumNoMatches => "No matches in this smart album", "此智能相册暂无匹配项", "此智慧相簿尚無符合項目";
+    HistoryAlbumNoMatchesHelp => "Edit the album rules or wait for matching captures. New matches appear automatically.", "可以编辑相册规则，也可以等待符合条件的新项目自动加入。", "可以編輯相簿規則，也可以等待符合條件的新項目自動加入。";
+    HistoryAlbumInvalidName => "Enter a name of 1–64 characters.", "请输入 1 至 64 个字符的名称。", "請輸入 1 至 64 個字元的名稱。";
+    HistoryAlbumDuplicate => "This album name is already in use. Choose another.", "已有同名相册，请换个名称。", "已有同名相簿，請換個名稱。";
+    HistoryAlbumNoRules => "Enter OCR keywords, a tag or a date.", "请填写 OCR 关键词、标签或日期。", "請填寫 OCR 關鍵字、標籤或日期。";
+    HistoryAlbumInvalidField => "Use one line per field, up to 256 characters.", "每个字段限一行，最多 256 个字符。", "每個欄位限一行，最多 256 個字元。";
+    HistoryAlbumInvalidDate => "Enter a valid date from 1970 onward as YYYY-MM-DD.", "请输入 1970 年起的有效日期，格式为 YYYY-MM-DD。", "請輸入 1970 年起的有效日期，格式為 YYYY-MM-DD。";
+    HistoryAlbumReversed => "The start date must be on or before the end date.", "起始日期不能晚于截止日期。", "起始日期不能晚於截止日期。";
+    HistoryAlbumFull => "You can keep up to 64 smart albums. Delete one to add another.", "最多可保存 64 个智能相册，请先删除一个。", "最多可儲存 64 個智慧相簿，請先刪除一個。";
+    HistoryAlbumConflict => "Smart albums changed or are busy. Reload Smart Albums before trying again.", "智能相册已更改或正忙。请重新加载智能相册后再试。", "智慧相簿已變更或忙碌中。請重新載入智慧相簿後再試。";
+    HistoryAlbumUnavailable => "Albums unavailable", "相册不可用", "相簿無法使用";
+    HistoryAlbumLoadFailed => "Couldn’t read smart-albums.json. Check the file and reload smart albums. Your rules were left untouched.", "无法读取 smart-albums.json。请检查文件并重新加载智能相册。原规则未修改。", "無法讀取 smart-albums.json。請檢查檔案並重新載入智慧相簿。原規則未修改。";
+    HistoryAlbumSaveFailed => "Couldn’t save smart albums. Check write access and available space, then try again.", "无法保存智能相册。请检查写入权限和剩余空间后重试。", "無法儲存智慧相簿。請檢查寫入權限和可用空間後再試。";
     HistorySavedFilters => "Saved Filters", "常用筛选", "常用篩選";
     HistorySavedFiltersEmpty => "Saved Filters (0)", "常用筛选（0）", "常用篩選（0）";
     HistorySavedFiltersEmptyHelp => "No saved filters yet. Choose Save Current Filters to name this search, tag and date range.", "暂无常用筛选。选择「保存当前筛选」，为当前搜索词、标签和日期范围命名。", "尚無常用篩選。選擇「儲存目前篩選」，為目前的搜尋詞、標籤和日期範圍命名。";
@@ -921,6 +952,29 @@ messages! {
     HistoryAnnotateRecording => "Recordings can’t be annotated. Check a screenshot or document.", "录屏不支持标注，请勾选截图或文档。", "錄影無法標註，請勾選截圖或文件。";
     HistoryAnnotateBusy => "Finish the current edit before applying a preset.", "请先完成当前编辑，再应用标注预设。", "請先完成目前的編輯，再套用標註預設。";
     HistoryOrganize => "Organize…", "批量整理…", "批次整理…";
+    HistoryOcrReplace => "Find and Replace Checked OCR…", "批量查找替换勾选项 OCR…", "批次尋找與取代勾選項目 OCR…";
+    HistoryOcrReplaceUndo => "Undo Last OCR Replacement", "撤销上次 OCR 替换", "復原上次 OCR 取代";
+    HistoryOcrReplaceNone => "Check at least one item to search its indexed OCR text.", "请先勾选要查找 OCR 文字的项目。", "請先勾選要尋找 OCR 文字的項目。";
+    HistoryOcrReplaceHelp => "Find literal, case-sensitive text in checked items on every page. Leave Replace blank to delete matches. Only indexed OCR text will change.", "按字面查找所有页面勾选项中的文字，区分大小写。替换留空可删除命中文字。仅修改索引中的 OCR 文字。", "依字面尋找所有頁面勾選項目的文字，區分大小寫。取代留空可刪除符合的文字。僅修改索引中的 OCR 文字。";
+    HistoryOcrReplaceInvalid => "Enter text to find and a different replacement. Use one line per field, up to 256 characters.", "请输入查找文字，替换内容须与原文不同。每个字段限一行，最多 256 个字符。", "請輸入尋找文字，取代內容須與原文不同。每個欄位限一行，最多 256 個字元。";
+    HistoryOcrReplaceLarge => "A result exceeds 20,000 characters or the preview exceeds 4 MiB. Shorten the replacement or check fewer items.", "单条结果超过 20,000 个字符或预览超过 4 MiB。请缩短替换内容或减少勾选项。", "單筆結果超過 20,000 個字元或預覽超過 4 MiB。請縮短取代內容或減少勾選項目。";
+    HistoryOcrReplaceReview => "Preview OCR Changes", "预览 OCR 修改", "預覽 OCR 修改";
+    HistoryOcrReplaceSummary => "Checked · {0}   Items to change · {1}   Matches · {2}\nOnly the history index will be updated. Original files stay unchanged.", "勾选 {0} 项 · 将修改 {1} 项 · 命中 {2} 处\n仅更新历史索引，原文件保持不变。", "勾選 {0} 項 · 將修改 {1} 項 · 符合 {2} 處\n僅更新歷史索引，原始檔案保持不變。";
+    HistoryOcrReplaceUndoReview => "Restore the previous indexed OCR text for {0} items? Review each change before confirming.", "要恢复 {0} 项之前的 OCR 索引文字吗？请逐项核对后确认。", "要還原 {0} 項先前的 OCR 索引文字嗎？請逐項確認後再復原。";
+    HistoryOcrReplaceRow => "{0}. {1} · Matches · {2}", "{0}. {1} · 命中 {2} 处", "{0}. {1} · 符合 {2} 處";
+    HistoryOcrReplaceBefore => "Before", "修改前", "修改前";
+    HistoryOcrReplaceAfter => "After", "修改后", "修改後";
+    HistoryOcrReplaceBlank => "(empty text)", "（空文字）", "（空白文字）";
+    HistoryOcrReplaceSkipped => "Skipped · No indexed OCR text", "已跳过 · 没有 OCR 索引文字", "已略過 · 沒有 OCR 索引文字";
+    HistoryOcrReplaceUnchanged => "No match · Unchanged", "未命中 · 保持原文", "沒有符合項目 · 保留原文";
+    HistoryOcrReplaceNoMatches => "No text to replace in the checked items.", "勾选项中没有可替换的文字。", "勾選項目中沒有可取代的文字。";
+    HistoryOcrReplaceApply => "Apply OCR Changes", "确认修改 OCR", "確認修改 OCR";
+    HistoryOcrReplaceDone => "OCR changes saved", "已保存 OCR 修改", "已儲存 OCR 修改";
+    HistoryOcrReplaceUndone => "Previous OCR text restored", "已恢复原 OCR 文字", "已還原原始 OCR 文字";
+    HistoryOcrReplaceUndoNone => "No OCR replacement to undo in this session.", "本次运行暂无可撤销的 OCR 替换。", "本次執行尚無可復原的 OCR 取代。";
+    HistoryOcrReplaceBusy => "History is busy. Wait for the current update and try again.", "历史库正忙，请等待当前更新完成后重试。", "歷史庫忙碌中，請等待目前的更新完成後重試。";
+    HistoryOcrReplaceConflict => "An item, source file or history index changed or is unavailable. Nothing was written. Review the batch again.", "项目、源文件或历史索引已变更或不可用。整批未写入，请重新核对。", "項目、來源檔案或歷史索引已變更或無法使用。整批未寫入，請重新核對。";
+    HistoryOcrReplaceFailed => "Couldn’t save OCR changes. Nothing was written. Check write access and available space.", "无法保存 OCR 修改。整批未写入，请检查写入权限和剩余空间。", "無法儲存 OCR 修改。整批未寫入，請檢查寫入權限和可用空間。";
     HistoryRenameScreenshots => "Rename Checked Screenshots…", "批量重命名勾选截图…", "批次重新命名勾選截圖…";
     HistoryRenameUndo => "Undo Last Rename", "撤销上次重命名", "復原上次重新命名";
     HistoryRenameNone => "Check at least one screenshot to rename.", "请先勾选至少一张截图以重命名。", "請先勾選至少一張截圖以重新命名。";
@@ -976,7 +1030,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Rename checked screenshots, undo a rename, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "重命名勾选截图、撤销重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "重新命名勾選截圖、復原重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Find and replace OCR text, rename screenshots, undo either change, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "查找替换 OCR 文字、重命名截图、撤销上述操作、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "尋找與取代 OCR 文字、重新命名截圖、復原上述操作、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1445,6 +1499,26 @@ mod tests {
             assert!(coverage.contains("66.7%") && coverage.contains("2/3"));
             let conflict = format_args_into(Msg::TemplateConflict.text(lang), &[&"Style {1}"]);
             assert!(conflict.contains("Style {1}"));
+        }
+    }
+
+    #[test]
+    fn history_ocr_replace_arguments_match_the_preview() {
+        for lang in Language::ALL {
+            for key in [Msg::HistoryOcrReplaceSummary, Msg::HistoryOcrReplaceRow] {
+                assert_eq!(placeholders(key.text(lang)), ["{0}", "{1}", "{2}"]);
+            }
+            assert_eq!(placeholders(Msg::HistoryOcrReplaceUndoReview.text(lang)), ["{0}"]);
+        }
+    }
+
+    #[test]
+    fn smart_album_labels_use_each_argument_once() {
+        for lang in Language::ALL {
+            assert_eq!(placeholders(Msg::HistoryAlbumRow.text(lang)), ["{0}", "{1}", "{2}"]);
+            for key in [Msg::HistoryAlbumConfirm, Msg::HistoryAlbumPreview] {
+                assert_eq!(placeholders(key.text(lang)), ["{0}"]);
+            }
         }
     }
 

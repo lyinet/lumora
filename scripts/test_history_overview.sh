@@ -25,8 +25,14 @@ methods() {
 }
 cp scripts/test_history_overview.rs "$out/tests.rs"
 cp scripts/test_history_tags.rs "$out/tags.rs"
+# Exercise the real menu and on-disk transactions with synthetic modal input.
+sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/albums.rs >"$out/albums.rs"
+cp scripts/test_history_albums.rs "$out/album_tests.rs"
 cp scripts/test_history_archive.rs "$out/archive_tests.rs"
 cp scripts/test_history_maintenance.rs "$out/maintenance_tests.rs"
+cp scripts/test_history_ocr_replace.rs "$out/ocr_replace_tests.rs"
+sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn edit(/,/^}/d' \
+    crates/lumora-ui/src/history_window/ocr_replace.rs >"$out/ocr_replace_dialog.rs"
 # Exercise the real Organize actions, report, confirmations and app flows.
 # The template text field, alert buttons and scroll view are simulated.
 sed '/^\/\/!/d; /^use objc2_app_kit/d; /^pub(super) fn edit(/,/^}/d' \
@@ -64,6 +70,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     sed '/^#\[cfg(test)\]/,$d' crates/lumora-ui/src/history_labels.rs
     echo '} use history_labels::HistoryLabels;'
     echo 'include!("tags.rs");'
+    echo 'mod albums { include!("albums.rs"); include!("album_tests.rs"); }'
     echo 'include!("exports.rs");'
     echo 'include!("notes_tests.rs");'
     echo 'include!("ocr_rules_tests.rs");'
@@ -78,6 +85,10 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     sed -n '/^fn content(/,/^}/p' crates/lumora-ui/src/history_window/statistics.rs
     echo 'include!("archive_tests.rs");'
     echo 'include!("maintenance_tests.rs");'
+    echo 'include!("ocr_replace_tests.rs");'
+    echo 'mod ocr_replace_flow {'
+    sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/ocr_replace.rs
+    echo '}'
     echo 'mod integrity_flow { use super::lumora_ui;'
     sed '/^\/\/!/d' apps/lumora/src/history_flow/integrity.rs
     echo '}'

@@ -27,6 +27,7 @@ use thiserror::Error;
 
 use crate::i18n::Msg;
 
+pub mod albums;
 pub mod annotation;
 pub mod archive;
 pub use archive::{ArchiveError, ArchivePlan, ArchiveRules};
@@ -43,6 +44,7 @@ pub use integrity::{
 pub mod rename;
 pub use rename::{RenameEntry, RenameError, RenamePlan, RenameUndo};
 mod markdown;
+pub mod ocr_replace;
 mod organize;
 mod query;
 pub use query::SearchSnippet;

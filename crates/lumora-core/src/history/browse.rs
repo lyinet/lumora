@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Msg;
 
+use super::albums::{AlbumDraft, AlbumError, AlbumView, SmartAlbums};
 use super::query::{matches_group, Query, SearchSnippet};
 use super::{Filter, HistoryFilters, HistoryItem, ItemKind, OcrPatch};
 
@@ -369,6 +370,7 @@ enum OcrChange {
 #[derive(Default)]
 pub struct HistorySearch {
     items: Rc<Vec<HistoryItem>>,
+    albums: AlbumView,
     filters: HistoryFilters,
     time_bounds: Option<(u64, u64)>,
     terms: Query,
@@ -396,6 +398,42 @@ impl HistorySearch {
         self.sort
     }
 
+    pub fn albums(&self) -> &SmartAlbums {
+        &self.albums.book
+    }
+
+    pub fn active_album(&self) -> Option<usize> {
+        self.albums.active
+    }
+
+    pub fn album_counts(&self) -> &[usize] {
+        &self.albums.counts
+    }
+
+    pub fn preview_album(&self, draft: AlbumDraft) -> Result<usize, AlbumError> {
+        AlbumView::preview(draft, &self.items, self.archive)
+    }
+
+    /// Publish only a successfully loaded or saved book. Never reuse an
+    /// old numeric selection after a deletion or external reorder.
+    pub fn set_albums(&mut self, book: SmartAlbums, active: Option<usize>) {
+        self.albums.book = book;
+        self.albums.recount(&self.items, self.archive);
+        self.open_album(active.filter(|&i| i < self.albums.counts.len()));
+    }
+
+    pub fn open_album(&mut self, index: Option<usize>) {
+        if index.is_some_and(|i| i >= self.albums.counts.len()) {
+            return;
+        }
+        self.albums.active = index;
+        self.filters = HistoryFilters::default();
+        self.time_bounds = None;
+        self.terms = Query::default();
+        self.selected.clear();
+        self.rescan();
+    }
+
     /// Reorder all pages without changing filters or checked paths.
     pub fn set_sort(&mut self, sort: HistorySort) -> bool {
         if self.sort == sort {
@@ -410,7 +448,8 @@ impl HistorySearch {
     fn rescan(&mut self) {
         self.ocr_changes.clear();
         self.hits.clear();
-        if self.filters.filter == Filter::All
+        if self.active_album().is_none()
+            && self.filters.filter == Filter::All
             && !self.filters.has_status_filter()
             && !self.filters.favorites_only
             && !self.filters.no_text
@@ -424,8 +463,10 @@ impl HistorySearch {
             );
         } else {
             self.hits.extend(self.items.iter().enumerate().filter_map(|(i, item)| {
-                (item.archived == self.archive && matches_result(item, &self.filters, self.time_bounds, &self.terms))
-                    .then_some(i)
+                (item.archived == self.archive
+                    && self.albums.accepts(item)
+                    && matches_result(item, &self.filters, self.time_bounds, &self.terms))
+                .then_some(i)
             }));
         }
         if self.sort != HistorySort::NewestFirst {
@@ -471,7 +512,7 @@ impl HistorySearch {
             self.iter().for_each(count);
         } else {
             for item in self.items.iter().filter(|item| item.archived == self.archive) {
-                if matches_candidate(item, &self.filters, self.time_bounds, &self.terms) {
+                if self.albums.accepts(item) && matches_candidate(item, &self.filters, self.time_bounds, &self.terms) {
                     count(item);
                 }
             }
@@ -737,6 +778,7 @@ impl HistorySearch {
             return;
         }
         self.archive = archive;
+        self.albums.recount(&self.items, archive);
         self.selected.clear();
         if !self.reset_filters() {
             self.rescan();
@@ -773,13 +815,17 @@ impl HistorySearch {
         // update. Never clone the history on the main thread.
         *snapshot = Rc::default();
         let items = Rc::get_mut(&mut self.items).unwrap();
-        for (position, _, text) in patch.0 {
+        for (position, source, text) in patch.0 {
             let item = &mut items[position];
             item.ocr_text = Some(text);
+            if item.archived == self.archive {
+                self.albums.patch_text(&source, item);
+            }
             // Re-evaluate the current combination at delivery time. Backfill
             // can add a text hit or remove a previously checked blank row.
-            let matches =
-                item.archived == self.archive && matches_result(item, &self.filters, self.time_bounds, &self.terms);
+            let matches = item.archived == self.archive
+                && self.albums.accepts(item)
+                && matches_result(item, &self.filters, self.time_bounds, &self.terms);
             match (matches, self.sort.locate(&self.hits, items, position)) {
                 (false, Ok(slot)) => {
                     self.hits.remove(slot);
@@ -807,7 +853,8 @@ impl HistorySearch {
     pub fn apply_filters(&mut self, filters: &HistoryFilters, now: u64, local_day: impl Fn(u64) -> HistoryDay) {
         let filters = filters.clone().normalized();
         let terms = Query::parse(&filters.query);
-        let keep_selection = self.filters.filter == filters.filter
+        let keep_selection = self.albums.active.take().is_none()
+            && self.filters.filter == filters.filter
             && self.filters.favorites_only == filters.favorites_only
             && self.filters.tag_filter == filters.tag_filter
             && self.filters.text_only == filters.text_only
@@ -898,13 +945,9 @@ impl HistorySearch {
 
     /// Clear every history filter while keeping the loaded snapshot intact.
     pub fn reset_filters(&mut self) -> bool {
-        let changed = self.filters != HistoryFilters::default();
+        let changed = self.active_album().is_some() || self.filters != HistoryFilters::default();
         if changed {
-            self.filters = HistoryFilters::default();
-            self.time_bounds = None;
-            self.terms = Query::default();
-            self.selected.clear();
-            self.rescan();
+            self.open_album(None);
         }
         changed
     }
@@ -1070,6 +1113,7 @@ impl HistorySearch {
         }
         let mut next = Self {
             items,
+            albums: std::mem::take(&mut self.albums),
             sort: self.sort,
             archive: self.archive,
             filters: std::mem::take(&mut self.filters),
@@ -1077,6 +1121,7 @@ impl HistorySearch {
             terms: std::mem::take(&mut self.terms),
             ..Self::default()
         };
+        next.albums.recount(&next.items, next.archive);
         next.rescan();
         let changed = ocr_changed
             || self.hits.is_empty()

@@ -183,6 +183,10 @@ struct State {
     sort_menu: Control,
     preset_menu: Control,
     organize_menu: Control,
+    album_menu: Control,
+    album_path: RefCell<Option<PathBuf>>,
+    album_unavailable: Cell<bool>,
+    album_preview: RefCell<Option<Rc<dyn Fn()>>>,
     preset_event: RefCell<Option<HistoryAction>>,
     grid_revision: Cell<u64>,
     status_label: Control,
@@ -288,6 +292,8 @@ impl State {
             | HistoryAction::RenameHint(_)
             | HistoryAction::RenameScreenshots(_)
             | HistoryAction::UndoRename
+            | HistoryAction::ReplaceCheckedOcr(_)
+            | HistoryAction::UndoOcrReplace
             | HistoryAction::CheckIntegrity
             | HistoryAction::ArchiveRules
             | HistoryAction::RestoreArchived(..)
@@ -1409,6 +1415,7 @@ struct History {
     pending_preferences: usize,
     cleanup_running: bool,
     last_rename: Option<history::RenameUndo>,
+    last_ocr_replace: Option<Arc<history::ocr_replace::ReplacePlan>>,
     integrity_running: bool,
     refresh_running: bool,
     favorite_request: u64,
@@ -1491,6 +1498,7 @@ mod lumora_ui {
         pub use super::super::mock_batch_templates as batch_templates;
         pub use super::super::mock_notes as notes;
         pub use super::super::mock_statistics as statistics;
+        pub use super::super::ocr_replace;
         pub use super::super::rename;
     }
     pub mod quick_access {

@@ -4,7 +4,7 @@
 use super::{browse::indexed_text, ocr_contains, query_terms, HistoryItem};
 use std::ops::Range;
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Query {
     groups: Vec<Vec<String>>,
 }

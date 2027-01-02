@@ -76,6 +76,18 @@ To revise a preset, adjust the search, tag and date range, then choose **Saved F
 
 Use **Sort by** beside **Tag status** to switch from **Newest first** (the default) to **Oldest first** or **File name A–Z**. File names are compared without directories or case differences. Sorting applies across all pages and keeps filter counts and checked items intact. Checked file paths, Markdown, JSON, TSV and CSV lists, copied OCR text, Markdown exports and the file export queue follow the order shown when you click. Clearing or applying filters keeps the current sort order.
 
+### Smart Albums
+
+In Capture History (⌥⇧H), open **Smart Albums** beside **Sort by** and choose **New Smart Album…**. The menu reads **Smart Albums (0)** until you create your first album. Enter a unique **Album name** of 1–64 characters and at least one condition. Names that differ only in case count as duplicates.
+
+For example, enter `receipt OR invoice` in **OCR keywords**, `Travel` in **Exact tag**, `2026-04-01` in **From (UTC)** and `2026-04-30` in **Through (UTC)**. The preview counts April captures tagged exactly `Travel` whose indexed OCR contains either word. Choose **Save** even if the count is zero to collect future matches.
+
+All filled conditions must match. OCR ignores case, searches only recognized text and supports spaces, AND and OR. Fixed dates include both endpoints in UTC. Leave either date blank for an open range. Counts cover all pages of the current section, with the archive counted separately. New captures, OCR results and tag edits update membership automatically. Renaming a tag leaves the literal album rule unchanged.
+
+Choose a numbered album to open it. Its name and count appear in the menu. Use that menu for **Edit Smart Album…**, **Delete Smart Album…** or **Leave Smart Album**. Deleting an album keeps all captures. Opening an album resets previous filters and checks. Temporary filters narrow the grid while the album count stays visible. **Clear Filters**, applying a saved filter or switching sections leaves the album.
+
+Lumora stores rules for up to 64 albums in `smart-albums.json` beside the history index. If another window has saved changes, choose **Reload Smart Albums** before editing again. If the file is unreadable, check it and reload. Lumora leaves the file untouched.
+
 ### Copy text or export files
 
 | What you need | Action |
@@ -93,6 +105,16 @@ Use **Sort by** beside **Tag status** to switch from **Newest first** (the defau
 | OCR Markdown file | **Export OCR Markdown…** saves checked items with UTC times and, when available, the source app and window title. **Select All** includes every filtered page. Missing text and text from replaced files are marked as skipped. Repeated clicks are disabled while saving. |
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
+
+### Find and replace checked OCR text
+
+In Capture History (⌥⇧H), check items across any number of pages and choose **Organize… → Find and Replace Checked OCR…**. Enter the exact text in **Find** and the correction in **Replace**. Matching is case-sensitive and literal. For example, searching for `0CR` and replacing it with `OCR` changes every occurrence. Leave **Replace** empty to delete matches.
+
+Choose **Preview OCR Changes** and scroll through the checked items in display order. Each row shows the path and match count. For matches, compare **Before** and **After**. The preview marks nonmatches, recordings and items without indexed text. If nothing matches, you can only cancel.
+
+**Apply OCR Changes** saves the reviewed text in `history.json`. Searches and smart albums update automatically. Original images and documents stay unchanged. The separate OCR correction rules in Settings apply only when copying text.
+
+Choose **Organize… → Undo Last OCR Replacement** to review and reverse the last successful batch during this app session, even if the edited items have disappeared from the current filter. A conflicting row, changed source or divergent index blocks the whole batch in either direction. Canceling or a failed save preserves the last undo. Each input accepts a single line of up to 256 characters. Results over 20,000 characters per item or a preview over 4 MiB are rejected without truncation.
 
 ### Rename checked screenshots
 
@@ -215,7 +237,7 @@ Press **⌥⇧R** to choose an area, window or display. Record H.264 or HEVC vid
 
 **Before sharing**, review the exported PNG. In the editor, **Smart Redact** (**⌘⇧R**) uses on-device text and face detection. You can enable automatic redaction before copying or saving. Editable `.lumora` documents retain the original image. Check exported tags and OCR text as well.
 
-Lumora stores `settings.toml`, `history.json`, `Thumbnails/` and `annotation-template.json` under `~/Library/Application Support/Lumora/`. Deleting the history index loses favorites and tags. Recordings can have click logs (`.events.json`) and transcripts (`.transcript.json`) alongside the video.
+Lumora stores `settings.toml`, `history.json`, `smart-albums.json`, `Thumbnails/` and `annotation-template.json` under `~/Library/Application Support/Lumora/`. Deleting the history index loses favorites, tags and manual OCR edits. A `.lumorabackup` includes the indexed OCR text. Keep a separate copy of `smart-albums.json` to preserve album rules. Recordings can have click logs (`.events.json`) and transcripts (`.transcript.json`) alongside the video.
 
 **AI Writing** (**⌘J** in the editor) is off by default. When enabled, writing tasks can send recognized text and annotations to the configured provider. Sending the screenshot requires opting in. The optional AI redaction check sends recognized text. Transcription defaults to on-device Apple Speech and requires Speech Recognition permission. Allowing Apple’s servers or choosing a cloud transcription provider can send audio off your Mac.
 

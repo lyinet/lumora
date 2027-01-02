@@ -37,6 +37,7 @@ mod backup;
 mod duplicates;
 mod integrity;
 mod notes;
+mod ocr_replace;
 mod retention;
 mod trash;
 
@@ -194,6 +195,8 @@ pub struct HistoryState {
     favorite_request: u64,
     /// The most recent confirmed screenshot rename can be undone once.
     last_rename: Option<history::RenameUndo>,
+    /// A confirmed OCR batch has its own undo slot, independent of file renames.
+    last_ocr_replace: Option<Arc<history::ocr_replace::ReplacePlan>>,
     integrity_running: bool,
     /// A hint supersedes the notification only. A committed save must still
     /// refresh the window even if no later save will publish its snapshot.
@@ -365,6 +368,7 @@ impl App {
         }
         let cache = self.history.borrow().thumbs.clone();
         let window = HistoryWindow::show_with_cache(self.mtm, self.sink.clone(), cache);
+        window.set_album_path(history::support_dir(&self.home).join(history::albums::FILE_NAME));
         window.set_saved_filters(self.settings.borrow().history_filters.clone());
         window.set_ocr_export_busy(self.history.borrow().pending_ocr_export.is_some());
         self.history.borrow_mut().window = Some(window);
@@ -693,6 +697,9 @@ impl App {
             HistoryAction::RenameScreenshots(plan) => self.history_rename_screenshots(plan),
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::UndoRename => self.history_undo_rename(),
+            HistoryAction::ReplaceCheckedOcr(None) => self.notify(Notice::Warning(Msg::HistoryOcrReplaceNone), None),
+            HistoryAction::ReplaceCheckedOcr(Some(checked)) => self.history_replace_ocr(Some(checked)),
+            HistoryAction::UndoOcrReplace => self.history_replace_ocr(None),
             HistoryAction::CheckIntegrity => self.history_integrity_check(),
             HistoryAction::Copy(path) => self.history_copy(&path),
             HistoryAction::CopyText(path, clipboard) => self.history_copy_text(&path, clipboard),

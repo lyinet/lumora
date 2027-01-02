@@ -2,7 +2,7 @@
 use super::{HistoryIndex, HistoryItem, ItemKind, Msg, SourceFile, OCR_TEXT_MAX_CHARS};
 
 impl HistoryItem {
-    fn check_source(&self) -> Result<(), Msg> {
+    pub(super) fn check_source(&self) -> Result<(), Msg> {
         let file = SourceFile::of(&self.path).ok_or(Msg::HistoryMissingFile)?;
         if self.file_identity != Some(file)
             || (self.size_bytes, self.modified_at) != (file.len, file.modified_seconds())

@@ -22,7 +22,7 @@ pub struct FavoriteList {
 /// Distinct checked rows frozen before a copy or save dialog can be
 /// overtaken by a different sort, selection or library revision.
 #[derive(Clone, PartialEq, Eq)]
-pub struct CheckedOcr(Vec<HistoryItem>);
+pub struct CheckedOcr(pub(super) Vec<HistoryItem>);
 
 impl std::fmt::Debug for CheckedOcr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

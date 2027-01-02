@@ -272,6 +272,8 @@ pub enum HistoryAction {
     RenameScreenshots(lumora_core::history::RenamePlan),
     RenameHint(lumora_core::i18n::Msg),
     UndoRename,
+    ReplaceCheckedOcr(Option<lumora_core::history::CheckedOcr>),
+    UndoOcrReplace,
     CheckIntegrity,
     Copy(std::path::PathBuf),
     CopyText(std::path::PathBuf, isize),

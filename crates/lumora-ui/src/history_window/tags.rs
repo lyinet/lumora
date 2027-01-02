@@ -233,12 +233,14 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 16] {
+    fn organize_commands() -> [Msg; 18] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
+            Msg::HistoryOcrReplace,
+            Msg::HistoryOcrReplaceUndo,
             Msg::HistoryExportPackage,
             Msg::HistoryInvertSelection,
             Msg::HistoryCheckUntagged,
@@ -283,6 +285,12 @@ impl State {
         match command {
             Msg::HistoryRenameScreenshots => return self.rename_screenshots(),
             Msg::HistoryRenameUndo => return self.emit(HistoryAction::UndoRename),
+            Msg::HistoryOcrReplace => {
+                self.refresh_overview();
+                let checked = self.search.borrow().checked_ocr();
+                return self.emit(HistoryAction::ReplaceCheckedOcr(checked));
+            }
+            Msg::HistoryOcrReplaceUndo => return self.emit(HistoryAction::UndoOcrReplace),
             Msg::HistoryIntegrity => return self.emit(HistoryAction::CheckIntegrity),
             Msg::HistoryExportNotes => return self.emit(HistoryAction::ExportNotes),
             Msg::HistoryStatistics => return self.emit(HistoryAction::LibraryStatistics),

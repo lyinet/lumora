@@ -12,6 +12,7 @@
 //! Cells are built a page at a time ([`PAGE`] per "Show More") so a folder
 //! with thousands of captures still opens at once.
 
+mod albums;
 pub mod archive;
 pub mod backup;
 pub mod batch_templates;
@@ -19,6 +20,7 @@ pub mod duplicates;
 pub mod integrity;
 mod keyboard;
 pub mod notes;
+pub mod ocr_replace;
 pub mod rename;
 mod saved_filters;
 pub mod statistics;
@@ -240,6 +242,10 @@ struct State {
     sort_menu: Retained<NSPopUpButton>,
     preset_menu: Retained<NSPopUpButton>,
     organize_menu: Retained<NSPopUpButton>,
+    album_menu: Retained<NSPopUpButton>,
+    album_path: RefCell<Option<PathBuf>>,
+    album_unavailable: Cell<bool>,
+    album_preview: RefCell<Option<Rc<dyn Fn()>>>,
     status_label: Retained<NSTextField>,
     status_filter: Retained<NSSegmentedControl>,
     tag_status_label: Retained<NSTextField>,
@@ -746,7 +752,8 @@ impl State {
     }
 
     fn sync_reset_controls(&self, visible: &HistorySearch) {
-        let can_reset = !self.loading.get() && visible.filters() != &HistoryFilters::default();
+        let can_reset = !self.loading.get()
+            && (visible.active_album().is_some() || visible.filters() != &HistoryFilters::default());
         self.clear_filters.setHidden(!can_reset || visible.is_empty());
         self.empty_reset.setHidden(!can_reset || !visible.is_empty());
     }
@@ -764,6 +771,8 @@ impl State {
         }
         let (title, detail) = if loading {
             (Msg::HistoryLoading, "")
+        } else if visible.active_album().is_some_and(|i| visible.album_counts()[i] == 0) {
+            (Msg::HistoryAlbumNoMatches, tr(Msg::HistoryAlbumNoMatchesHelp))
         } else if !visible.has_items() && visible.in_archive() {
             (Msg::HistoryArchiveEmpty, tr(Msg::HistoryArchiveEmptyHelp))
         } else if !visible.has_items() && visible.has_archived_items() {
@@ -825,6 +834,7 @@ impl State {
         self.type_filter.setSelectedSegment(kind as isize);
         Self::select_time_range(&self.time_range, filters.time_range);
         self.tags.sync(&search);
+        self.configure_albums(&search);
         drop(search);
         self.rebuild_filtered(now, local_day, previous);
     }
@@ -1835,7 +1845,7 @@ impl HistoryWindow {
         let preset_w = 174.0;
         let (status_label, status_filter) =
             add_status_row(status_y, Msg::HistoryStatusLabel, &labels, &status_target, preset_w + 12.0);
-        let command_menu = |y: f64, action: fn(&Rc<State>)| {
+        let command_menu = |y: f64, trailing: f64, action: fn(&Rc<State>)| {
             let slot = filter_target_slot.clone();
             let target = ActionTarget::new(mtm, move |_| {
                 if let Some(s) = slot.borrow().upgrade() {
@@ -1844,7 +1854,7 @@ impl HistoryWindow {
             });
             let menu = NSPopUpButton::initWithFrame_pullsDown(
                 NSPopUpButton::alloc(mtm),
-                cg_rect(Rect::new(w - PAD - preset_w, y + 3.0, preset_w, 30.0)),
+                cg_rect(Rect::new(w - PAD - preset_w - trailing, y + 3.0, preset_w, 30.0)),
                 false,
             );
             // SAFETY: the window retains both targets in _bar_targets.
@@ -1856,7 +1866,7 @@ impl HistoryWindow {
             content.addSubview(&menu);
             (menu, target)
         };
-        let (preset_menu, preset_target) = command_menu(status_y, State::annotate_with_preset);
+        let (preset_menu, preset_target) = command_menu(status_y, 0.0, State::annotate_with_preset);
 
         let slot = filter_target_slot.clone();
         let tag_status_target = ActionTarget::new(mtm, move |sender: &AnyObject| {
@@ -1870,8 +1880,15 @@ impl HistoryWindow {
         let tag_y = status_y - STATUS_H;
         let sort_w = 152.0;
         let label_w = 68.0;
-        let (tag_status_label, tag_status_filter) =
-            add_status_row(tag_y, Msg::HistoryTagStatusLabel, &labels, &tag_status_target, 12.0 + label_w + sort_w);
+        let sort_space = 12.0 + label_w + sort_w;
+        let (album_menu, album_target) = command_menu(tag_y, sort_space, State::album_action);
+        let (tag_status_label, tag_status_filter) = add_status_row(
+            tag_y,
+            Msg::HistoryTagStatusLabel,
+            &labels,
+            &tag_status_target,
+            12.0 + preset_w + sort_space,
+        );
 
         let slot = filter_target_slot.clone();
         let sort_target = ActionTarget::new(mtm, move |_| {
@@ -1909,7 +1926,7 @@ impl HistoryWindow {
         let length_y = status_y - 2.0 * STATUS_H;
         let (ocr_length_label, ocr_length_filter) =
             add_status_row(length_y, Msg::HistoryOcrLengthLabel, &labels, &ocr_length_target, preset_w + 12.0);
-        let (organize_menu, organize_target) = command_menu(length_y, State::organize);
+        let (organize_menu, organize_target) = command_menu(length_y, 0.0, State::organize);
 
         // The tag filter stays reachable even if a search returns no rows.
         let saved_filters = saved_filters::SavedFilterControls::new(mtm, &filter_target_slot, &content, h - TOOLBAR);
@@ -2306,6 +2323,10 @@ impl HistoryWindow {
             sort_menu,
             preset_menu,
             organize_menu,
+            album_menu,
+            album_path: RefCell::default(),
+            album_unavailable: Cell::new(false),
+            album_preview: RefCell::default(),
             status_label,
             status_filter,
             tag_status_label,
@@ -2369,6 +2390,7 @@ impl HistoryWindow {
                 sort_target,
                 preset_target,
                 organize_target,
+                album_target,
                 status_target,
                 tag_status_target,
                 ocr_length_target,
@@ -2407,6 +2429,7 @@ impl HistoryWindow {
         state.configure_sort();
         state.configure_presets();
         state.configure_organize();
+        state.configure_albums(&state.search.borrow());
         *content.ivars().borrow_mut() = Rc::downgrade(&state);
         *filter_target_slot.borrow_mut() = Rc::downgrade(&state);
         *delegate.ivars().state.borrow_mut() = Rc::downgrade(&state);
@@ -2433,6 +2456,7 @@ impl HistoryWindow {
     /// background scan started before the language changed.
     pub fn relabel(&self) {
         self.state.saved_filters.relabel();
+        self.state.configure_albums(&self.state.search.borrow());
         self.state.tags.relabel(&self.state.search.borrow());
         self.state.sync_filter_checkboxes();
         self.state.configure_sort();
@@ -2506,6 +2530,10 @@ impl HistoryWindow {
         s.show_overview(overview);
         // Tags can change outside the visible page even when it is reusable.
         s.tags.sync(&s.search.borrow());
+        s.configure_albums(&s.search.borrow());
+        if let Some(refresh) = s.album_preview.borrow().as_ref() {
+            refresh();
+        }
         s.expired.set((expired, days));
         s.update_banner();
         if changed {
