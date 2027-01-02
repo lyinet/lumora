@@ -35,6 +35,7 @@ use crate::system;
 mod archive;
 mod backup;
 mod duplicates;
+mod integrity;
 mod notes;
 mod retention;
 mod trash;
@@ -191,6 +192,9 @@ pub struct HistoryState {
     pending_preferences: usize,
     /// Only actual star edits supersede earlier snapshots.
     favorite_request: u64,
+    /// The most recent confirmed screenshot rename can be undone once.
+    last_rename: Option<history::RenameUndo>,
+    integrity_running: bool,
     /// A hint supersedes the notification only. A committed save must still
     /// refresh the window even if no later save will publish its snapshot.
     favorite_hint_after: u64,
@@ -240,6 +244,15 @@ fn utility() -> dispatch2::DispatchRetained<DispatchQueue> {
 
 fn user_initiated() -> dispatch2::DispatchRetained<DispatchQueue> {
     DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::UserInitiated))
+}
+
+fn rename_error_message(error: history::RenameError) -> Msg {
+    match error {
+        history::RenameError::Changed => Msg::HistoryRenameChanged,
+        history::RenameError::Conflict => Msg::HistoryRenameConflict,
+        history::RenameError::Rollback => Msg::HistoryRenameRollback,
+        history::RenameError::Io(_) | history::RenameError::Save(_) => Msg::HistoryRenameFailed,
+    }
 }
 
 /// Star and tag writes share an index lock. Acquire it in click order too,
@@ -677,6 +690,10 @@ impl App {
             HistoryAction::AnnotateWith(path, template) => self.history_reopen(&path, Some(template)),
             HistoryAction::ApplyTemplates(targets, initial) => self.history_apply_templates(targets, initial),
             HistoryAction::AnnotationHint(reason) => self.notify(Notice::Warning(reason), None),
+            HistoryAction::RenameScreenshots(plan) => self.history_rename_screenshots(plan),
+            HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
+            HistoryAction::UndoRename => self.history_undo_rename(),
+            HistoryAction::CheckIntegrity => self.history_integrity_check(),
             HistoryAction::Copy(path) => self.history_copy(&path),
             HistoryAction::CopyText(path, clipboard) => self.history_copy_text(&path, clipboard),
             HistoryAction::SetFavorite { path, favorite } => {
@@ -757,12 +774,7 @@ impl App {
             HistoryAction::CopyFavoriteList(list, lang) => self.history_copy_favorite_list(list, lang),
             HistoryAction::CopyOverview(overview, lang) => self.history_copy_overview(overview, lang),
             HistoryAction::CopyFilteredOcr(list, lang) => self.history_copy_filtered_ocr(list, lang),
-            HistoryAction::CopyVisibleText(list, clipboard) => Self::history_copy_list(
-                Msg::HistoryVisibleTextCopied,
-                None,
-                self.history_copy_guard_at(clipboard),
-                move || list.plain_text(),
-            ),
+            HistoryAction::CopyVisibleText(list, clipboard) => self.history_copy_visible_text(list, clipboard),
             HistoryAction::CopySelectedOcr(list, lang, clipboard) => {
                 self.history_copy_selected_ocr(list, lang, clipboard)
             }
@@ -854,6 +866,119 @@ impl App {
         if self.history_open() && !self.pending_history_batch_tag_or_close() {
             self.notify(Notice::Warning(message), None);
         }
+    }
+
+    fn history_rename_screenshots(self: &Rc<Self>, plan: history::RenamePlan) {
+        let (generation, shared) = {
+            let mut h = self.history.borrow_mut();
+            if h.window.is_none() || h.pending_preferences != 0 || h.cleanup_running || h.refresh_running {
+                drop(h);
+                self.notify(Notice::Warning(Msg::HistoryRenameBusy), None);
+                return;
+            }
+            let generation = h.generation.load(Ordering::SeqCst);
+            h.pending_preferences += 1;
+            (generation, h.index.clone())
+        };
+        let index_path = self.history_index_path();
+        preference_queue().exec_async(move || {
+            let result = {
+                let mut state = shared.lock().unwrap_or_else(|p| p.into_inner());
+                let result = state
+                    .index
+                    .as_mut()
+                    .ok_or(history::RenameError::Changed)
+                    .and_then(|index| plan.apply(index, &index_path).map(|undo| (undo, index.items.clone())));
+                result.map(|(undo, rows)| {
+                    state.revision += 1;
+                    (undo, (rows, state.revision))
+                })
+            };
+            on_main(move |app| {
+                app.history.borrow_mut().pending_preferences -= 1;
+                let current =
+                    app.history_open() && app.history.borrow().generation.load(Ordering::SeqCst) == generation;
+                match result {
+                    Ok((undo, snapshot)) => {
+                        app.history.borrow_mut().last_rename = Some(undo);
+                        app.history_loaded(snapshot);
+                        if current {
+                            app.notify(Notice::Success(Msg::HistoryRenameDone), None);
+                        }
+                    }
+                    Err(error) if current => app.notify(Notice::Error(rename_error_message(error)), None),
+                    _ => {}
+                }
+            });
+        });
+    }
+
+    fn history_undo_rename(self: &Rc<Self>) {
+        let (generation, undo) = {
+            let h = self.history.borrow();
+            let Some(undo) = h.last_rename.clone() else {
+                drop(h);
+                self.notify(Notice::Warning(Msg::HistoryRenameUndoNone), None);
+                return;
+            };
+            if h.window.is_none() || h.pending_preferences != 0 || h.cleanup_running || h.refresh_running {
+                drop(h);
+                self.notify(Notice::Warning(Msg::HistoryRenameBusy), None);
+                return;
+            }
+            (h.generation.load(Ordering::SeqCst), undo)
+        };
+        if !lumora_ui::history_window::rename::confirm_undo(self.mtm, &undo) {
+            return;
+        }
+        let shared = {
+            let mut h = self.history.borrow_mut();
+            if h.window.is_none() || h.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            if h.last_rename.as_ref() != Some(&undo)
+                || h.pending_preferences != 0
+                || h.cleanup_running
+                || h.refresh_running
+            {
+                drop(h);
+                self.notify(Notice::Warning(Msg::HistoryRenameBusy), None);
+                return;
+            }
+            h.pending_preferences += 1;
+            h.index.clone()
+        };
+        let index_path = self.history_index_path();
+        preference_queue().exec_async(move || {
+            let result = {
+                let mut state = shared.lock().unwrap_or_else(|p| p.into_inner());
+                let result = state
+                    .index
+                    .as_mut()
+                    .ok_or(history::RenameError::Changed)
+                    .and_then(|index| undo.undo(index, &index_path).map(|()| index.items.clone()));
+                result.map(|rows| {
+                    state.revision += 1;
+                    (rows, state.revision)
+                })
+            };
+            on_main(move |app| {
+                app.history.borrow_mut().pending_preferences -= 1;
+                let current =
+                    app.history_open() && app.history.borrow().generation.load(Ordering::SeqCst) == generation;
+                match result {
+                    Ok(snapshot) => {
+                        app.history.borrow_mut().last_rename = None;
+                        app.history_loaded(snapshot);
+                        if current {
+                            app.notify(Notice::Success(Msg::HistoryRenameUndone), None);
+                        }
+                    }
+                    Err(error) if current => app.notify(Notice::Error(rename_error_message(error)), None),
+                    _ => {}
+                }
+            });
+        });
     }
 
     fn history_save_preferences(
@@ -1019,6 +1144,37 @@ impl App {
         Self::history_copy_list(Msg::HistoryFilteredOcrCopied, None, self.history_copy_guard(), move || {
             list.markdown(lang, local_capture_dates())
         });
+    }
+
+    fn history_copy_visible_text(&self, list: history::FilteredOcrList, clipboard: isize) {
+        let can_copy = self.history_copy_guard_at(clipboard);
+        user_initiated().exec_async(move || {
+            let result = list.plain_text();
+            on_main(move |app| {
+                if !can_copy(app) {
+                    return;
+                }
+                match result {
+                    Ok(text) => app.history_copy_plain_text(&text, Msg::HistoryVisibleTextCopied, can_copy),
+                    Err(reason) => app.notify(Notice::Warning(reason), None),
+                }
+            });
+        });
+    }
+
+    fn history_copy_plain_text(&self, text: &str, copied: Msg, can_copy: impl FnOnce(&App) -> bool) {
+        let Some(chosen) = lumora_ui::ocr_rules::choose(self.mtm, self.settings_path.as_deref(), text) else {
+            return;
+        };
+        // The modal loop can dispatch another request or close History.
+        if !can_copy(self) {
+            return;
+        }
+        if lumora_capture::clipboard::copy_text(&chosen) {
+            self.notify(Notice::Success(copied), None);
+        } else {
+            self.notify(Notice::Warning(Msg::TextCopyFailed), None);
+        }
     }
 
     fn history_copy_selected_ocr(&self, list: history::SelectedOcrList, lang: Language, clipboard: isize) {
@@ -1504,10 +1660,7 @@ impl App {
             // through the same error path as a changed file on disk.
             let result = if current { result } else { Err(Msg::HistoryTextChanged) };
             match result {
-                Ok(text) if lumora_capture::clipboard::copy_text(&text) => {
-                    app.notify(Notice::Success(Msg::ToastTextCopied), None);
-                }
-                Ok(_) => app.notify(Notice::Warning(Msg::TextCopyFailed), None),
+                Ok(text) => app.history_copy_plain_text(&text, Msg::ToastTextCopied, can_copy),
                 Err(msg) => {
                     app.notify(Notice::Warning(msg), None);
                     if matches!(msg, Msg::HistoryMissingFile | Msg::HistoryTextChanged) {

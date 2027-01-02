@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use lumora_ai::{build_request, AiContext, AiError, KeyStore, Keychain};
+use lumora_core::i18n::Msg;
 use lumora_core::ocr::TextBox;
 use lumora_ui::events::{TextAiRequest, TextResultAction};
 use lumora_ui::text_result::TextResultPanel;
@@ -19,20 +20,21 @@ use crate::app::{on_main, App};
 
 impl App {
     /// Show (or refresh) the Capture Text panel with `text` and its runs.
-    pub fn show_text_result(self: &Rc<Self>, text: &str, boxes: Vec<TextBox>, copied: bool) {
+    pub fn show_text_result(self: &Rc<Self>, text: &str, boxes: Vec<TextBox>, status: Msg) {
         let (ai_enabled, panel_on) = {
             let st = self.settings.borrow();
             (st.ai.enabled, st.capture.text_actions_panel)
         };
         // On pasteboard failure the panel is the only way to recover the text.
-        if !panel_on && copied {
+        if !panel_on && status != Msg::TextCopyFailed {
             return;
         }
         if self.text_panel.borrow().is_none() {
-            *self.text_panel.borrow_mut() = Some(TextResultPanel::new(self.mtm, self.sink.clone()));
+            *self.text_panel.borrow_mut() =
+                Some(TextResultPanel::new(self.mtm, self.sink.clone(), self.settings_path.clone()));
         }
         if let Some(p) = self.text_panel.borrow().as_ref() {
-            p.show(text, boxes, ai_enabled, copied);
+            p.show(text, boxes, ai_enabled, status);
         }
     }
 

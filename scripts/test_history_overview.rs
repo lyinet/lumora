@@ -285,6 +285,10 @@ impl State {
             HistoryAction::CopyOcrMarkdown(..) => *self.ocr_event.borrow_mut() = Some(action),
             HistoryAction::ExportOcrMarkdown(rows) => *self.ocr_export.borrow_mut() = Some(rows),
             HistoryAction::ExportSelectedCsv(..)
+            | HistoryAction::RenameHint(_)
+            | HistoryAction::RenameScreenshots(_)
+            | HistoryAction::UndoRename
+            | HistoryAction::CheckIntegrity
             | HistoryAction::ArchiveRules
             | HistoryAction::RestoreArchived(..)
             | HistoryAction::LibraryStatistics
@@ -1404,6 +1408,8 @@ struct History {
     snapshot_revision: u64,
     pending_preferences: usize,
     cleanup_running: bool,
+    last_rename: Option<history::RenameUndo>,
+    integrity_running: bool,
     refresh_running: bool,
     favorite_request: u64,
     favorite_hint_after: u64,
@@ -1477,12 +1483,15 @@ impl Settings {
     }
 }
 mod lumora_ui {
+    pub use crate::ocr_rules;
     pub mod history_window {
+        pub use super::super::integrity;
         pub use super::super::mock_archive as archive;
         pub use super::super::mock_backup as backup;
         pub use super::super::mock_batch_templates as batch_templates;
         pub use super::super::mock_notes as notes;
         pub use super::super::mock_statistics as statistics;
+        pub use super::super::rename;
     }
     pub mod quick_access {
         pub fn open_file(_: &std::path::Path) {

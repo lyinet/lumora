@@ -35,6 +35,13 @@ mod browse;
 mod cleanup;
 mod details;
 pub mod duplicates;
+pub mod integrity;
+pub use integrity::{
+    IntegrityError, IntegrityIssue, IntegrityKind, IntegrityPlan, IntegrityRepairReport, IntegrityReport,
+    IntegritySeverity, RepairAction,
+};
+pub mod rename;
+pub use rename::{RenameEntry, RenameError, RenamePlan, RenameUndo};
 mod markdown;
 mod organize;
 mod query;

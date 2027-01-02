@@ -312,6 +312,32 @@ messages! {
     TextRecognitionLabel => "Capture Text:", "识别文字：", "辨識文字：";
     TextActionsPanel => "Show actions panel after Capture Text", "识别文字后显示操作面板", "辨識文字後顯示操作面板";
     TextRecognitionNote => "English, Chinese (Simp. & Trad.) and Japanese.", "支持识别英文、简体中文、繁体中文和日文。", "支援辨識英文、簡體中文、繁體中文和日文。";
+    OcrRulesEdit => "OCR Correction Rules…", "OCR 纠错规则…", "OCR 糾錯規則…";
+    OcrRulesHint => "Preview changes before copying plain text from Capture Text or History.", "从识别文字或历史记录复制纯文本时，先预览纠错结果。", "從辨識文字或歷史記錄複製純文字時，先預覽糾錯結果。";
+    OcrRulesTitle => "OCR Correction Rules", "OCR 纠错规则", "OCR 糾錯規則";
+    OcrRulesInstructions => "Enabled rules run from top to bottom. Matches are literal and case-sensitive. Leave Replace blank to delete matches. Save to apply all edits.", "启用的规则从上到下依次执行，按字面匹配并区分大小写。替换内容留空可删除匹配文字。保存后所有修改生效。", "啟用的規則從上到下依序執行，按字面比對並區分大小寫。取代內容留空可刪除符合的文字。儲存後所有修改生效。";
+    OcrRulesEmpty => "No rules yet. Add a rule to start correcting copies.", "还没有规则。添加规则后即可在复制时纠错。", "還沒有規則。新增規則後即可在複製時糾錯。";
+    OcrRulesAdd => "Add Rule", "添加规则", "新增規則";
+    OcrRulesOn => "On", "启用", "啟用";
+    OcrRulesFind => "Find", "查找", "尋找";
+    OcrRulesReplace => "Replace", "替换", "取代";
+    OcrRulesUp => "Move up", "上移", "上移";
+    OcrRulesDown => "Move down", "下移", "下移";
+    OcrRulesInvalid => "Check row {0}. Find must contain text and differ from Replace. Use one line per field, up to {1} characters.", "请检查第 {0} 行。查找内容不能为空或与替换内容相同。每个字段限单行，最多 {1} 个字符。", "請檢查第 {0} 列。尋找內容不可空白或與取代內容相同。每個欄位限單行，最多 {1} 個字元。";
+    OcrRulesDuplicate => "Rows {0} and {1} have the same Find text. Edit or delete one.", "第 {0} 行与第 {1} 行的查找内容重复，请修改或删除其中一条。", "第 {0} 列與第 {1} 列的尋找內容重複，請修改或刪除其中一條。";
+    OcrRulesFull => "You can save up to {0} rules.", "最多可保存 {0} 条规则。", "最多可儲存 {0} 條規則。";
+    OcrRulesReadFailed => "Couldn’t read ocr-rules.json. Check the file and its permissions. Your rules were left untouched.", "无法读取 ocr-rules.json。请检查文件和权限。原规则未改动。", "無法讀取 ocr-rules.json。請檢查檔案和權限。原規則未更動。";
+    OcrRulesSaveFailed => "Couldn’t save the rules. Check the settings folder and try again.", "规则保存失败。请检查设置目录后重试。", "規則儲存失敗。請檢查設定目錄後再試。";
+    OcrRulesChanged => "The rules changed while you were editing. Reopen the table to review the latest version. No changes were saved.", "编辑期间规则已更改。请重新打开规则表查看最新版本。本次修改未保存。", "編輯期間規則已變更。請重新開啟規則表檢視最新版本。本次修改未儲存。";
+    OcrRulesTooLarge => "The text or a replacement exceeds the 1 MiB preview limit. Only the original can be copied.", "文字或替换结果超过 1 MiB 预览上限，只能复制原文。", "文字或取代結果超過 1 MiB 預覽上限，只能複製原文。";
+    OcrRulesPreview => "Review OCR Corrections", "预览 OCR 纠错", "預覽 OCR 糾錯";
+    OcrRulesCounts => "Rules matched {0} · Replacements {1} · Lines changed {2}", "命中 {0} 条规则 · 替换 {1} 次 · 改动 {2} 行", "符合 {0} 條規則 · 取代 {1} 次 · 變更 {2} 行";
+    OcrRulesLegend => "− Original    + Corrected    ·    Only changed lines are shown.", "− 原文    + 纠错后    ·    仅显示改动行。", "− 原文    + 糾錯後    ·    僅顯示變更行。";
+    OcrRulesUnchanged => "The final text is unchanged.", "最终文字没有变化。", "最終文字沒有變化。";
+    OcrRulesBlank => "The result is blank. Only the original can be copied.", "纠错后文字为空，只能复制原文。", "糾錯後文字為空，只能複製原文。";
+    OcrRulesOriginal => "Copy Original", "复制原文", "複製原文";
+    OcrRulesApply => "Copy Corrected", "复制纠错结果", "複製糾錯結果";
+    OcrRulesCopied => "Corrected copy on clipboard · Showing original", "已复制纠错结果 · 当前显示原文", "已複製糾錯結果 · 目前顯示原文";
     FrameRate => "Frame rate:", "帧率：", "畫格率：";
     Fps30 => "30 fps", "30 帧/秒", "30 畫格/秒";
     Fps60 => "60 fps", "60 帧/秒", "60 畫格/秒";
@@ -895,6 +921,32 @@ messages! {
     HistoryAnnotateRecording => "Recordings can’t be annotated. Check a screenshot or document.", "录屏不支持标注，请勾选截图或文档。", "錄影無法標註，請勾選截圖或文件。";
     HistoryAnnotateBusy => "Finish the current edit before applying a preset.", "请先完成当前编辑，再应用标注预设。", "請先完成目前的編輯，再套用標註預設。";
     HistoryOrganize => "Organize…", "批量整理…", "批次整理…";
+    HistoryRenameScreenshots => "Rename Checked Screenshots…", "批量重命名勾选截图…", "批次重新命名勾選截圖…";
+    HistoryRenameUndo => "Undo Last Rename", "撤销上次重命名", "復原上次重新命名";
+    HistoryRenameNone => "Check at least one screenshot to rename.", "请先勾选至少一张截图以重命名。", "請先勾選至少一張截圖以重新命名。";
+    HistoryRenameNoScreenshots => "The checked items contain no screenshots. Recordings and documents keep their names.", "勾选项中没有截图，录屏和文档不会改名。", "勾選項目中沒有截圖，錄影和文件不會重新命名。";
+    HistoryRenameTemplateTitle => "Rename screenshot template", "截图重命名模板", "截圖重新命名範本";
+    HistoryRenameTemplateField => "Name template without extension", "名称模板（不含扩展名）", "名稱範本（不含副檔名）";
+    HistoryRenameTemplateHelp => "Use {date}, {tag} and {seq}. The date is UTC, the tag joins all tags with a hyphen, and the sequence follows the current display order. Linked .lumora documents follow the new stem.", "可使用 {date}、{tag} 和 {seq}。日期采用 UTC，多个标签用连字符连接，序号按当前显示顺序生成。配套 .lumora 文档会跟随新的文件名。", "可使用 {date}、{tag} 和 {seq}。日期採用 UTC，多個標籤以連字號連接，序號依目前顯示順序產生。配套 .lumora 文件會跟隨新的檔名。";
+    HistoryRenameReview => "Preview screenshot renames", "预览截图重命名", "預覽截圖重新命名";
+    HistoryRenameExample => "Screenshot {date} {tag} {seq}", "截图 {date} {tag} {seq}", "截圖 {date} {tag} {seq}";
+    HistoryRenameInvalid => "Enter a name. Supported fields are {date}, {tag} and {seq}.", "请输入名称。支持 {date}、{tag} 和 {seq} 字段。", "請輸入名稱。支援 {date}、{tag} 和 {seq} 欄位。";
+    HistoryRenameApply => "Rename", "重命名", "重新命名";
+    HistoryRenameDuplicate => "Several files would use this name", "多个文件将使用同一名称", "多個檔案將使用同一名稱";
+    HistoryRenameOccupied => "Name already in use", "名称已被占用", "名稱已被使用";
+    HistoryRenameTooLong => "File name too long", "文件名过长", "檔名過長";
+    HistoryRenameSource => "Source unavailable, changed or shared", "源文件不可用、已变更或被多项共用", "來源檔案無法使用、已變更或由多個項目共用";
+    HistoryRenameUndoReview => "Screenshots to restore · {0}\nLinked documents will also return to their previous names. Existing files will not be overwritten.", "将恢复 {0} 张截图及其关联文档的原名。不会覆盖现有文件。", "將還原 {0} 張截圖及其關聯文件的原名。不會覆寫現有檔案。";
+    HistoryRenameRollback => "Some files could not be restored. Check the original and new names before trying again.", "部分文件未能恢复，请核对原名和新名称后再试。", "部分檔案無法還原，請核對原名和新名稱後再試。";
+    HistoryRenamePreview => "Screenshots to rename · {0}\nSkipped non-screenshots or duplicates · {1}\nConflicts · {2}\n\nConfirming moves the files and linked documents together. The last confirmed rename can be undone from the Organize menu.", "将重命名的截图 {0} 张\n跳过的非截图或重复项 {1} 项\n冲突 {2} 项\n\n确认后会同时移动截图和配套文档。上次确认的重命名可从「批量整理」菜单撤销。", "將重新命名的截圖 {0} 張\n略過的非截圖或重複項目 {1} 項\n衝突 {2} 項\n\n確認後會同時移動截圖和配套文件。上次確認的重新命名可從「批次整理」選單復原。";
+    HistoryRenameConflict => "Resolve the listed name conflicts before confirming.", "请先解决列出的名称冲突，再确认执行。", "請先解決列出的名稱衝突，再確認執行。";
+    HistoryRenameNoChanges => "The template produces the current names. No files will move.", "模板生成的就是当前文件名，不会移动文件。", "範本產生的就是目前檔名，不會移動檔案。";
+    HistoryRenameDone => "Screenshots renamed", "截图已重命名", "截圖已重新命名";
+    HistoryRenameUndone => "Screenshot rename undone", "已撤销截图重命名", "已復原截圖重新命名";
+    HistoryRenameUndoNone => "There is no confirmed screenshot rename to undo.", "没有可撤销的已确认截图重命名。", "沒有可復原的已確認截圖重新命名。";
+    HistoryRenameBusy => "Wait for the current history update to finish, then try again.", "请等待当前历史更新完成后重试。", "請等待目前歷史更新完成後再試。";
+    HistoryRenameChanged => "A screenshot or its name changed. Preview the rename again.", "截图或文件名已变更，请重新预览重命名。", "截圖或檔名已變更，請重新預覽重新命名。";
+    HistoryRenameFailed => "Couldn’t rename the screenshots. Original files and history were restored when possible.", "无法重命名截图，已尽可能恢复原文件和历史库。", "無法重新命名截圖，已盡可能還原原始檔案和歷史庫。";
     HistoryArchiveRules => "Auto-Archive Rules…", "自动归档规则…", "自動封存規則…";
     HistoryArchiveView => "View Archive", "查看归档区", "檢視封存區";
     HistoryArchiveExit => "Back to History", "返回历史列表", "返回歷史列表";
@@ -924,7 +976,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "View library statistics, edit titles, notes, selections and tags, export screenshots or OCR notes, manage the archive or back up and restore history.", "查看历史库统计、编辑标题与备注、调整勾选和标签、导出截图或 OCR 笔记、管理归档或备份与恢复历史库。", "檢視歷史庫統計、編輯標題與備註、調整勾選和標籤、匯出截圖或 OCR 筆記、管理封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Rename checked screenshots, undo a rename, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "重命名勾选截图、撤销重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "重新命名勾選截圖、復原重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -944,6 +996,28 @@ messages! {
     HistoryNotesFailed => "Couldn’t save OCR notes. Check free space or choose another folder.", "无法保存 OCR 笔记包，请检查可用空间或换一个文件夹。", "無法儲存 OCR 筆記包，請檢查可用空間或改選其他資料夾。";
     HistoryNotesIncomplete => "Export failed. Check the destination for an incomplete Lumora OCR folder.", "导出失败，请检查目标目录中未完整写入的 Lumora OCR 文件夹。", "匯出失敗，請檢查目的地中未完整寫入的 Lumora OCR 資料夾。";
     HistoryStatistics => "Library Statistics…", "历史库统计…", "歷史庫統計…";
+    HistoryIntegrity => "Check History Integrity…", "检查历史库完整性…", "檢查歷史庫完整性…";
+    HistoryIntegrityTitle => "History integrity report", "历史库完整性报告", "歷史庫完整性報告";
+    HistoryIntegrityScanning => "Scanning history files…", "正在扫描历史文件…", "正在掃描歷史檔案…";
+    HistoryIntegritySummary => "Indexed items · {0}\nSave-folder files · {1}\nMissing files · {2}\nOrphan index rows · {3}\nOrphan files · {4}\nCorrupt metadata · {5}", "索引项目 {0}\n保存文件夹文件 {1}\n缺失文件 {2}\n孤儿索引行 {3}\n孤儿文件 {4}\n损坏元数据 {5}", "索引項目 {0}\n儲存資料夾檔案 {1}\n遺失檔案 {2}\n孤兒索引列 {3}\n孤兒檔案 {4}\n損毀中繼資料 {5}";
+    HistoryIntegritySafe => "Safe repairs available · {0}", "可安全修复 {0} 项", "可安全修復 {0} 項";
+    HistoryIntegrityDangerous => "Report only · {0}", "仅报告 {0} 项", "僅報告 {0} 項";
+    HistoryIntegrityNoIssues => "No integrity issues were found.", "未发现完整性问题。", "未發現完整性問題。";
+    HistoryIntegrityRepairDetail => "Safe repairs update only the index metadata or remove rows with no source file. Missing primary files and unindexed files are report-only and will not be deleted.", "安全修复只更新索引元数据，或移除已没有源文件的索引行。缺失主文件和未索引文件仅报告，不会删除。", "安全修復只更新索引中繼資料，或移除已沒有來源檔案的索引列。遺失主要檔案和未建立索引的檔案僅報告，不會刪除。";
+    HistoryIntegrityRepair => "Repair Safe Items", "修复安全项", "修復安全項目";
+    HistoryIntegrityRemove => "Remove index row", "移除索引行", "移除索引列";
+    HistoryIntegrityUnlink => "Clear document link", "清除文档关联", "清除文件關聯";
+    HistoryIntegrityRefresh => "Refresh metadata", "刷新元数据", "重新整理中繼資料";
+    HistoryIntegrityReadOnly => "Report only", "仅报告", "僅報告";
+    HistoryIntegrityConfirm => "Apply {0} index changes? Files will stay in place. Removed rows lose their tags and notes. Replaced images lose their cached OCR.", "确认执行 {0} 项索引修改？不会移动或删除文件。移除索引行会丢失该行标签与备注，已被替换的图片会清除旧 OCR 缓存。", "確認執行 {0} 項索引修改？不會移動或刪除檔案。移除索引列會失去該列標籤與備註，已被替換的圖片會清除舊 OCR 快取。";
+    HistoryIntegrityDone => "History integrity repaired", "历史库完整性已修复", "歷史庫完整性已修復";
+    HistoryIntegrityChanged => "History or files changed. Run the integrity check again.", "历史库或文件已变更，请重新运行完整性检查。", "歷史庫或檔案已變更，請重新執行完整性檢查。";
+    HistoryIntegrityFailed => "Couldn’t save the integrity repairs. History was left unchanged.", "无法保存完整性修复，历史库未更改。", "無法儲存完整性修復，歷史庫未變更。";
+    HistoryIntegrityBusy => "Wait for the current history update to finish, then try again.", "请等待当前历史更新完成后重试。", "請等待目前歷史更新完成後再試。";
+    HistoryIntegrityMissing => "Missing file", "缺失文件", "遺失檔案";
+    HistoryIntegrityOrphanIndex => "Orphan index row", "孤儿索引行", "孤兒索引列";
+    HistoryIntegrityOrphanFile => "Orphan file", "孤儿文件", "孤兒檔案";
+    HistoryIntegrityCorruptMetadata => "Corrupt metadata", "损坏元数据", "損毀中繼資料";
     HistoryStatsEmpty => "The library is empty. Take a screenshot to see statistics.", "历史库为空，截图后即可查看统计。", "歷史庫為空，截圖後即可檢視統計。";
     HistoryStatsTotals => "All items · {0}    Favorites · {1}    Archived · {2}", "全部项目 {0}　收藏 {1}　已归档 {2}", "全部項目 {0}　收藏 {1}　已封存 {2}";
     HistoryStatsScreenshots => "Screenshots · {0} (including archived)", "截图总数 {0}（含归档）", "截圖總數 {0}（含封存）";
@@ -1371,6 +1445,30 @@ mod tests {
             assert!(coverage.contains("66.7%") && coverage.contains("2/3"));
             let conflict = format_args_into(Msg::TemplateConflict.text(lang), &[&"Style {1}"]);
             assert!(conflict.contains("Style {1}"));
+        }
+    }
+
+    #[test]
+    fn ocr_rename_and_integrity_dialog_arguments_match_their_callers() {
+        for lang in Language::ALL {
+            for (key, count) in [
+                (Msg::OcrRulesInvalid, 2),
+                (Msg::OcrRulesDuplicate, 2),
+                (Msg::OcrRulesFull, 1),
+                (Msg::OcrRulesCounts, 3),
+                (Msg::HistoryRenamePreview, 3),
+                (Msg::HistoryRenameUndoReview, 1),
+                (Msg::HistoryIntegritySummary, 6),
+                (Msg::HistoryIntegritySafe, 1),
+                (Msg::HistoryIntegrityDangerous, 1),
+                (Msg::HistoryIntegrityConfirm, 1),
+            ] {
+                let expected: Vec<_> = (0..count).map(|i| format!("{{{i}}}")).collect();
+                assert_eq!(placeholders(key.text(lang)), expected, "{key:?} {lang:?}");
+            }
+            for key in [Msg::HistoryRenameTemplateHelp, Msg::HistoryRenameExample, Msg::HistoryRenameInvalid] {
+                assert_eq!(placeholders(key.text(lang)), ["{date}", "{seq}", "{tag}"], "{key:?} {lang:?}");
+            }
         }
     }
 

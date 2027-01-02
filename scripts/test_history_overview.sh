@@ -26,10 +26,27 @@ methods() {
 cp scripts/test_history_overview.rs "$out/tests.rs"
 cp scripts/test_history_tags.rs "$out/tags.rs"
 cp scripts/test_history_archive.rs "$out/archive_tests.rs"
+cp scripts/test_history_maintenance.rs "$out/maintenance_tests.rs"
+# Exercise the real Organize actions, report, confirmations and app flows.
+# The template text field, alert buttons and scroll view are simulated.
+sed '/^\/\/!/d; /^use objc2_app_kit/d; /^pub(super) fn edit(/,/^}/d' \
+    crates/lumora-ui/src/history_window/rename.rs >"$out/rename_dialog.rs"
+sed '/^\/\/!/d; /^use objc2_app_kit/d' \
+    crates/lumora-ui/src/history_window/integrity.rs >"$out/integrity_dialog.rs"
 cp scripts/test_history_backup.rs "$out/backup_tests.rs"
 cp scripts/test_history_statistics.rs "$out/statistics_tests.rs"
 cp scripts/test_history_exports.rs "$out/exports.rs"
 cp scripts/test_history_notes.rs "$out/notes_tests.rs"
+cp scripts/test_ocr_rules.rs "$out/ocr_rules_tests.rs"
+# Keep the real rule editor, preview and copy decisions. Substitute the
+# modal controls and the system pasteboard at their platform boundaries.
+sed '/^\/\/!/d; /^mod dialog;/d; /^use objc2::MainThreadMarker;/d' \
+    crates/lumora-ui/src/ocr_rules.rs >"$out/ocr_rules_flow.rs"
+{
+    echo 'impl State {'
+    methods crates/lumora-ui/src/text_result.rs copy_text
+    echo '}'
+} >"$out/ocr_panel_copy.rs"
 cp scripts/test_history_presets.rs "$out/presets.rs"
 cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
 {
@@ -49,6 +66,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'include!("tags.rs");'
     echo 'include!("exports.rs");'
     echo 'include!("notes_tests.rs");'
+    echo 'include!("ocr_rules_tests.rs");'
     echo 'mod note_flow { use super::lumora_ui;'
     sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/notes.rs
     echo '}'
@@ -59,6 +77,11 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'include!("statistics_tests.rs");'
     sed -n '/^fn content(/,/^}/p' crates/lumora-ui/src/history_window/statistics.rs
     echo 'include!("archive_tests.rs");'
+    echo 'include!("maintenance_tests.rs");'
+    echo 'mod integrity_flow { use super::lumora_ui;'
+    sed '/^\/\/!/d' apps/lumora/src/history_flow/integrity.rs
+    echo '}'
+    sed -n '/^fn rename_error_message(/,/^}/p' "$flow"
     echo 'mod archive { use super::lumora_ui;'
     sed '/^\/\/!/d' apps/lumora/src/history_flow/archive.rs
     echo '}'
@@ -121,6 +144,10 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo '}'
     echo 'impl App {'
     methods apps/lumora/src/app.rs pending_history_copy_or_close pending_history_favorite_or_close pending_history_batch_tag_or_close
+    echo 'fn dispatch_maintenance(self: &Rc<Self>, action: HistoryAction) { match action {'
+    sed -n '/^            HistoryAction::RenameScreenshots(/,/^            HistoryAction::CheckIntegrity /p' "$flow"
+    echo '_ => panic!("unexpected maintenance action"), } }'
+    methods "$flow" history_rename_screenshots history_undo_rename
     echo 'fn dispatch_checked_copy(&self, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::CopyVisibleText(/,/^            HistoryAction::ExportOcrMarkdown(/{
         /HistoryAction::ExportOcrMarkdown(/!p
@@ -130,6 +157,8 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     sed -n '/^            HistoryAction::CopyText(/p' "$flow"
     echo '_ => panic!("unexpected single OCR action"), } }'
     methods "$flow" history_item history_copy_text
+    methods "$flow" history_copy_visible_text history_copy_plain_text
+    methods apps/lumora/src/capture_flow.rs copy_recognition
     echo 'fn dispatch_preset(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::Reopen(/,/^            HistoryAction::AnnotationHint(/p' "$flow"
     echo '_ => panic!("unexpected preset action"), } }'

@@ -819,6 +819,7 @@ impl App {
             UiEvent::ScrollCaptureDone => self.scroll_done_pressed(),
             UiEvent::ScrollCaptureCancel => self.cancel_scrolling_capture(),
             UiEvent::SettingsChanged(s) => self.apply_settings(*s),
+            UiEvent::EditOcrRules => lumora_ui::ocr_rules::edit(self.mtm, self.settings_path.as_deref()),
             UiEvent::BeautifyChanged { from, style } => self.on_beautify_changed(from, *style),
             UiEvent::ShortcutRecording(on) => self.hotkeys.borrow_mut().suspend(on),
             UiEvent::Onboarding(id, action) => self.on_onboarding(id, action),

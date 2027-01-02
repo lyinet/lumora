@@ -43,7 +43,15 @@ For a precise crop, drag on the frozen screen and adjust the edges with the loup
 
 By default, Lumora copies the screenshot to the clipboard, saves a PNG with an editable `.lumora` document and shows a **Quick Access** card. Reopen the document from Finder or [Capture History](#capture-history) to adjust the annotations later. Drag the card into another app, open the editor or pin the image above your work. Scroll over a pin to zoom, hold **⌥** while scrolling to adjust opacity and double-click to close.
 
-Need just the words? **Capture Text** (**⌥⇧2**) uses Apple Vision on your Mac and copies the recognized text. The results panel can also turn a table into CSV.
+Need just the words? **Capture Text** (**⌥⇧2**) uses Apple Vision on your Mac. By default it copies the recognized text immediately. The results panel can also turn a table into CSV.
+
+### Correct OCR text before copying
+
+Open **Settings… → Capture → OCR Correction Rules…** and choose **Add Rule**. Enter the misread text in **Find** and the correction in **Replace**. For example, replace `Lurnora` with `Lumora`. Leave **Replace** empty to remove matches. Edit a row, toggle **On**, reorder with ↑ and ↓, or choose **Delete**. **Save** stores the table locally in `ocr-rules.json` next to `settings.toml`. **Cancel** discards the edits.
+
+Enabled rules run once each, from top to bottom. Each rule sees the previous result and matches literal, case-sensitive text. Use up to 64 rules and 256 characters per field on one line. Blank or duplicate Find values and identical Find and Replace values block saving.
+
+With any rule enabled, **Capture Text**, the panel’s **Copy Text**, and **Copy Text** or **Copy Results Text** in Capture History show a preview. Check the matched rules, replacement count and changed lines (− original, + corrected). Choose **Copy Corrected**, **Copy Original** or **Cancel**. If the result is unchanged, blank or exceeds the 1 MiB preview limit, only the original is available. Cancel leaves the clipboard untouched. The panel, history index and structured exports keep the original text.
 
 **Copy Local Link…** in Quick Access or History creates a separate copy with a `file://` link. The default is a private link for 7 days. You can choose a public link or shorten its lifetime to 1 hour. Even public links need access to that path. Use **Manage Local Links…** to copy again or revoke. Direct file access can continue until [cleanup removes the copy](docs/sharing.md).
 
@@ -85,6 +93,18 @@ Use **Sort by** beside **Tag status** to switch from **Newest first** (the defau
 | OCR Markdown file | **Export OCR Markdown…** saves checked items with UTC times and, when available, the source app and window title. **Select All** includes every filtered page. Missing text and text from replaced files are marked as skipped. Repeated clicks are disabled while saving. |
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
+
+### Rename checked screenshots
+
+Check screenshots across filtered pages and choose **Organize… → Rename Checked Screenshots…**. Enter a name without an extension, such as `Trip-{date}-{tag}-{seq}`. The date is UTC. Tags are joined with hyphens, with `untagged` for an empty set. Numbering starts at 1 in display order. Recordings and standalone documents are skipped.
+
+Choose **Preview screenshot renames** and review the old and new paths, including linked `.lumora` documents. Duplicate or occupied names block the batch. If a screenshot has no linked document, renaming it to `notes.png` also checks for an unrelated `notes.lumora`. The same check applies when undoing a rename. Cancel and adjust the template or selection, then choose **Rename** when the preview is clear. To reverse the most recent successful batch in this app session, choose **Organize… → Undo Last Rename**, review the paths and confirm. A changed source or occupied destination stops the operation.
+
+### Check history integrity
+
+Choose **Organize… → Check History Integrity…** even with no items checked. The read-only report compares the full index, including the archive, with files on disk and checks the save folder for unindexed Lumora files. Review missing files, orphan rows, unindexed files and metadata problems. A clean report or one with only report-only findings has no repair button.
+
+Choose **Repair Safe Items**, check the proposed index changes and confirm with **Repair Safe Items** again, or cancel. Repairs can clear missing document links, refresh metadata or remove rows whose files are gone. Removing a row discards its tags and notes. A replaced image loses its old cached OCR. Repairs never move or delete media. If the index or a repair target changes, run the check again.
 
 ### Library statistics
 

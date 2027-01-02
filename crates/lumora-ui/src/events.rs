@@ -269,6 +269,10 @@ pub enum HistoryAction {
         Option<lumora_core::annotate::AnnotationTemplate>,
     ),
     AnnotationHint(lumora_core::i18n::Msg),
+    RenameScreenshots(lumora_core::history::RenamePlan),
+    RenameHint(lumora_core::i18n::Msg),
+    UndoRename,
+    CheckIntegrity,
     Copy(std::path::PathBuf),
     CopyText(std::path::PathBuf, isize),
     /// The desired state is explicit so repeated clicks on a stale tile are idempotent.
@@ -413,6 +417,7 @@ pub enum UiEvent {
     ScrollCaptureDone,
     ScrollCaptureCancel,
     SettingsChanged(Box<Settings>),
+    EditOcrRules,
     /// An editor's beautify panel changed the style ("remember last"): the
     /// app stores it in `Settings::beautify`, saves, and pushes it to the
     /// other open editors. `from` is the editor's capture id.

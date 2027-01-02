@@ -12,6 +12,7 @@
 //! under the panel's request id; stale ids are ignored.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use lumora_core::ai::{
@@ -41,6 +42,7 @@ const PAD: f64 = 14.0;
 struct State {
     mtm: MainThreadMarker,
     sink: EventSink,
+    settings_path: Option<PathBuf>,
     panel: Retained<NSPanel>,
     sheet: AiSheet,
     ai_buttons: Vec<(AiTaskKind, Retained<NSButton>)>,
@@ -85,7 +87,7 @@ fn small_button(mtm: MainThreadMarker, title: &str, target: &ActionTarget) -> Re
 }
 
 impl TextResultPanel {
-    pub fn new(mtm: MainThreadMarker, sink: EventSink) -> Self {
+    pub fn new(mtm: MainThreadMarker, sink: EventSink, settings_path: Option<PathBuf>) -> Self {
         let h = AiSheet::HEIGHT + ACTIONS;
         let panel = make_panel(
             mtm,
@@ -156,6 +158,7 @@ impl TextResultPanel {
             State {
                 mtm,
                 sink,
+                settings_path,
                 panel: panel.clone(),
                 sheet,
                 ai_buttons,
@@ -188,7 +191,7 @@ impl TextResultPanel {
 
     /// Show the recognised `text` (and its runs) near the top of the screen
     /// under the mouse, replacing whatever the panel showed.
-    pub fn show(&self, text: &str, boxes: Vec<TextBox>, ai_enabled: bool, copied: bool) {
+    pub fn show(&self, text: &str, boxes: Vec<TextBox>, ai_enabled: bool, status: Msg) {
         let s = &self.state;
         s.cancel();
         *s.text.borrow_mut() = text.to_string();
@@ -197,11 +200,7 @@ impl TextResultPanel {
         self.set_ai_enabled(ai_enabled);
         s.sheet.set_csv_visible(false);
         s.sheet.set_monospace(false);
-        s.sheet.show_result(
-            tr(Msg::TextResultTitle),
-            text,
-            tr(if copied { Msg::AiCopied } else { Msg::TextCopyFailed }),
-        );
+        s.sheet.show_result(tr(Msg::TextResultTitle), text, tr(status));
         s.sheet.show_now();
         if !s.open.replace(true) {
             if let Some(screen) = screen_under_mouse(s.mtm) {
@@ -276,7 +275,11 @@ impl State {
 
     fn copy_text(this: &Rc<State>) {
         let text = this.text.borrow().clone();
-        this.sheet.copy_and_report(&text);
+        if let Some(chosen) = crate::ocr_rules::choose(this.mtm, this.settings_path.as_deref(), &text) {
+            if this.open.get() && *this.text.borrow() == text {
+                this.sheet.copy_and_report(&chosen);
+            }
+        }
     }
 
     /// Run `kind`: the on-device result first, then AI (when on).
@@ -356,6 +359,7 @@ impl State {
                     this.sheet.show_result(tr(Msg::TextResultTitle), &text, "");
                 }
             },
+            SheetEvent::Copy if this.kind.get().is_none() => Self::copy_text(this),
             SheetEvent::Copy => this.sheet.copy_and_report(&this.sheet.text()),
             SheetEvent::CopyCsv => {
                 let text = this.sheet.text();

@@ -233,10 +233,12 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 13] {
+    fn organize_commands() -> [Msg; 16] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
+            Msg::HistoryRenameScreenshots,
+            Msg::HistoryRenameUndo,
             Msg::HistoryExportPackage,
             Msg::HistoryInvertSelection,
             Msg::HistoryCheckUntagged,
@@ -247,6 +249,7 @@ impl State {
             Msg::HistoryArchiveView,
             Msg::HistoryArchiveRestore,
             Msg::HistoryStatistics,
+            Msg::HistoryIntegrity,
             Msg::HistoryExportNotes,
         ]
     }
@@ -278,6 +281,9 @@ impl State {
         let Some(&command) = Self::organize_commands().get(index as usize) else { return };
         // Restore must be reachable even in an empty library.
         match command {
+            Msg::HistoryRenameScreenshots => return self.rename_screenshots(),
+            Msg::HistoryRenameUndo => return self.emit(HistoryAction::UndoRename),
+            Msg::HistoryIntegrity => return self.emit(HistoryAction::CheckIntegrity),
             Msg::HistoryExportNotes => return self.emit(HistoryAction::ExportNotes),
             Msg::HistoryStatistics => return self.emit(HistoryAction::LibraryStatistics),
             Msg::HistoryBackup => return self.emit(HistoryAction::BackupIndex),

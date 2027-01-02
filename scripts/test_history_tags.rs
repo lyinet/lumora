@@ -163,6 +163,7 @@ impl State {
 
 #[derive(Default)]
 struct Settings {
+    general: TestGeneral,
     history: history::HistorySettings,
     history_filters: history::SavedHistoryFilters,
 }
@@ -378,6 +379,8 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
         let labels = [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
+            Msg::HistoryRenameScreenshots,
+            Msg::HistoryRenameUndo,
             Msg::HistoryExportPackage,
             Msg::HistoryInvertSelection,
             Msg::HistoryCheckUntagged,
@@ -388,6 +391,7 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
             Msg::HistoryArchiveView,
             Msg::HistoryArchiveRestore,
             Msg::HistoryStatistics,
+            Msg::HistoryIntegrity,
             Msg::HistoryExportNotes,
         ];
         assert_eq!(*s.organize_menu.items.borrow(), labels.map(tr));

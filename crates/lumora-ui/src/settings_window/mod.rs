@@ -977,6 +977,21 @@ fn build_capture(
         |s, v| s.capture.text_actions_panel = v,
     );
     form.note(tr(Msg::TextRecognitionNote));
+    let sink = state.sink.clone();
+    let edit = ActionTarget::new(form.mtm, move |_| sink(UiEvent::EditOcrRules));
+    // SAFETY: the settings window retains the action target.
+    let button = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(tr(Msg::OcrRulesEdit)),
+            Some(&edit),
+            Some(ActionTarget::action()),
+            form.mtm,
+        )
+    };
+    button.sizeToFit();
+    form.add("", &button, ROW_H);
+    form.note(tr(Msg::OcrRulesHint));
+    targets.push(edit);
     form.y -= 10.0;
     redact::build_redact(form, state, targets);
 }

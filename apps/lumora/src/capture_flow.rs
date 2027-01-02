@@ -210,17 +210,7 @@ impl App {
                     return;
                 }
                 match res {
-                    Ok((text, boxes)) if !text.trim().is_empty() => {
-                        let copied = lumora_capture::clipboard::copy_text(&text);
-                        if copied {
-                            // notify_text logs only the title, never the OCR preview.
-                            let preview = lumora_core::ocr::preview(&text, 60);
-                            app.notify_text(ToastKind::Success, tr(Msg::ToastTextCopied), Some(&preview));
-                        } else {
-                            app.notify(Notice::Warning(Msg::TextCopyFailed), Some(tr(Msg::TextCopyRetry).into()));
-                        }
-                        app.show_text_result(&text, boxes, copied);
-                    }
+                    Ok((text, boxes)) if !text.trim().is_empty() => app.copy_recognition(&text, boxes),
                     Ok(_) => {
                         app.notify(Notice::Warning(Msg::ToastNoText), Some(tr(Msg::ToastNoTextDetail).to_string()))
                     }
@@ -230,6 +220,27 @@ impl App {
                 }
             })
         });
+    }
+
+    fn copy_recognition(self: &Rc<Self>, text: &str, boxes: Vec<lumora_core::ocr::TextBox>) {
+        let Some(chosen) = lumora_ui::ocr_rules::choose(self.mtm, self.settings_path.as_deref(), text) else {
+            return;
+        };
+        let status = if lumora_capture::clipboard::copy_text(&chosen) {
+            // notify_text logs only the title, never the OCR preview.
+            let preview = lumora_core::ocr::preview(&chosen, 60);
+            self.notify_text(ToastKind::Success, tr(Msg::ToastTextCopied), Some(&preview));
+            if chosen == text {
+                Msg::AiCopied
+            } else {
+                Msg::OcrRulesCopied
+            }
+        } else {
+            self.notify(Notice::Warning(Msg::TextCopyFailed), Some(tr(Msg::TextCopyRetry).into()));
+            Msg::TextCopyFailed
+        };
+        // Vision boxes and the panel's AI input always describe the original.
+        self.show_text_result(text, boxes, status);
     }
 
     pub fn capture_fullscreen(self: &Rc<Self>) {

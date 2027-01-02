@@ -52,6 +52,8 @@ pub mod key_layout;
 #[cfg(target_os = "macos")]
 pub mod keystroke_hud;
 #[cfg(target_os = "macos")]
+pub mod ocr_rules;
+#[cfg(target_os = "macos")]
 pub mod onboarding;
 #[cfg(target_os = "macos")]
 pub mod overlay;
