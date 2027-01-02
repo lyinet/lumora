@@ -85,6 +85,140 @@ fn checked_export_csv_empty_unchecked_expired_and_no_matches_never_open_or_write
 }
 
 #[test]
+fn checked_export_markdown_matches_copy_bytes_and_freezes_language_order_and_count() {
+    set_language(Language::ZhHans);
+    let (app, s) = export_window(HistoryTimeRange::All, &[]);
+    let mut data = rows(&[30, 20, 10]);
+    data[0].ocr_text = Some("first body".into());
+    data[0].favorite = true;
+    data[0].tags.insert("review".into());
+    data[1].kind = ItemKind::Recording;
+    data[1].ocr_text = Some("recording text is unavailable".into());
+    data[2].ocr_text = Some("last body".into());
+    HistoryWindow { state: s.clone() }.set_snapshot(Rc::new(data), 0, 0);
+    choose_sort(&s, HistorySort::OldestFirst);
+    s.select_all(true);
+    let expected = s.search.borrow().selected_ocr_list().markdown(Language::ZhHans).unwrap();
+    let checked = s.search.borrow().selected().clone();
+    let dest = export_destination("合成.md");
+    s.export_selected_markdown();
+    assert_eq!(*s.search.borrow().selected(), checked);
+    set_language(Language::En);
+    s.update_query("absent");
+    dispatch_export(&app, &s);
+    assert_eq!(
+        SAVE_PANELS.with(|p| p.take()),
+        [(PathBuf::from("virtual"), tr(Msg::HistorySelectedMarkdownDefaultName).into(), "md".into())]
+    );
+    assert!(s.ocr_export_busy.get());
+    assert!(!s.selected_markdown_export.enabled.get());
+    finish_work();
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), expected);
+    assert!(app.notices.borrow().is_empty());
+    set_language(Language::ZhHant);
+    deliver(&app, 0);
+    assert_eq!(app.notices.take(), [(tr(Msg::HistorySelectedMarkdownExported), trf(Msg::HistoryCount, &[&3]))]);
+    assert!(app.warnings.borrow().is_empty());
+    assert_eq!(FILE_WRITES.with(Cell::get), 1);
+    assert!(WRITES.with(|w| w.borrow().is_empty()));
+    assert!(s.selected_markdown_export.enabled.get());
+    std::fs::remove_file(dest).unwrap();
+}
+
+#[test]
+fn checked_export_markdown_empty_unchecked_expired_and_no_matches_never_open_or_write() {
+    check_empty_exports(
+        State::export_selected_markdown,
+        |s| &s.selected_markdown_export,
+        Msg::HistoryExportSelectedMarkdown,
+        Msg::HistoryExportSelectedMarkdownHelp,
+        Msg::HistoryExportSelectedMarkdownNone,
+        Msg::HistoryExportSelectedMarkdownNoMatches,
+    );
+}
+
+#[test]
+fn checked_export_tsv_matches_copy_bytes_and_preserves_complete_escaping_and_count() {
+    set_language(Language::En);
+    let (app, s) = export_window(HistoryTimeRange::All, &[]);
+    let mut data = rows(&[30, 20, 10]);
+    data[0].path = "virtual/a\tquote\".png".into();
+    data[0].ocr_text = Some("=formula\tline\r\nnext".into());
+    data[0].tags.extend(["a\tb".into(), "quote\"".into()]);
+    data[1].ocr_text = None;
+    data[2].ocr_text = Some("tail".into());
+    HistoryWindow { state: s.clone() }.set_snapshot(Rc::new(data), 0, 0);
+    choose_sort(&s, HistorySort::OldestFirst);
+    s.select_all(true);
+    let expected = s.search.borrow().selected_ocr_list().tsv().unwrap();
+    let dest = export_destination("合成.tsv");
+    s.export_selected_tsv();
+    dispatch_export(&app, &s);
+    assert_eq!(
+        SAVE_PANELS.with(|p| p.take()),
+        [(PathBuf::from("virtual"), tr(Msg::HistorySelectedTsvDefaultName).into(), "tsv".into())]
+    );
+    assert!(!s.selected_tsv_export.enabled.get());
+    finish_work();
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), expected);
+    assert!(expected.starts_with("file_name\tcreated_at_utc\ttags\tfavorite\tocr_text\n"));
+    assert!(expected.contains("a\\tquote\\\".png") && expected.contains("=formula\\tline\\r\\nnext"));
+    set_language(Language::ZhHant);
+    deliver(&app, 0);
+    assert_eq!(app.notices.take(), [(tr(Msg::HistorySelectedTsvExported), trf(Msg::HistoryCount, &[&3]))]);
+    assert!(app.warnings.borrow().is_empty());
+    assert_eq!(FILE_WRITES.with(Cell::get), 1);
+    assert!(WRITES.with(|w| w.borrow().is_empty()));
+    assert!(s.selected_tsv_export.enabled.get());
+    std::fs::remove_file(dest).unwrap();
+}
+
+#[test]
+fn checked_export_tsv_empty_unchecked_expired_and_no_matches_never_open_or_write() {
+    check_empty_exports(
+        State::export_selected_tsv,
+        |s| &s.selected_tsv_export,
+        Msg::HistoryExportSelectedTsv,
+        Msg::HistoryExportSelectedTsvHelp,
+        Msg::HistoryExportSelectedTsvNone,
+        Msg::HistoryExportSelectedTsvNoMatches,
+    );
+}
+
+#[test]
+fn checked_export_markdown_and_tsv_write_failures_never_claim_success() {
+    set_language(Language::En);
+    let (app, s) = export_window(HistoryTimeRange::All, &[123]);
+    for (name, click, control, failed) in [
+        (
+            "directory.md",
+            State::export_selected_markdown as fn(&Rc<State>),
+            |s: &State| &s.selected_markdown_export,
+            Msg::HistorySelectedMarkdownExportFailed,
+        ),
+        (
+            "directory.tsv",
+            State::export_selected_tsv as fn(&Rc<State>),
+            |s: &State| &s.selected_tsv_export,
+            Msg::HistorySelectedTsvExportFailed,
+        ),
+    ] {
+        let blocked = export_destination(name);
+        std::fs::create_dir(&blocked).unwrap();
+        click(&s);
+        dispatch_export(&app, &s);
+        finish_work();
+        deliver(&app, 0);
+        assert!(blocked.is_dir());
+        assert!(app.notices.borrow().is_empty());
+        assert_eq!(app.warnings.take(), [tr(failed)]);
+        assert!(control(&s).enabled.get());
+        assert!(app.history.borrow().pending_ocr_export.is_none());
+        std::fs::remove_dir(blocked).unwrap();
+    }
+}
+
+#[test]
 fn checked_export_json_empty_unchecked_expired_and_no_matches_never_open_or_write() {
     check_empty_exports(
         State::export_selected_json,
@@ -293,6 +427,20 @@ fn checked_export_labels_help_and_save_dialog_match_all_languages_and_readmes() 
         window.relabel();
         for (format, label, help, control, click) in [
             (
+                ListExport::MARKDOWN,
+                Msg::HistoryExportSelectedMarkdown,
+                Msg::HistoryExportSelectedMarkdownHelp,
+                &s.selected_markdown_export,
+                State::export_selected_markdown as fn(&Rc<State>),
+            ),
+            (
+                ListExport::TSV,
+                Msg::HistoryExportSelectedTsv,
+                Msg::HistoryExportSelectedTsvHelp,
+                &s.selected_tsv_export,
+                State::export_selected_tsv as fn(&Rc<State>),
+            ),
+            (
                 ListExport::CSV,
                 Msg::HistoryExportSelectedCsv,
                 Msg::HistoryExportSelectedCsvHelp,
@@ -304,7 +452,7 @@ fn checked_export_labels_help_and_save_dialog_match_all_languages_and_readmes() 
                 Msg::HistoryExportSelectedJson,
                 Msg::HistoryExportSelectedJsonHelp,
                 &s.selected_json_export,
-                State::export_selected_json,
+                State::export_selected_json as fn(&Rc<State>),
             ),
         ] {
             assert_eq!(*control.title.borrow(), tr(label));
@@ -312,8 +460,9 @@ fn checked_export_labels_help_and_save_dialog_match_all_languages_and_readmes() 
             assert_eq!(*control.help.borrow(), tr(help));
             assert_ne!(tr(format.unchecked), tr(format.no_matches));
             let ext = format.extension;
+            let token = if ext == "md" { "Markdown".to_owned() } else { ext.to_uppercase() };
             for msg in [label, help, format.unchecked, format.no_matches, format.saved, format.failed] {
-                assert!(tr(msg).contains(&ext.to_uppercase()), "{msg:?} {lang:?}");
+                assert!(tr(msg).contains(&token), "{msg:?} {lang:?}");
             }
             assert!(tr(help).contains("UTC") && tr(help).contains("OCR"));
             assert!(tr(format.default_name).ends_with(&format!(".{ext}")));
@@ -329,9 +478,22 @@ fn checked_export_labels_help_and_save_dialog_match_all_languages_and_readmes() 
     for (path, lang) in [("README.md", Language::En), ("README.zh-CN.md", Language::ZhHans)] {
         let csv = format!("**{}**", Msg::HistoryExportSelectedCsv.text(lang));
         let json = format!("**{}**", Msg::HistoryExportSelectedJson.text(lang));
+        let markdown = format!("**{}**", Msg::HistoryExportSelectedMarkdown.text(lang));
+        let tsv = format!("**{}**", Msg::HistoryExportSelectedTsv.text(lang));
         let mut lines = BufReader::new(std::fs::File::open(path).unwrap()).lines().map(Result::unwrap);
         let row = lines.find(|line| line.contains(&csv)).unwrap();
-        for term in [json.as_str(), ".csv", ".json", "UTF-8", "ocr_text", "ocr_summary", "160", "null"] {
+        for term in [
+            json.as_str(),
+            markdown.as_str(),
+            tsv.as_str(),
+            ".csv",
+            ".json",
+            "UTF-8",
+            "ocr_text",
+            "ocr_summary",
+            "160",
+            "null",
+        ] {
             assert!(row.contains(term), "{path} missing {term}");
         }
     }

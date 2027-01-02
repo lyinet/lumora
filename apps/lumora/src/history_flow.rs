@@ -45,18 +45,36 @@ struct ListExport {
     default_name: Msg,
     unchecked: Msg,
     no_matches: Msg,
-    render: fn(&history::SelectedOcrList) -> Result<String, Msg>,
+    render: fn(&history::SelectedOcrList, Language) -> Result<String, Msg>,
     saved: Msg,
     failed: Msg,
 }
 
 impl ListExport {
+    const MARKDOWN: Self = Self {
+        extension: "md",
+        default_name: Msg::HistorySelectedMarkdownDefaultName,
+        unchecked: Msg::HistoryExportSelectedMarkdownNone,
+        no_matches: Msg::HistoryExportSelectedMarkdownNoMatches,
+        render: render_markdown,
+        saved: Msg::HistorySelectedMarkdownExported,
+        failed: Msg::HistorySelectedMarkdownExportFailed,
+    };
+    const TSV: Self = Self {
+        extension: "tsv",
+        default_name: Msg::HistorySelectedTsvDefaultName,
+        unchecked: Msg::HistoryExportSelectedTsvNone,
+        no_matches: Msg::HistoryExportSelectedTsvNoMatches,
+        render: render_tsv,
+        saved: Msg::HistorySelectedTsvExported,
+        failed: Msg::HistorySelectedTsvExportFailed,
+    };
     const CSV: Self = Self {
         extension: "csv",
         default_name: Msg::HistorySelectedCsvDefaultName,
         unchecked: Msg::HistoryExportSelectedCsvNone,
         no_matches: Msg::HistoryExportSelectedCsvNoMatches,
-        render: history::SelectedOcrList::csv,
+        render: render_csv,
         saved: Msg::HistorySelectedCsvExported,
         failed: Msg::HistorySelectedCsvExportFailed,
     };
@@ -65,10 +83,26 @@ impl ListExport {
         default_name: Msg::HistorySelectedJsonDefaultName,
         unchecked: Msg::HistoryExportSelectedJsonNone,
         no_matches: Msg::HistoryExportSelectedJsonNoMatches,
-        render: history::SelectedOcrList::json,
+        render: render_json,
         saved: Msg::HistorySelectedJsonExported,
         failed: Msg::HistorySelectedJsonExportFailed,
     };
+}
+
+fn render_markdown(list: &history::SelectedOcrList, lang: Language) -> Result<String, Msg> {
+    list.markdown(lang)
+}
+
+fn render_csv(list: &history::SelectedOcrList, _lang: Language) -> Result<String, Msg> {
+    list.csv()
+}
+
+fn render_json(list: &history::SelectedOcrList, _lang: Language) -> Result<String, Msg> {
+    list.json()
+}
+
+fn render_tsv(list: &history::SelectedOcrList, _lang: Language) -> Result<String, Msg> {
+    list.tsv()
 }
 
 /// Revisions are local to this process and advance under the index lock,
@@ -699,8 +733,12 @@ impl App {
             HistoryAction::CopySelectedPaths(list, clipboard) => self.history_copy_selected_paths(list, clipboard),
             HistoryAction::CopyOcrMarkdown(rows, clipboard) => self.history_copy_ocr_markdown(rows, clipboard),
             HistoryAction::ExportOcrMarkdown(rows) => self.history_export_ocr_markdown(rows),
-            HistoryAction::ExportSelectedCsv(list) => self.history_export_selected(list, ListExport::CSV),
-            HistoryAction::ExportSelectedJson(list) => self.history_export_selected(list, ListExport::JSON),
+            HistoryAction::ExportSelectedCsv(list) => self.history_export_selected(list, ListExport::CSV, language()),
+            HistoryAction::ExportSelectedJson(list) => self.history_export_selected(list, ListExport::JSON, language()),
+            HistoryAction::ExportSelectedMarkdown(list, lang) => {
+                self.history_export_selected(list, ListExport::MARKDOWN, lang)
+            }
+            HistoryAction::ExportSelectedTsv(list) => self.history_export_selected(list, ListExport::TSV, language()),
             HistoryAction::DeleteMany(paths) => self.history_delete_many(paths),
             HistoryAction::Trim(path) => {
                 if self.history_check_exists(&path) {
@@ -1012,7 +1050,7 @@ impl App {
         });
     }
 
-    fn history_export_selected(&self, list: history::SelectedOcrList, format: ListExport) {
+    fn history_export_selected(&self, list: history::SelectedOcrList, format: ListExport, lang: Language) {
         if list.item_count() == 0 {
             let reason = if list.no_matches() { format.no_matches } else { format.unchecked };
             self.notify(Notice::Warning(reason), None);
@@ -1028,7 +1066,7 @@ impl App {
         };
         utility().exec_async(move || {
             // Every row is serialized once, including rows without current OCR.
-            let written = (format.render)(&list).ok().and_then(|text| {
+            let written = (format.render)(&list, lang).ok().and_then(|text| {
                 lumora_doc::write_atomic(&path, text.as_bytes()).ok()?;
                 Some(list.item_count())
             });

@@ -211,6 +211,8 @@ struct State {
     selected_tsv_copy: Control,
     selected_csv_copy: Control,
     selected_paths_copy: Control,
+    selected_markdown_export: Control,
+    selected_tsv_export: Control,
     selected_csv_export: Control,
     selected_json_export: Control,
     list_export: RefCell<Option<HistoryAction>>,
@@ -268,9 +270,10 @@ impl State {
             }
             HistoryAction::CopyOcrMarkdown(..) => *self.ocr_event.borrow_mut() = Some(action),
             HistoryAction::ExportOcrMarkdown(rows) => *self.ocr_export.borrow_mut() = Some(rows),
-            HistoryAction::ExportSelectedCsv(..) | HistoryAction::ExportSelectedJson(..) => {
-                *self.list_export.borrow_mut() = Some(action)
-            }
+            HistoryAction::ExportSelectedCsv(..)
+            | HistoryAction::ExportSelectedJson(..)
+            | HistoryAction::ExportSelectedMarkdown(..)
+            | HistoryAction::ExportSelectedTsv(..) => *self.list_export.borrow_mut() = Some(action),
             HistoryAction::ExportMany { .. } => *self.file_export.borrow_mut() = Some(action),
             HistoryAction::StoreFilters { previous, updated } => {
                 assert_eq!(*self.saved_filters.saved.borrow(), previous);
@@ -1411,7 +1414,7 @@ mod lumora_ui {
     pub mod util {
         use std::path::{Path, PathBuf};
         pub fn choose_save_path(_: (), dir: &Path, name: &str, ext: &str) -> Option<PathBuf> {
-            if ext == "md" {
+            if ext == "md" && name == super::super::tr(super::super::Msg::HistoryOcrDefaultName) {
                 return Some(dir.join("history.md"));
             }
             super::super::SAVE_PANELS.with(|log| log.borrow_mut().push((dir.into(), name.into(), ext.into())));

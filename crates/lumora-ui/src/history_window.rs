@@ -229,6 +229,8 @@ struct State {
     selected_tsv_copy: Retained<NSButton>,
     selected_csv_copy: Retained<NSButton>,
     selected_paths_copy: Retained<NSButton>,
+    selected_markdown_export: Retained<NSButton>,
+    selected_tsv_export: Retained<NSButton>,
     selected_csv_export: Retained<NSButton>,
     selected_json_export: Retained<NSButton>,
     ocr_export_selected: Retained<NSButton>,
@@ -439,6 +441,26 @@ impl State {
                     Msg::HistoryExportSelectedJsonNone
                 },
             ),
+            (
+                &self.selected_markdown_export,
+                Msg::HistoryExportSelectedMarkdown,
+                Msg::HistoryExportSelectedMarkdownHelp,
+                if visible.is_empty() {
+                    Msg::HistoryExportSelectedMarkdownNoMatches
+                } else {
+                    Msg::HistoryExportSelectedMarkdownNone
+                },
+            ),
+            (
+                &self.selected_tsv_export,
+                Msg::HistoryExportSelectedTsv,
+                Msg::HistoryExportSelectedTsvHelp,
+                if visible.is_empty() {
+                    Msg::HistoryExportSelectedTsvNoMatches
+                } else {
+                    Msg::HistoryExportSelectedTsvNone
+                },
+            ),
             (&self.ocr_export_selected, Msg::HistoryExportOcr, Msg::HistoryOcrHelp, Msg::HistoryOcrNone),
         ] {
             button.setTitle(&NSString::from_str(tr(title)));
@@ -493,6 +515,8 @@ impl State {
         let ready = !self.loading.get() && !self.ocr_export_busy.get();
         self.selected_csv_export.setEnabled(ready);
         self.selected_json_export.setEnabled(ready);
+        self.selected_markdown_export.setEnabled(ready);
+        self.selected_tsv_export.setEnabled(ready);
         self.ocr_export_selected.setEnabled(ready && has_selection);
     }
 
@@ -1065,7 +1089,19 @@ impl State {
         self.export_selected_list(HistoryAction::ExportSelectedJson);
     }
 
-    fn export_selected_list(self: &Rc<Self>, action: fn(lumora_core::history::SelectedOcrList) -> HistoryAction) {
+    fn export_selected_markdown(self: &Rc<Self>) {
+        let lang = language();
+        self.export_selected_list(|list| HistoryAction::ExportSelectedMarkdown(list, lang));
+    }
+
+    fn export_selected_tsv(self: &Rc<Self>) {
+        self.export_selected_list(HistoryAction::ExportSelectedTsv);
+    }
+
+    fn export_selected_list(
+        self: &Rc<Self>,
+        action: impl FnOnce(lumora_core::history::SelectedOcrList) -> HistoryAction,
+    ) {
         if self.loading.get() || self.ocr_export_busy.get() {
             return;
         }
@@ -1726,6 +1762,12 @@ impl HistoryWindow {
         let (selected_paths_copy, selected_paths_target) =
             list_button(Msg::HistoryCopySelectedPaths, State::copy_selected_paths);
         let paths_w = localized_button_width(&selected_paths_copy, Msg::HistoryCopySelectedPaths);
+        let (selected_markdown_export, markdown_export_target) =
+            list_button(Msg::HistoryExportSelectedMarkdown, State::export_selected_markdown);
+        let markdown_export_w = localized_button_width(&selected_markdown_export, Msg::HistoryExportSelectedMarkdown);
+        let (selected_tsv_export, tsv_export_target) =
+            list_button(Msg::HistoryExportSelectedTsv, State::export_selected_tsv);
+        let tsv_export_w = localized_button_width(&selected_tsv_export, Msg::HistoryExportSelectedTsv);
         let (selected_csv_export, csv_export_target) =
             list_button(Msg::HistoryExportSelectedCsv, State::export_selected_csv);
         let csv_export_w = localized_button_width(&selected_csv_export, Msg::HistoryExportSelectedCsv);
@@ -1792,6 +1834,8 @@ impl HistoryWindow {
         let bottom_right = overview_row(
             &[
                 (&selected_paths_copy, paths_w),
+                (&selected_markdown_export, markdown_export_w),
+                (&selected_tsv_export, tsv_export_w),
                 (&selected_csv_export, csv_export_w),
                 (&selected_json_export, json_export_w),
             ],
@@ -2093,6 +2137,8 @@ impl HistoryWindow {
             selected_tsv_copy,
             selected_csv_copy,
             selected_paths_copy,
+            selected_markdown_export,
+            selected_tsv_export,
             selected_csv_export,
             selected_json_export,
             ocr_export_selected,
@@ -2134,6 +2180,8 @@ impl HistoryWindow {
                 overview_copy_target,
                 filtered_ocr_target,
                 selected_paths_target,
+                markdown_export_target,
+                tsv_export_target,
                 csv_export_target,
                 json_export_target,
                 unfavorite_target,

@@ -42,6 +42,7 @@ cp scripts/test_history_exports.rs "$out/exports.rs"
     sed -n '/^struct VersionedIndex {/,/^}/p; /^type SharedIndex = /p; /^impl VersionedIndex {/,/^}/p' "$flow"
     sed -n '/^enum OcrUpdate {/,/^}/p; /^enum PreferenceEdit {/,/^}/p' "$flow"
     sed -n '/^struct ListExport {/,/^}/p; /^impl ListExport {/,/^}/p' "$flow"
+    sed -n '/^fn render_markdown(/,/^}/p; /^fn render_csv(/,/^}/p; /^fn render_json(/,/^}/p; /^fn render_tsv(/,/^}/p' "$flow"
     sed -n '/^fn local_capture_dates(/,/^}/p' "$flow"
     sed -n '/^fn tag_commands(/,/^}/p; /^fn replacement_name</,/^}/p; /^fn rename_action(/,/^}/p' "$tags"
     echo 'impl TagControls {'
@@ -53,7 +54,7 @@ cp scripts/test_history_exports.rs "$out/exports.rs"
     methods "$window" select_time_range configure_time_range configure_sort update_sort sync_reset_controls
     methods "$window" update_status update_tag_status update_ocr_length sync_status
     methods "$window" update_result_status show_all_captures sync_filters sync_filter_checkboxes update_text_filter update_query
-    methods "$window" selected_paths toggle_cell toggle_selection show_more select_all set_favorites export_selection export_ocr_selection
+    methods "$window" selected_paths toggle_cell toggle_selection show_more select_all set_favorites export_selection export_ocr_selection export_selected_markdown export_selected_tsv
     methods "$window" unfavorite_targets unfavorite_checked update_export_controls export_selected_csv export_selected_json export_selected_list
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
@@ -74,7 +75,7 @@ cp scripts/test_history_exports.rs "$out/exports.rs"
     }' "$flow"
     echo '_ => panic!("unexpected checked copy action"), } }'
     echo 'fn dispatch_checked_export(&self, action: HistoryAction) { match action {'
-    sed -n '/^            HistoryAction::ExportSelected/p' "$flow"
+    sed -n '/^            HistoryAction::ExportSelectedCsv(/,/^            HistoryAction::DeleteMany(paths)/ { /^            HistoryAction::DeleteMany(paths)/!p; }' "$flow"
     echo '_ => panic!("unexpected checked export action"), } }'
     methods "$flow" history_export_selected
     echo 'fn dispatch_favorite(self: &Rc<Self>, action: HistoryAction) { match action {'

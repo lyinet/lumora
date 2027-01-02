@@ -334,6 +334,10 @@ pub enum HistoryAction {
     ExportSelectedCsv(lumora_core::history::SelectedOcrList),
     /// Same snapshot as CSV, with the checked JSON clipboard schema.
     ExportSelectedJson(lumora_core::history::SelectedOcrList),
+    /// Checked rows and the language visible when the user clicked save.
+    ExportSelectedMarkdown(lumora_core::history::SelectedOcrList, lumora_core::i18n::Language),
+    /// Checked rows in display order with the shared TSV clipboard schema.
+    ExportSelectedTsv(lumora_core::history::SelectedOcrList),
     /// Move several selected items to the Trash (the app confirms first).
     DeleteMany(Vec<std::path::PathBuf>),
     /// Open the trim / GIF window (recordings).
