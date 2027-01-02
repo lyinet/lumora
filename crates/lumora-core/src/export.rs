@@ -10,6 +10,7 @@ use crate::history::{classify, find_primary, FileClass, HistoryItem, ItemKind, S
 use crate::history::{export_probe, ExportProbe, EXPORT_FOLDER_MIN};
 
 mod copy;
+pub(crate) use copy::{stage, Staging};
 mod package;
 pub(crate) use package::write_notes;
 pub use package::{PackageError, PackageReport, ScreenshotPackage};

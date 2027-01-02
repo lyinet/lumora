@@ -2,6 +2,8 @@
 //! encoding with Retina DPI metadata.
 
 mod fast_png;
+mod long_png;
+pub use long_png::write_long_png;
 
 use std::path::Path;
 

@@ -274,6 +274,8 @@ pub enum HistoryAction {
     RenameScreenshots(lumora_core::history::RenamePlan),
     RenameHint(lumora_core::i18n::Msg),
     UndoRename,
+    StitchScreenshots(Option<lumora_core::history::long_image::Selection>),
+    MaskScreenshots(Option<lumora_core::history::mask::Selection>),
     ReviewOcrWords(Option<std::path::PathBuf>),
     ReviewOcrTable(Option<std::path::PathBuf>),
     FindNearDuplicates,

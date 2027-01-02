@@ -382,6 +382,8 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
+            Msg::HistoryLongImage,
+            Msg::HistoryMask,
             Msg::HistoryNear,
             Msg::HistoryReview,
             Msg::HistoryTable,

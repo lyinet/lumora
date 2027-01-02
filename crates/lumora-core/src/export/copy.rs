@@ -13,7 +13,7 @@ const CHUNK: usize = 256 * 1024;
 const MANIFEST_NAME: &str = "Lumora Export.json";
 const MAX_NAME_BYTES: usize = 255;
 
-struct Staging(PathBuf);
+pub(crate) struct Staging(pub(crate) PathBuf);
 
 impl Drop for Staging {
     fn drop(&mut self) {
@@ -21,7 +21,7 @@ impl Drop for Staging {
     }
 }
 
-fn stage(folder: &Path) -> io::Result<(Staging, File)> {
+pub(crate) fn stage(folder: &Path) -> io::Result<(Staging, File)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);

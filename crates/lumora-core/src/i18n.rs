@@ -983,6 +983,50 @@ messages! {
     HistoryAnnotateRecording => "Recordings can’t be annotated. Check a screenshot or document.", "录屏不支持标注，请勾选截图或文档。", "錄影無法標註，請勾選截圖或文件。";
     HistoryAnnotateBusy => "Finish the current edit before applying a preset.", "请先完成当前编辑，再应用标注预设。", "請先完成目前的編輯，再套用標註預設。";
     HistoryOrganize => "Organize…", "批量整理…", "批次整理…";
+    HistoryMask => "Batch Redact…", "批量敏感信息打码…", "批次敏感資訊打碼…";
+    HistoryMaskSelect => "Check 1–{0} PNG screenshots in the main History list.", "请在历史主列表中勾选 1–{0} 张 PNG 截图。", "請在歷史主列表中勾選 1–{0} 張 PNG 截圖。";
+    HistoryMaskRules => "Scan locally using the checked rules and optional fields. ID matching includes 15- and 18-character patterns without validating the checksum. Keywords ignore case. Regex is case-sensitive and supports character classes, \\d, \\s, \\w, . ^ $ | ? * + and counted repeats. Groups are unavailable.", "在本机按勾选规则和可选输入检测。身份证号按 15 或 18 位样式匹配，不验证校验位。关键词忽略大小写。正则区分大小写，支持字符类、\\d、\\s、\\w、. ^ $ | ? * + 和次数量词，不支持括号分组。", "在本機依勾選規則和選填內容偵測。身分證號碼依 15 或 18 位樣式比對，不驗證檢查碼。關鍵字忽略大小寫。正規表示式區分大小寫，支援字元類別、\\d、\\s、\\w、. ^ $ | ? * + 和次數量詞，不支援括號分組。";
+    HistoryMaskKeyword => "Keywords", "关键词", "關鍵字";
+    HistoryMaskKeywordInput => "Keywords separated by commas (optional)", "关键词，用逗号分隔（可选）", "關鍵字，以逗號分隔（選填）";
+    HistoryMaskRegex => "Regular expression", "正则表达式", "正規表示式";
+    HistoryMaskRegexInput => "Regular expression (optional) · e.g. REF-\\d+", "正则表达式（可选），例如 REF-\\d+", "正規表示式（選填），例如 REF-\\d+";
+    HistoryMaskInvalid => "Choose at least one rule. Use up to 32 keywords (512 characters total) and a valid regex of at most 128 characters that cannot match empty text.", "请至少选择一条规则。关键词最多 32 个、共 512 字符。正则须有效，最多 128 个字符，且不能匹配空文本。", "請至少選擇一條規則。關鍵字最多 32 個、共 512 字元。正規表示式須有效，最多 128 個字元，且不能比對空文字。";
+    HistoryMaskScan => "Preview Matches", "预览命中区域", "預覽命中區域";
+    HistoryMaskPreview => "{0} of {1} screenshots matched · {2} regions", "{1} 张截图中有 {0} 张命中，共 {2} 处", "{1} 張截圖中有 {0} 張符合，共 {2} 處";
+    HistoryMaskReview => "Red areas cover whole OCR text blocks. Checked images get new PNGs with solid black masks. Review before sharing. Original files stay in place and their entries move to the archive. Restore via {0} → {1}.", "红色标出整个命中文字块。勾选的图片会生成黑色实心打码 PNG，分享前请复核。原文件保留在原处，原记录移入归档区。恢复路径为「{0} → {1}」。", "紅色標出整個符合的文字區塊。勾選的圖片會產生黑色實心打碼 PNG，分享前請複核。原始檔案保留在原處，原記錄移入封存區。還原路徑為「{0} → {1}」。";
+    HistoryMaskRegions => "Regions · {0}", "命中 {0} 处", "符合 {0} 處";
+    HistoryMaskNone => "No matching regions. OCR can miss text. Check the images before sharing.", "没有命中区域。OCR 可能漏识别，分享前请检查图片。", "沒有符合的區域。OCR 可能漏辨識，分享前請檢查圖片。";
+    HistoryMaskFolder => "Lumora Redacted", "Lumora 打码副本", "Lumora 打碼副本";
+    HistoryMaskChoose => "Choose a parent folder for a new folder containing only the masked PNGs.", "请选择保存位置。新建的文件夹中仅包含打码后的 PNG。", "請選擇儲存位置。新建的資料夾中僅包含打碼後的 PNG。";
+    HistoryMaskFailed => "Couldn’t scan every screenshot. No masks applied.", "无法完成所有截图的识别，未应用打码。", "無法完成所有截圖的辨識，未套用打碼。";
+    HistoryMaskChanged => "The files or History changed. Refresh and preview again.", "文件或历史记录已变更，请刷新后重新预览。", "檔案或歷史記錄已變更，請重新整理後再次預覽。";
+    HistoryMaskLarge => "This batch is too large. Try fewer or smaller screenshots.", "本批图片过大，请减少截图数量或尺寸。", "本批圖片過大，請減少截圖數量或尺寸。";
+    HistoryMaskWrite => "Couldn’t save the redacted copies. Originals remain in History.", "无法保存打码副本，原图仍在历史列表。", "無法儲存打碼副本，原圖仍在歷史列表。";
+    HistoryMaskRollback => "History wasn’t updated. Check the selected folder for remaining copies.", "历史库未更新，请检查所选目录中是否留有副本。", "歷史庫未更新，請檢查所選目錄中是否留有副本。";
+    HistoryMaskDone => "Redacted copies saved. Originals are in the archive.", "已保存打码副本，原图可从归档区恢复。", "已儲存打碼副本，原圖可從封存區還原。";
+    HistoryLongImage => "Stitch Screenshots…", "多图拼接长图…", "多圖拼接長圖…";
+    HistoryLongSelect => "Check 2–{0} PNG screenshots only.", "请只勾选 2–{0} 张 PNG 截图。", "請只勾選 2–{0} 張 PNG 截圖。";
+    HistoryLongHelp => "Images stack from top to bottom, centered at original size. Choose a screenshot and a position, then click Move to change the order.", "按列表从上到下拼接，原尺寸居中。选择截图和目标位置后点“移动”即可调序。", "依清單由上往下拼接，原尺寸置中。選擇截圖和目標位置後按「移動」即可調整順序。";
+    HistoryLongSource => "Screenshot", "截图", "截圖";
+    HistoryLongPosition => "To position", "移至第几张", "移至第幾張";
+    HistoryLongMove => "Move", "移动", "移動";
+    HistoryLongGap => "Gap (px)", "间距 (px)", "間距 (px)";
+    HistoryLongColor => "Background", "背景色", "背景色";
+    HistoryLongInvalid => "Enter a gap of 0–{0} pixels and a color in #RRGGBB format.", "请输入 0–{0} 像素的间距和 #RRGGBB 格式的背景色。", "請輸入 0–{0} 像素的間距和 #RRGGBB 格式的背景色。";
+    HistoryLongReview => "Review Overlaps", "检查重叠区域", "檢查重疊區域";
+    HistoryLongTrimHelp => "Enter how many pixels to crop from the top of each screenshot. Suggestions use exact matching rows between adjacent images of equal width. Leave 0 to keep the full image. The new PNG will be added to History.", "填写每张截图顶部要裁掉的像素数。建议值来自相邻等宽图片完全相同的重叠行。保留 0 可留下完整截图。新 PNG 会加入历史库。", "填寫每張截圖頂端要裁掉的像素數。建議值來自相鄰等寬圖片完全相同的重疊列。保留 0 可留下完整截圖。新 PNG 會加入歷史庫。";
+    HistoryLongSuggestion => "Suggested crop · {0} px", "建议裁剪 {0} px", "建議裁剪 {0} px";
+    HistoryLongTrim => "Crop top (px)", "裁掉顶部 (px)", "裁掉頂端 (px)";
+    HistoryLongCrop => "Use whole pixels from 0 up to one less than the screenshot height.", "请输入非负整数，裁剪像素数须小于该截图高度。", "請輸入非負整數，裁剪像素數須小於該截圖高度。";
+    HistoryLongExport => "Export PNG…", "导出 PNG…", "匯出 PNG…";
+    HistoryLongName => "Stitched Screenshots.png", "拼接长图.png", "拼接長圖.png";
+    HistoryLongChanged => "A screenshot or the history index changed. Refresh History and try again.", "截图或历史索引已变更，请刷新历史库后重试。", "截圖或歷史索引已變更，請重新整理歷史庫後再試。";
+    HistoryLongDecode => "Couldn’t read a selected PNG. Check the source files.", "无法读取勾选的 PNG，请检查源文件。", "無法讀取勾選的 PNG，請檢查來源檔案。";
+    HistoryLongSize => "The images are too large. Select fewer or smaller screenshots, or reduce the gap.", "图片过大，请减少截图数量、尺寸或间距。", "圖片過大，請減少截圖數量、尺寸或間距。";
+    HistoryLongDestination => "Choose a new PNG name without an existing file or matching Lumora document.", "请使用新的 PNG 文件名，避开已有文件和同名 Lumora 文档。", "請使用新的 PNG 檔名，避開現有檔案和同名 Lumora 文件。";
+    HistoryLongWrite => "Couldn’t save the stitched PNG and history entry.", "无法保存拼接长图和历史记录。", "無法儲存拼接長圖和歷史記錄。";
+    HistoryLongRollback => "History wasn’t updated. Check the export folder for a remaining PNG.", "历史库未更新，请检查导出目录中是否留有 PNG。", "歷史庫未更新，請檢查匯出目錄中是否留有 PNG。";
+    HistoryLongSaved => "Stitched PNG saved and added to History", "拼接长图已保存并加入历史库", "拼接長圖已儲存並加入歷史庫";
     HistoryReview => "Review OCR Words…", "OCR 词语质检…", "OCR 詞語檢查…";
     HistoryReviewSelect => "Check one capture to review its OCR text.", "请只勾选一张截图进行 OCR 质检。", "請只勾選一張截圖進行 OCR 檢查。";
     HistoryReviewNoText => "This capture has no indexed OCR text to review.", "此截图没有可核对的 OCR 索引文字。", "此截圖沒有可核對的 OCR 索引文字。";
@@ -1107,7 +1151,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Group similar screenshots, review OCR words, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "为近重复截图分组、核对 OCR 词语、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "為近似截圖分組、核對 OCR 詞語、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Stitch screenshots, redact batches, group similar screenshots, review OCR words, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "拼接长图、批量打码、为近重复截图分组、核对 OCR 词语、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "拼接長圖、批次打碼、為近似截圖分組、核對 OCR 詞語、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1566,6 +1610,13 @@ mod tests {
         // against the calling dialogs as well as against one another.
         for (key, count) in [
             (Msg::TemplateConflict, 1),
+            (Msg::HistoryLongSelect, 1),
+            (Msg::HistoryMaskSelect, 1),
+            (Msg::HistoryMaskReview, 2),
+            (Msg::HistoryMaskRegions, 1),
+            (Msg::HistoryMaskPreview, 3),
+            (Msg::HistoryLongInvalid, 1),
+            (Msg::HistoryLongSuggestion, 1),
             (Msg::TemplateNoSpace, 1),
             (Msg::TemplateSkipOnly, 1),
             (Msg::TemplateImported, 2),

@@ -40,6 +40,8 @@ mod cleanup;
 mod details;
 pub mod duplicates;
 pub mod integrity;
+pub mod long_image;
+pub mod mask;
 pub use integrity::{
     IntegrityError, IntegrityIssue, IntegrityKind, IntegrityPlan, IntegrityRepairReport, IntegrityReport,
     IntegritySeverity, RepairAction,

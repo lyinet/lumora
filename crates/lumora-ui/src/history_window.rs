@@ -20,6 +20,8 @@ mod calendar;
 pub mod duplicates;
 pub mod integrity;
 mod keyboard;
+pub mod long_image;
+pub mod mask;
 pub mod notes;
 pub mod ocr_entities;
 pub mod ocr_replace;

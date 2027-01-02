@@ -12,6 +12,16 @@ Use spaces or `AND` to require every keyword. Separate alternatives with `OR`. F
 
 Click **Copy Text** below a screenshot or a standalone document to copy plain text with line breaks. If the text is missing or may be truncated, Lumora recognizes the saved image again. History keeps up to 20,000 characters per item in the local `history.json` index. Recordings have no Copy Text action.
 
+**Stitch screenshots**  Check 2–64 PNG screenshots and choose **Organize… → Stitch Screenshots…**. The order follows the filtered list across pages. Choose a screenshot and its destination, then click **Move**. Images stay centered at their original size. Set the gap to 0–4096 pixels and the background to `#RRGGBB` (defaults are 0 and `#FFFFFF`).
+
+Choose **Review Overlaps**. Suggestions compare exact rows along the edges of neighboring images of equal width. Enter the number of pixels to remove from the top of each subsequent image. Leaving 0 keeps the entire image. Choose **Export PNG…** and a new filename. The stitched PNG appears in History and the sources stay unchanged.
+
+**Batch redaction**  In the main list, check 1–32 PNG screenshots and choose **Organize… → Batch Redact…**. Select phone numbers, email addresses or 15- and 18-character ID patterns. ID matching does not require a valid checksum. You can also enter comma-separated keywords (case-insensitive) or a case-sensitive regular expression such as `REF-\d+`. Matching runs locally on fresh OCR. The regex supports character classes, anchors, repetition and `|`, without groups or empty matches.
+
+Choose **Preview Matches**. Red marks cover whole matching text blocks. Uncheck any images to skip, then choose **Apply Redactions** and a parent folder. Lumora adds numbered PNG copies with solid black masks to History and saves them in a new **Lumora Redacted** folder. OCR can miss text. Check each copy before sharing.
+
+The original files and editable documents remain in their original locations. Only the processed entries move to the archive. Choose **Organize… → View Archive**, check the originals and choose **Archive → Restore Checked to History**. Restoring keeps the masked copies.
+
 **Review indexed OCR text.** Finish your search, check one screenshot with **Space** and choose **Organize… → Review OCR Words…**. Damaged characters and letter–digit mix-ups such as `he11o` are flagged. If the local Vision reading exactly matches the stored text, words in runs scoring below 80% are also flagged. The score covers the run. Without matching scores, character checks still work. Each occurrence appears once, even when both rules match.
 
 Watch the progress count and check the highlighted word in context. **Confirm** keeps it or accepts your edit. Enter one nonblank line of up to 256 characters. **Ignore** skips just this occurrence. **Accept Remaining** keeps this and all following words unchanged. Confirmations and skips last for this review. If you made corrections, compare the text and choose **Apply OCR Changes** to update `history.json` and refresh search. The result must fit within 20,000 characters. Cancelling or a source or index conflict leaves the review unsaved. **Organize… → Undo Last OCR Replacement** reverses the latest successful review or find-and-replace edit in this session.
@@ -50,6 +60,16 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 点按截图或独立文档下方的**复制文字**，可复制保留换行的纯文本。若缺少识别结果或文字可能被截断，Lumora 会重新识别已保存的图像。本地 `history.json` 索引每项最多保存 20,000 个字符。录屏不提供复制文字操作。
 
+**多图拼接长图**  勾选 2–64 张 PNG 截图，选择**批量整理… → 多图拼接长图…**。初始顺序与筛选列表一致，支持跨页勾选。选择截图和目标位置，点**移动**调序。图片按原尺寸居中。间距可设为 0–4096 像素，背景色使用 `#RRGGBB`，默认间距为 0，背景色为 `#FFFFFF`。
+
+点**检查重叠区域**。建议值来自相邻等宽图片边缘完全一致的像素行。从第二张起，填写每张顶部要裁掉的像素数，保留 0 即不裁剪。点**导出 PNG…**，选择新文件名。长图自动加入历史库，原图保持不变。
+
+**批量敏感信息打码**  在历史主列表勾选 1–32 张 PNG 截图，选择**批量整理… → 批量敏感信息打码…**。可检测手机号、邮箱及 15 或 18 位身份证号样式，无需校验位正确。还可输入逗号分隔的关键词（忽略大小写）或区分大小写的正则表达式，例如 `REF-\d+`。识别和匹配均在本机进行，每次重新识别。正则支持字符类、锚点、重复量词和 `|` 分支，不支持括号分组或空匹配。
+
+点**预览命中区域**。红色标出完整的命中文字块。取消勾选想跳过的图片，点**应用打码**并选择父目录。Lumora 在新建的 **Lumora 打码副本** 文件夹中保存带黑色实心遮盖的编号 PNG，并将副本加入历史库。OCR 可能漏识别，分享前请逐张复核。
+
+原文件及可编辑文档保留在原处，仅已处理的原图记录移入归档区。选择**批量整理… → 查看归档区**，勾选原图，再选**归档区 → 将勾选项恢复到历史列表**。恢复后打码副本仍保留。
+
 **核对 OCR 索引文字。** 先完成搜索，用**空格**勾选一张已有 OCR 文字的截图，选择**批量整理… → OCR 词语质检…**。队列会标出损坏的字符和疑似字母数字混淆的词，例如 `he11o`。本机 Vision 复核结果与索引文字完全一致时，也会标出置信度低于 80% 的识别片段中的词。分数属于整个片段。缺少分数或文字不一致时仍按字符规则筛选。同一处只核对一次，同词在不同位置可分别处理。
 
 查看进度与高亮词的上下文。点**确认**保留原文，先编辑再确认即可修正。修正限一行，不能为空，最多 256 个字符。**忽略**只跳过此处，**接受剩余项**保留当前及后续词的原文。确认与忽略只对本次质检有效。有修正时核对修改前后的文字，点**确认修改 OCR**写入 `history.json` 并刷新搜索。单项结果最多 20,000 个字符。取消、源文件变更或索引冲突时不写入。**批量整理… → 撤销上次 OCR 替换**可撤销本次运行中最近一次成功的质检修正或查找替换。
@@ -85,6 +105,16 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 以空格分隔關鍵字，每個詞可比對檔名、截圖時記錄的視窗標題、自訂標題、備註、標籤或 OCR 全文。清空搜尋會保留其他篩選。勾選**僅搜尋文字**後，所有關鍵字都須在辨識文字中出現。搜尋欄留空可列出有文字的影像。切換此選項會清除選取，背景辨識完成後會自動顯示新符合的項目。
 
 按一下截圖或獨立文件下方的**複製文字**，即可複製保留換行的純文字。若缺少辨識結果或文字可能遭到截斷，Lumora 會重新辨識已儲存的影像。本機 `history.json` 索引每個項目最多儲存 20,000 個字元。錄影不提供複製文字操作。
+
+**多圖拼接長圖**  勾選 2–64 張 PNG 截圖，選擇**批次整理… → 多圖拼接長圖…**。初始順序與篩選清單一致，支援跨頁勾選。選擇截圖與目標位置，按**移動**調整順序。圖片依原尺寸置中。間距可設為 0–4096 像素，背景色使用 `#RRGGBB`，預設間距為 0，背景色為 `#FFFFFF`。
+
+按**檢查重疊區域**。建議值來自相鄰等寬圖片邊緣完全相同的像素列。從第二張起，填寫每張頂端要裁掉的像素數，保留 0 即不裁剪。按**匯出 PNG…**，選擇新檔名。長圖會加入歷史庫，原圖保持不變。
+
+**批次敏感資訊打碼**  在歷史主列表勾選 1–32 張 PNG 截圖，選擇**批次整理… → 批次敏感資訊打碼…**。可偵測手機號碼、電子郵件及 15 或 18 位身分證號碼樣式，無須檢查碼正確。也可輸入逗號分隔的關鍵字（忽略大小寫）或區分大小寫的正規表示式，例如 `REF-\d+`。辨識及比對均在本機進行，每次重新辨識。正規表示式支援字元類別、錨點、重複量詞及 `|` 分支，不支援括號分組或空比對。
+
+按**預覽命中區域**。紅色標示完整的命中文字區塊。取消勾選想略過的圖片，按**套用打碼**並選擇上層資料夾。Lumora 在新建的 **Lumora 打碼副本** 資料夾中儲存帶黑色實心遮蓋的編號 PNG，並將副本加入歷史庫。OCR 可能漏辨識，分享前請逐張複核。
+
+原始檔案及可編輯文件保留在原處，僅已處理的原圖記錄移入封存區。選擇**批次整理… → 檢視封存區**，勾選原圖，再選**封存區 → 將勾選項目還原到歷史列表**。還原後打碼副本仍保留。
 
 **核對 OCR 索引文字。** 先完成搜尋，用**空白鍵**勾選一張已有 OCR 文字的截圖，選擇**批次整理… → OCR 詞語檢查…**。佇列會標出損壞的字元，以及字母和數字可能混淆的詞，例如 `he11o`。本機 Vision 辨識結果與索引文字完全一致時，也會標出信賴度低於 80% 的辨識片段中的詞。分數屬於整個片段。缺少分數或文字不一致時，仍會依字元規則篩選。同一處只核對一次，相同的詞在不同位置可分別處理。
 

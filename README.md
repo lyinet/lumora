@@ -113,6 +113,20 @@ Lumora stores rules for up to 64 albums in `smart-albums.json` beside the histor
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
 
+### Stitch screenshots
+
+Check 2–64 PNG screenshots and choose **Organize… → Stitch Screenshots…**. The order follows the filtered list across pages. Choose a screenshot and its destination, then click **Move**. Images stay centered at their original size. Set the gap to 0–4096 pixels and the background to `#RRGGBB` (defaults are 0 and `#FFFFFF`).
+
+Choose **Review Overlaps**. Suggestions compare exact rows along the edges of neighboring images of equal width. Enter the number of pixels to remove from the top of each subsequent image. Leaving 0 keeps the entire image. Choose **Export PNG…** and a new filename. The stitched PNG appears in History and the sources stay unchanged.
+
+### Batch redaction
+
+In the main list, check 1–32 PNG screenshots and choose **Organize… → Batch Redact…**. Select phone numbers, email addresses or 15- and 18-character ID patterns. ID matching does not require a valid checksum. You can also enter comma-separated keywords (case-insensitive) or a case-sensitive regular expression such as `REF-\d+`. Matching runs locally on fresh OCR. The regex supports character classes, anchors, repetition and `|`, without groups or empty matches.
+
+Choose **Preview Matches**. Red marks cover whole matching text blocks. Uncheck any images to skip, then choose **Apply Redactions** and a parent folder. Lumora adds numbered PNG copies with solid black masks to History and saves them in a new **Lumora Redacted** folder. OCR can miss text. Check each copy before sharing.
+
+The original files and editable documents remain in their original locations. Only the processed entries move to the archive. Choose **Organize… → View Archive**, check the originals and choose **Archive → Restore Checked to History**. Restoring keeps the masked copies.
+
 ### Review OCR words
 
 In Capture History (⌥⇧H), finish your search, check one screenshot with indexed text and choose **Organize… → Review OCR Words…**. Lumora flags damaged characters and possible mix-ups such as `he11o` or `2OO1`. It also checks the image locally with Vision. When the reading exactly matches the indexed text, words in text runs with confidence below 80% join the queue. The score applies to the whole run. If scores are unavailable or the text differs, character checks still work.

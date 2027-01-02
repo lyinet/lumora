@@ -3,11 +3,22 @@
 # Pass a freshly built lumora_core rlib and its dependency directory, for example
 # bash scripts/test_history_overview.sh target/debug/liblumora_core.rlib target/debug/deps
 # Optional arguments after the dependency directory select tests by name.
+# The history_long_image and history_mask cases use the capture crate's png dependency. If
+# built separately from core, pass PNG_RLIB=path/to/libpng-*.rlib (one file).
 # No Cargo invocation, network access, AppKit or user data is required.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 core=${1:?usage: test_history_overview.sh path/to/liblumora_core.rlib [dependency-dir]}
 deps=${2:-$(dirname "$core")}
+png_flags=()
+png_libs=("$deps"/libpng-*.rlib)
+png_lib=${PNG_RLIB:-${png_libs[0]}}
+if [[ -f "$png_lib" ]]; then
+    png_flags=(--cfg long_png_tests --extern "png=$png_lib" -L "dependency=$(dirname "$png_lib")")
+elif [[ -n ${PNG_RLIB:-} || "${*:3}" == *history_long_image* || "${*:3}" == *history_mask* ]]; then
+    echo 'Set PNG_RLIB to the png rlib used by lumora-capture.' >&2
+    exit 2
+fi
 out=target/history-overview-test
 mkdir -p "$out"
 window=crates/lumora-ui/src/history_window.rs
@@ -37,6 +48,17 @@ sed -n '/^pub enum Choice {/,/^}/p; /^fn suggestions(/,/^}/p; /^fn guidance(/,/^
     crates/lumora-ui/src/history_window/duplicates.rs >"$out/near_labels.rs"
 cp scripts/test_history_ocr_replace.rs "$out/ocr_replace_tests.rs"
 cp scripts/test_history_ocr_review.rs "$out/ocr_review_tests.rs"
+if (( ${#png_flags[@]} )); then
+    cp scripts/test_history_mask.rs "$out/mask_tests.rs"
+    sed '/^\/\/!/d; s/^use lumora_capture::{image, ocr};/use super::{mask_pixels as image, mask_ocr as ocr};/; s/^use lumora_ui::history_window::mask;/use super::{mask, lumora_ui, objc2};/' \
+        apps/lumora/src/history_flow/mask.rs >"$out/mask_flow.rs"
+    sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/mask.rs >"$out/mask_dialog.rs"
+    cp scripts/test_history_long_image.rs "$out/long_image_tests.rs"
+    sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/long_image.rs >"$out/long_dialog.rs"
+    sed '/^\/\/!/d' crates/lumora-capture/src/image/long_png.rs >"$out/long_png.rs"
+    sed '/^\/\/!/d; s/^use lumora_capture::image;/use super::long_pixels as image;/; s/^use lumora_ui::history_window::long_image;/use super::{long_image, lumora_ui, objc2};/' \
+        apps/lumora/src/history_flow/long_image.rs >"$out/long_flow.rs"
+fi
 sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn edit(/,/^}/d' \
     crates/lumora-ui/src/history_window/ocr_review.rs >"$out/ocr_review_dialog.rs"
 cp scripts/test_history_ocr_entities.rs "$out/ocr_entities_tests.rs"
@@ -100,6 +122,12 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     sed -n '/^fn content(/,/^}/p' crates/lumora-ui/src/history_window/statistics.rs
     echo 'include!("archive_tests.rs");'
     echo 'include!("maintenance_tests.rs");'
+    if (( ${#png_flags[@]} )); then
+        echo 'include!("mask_tests.rs");'
+        echo 'mod mask_flow { include!("mask_flow.rs"); }'
+        echo 'include!("long_image_tests.rs");'
+        echo 'mod long_flow { include!("long_flow.rs"); }'
+    fi
     echo 'include!("near_tests.rs");'
     echo 'mod near_flow {'
     sed '/^\/\/!/d; s/^use lumora_ui::history_window::duplicates/use super::near_dialog/; s/^use lumora_capture::image::bgra_pixels/use super::near_mock::bgra_pixels/' \
@@ -182,7 +210,8 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'impl App {'
     methods apps/lumora/src/app.rs pending_history_copy_or_close pending_history_favorite_or_close pending_history_batch_tag_or_close
     echo 'fn dispatch_maintenance(self: &Rc<Self>, action: HistoryAction) { match action {'
-    sed -n '/^            HistoryAction::RenameScreenshots(/,/^            HistoryAction::CheckIntegrity /p' "$flow"
+    sed -n '/^            HistoryAction::RenameScreenshots(/,/^            HistoryAction::CheckIntegrity /p' "$flow" |
+        sed '/HistoryAction::StitchScreenshots\|HistoryAction::MaskScreenshots/i\            #[cfg(long_png_tests)]'
     echo '_ => panic!("unexpected maintenance action"), } }'
     methods "$flow" history_rename_screenshots history_undo_rename
     echo 'fn dispatch_checked_copy(&self, action: HistoryAction) { match action {'
@@ -218,7 +247,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo '}'
 } >> "$out/tests.rs"
 rustc --edition=2021 --test -C codegen-units=1 -L "dependency=$deps" --extern "lumora_core=$core" \
-    "$out/tests.rs" -o "$out/tests"
+    "${png_flags[@]}" "$out/tests.rs" -o "$out/tests"
 # Keep the simulated index under the project, even when invoked from a user shell.
 scratch=$(mktemp -d "$PWD/$out/cases.XXXXXXXX")
 TMPDIR="$scratch" "$out/tests" --test-threads=1 "${@:3}"

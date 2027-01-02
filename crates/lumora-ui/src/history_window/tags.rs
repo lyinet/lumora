@@ -233,12 +233,14 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 22] {
+    fn organize_commands() -> [Msg; 24] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
+            Msg::HistoryLongImage,
+            Msg::HistoryMask,
             Msg::HistoryNear,
             Msg::HistoryReview,
             Msg::HistoryTable,
@@ -289,6 +291,16 @@ impl State {
         match command {
             Msg::HistoryRenameScreenshots => return self.rename_screenshots(),
             Msg::HistoryRenameUndo => return self.emit(HistoryAction::UndoRename),
+            Msg::HistoryLongImage => {
+                self.refresh_overview();
+                let selection = self.search.borrow().checked_long_image();
+                return self.emit(HistoryAction::StitchScreenshots(selection));
+            }
+            Msg::HistoryMask => {
+                self.refresh_overview();
+                let selection = self.search.borrow().checked_mask();
+                return self.emit(HistoryAction::MaskScreenshots(selection));
+            }
             Msg::HistoryNear => return self.emit(HistoryAction::FindNearDuplicates),
             Msg::HistoryReview | Msg::HistoryTable => {
                 self.refresh_overview();
