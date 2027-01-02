@@ -352,6 +352,18 @@ window open ─▶ OCR backfill in batches of 12 (Vision, newest first) ─▶ h
 captures, editor saves, .lumora writes, recordings, Quick Access Save ─▶ history_note
 ```
 
+**Batch annotation templates · 批量标注模板 · 批次標註範本**
+
+- `HistorySearch::checked_annotations` freezes the checked rows. `TemplatePlan::review_page` decodes up to eight thumbnails per page. The preference queue rechecks each source and publishes next-mark styles in one index write. `HistoryState::last_templates` holds the inverse for successful changes only. Undo checks the entire batch before restoring any style. A failed or empty batch keeps the previous undo available.
+- `TemplatePlan` 按勾选快照逐页预览，每页最多解码 8 张缩略图。保存队列逐项复核，跳过失效项，一次写入下一笔样式。当前运行只保留最近一次成功改动的反向计划。整批撤销须全部通过复核，失败或无更改的批次不占用撤销位置。
+- `TemplatePlan` 依勾選快照逐頁預覽，每頁最多解碼 8 張縮圖。儲存佇列逐項複核，略過失效項目，一次寫入下一筆樣式。本次執行只保留最近一次成功變更的反向計畫。整批復原須全部通過複核，失敗或沒有變更的批次不會取代上次復原記錄。
+
+**OCR search matches · OCR 搜索命中 · OCR 搜尋結果**
+
+- `State::resolve_open` reads the live query. `Query::matched_terms` supplies the same successful branches to snippets and `HistorySearch::ocr_request`. Only screenshot text hits trigger a local Vision pass. `Request::locate` checks the indexed excerpt, orders runs with `ocr_lines` and estimates word bounds from glyph advances. The read-only viewer scrolls a top-down pixel canvas and updates the highlight and count. Missing coordinates or divergent text fall back to `history_reopen`. A newer open or a closed window invalidates late results.
+- 激活结果时，卡片摘要与定位共用当前查询中匹配成功的分支。仅截图 OCR 文字命中时才在本机重新识别。核对索引节选后，按阅读顺序和字宽估算像素框。只读视图随跳转滚动，更新高亮与计数。无坐标或文字不符时沿用整图打开路径。后续打开或关闭窗口会使旧结果失效。
+- 啟用結果時，卡片摘要與定位共用目前查詢中符合的分支。僅截圖 OCR 文字符合時才在本機重新辨識。核對索引節錄後，依閱讀順序與字寬估算像素框。唯讀檢視會隨跳轉捲動，更新醒目標示與計數。沒有座標或文字不符時沿用整圖開啟流程。後續開啟或關閉視窗會使舊結果失效。
+
 **Batch watermark · 批量水印 · 批次浮水印**
 
 - **Organize… → Batch Watermark…** renders a single Unicode stamp on the main thread. The worker decodes one checked image at a time. Both preview and export use `history::watermark::Stamp` with the same pixel origin and premultiplied alpha. After confirmation each PNG uses its own `long_image::Staged::commit`. Failed rows retain their source paths and successful copies remain in History.

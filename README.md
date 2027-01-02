@@ -64,6 +64,10 @@ Press **⌥⇧H** to browse capture history and **⌘F** to search. Use spaces o
 
 **Text only** limits the expression to recognized text. Leave the query blank in this mode to see all images with text. Counts cover all filtered pages. Clearing the search keeps other filters. Results update as background OCR finishes.
 
+**OCR search matches**  Click a screenshot thumbnail or focus it and press **Return**. The view scrolls to the first match. **Previous Match** and **Next Match** follow reading order and wrap at either end. **Match 3/12** means the third match in this screenshot. Choose **Open in Editor** to edit the capture, or close the view to return to the results.
+
+Lumora estimates word positions from text boxes recognized on this Mac. Highlights leave the image and OCR index untouched. A metadata-only result opens normally. If coordinates are unavailable or the new reading disagrees with the saved text, Lumora opens the whole capture in the editor.
+
 | Narrow the results | What to choose |
 | --- | --- |
 | Type and date | Screenshots, Recordings or Editable. Choose Today, This week (from Monday), This month, Last 7 days or Last 30 days. Dates use local time. |
@@ -324,9 +328,11 @@ Each editor starts with **Grid Snap Off**. Click it to switch to **Grid Snap On 
 
 In History, check one screenshot or editable document and choose **Annotate with…**. Pick **Red Arrow**, **Blue Rounded Box** or **Yellow Highlighter** to prepare the next mark. Lumora opens the editable document when available. Existing annotations and your default template stay unchanged. Finish any active text edit, crop or drawing before switching presets.
 
-To use the same style across filtered pages, check items and choose **Annotate with… → Apply Template to Checked Items…**. Pick a built-in preset or a saved personal template. With multiple items checked, picking a preset directly opens the same preview with that style selected. Review the counts for checked items, eligible captures, unsupported recordings and existing assignments. Cancel to leave everything unchanged, or choose **Apply to Checked Items**.
+To use the same style across filtered pages, check items and choose **Annotate with… → Apply Template to Checked Items…**. Pick a built-in preset or a saved personal template. With multiple items checked, picking a preset directly opens the same preview with that style selected. Select **Preview Each Item…** to compare each thumbnail’s current and proposed styles. Use **Next** and **Previous** to review up to eight items per page. Cancel on any page to discard the batch or choose **Apply to Checked Items** on the last page.
 
-The results list shows each file and the totals for updated, unchanged and failed items. Missing files, recordings and conflicting edits do not block other captures. History saves a copy of the style for each successful item. Reopen it from History to use the style for the next mark. Open editors, existing marks, original files and your default template stay unchanged. To remove an assignment, check the item and choose **Remove the assigned template** in the same preview.
+The results list shows each file and the totals for updated, unchanged and failed items. Missing or unreadable files, recordings and conflicting edits are skipped individually. History saves a copy of the style for each successful item. Reopen it from History to use the style for the next mark. Open editors, existing marks, original files and your default template stay unchanged. To remove an assignment, check the item and choose **Remove the assigned template** in the same preview.
+
+To restore the last batch that changed styles in this session, choose **Annotate with… → Undo Last Template Batch…** and review the previous assignments. **Restore All Styles** also reverses a batch removal. It works with nothing checked. If a changed file or assignment conflicts, the whole batch stays as it is and the report identifies the problem.
 
 For a guide with consistent callouts, open **Styles and Templates** in the editor using the sliders button. Start with **Red Arrow**, **Blue Rounded Box** or **Yellow Highlighter**. Adjust opacity, fill, line pattern or arrowheads where supported. **Beautify** adds a background, padding, rounded corners and a shadow.
 

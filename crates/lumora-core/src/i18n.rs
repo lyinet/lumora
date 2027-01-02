@@ -997,7 +997,12 @@ messages! {
     HistoryFilterLabel => "Filter captures by type", "按类型筛选历史项目", "依類型篩選歷史項目";
     HistoryMatchContext => "Search match · {0}", "命中片段 · {0}", "符合片段 · {0}";
     HistorySearchEmptyHelp => "Try fewer words, separate alternatives with OR or clear a filter.", "请减少关键词，用 OR 分隔备选词，或清除筛选。", "請減少關鍵字，用 OR 分隔替代詞，或清除篩選。";
-    HistorySearchHelp => "Search OCR, names, titles, notes and tags. Spaces and AND require all words. OR separates alternatives, e.g. font AND missing OR error. Cards highlight matching text. Command-Shift-F focuses the first result.", "搜索 OCR、文件名、标题、备注和标签。空格或 AND 表示同时匹配，OR 分隔备选组合，如「字体 AND 缺少 OR 错误」。卡片高亮命中内容。按 Command-Shift-F 聚焦首个结果。", "搜尋 OCR、檔名、標題、備註和標籤。空格或 AND 表示同時符合，OR 分隔替代組合，例如「字型 AND 缺少 OR 錯誤」。卡片醒目標示符合內容。按 Command-Shift-F 聚焦第一個結果。";
+    HistoryHitTitle => "OCR search matches", "OCR 搜索命中", "OCR 搜尋結果";
+    HistoryHitCount => "Match {0}/{1}", "命中 {0}/{1}", "符合項目 {0}/{1}";
+    HistoryHitPrevious => "Previous Match", "上一条", "上一筆";
+    HistoryHitNext => "Next Match", "下一条", "下一筆";
+    HistoryHitHelp => "The highlighted area estimates the match position. Use Previous Match and Next Match to move through the screenshot.", "高亮区域为命中词的估计位置。使用上一条和下一条在截图中跳转。", "醒目標示區域為符合詞語的估計位置。使用上一筆和下一筆在截圖中跳轉。";
+    HistorySearchHelp => "Search OCR, names, titles, notes and tags. Spaces and AND require all words. OR separates alternatives, e.g. font AND missing OR error. Cards highlight matching text. Open a screenshot to locate OCR matches. Command-Shift-F focuses the first result.", "搜索 OCR、文件名、标题、备注和标签。空格或 AND 表示同时匹配，OR 分隔备选组合，如「字体 AND 缺少 OR 错误」。卡片高亮命中内容。打开截图可定位 OCR 命中词。按 Command-Shift-F 聚焦首个结果。", "搜尋 OCR、檔名、標題、備註和標籤。空格或 AND 表示同時符合，OR 分隔替代組合，例如「字型 AND 缺少 OR 錯誤」。卡片醒目標示符合內容。開啟截圖可定位 OCR 符合詞語。按 Command-Shift-F 聚焦第一個結果。";
     HistoryKeyboardHelp => "Use the arrow keys to browse, Space to select and Return to open. Command-F searches.", "方向键浏览，空格键选择，回车键打开，Command-F 搜索。", "方向鍵瀏覽，空白鍵選取，Return 鍵開啟，Command-F 搜尋。";
     HistoryItemAction => "{0}, {1}", "{0}，{1}", "{0}，{1}";
     HistoryItemSelected => "{0}, {1}, selected", "{0}，{1}，已选择", "{0}，{1}，已選取";
@@ -1009,6 +1014,20 @@ messages! {
     HistoryAnnotateHelp => "Open one capture with a preset or preview a template for all checked screenshots and documents.", "用预设打开单项，或为全部勾选的截图和文档预览并套用模板。", "以預設開啟單一項目，或為所有勾選的截圖和文件預覽並套用範本。";
     HistoryAnnotateOne => "Check one or more screenshots or documents to use a template.", "请先勾选要套用模板的截图或文档。", "請先勾選要套用範本的截圖或文件。";
     HistoryBatchTemplates => "Apply Template to Checked Items…", "批量套用标注模板…", "批次套用標註範本…";
+    HistoryBatchUndo => "Undo Last Template Batch…", "撤销上次批量套用…", "復原上次批次套用…";
+    HistoryBatchUndoNone => "No template batch to undo in this session.", "本次运行暂无可撤销的模板批次。", "本次執行尚無可復原的範本批次。";
+    HistoryBatchUndoConfirm => "Restore All Styles", "恢复全部样式", "還原全部樣式";
+    HistoryBatchUndoHelp => "Restore the previous styles for every item changed in the last batch. If any item conflicts, all styles stay as they are.", "恢复上次批量更改的每一项原有的样式。若有任何冲突，所有样式均保持现状。", "還原上次批次變更的每個項目原有的樣式。若有任何衝突，所有樣式均維持現狀。";
+    HistoryBatchUndoBlocked => "Undo paused by another item’s conflict", "其他项目有冲突，整批未撤销", "其他項目有衝突，整批未復原";
+    HistoryBatchRestored => "Restored", "已恢复", "已還原";
+    HistoryBatchUndoSummary => "Restored · {0}   Not restored · {1}", "已恢复 {0} 项 · 未恢复 {1} 项", "已還原 {0} 項 · 未還原 {1} 項";
+    HistoryBatchReview => "Preview Each Item…", "逐张预览…", "逐張預覽…";
+    HistoryBatchRange => "Template preview · {0}–{1} of {2}", "模板预览 · 第 {0}–{1} 项，共 {2} 项", "範本預覽 · 第 {0}–{1} 項，共 {2} 項";
+    HistoryBatchReviewHelp => "Check the next-mark style for each capture. Skipped items keep their current style. Applying the batch leaves images and existing marks intact.", "请核对每张截图的下一笔样式。跳过的项目保留原样式，套用后原图与已有标注保持不变。", "請核對每張截圖的下一筆樣式。略過的項目保留原樣式，套用後原圖與現有標註維持不變。";
+    HistoryBatchBefore => "Current · {0}", "当前 · {0}", "目前 · {0}";
+    HistoryBatchAfter => "New · {0}", "更改后 · {0}", "變更後 · {0}";
+    HistoryBatchNoStyle => "No assigned template", "未套用模板", "未套用範本";
+    HistoryBatchDecode => "Couldn’t preview this image", "无法预览此图片", "無法預覽此圖片";
     HistoryPersonalStyle => "Personal template", "个人模板", "個人範本";
     HistoryBatchClear => "Remove the assigned template", "移除已套用的模板", "移除已套用的範本";
     HistoryBatchApply => "Apply to Checked Items", "套用到勾选项", "套用至勾選項目";
@@ -1786,6 +1805,11 @@ mod tests {
         // against the calling dialogs as well as against one another.
         for (key, count) in [
             (Msg::TemplateConflict, 1),
+            (Msg::HistoryHitCount, 2),
+            (Msg::HistoryBatchRange, 3),
+            (Msg::HistoryBatchBefore, 1),
+            (Msg::HistoryBatchAfter, 1),
+            (Msg::HistoryBatchUndoSummary, 2),
             (Msg::LayersRange, 3),
             (Msg::GridValue, 1),
             (Msg::GridHelp, 1),

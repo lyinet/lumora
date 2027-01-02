@@ -799,6 +799,18 @@ impl HistorySearch {
         self.terms.snippet(item, self.filters.text_only)
     }
 
+    /// Resolve the live query at activation, including when a changed query
+    /// kept exactly the same grid tiles. Never stat or decode on this path.
+    pub fn ocr_request(&self, path: &std::path::Path) -> Option<super::ocr_hits::Request> {
+        if self.terms.is_empty() {
+            return None;
+        }
+        let item = self.iter().find(|row| row.path == path && row.kind == ItemKind::Screenshot)?;
+        let text = indexed_text(item)?;
+        let terms = self.terms.matched_terms(item, self.filters.text_only);
+        super::ocr_hits::Request::new(item, text, terms)
+    }
+
     pub fn has_query(&self) -> bool {
         self.filters.text_only || !self.terms.is_empty()
     }

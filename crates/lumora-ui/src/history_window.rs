@@ -26,6 +26,7 @@ pub mod long_image;
 pub mod mask;
 pub mod notes;
 pub mod ocr_entities;
+pub mod ocr_hits;
 pub mod ocr_replace;
 pub mod ocr_review;
 pub mod ocr_table;
@@ -383,7 +384,18 @@ fn kind_symbol(kind: ItemKind) -> &'static str {
 
 impl State {
     fn emit(&self, action: HistoryAction) {
-        (self.sink)(UiEvent::History(action));
+        (self.sink)(UiEvent::History(self.resolve_open(action)));
+    }
+
+    // Thumbnails, the open button and Return all arrive here. Resolve the
+    // live query, not the one active when a reusable tile was first drawn.
+    fn resolve_open(&self, action: HistoryAction) -> HistoryAction {
+        if let HistoryAction::Reopen(path) = &action {
+            if let Some(request) = self.search.borrow().ocr_request(path) {
+                return HistoryAction::LocateOcr(Box::new(request));
+            }
+        }
+        action
     }
 
     fn selected_paths(&self) -> Vec<PathBuf> {
@@ -995,6 +1007,7 @@ impl State {
             self.preset_menu.addItemWithTitle(&NSString::from_str(tr(label)));
         }
         self.preset_menu.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryBatchTemplates)));
+        self.preset_menu.addItemWithTitle(&NSString::from_str(tr(Msg::HistoryBatchUndo)));
         self.preset_menu.selectItemAtIndex(0);
     }
 
@@ -1023,6 +1036,9 @@ impl State {
         }
         let presets = AnnotationTemplate::presets();
         let slot = index as usize - 1;
+        if slot == presets.len() + 1 {
+            return self.emit(HistoryAction::UndoTemplates);
+        }
         if slot > presets.len() {
             return;
         }

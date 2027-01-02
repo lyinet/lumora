@@ -213,6 +213,7 @@ fn history_archive_stale_template_batch_skips_only_the_moved_capture() {
 
         PICK.set(Some(1));
         app.dispatch_preset(pending);
+        deliver_template_page(&app);
         finish_work();
         deliver(&app, 0);
         let index = HistoryIndex::load(&app.index_path).unwrap();
@@ -230,6 +231,7 @@ fn history_archive_stale_template_batch_skips_only_the_moved_capture() {
         s.select_all(true);
         PICK.set(Some(2));
         app.dispatch_preset(click_preset(&s, 4));
+        deliver_template_page(&app);
         finish_work();
         deliver(&app, 0);
         let index = HistoryIndex::load(&app.index_path).unwrap();
@@ -245,6 +247,7 @@ fn history_archive_stale_template_batch_skips_only_the_moved_capture() {
         let revision = app.history.borrow().snapshot_revision;
         PICK.set(Some(3));
         app.dispatch_preset(clear);
+        deliver_template_page(&app);
         finish_work();
         deliver(&app, 0);
         assert_eq!(RESULT.with(|v| v.take().unwrap().0), trf(Msg::HistoryBatchSummary, &[&0, &0, &1]));

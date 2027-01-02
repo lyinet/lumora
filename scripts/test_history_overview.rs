@@ -264,8 +264,15 @@ impl State {
         self.sync_snippets(&self.search.borrow());
     }
     fn emit(&self, action: HistoryAction) {
+        let action = self.resolve_open(action);
         match action {
-            HistoryAction::AnnotateWith(..) | HistoryAction::AnnotationHint(_) | HistoryAction::ApplyTemplates(..) => {
+            HistoryAction::Reopen(..) | HistoryAction::LocateOcr(_) => {
+                self.preset_event.replace(Some(action));
+            }
+            HistoryAction::AnnotateWith(..)
+            | HistoryAction::AnnotationHint(_)
+            | HistoryAction::ApplyTemplates(..)
+            | HistoryAction::UndoTemplates => {
                 self.preset_event.replace(Some(action));
             }
             HistoryAction::CopyOverview(counts, lang) => {
@@ -1427,6 +1434,8 @@ struct History {
     cleanup_running: bool,
     last_rename: Option<history::RenameUndo>,
     last_ocr_replace: Option<Arc<history::ocr_replace::ReplacePlan>>,
+    last_templates: Option<history::annotation::TemplatePlan>,
+    reviewing_templates: bool,
     integrity_running: bool,
     palette_running: bool,
     long_image_running: bool,
@@ -1440,6 +1449,7 @@ struct History {
     window: Option<HistoryWindow>,
     copy_request: u64,
     ocr_export_request: u64,
+    ocr_open_request: u64,
     pending_ocr_export: Option<u64>,
     generation: Arc<AtomicU64>,
     ocr_running: bool,
@@ -1513,6 +1523,7 @@ mod lumora_ui {
         pub use super::super::mock_notes as notes;
         pub use super::super::mock_statistics as statistics;
         pub use super::super::ocr_entities;
+        pub use super::super::ocr_hits;
         pub use super::super::ocr_replace;
         pub use super::super::ocr_review;
         pub use super::super::ocr_table;
@@ -1575,6 +1586,11 @@ thread_local! {
     static RECOGNIZED: RefCell<Option<String>> = RefCell::new(None);
 }
 mod lumora_capture {
+    pub mod image {
+        pub fn pixel_size(_: &()) -> (usize, usize) {
+            (1200, 900)
+        }
+    }
     pub mod ocr {
         pub fn recognize_boxes_sync(_: &()) -> Result<Vec<lumora_core::ocr::TextBox>, ()> {
             super::super::ocr_table::BOXES.take().ok_or(())

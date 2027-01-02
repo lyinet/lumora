@@ -264,12 +264,14 @@ pub enum HistoryAction {
     /// Reopen in the editor (its `.lumora` when there is one); recordings
     /// open in the default player.
     Reopen(std::path::PathBuf),
+    LocateOcr(Box<lumora_core::history::ocr_hits::Request>),
     /// One explicitly checked capture, independent of the user's default style.
     AnnotateWith(std::path::PathBuf, lumora_core::annotate::template::AnnotationTemplate),
     ApplyTemplates(
         lumora_core::history::annotation::CheckedAnnotations,
         Option<lumora_core::annotate::AnnotationTemplate>,
     ),
+    UndoTemplates,
     AnnotationHint(lumora_core::i18n::Msg),
     RenameScreenshots(lumora_core::history::RenamePlan),
     RenameHint(lumora_core::i18n::Msg),

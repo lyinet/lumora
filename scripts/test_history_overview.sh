@@ -72,6 +72,8 @@ fi
 sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn edit(/,/^}/d' \
     crates/lumora-ui/src/history_window/ocr_review.rs >"$out/ocr_review_dialog.rs"
 cp scripts/test_history_ocr_entities.rs "$out/ocr_entities_tests.rs"
+cp scripts/test_history_ocr_hits.rs "$out/ocr_hits_tests.rs"
+sed -n '/^fn counter(/,/^}/p; /^fn focus(/,/^}/p' crates/lumora-ui/src/history_window/ocr_hits.rs | sed 's/^fn focus(/pub(super) fn focus(/' >"$out/ocr_hits_geometry.rs"
 cp scripts/test_history_ocr_table.rs "$out/ocr_table_tests.rs"
 cp scripts/test_history_ocr_translation.rs "$out/ocr_translation_tests.rs"
 sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/ocr_translation.rs >"$out/ocr_translation_dialog.rs"
@@ -154,6 +156,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'include!("ocr_review_tests.rs");'
     echo 'include!("ocr_entities_tests.rs");'
     echo 'include!("ocr_table_tests.rs");'
+    echo 'include!("ocr_hits_tests.rs");'
     echo 'include!("ocr_translation_tests.rs");'
     echo 'mod ocr_translation_flow { use super::lumora_capture;'
     sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/ocr_translation.rs
@@ -188,9 +191,12 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo '} impl App {'
     methods apps/lumora/src/editor_flow.rs export_templates is_local_template_file import_templates
     echo '}}'
+    echo 'mod editor { use super::{Tool, Msg};'
+    sed -n '/^pub(crate) fn tool_tip(/,/^}/p' crates/lumora-ui/src/editor/toolbar.rs
+    echo '}'
     echo 'include!("presets.rs");'
-    echo 'mod batch_labels { use super::*; use lumora_core::annotate::template::TemplateLibrary; use history::annotation::{CheckedAnnotations, Outcome, Report};'
-    sed -n '/^fn choices(/,/^}/p; /^fn preview(/,/^}/p; /^fn summary(/,/^}/p' crates/lumora-ui/src/history_window/batch_templates.rs | sed 's/^fn /pub(super) fn /'
+    echo 'mod batch_labels { use super::*; use lumora_core::annotate::template::TemplateLibrary; use history::annotation::{Change, CheckedAnnotations, Outcome, Report};'
+    sed -n '/^fn choices(/,/^}/p; /^fn preview(/,/^}/p; /^pub enum Choice /,/^}/p; /^fn outcome_label(/,/^}/p; /^fn style_label(/,/^}/p; /^fn change_lines(/,/^}/p; /^fn summary(/,/^}/p' crates/lumora-ui/src/history_window/batch_templates.rs | sed 's/^fn /pub(super) fn /'
     echo '}'
     echo 'impl MockEditorWindow {'
     methods crates/lumora-ui/src/editor/mod.rs apply_history_template
@@ -211,7 +217,8 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     methods "$saved" saved_filter_action
     methods "$window" configure_time_range configure_sort update_sort sync_reset_controls
     methods "$window" update_status update_tag_status update_ocr_length sync_status
-    methods "$window" copy_text_action copy_visible_text
+    methods "$window" copy_text_action copy_visible_text resolve_open
+    methods crates/lumora-ui/src/history_window/keyboard.rs item_action
     methods "$window" configure_presets annotation_target annotate_with_preset
     methods "$window" sync_checks
     methods "$window" update_result_status show_all_captures sync_filters sync_filter_checkboxes update_text_filter sync_snippets update_query
@@ -249,7 +256,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'fn dispatch_preset(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::Reopen(/,/^            HistoryAction::AnnotationHint(/p' "$flow"
     echo '_ => panic!("unexpected preset action"), } }'
-    methods "$flow" history_reopen history_check_exists history_apply_templates
+    methods "$flow" history_reopen history_locate_ocr history_check_exists history_apply_templates history_template_page history_commit_templates
     methods apps/lumora/src/editor_flow.rs open_editor_with_template
     echo 'fn dispatch_checked_export(&self, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::ExportSelectedCsv(/,/^            HistoryAction::DeleteMany(paths)/ { /^            HistoryAction::DeleteMany(paths)/!p; }' "$flow"

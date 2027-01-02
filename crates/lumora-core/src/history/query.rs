@@ -64,17 +64,12 @@ impl Query {
         .then_some(&new[common..])
     }
 
+    pub(super) fn matched_terms<'a>(&'a self, item: &HistoryItem, text_only: bool) -> Vec<&'a str> {
+        self.groups.iter().filter(|group| matches_group(item, group, text_only)).flatten().map(String::as_str).collect()
+    }
+
     pub(super) fn snippet(&self, item: &HistoryItem, text_only: bool) -> Option<SearchSnippet> {
-        if self.is_empty() {
-            return None;
-        }
-        let terms: Vec<_> = self
-            .groups
-            .iter()
-            .filter(|group| matches_group(item, group, text_only))
-            .flatten()
-            .map(String::as_str)
-            .collect();
+        let terms = self.matched_terms(item, text_only);
         if terms.is_empty() {
             return None;
         }

@@ -8,6 +8,10 @@ Open Capture History with **⌥⇧H**. The first thumbnail gets a thicker focus 
 
 Use spaces or `AND` to require every keyword. Separate alternatives with `OR`. For example, `font AND missing OR error` finds items containing both “font” and “missing”, or items containing “error”. Each word can match a file name, captured window title, custom title, note, tag or any part of the indexed OCR text. Operators are case-insensitive and need spaces on both sides. Cards highlight the matching context, preferring OCR. Hover over a clipped snippet to read it.
 
+**OCR search matches**  Click a screenshot thumbnail or focus it and press **Return**. The view scrolls to the first match. **Previous Match** and **Next Match** follow reading order and wrap at either end. **Match 3/12** means the third match in this screenshot. Choose **Open in Editor** to edit the capture, or close the view to return to the results.
+
+Lumora estimates word positions from text boxes recognized on this Mac. Highlights leave the image and OCR index untouched. A metadata-only result opens normally. If coordinates are unavailable or the new reading disagrees with the saved text, Lumora opens the whole capture in the editor.
+
 **Text only** limits the expression to recognized text. Leave the query blank in this mode to see all images with text. Counts cover all filtered pages. Clearing the search keeps other filters. Results update as background OCR finishes.
 
 Click **Copy Text** below a screenshot or a standalone document to copy plain text with line breaks. If the text is missing or may be truncated, Lumora recognizes the saved image again. History keeps up to 20,000 characters per item in the local `history.json` index. Recordings have no Copy Text action.
@@ -19,6 +23,10 @@ Click **Copy Text** below a screenshot or a standalone document to copy plain te
 - **Snap Checked** moves one or more layers to the nearest grid points. It works with automatic snapping off. Close the list with **Done** and press **⌘Z** once to undo the last arrangement.
 
 Each editor starts with **Grid Snap Off**. Click it to switch to **Grid Snap On ✓**. Set **Spacing…** to 1–512 document points (default 8). The grid starts at the top left of the uncropped image. Drawing and dragging snap to it. Freehand samples, cropping, alignment and distribution keep their exact coordinates. Changing the grid settings leaves existing layers in place.
+
+**Batch annotation templates**  Press **Space** to check screenshots across pages. Choose **Annotate with… → Apply Template to Checked Items…** and pick a saved template. Choose **Preview Each Item…** to compare the next-mark style for up to eight thumbnails per page. Choose **Apply to Checked Items** on the last page or cancel without saving. The report lists skipped files and reasons. Existing marks and original files stay intact.
+
+Choose **Annotate with… → Undo Last Template Batch… → Restore All Styles** to undo the most recent batch that changed styles in this session. This also works for template removal and requires no selection. A conflict prevents the entire restore.
 
 **Batch watermark**  Press **Space** to check up to 64 PNG screenshots across pages. Choose **Organize… → Batch Watermark…**. Enter up to 120 characters on one line. Choose a position in the 3 × 3 grid, opacity (1–100%), font size (6–256 px) and margin (0–4096 px). **Preview and Review** shows the first match and the full list. **Edit Watermark** returns to settings. **Create Copies…** opens the folder picker. Confirm to add new PNGs to History. Check each row for the new filename or a failure reason. Originals stay intact.
 
@@ -72,7 +80,7 @@ For a table, check one screenshot with **Space**, then choose **Organize… → 
 | ↑ / ↓ | Move by row. Down reaches the last item in a short final row |
 | Home / End | First / last loaded result |
 | Space | Toggle selection without opening |
-| Return / keypad Enter | Open in the editor or play a recording |
+| Return / keypad Enter | Show OCR matches when available, open in the editor or play a recording |
 | ⌘A / ⌘⇧A | Select / deselect all matches, including unloaded pages |
 | ⌘C / ⌘R | Copy the focused capture / show it in Finder |
 | ⌘⇧C | Copy text from the focused image |
@@ -88,6 +96,10 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 用空格或 `AND` 要求同时匹配，用 `OR` 分隔备选组合。例如 `字体 AND 缺少 OR 错误` 可以找到同时包含「字体」与「缺少」的项目，或含「错误」的项目。每个关键词可匹配文件名、截图时记录的窗口标题、自定义标题、备注、标签或 OCR 全文。运算符不区分大小写，两侧需留空格。卡片优先显示 OCR 上下文并高亮命中词，悬停可查看被截短的片段。
 
+**OCR 搜索命中**  点击截图缩略图，或聚焦后按**回车键**。视图会滚动到第一个命中词。点击**上一条**或**下一条**按阅读顺序跳转，首尾循环。**命中 3/12** 表示当前截图共 12 处命中，正在查看第 3 处。选择**在编辑器中打开**可继续编辑，关闭预览则返回搜索结果。
+
+Lumora 根据本机识别的文字框估算词语位置。高亮不会写入原图或 OCR 索引。仅文件名、标签等元数据命中时直接打开。没有可用坐标或重新识别的文字与索引不一致时，在编辑器中打开整张截图。
+
 勾选**只搜文字**后，组合查询仅匹配识别文字。此时留空可查看所有有文字的图片。计数包含筛选后的所有页面。清空搜索会保留其他筛选。后台 OCR 完成后，结果会随之更新。
 
 点按截图或独立文档下方的**复制文字**，可复制保留换行的纯文本。若缺少识别结果或文字可能被截断，Lumora 会重新识别已保存的图像。本地 `history.json` 索引每项最多保存 20,000 个字符。录屏不提供复制文字操作。
@@ -99,6 +111,10 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 - **勾选项吸附到网格**将一层或多层移到最近的网格点，关闭自动吸附后仍可使用。点**完成**关闭列表，按一次 **⌘Z** 可撤销上一次排列。
 
 每个编辑器初始显示**网格吸附已关闭**，点击切换到**网格吸附已开启 ✓**。点**设置间距…**可选 1–512 个文档点，默认 8 点。绘制与拖动以未裁剪图像左上角为网格原点。自由笔画采样、裁剪、对齐和分布均保留精确坐标。修改网格设置不会移动已有图层。
+
+**批量标注模板**  用**空格**跨页勾选截图。选择**使用预设标注… → 批量套用标注模板…**，选好已保存的模板后点击**逐张预览…**。每页最多 8 张缩略图，可逐项核对下一笔样式。在最后一页点击**套用到勾选项**，或取消不保存。报告列出跳过项及原因。已有标注与原图保持不变。
+
+选择**使用预设标注… → 撤销上次批量套用… → 恢复全部样式**，可撤销本次运行中最近一次实际更改样式的批次，包括批量移除。无需重新勾选。任何冲突都会阻止整批恢复。
 
 **批量水印**  用**空格**跨页勾选最多 64 张 PNG 截图，选择**批量整理… → 批量水印…**。输入不超过 120 个字符的单行文字，选定九宫格位置，设置不透明度（1–100%）、字号（6–256 像素）和边距（0–4096 像素）。点**预览并核对清单**查看首张命中截图和完整清单。点**修改水印**返回调整。点**生成副本…**并确认目标文件夹后，新 PNG 会加入历史库。原图保持不变，逐项查看新文件名或失败原因。
 
@@ -152,7 +168,7 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 | ↑ / ↓ | 按行移动。末行不足一行时，向下可到最后一项 |
 | Home / End | 转到已加载结果的首项或末项 |
 | 空格键 | 切换勾选状态，保持项目关闭 |
-| 回车键 / 小键盘 Enter | 在编辑器中打开或播放录屏 |
+| 回车键 / 小键盘 Enter | 查看可定位的 OCR 命中词、在编辑器中打开或播放录屏 |
 | ⌘A / ⌘⇧A | 全选或取消全选所有匹配项，包含未加载页面 |
 | ⌘C / ⌘R | 复制焦点所在的项目或在访达中显示 |
 | ⌘⇧C | 复制焦点所在图像的文字 |
@@ -166,6 +182,10 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 
 按 **⌥⇧H** 開啟截圖歷史。第一批結果載入時，第一張縮圖的焦點框會加粗。若已聚焦其他控制項，焦點會留在原處。按 **⌘F** 選取搜尋文字，按 **⌘⇧F** 移至第一個結果。輸入法正在組字時，請先完成輸入。
 
+**OCR 搜尋結果**  按一下截圖縮圖，或將焦點移到縮圖後按 **Return**。畫面會捲動至第一個符合的詞語。按**上一筆**或**下一筆**依閱讀順序跳轉，首尾循環。**符合項目 3/12** 表示這張截圖共有 12 筆，目前顯示第 3 筆。選擇**在編輯器中開啟**可繼續編輯，關閉預覽則返回搜尋結果。
+
+Lumora 根據本機辨識的文字框估算詞語位置。醒目標示不會寫入原圖或 OCR 索引。僅檔名、標籤等中繼資料符合時直接開啟。沒有可用座標或重新辨識的文字與索引不一致時，會在編輯器中開啟整張截圖。
+
 以空格分隔關鍵字，每個詞可比對檔名、截圖時記錄的視窗標題、自訂標題、備註、標籤或 OCR 全文。清空搜尋會保留其他篩選。勾選**僅搜尋文字**後，所有關鍵字都須在辨識文字中出現。搜尋欄留空可列出有文字的影像。切換此選項會清除選取，背景辨識完成後會自動顯示新符合的項目。
 
 按一下截圖或獨立文件下方的**複製文字**，即可複製保留換行的純文字。若缺少辨識結果或文字可能遭到截斷，Lumora 會重新辨識已儲存的影像。本機 `history.json` 索引每個項目最多儲存 20,000 個字元。錄影不提供複製文字操作。
@@ -177,6 +197,10 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 - **勾選項吸附至格線**將一層或多層移到最近的格線交點，關閉自動吸附後仍可使用。按**完成**關閉清單，按一次 **⌘Z** 可復原上一次排列。
 
 每個編輯器起初顯示**格線吸附已關閉**，按一下切換到**格線吸附已開啟 ✓**。按**設定間距…**可選 1–512 個文件點，預設 8 點。繪製與拖曳以未裁剪圖片左上角為格線原點。自由筆畫取樣、裁剪、對齊與分佈均保留精確座標。修改格線設定不會移動現有圖層。
+
+**批次標註範本**  用**空白鍵**跨頁勾選截圖。選擇**使用預設標註… → 批次套用標註範本…**，選好已儲存的範本後按**逐張預覽…**。每頁最多 8 張縮圖，可逐項核對下一筆樣式。在最後一頁按**套用至勾選項目**，或取消不儲存。報告列出略過項目及原因。現有標註與原圖維持不變。
+
+選擇**使用預設標註… → 復原上次批次套用… → 還原全部樣式**，即可復原本次執行中最近一次實際變更樣式的批次，包括批次移除。無須重新勾選。任何衝突都會阻止整批還原。
 
 **批次浮水印**  用**空白鍵**跨頁勾選最多 64 張 PNG 截圖，選擇**批次整理… → 批次浮水印…**。輸入不超過 120 個字元的單行文字，選定九宮格位置，設定不透明度（1–100%）、字級（6–256 像素）與邊距（0–4096 像素）。按**預覽並核對清單**查看首張符合的截圖與完整清單。按**編輯浮水印**返回調整。按**建立副本…**並確認目的檔案夾後，新 PNG 會加入歷史庫。原圖保持不變，可逐項查看新檔名或失敗原因。
 
@@ -230,7 +254,7 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 | ↑ / ↓ | 逐列移動。最後一列未滿時，向下可到最後一項 |
 | Home / End | 移至已載入結果的第一項或最後一項 |
 | 空白鍵 | 切換勾選狀態，維持項目關閉 |
-| Return / 數字鍵盤 Enter | 在編輯器中開啟或播放錄影 |
+| Return / 數字鍵盤 Enter | 查看可定位的 OCR 搜尋結果、在編輯器中開啟或播放錄影 |
 | ⌘A / ⌘⇧A | 全選或取消全選所有符合項目，包含未載入頁面 |
 | ⌘C / ⌘R | 複製焦點所在的項目或在 Finder 中顯示 |
 | ⌘⇧C | 複製焦點所在影像的文字 |

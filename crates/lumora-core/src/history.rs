@@ -51,6 +51,7 @@ pub mod rename;
 pub use rename::{RenameEntry, RenameError, RenamePlan, RenameUndo};
 mod markdown;
 pub mod ocr_entities;
+pub mod ocr_hits;
 pub mod ocr_replace;
 pub mod ocr_review;
 pub mod ocr_table;

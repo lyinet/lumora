@@ -116,7 +116,7 @@ fn as_view<T: AsRef<NSView> + ?Sized>(v: &T) -> Retained<NSView> {
 
 pub type ToolbarHandler = Rc<dyn Fn(ToolbarAction)>;
 
-pub(super) fn tool_tip(t: Tool) -> Msg {
+pub(crate) fn tool_tip(t: Tool) -> Msg {
     match t {
         Tool::Select => Msg::ToolSelect,
         Tool::Arrow => Msg::ToolArrow,

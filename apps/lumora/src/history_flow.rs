@@ -191,6 +191,8 @@ pub struct HistoryState {
     /// Closing the window invalidates feedback, but the pending write still
     /// owns its slot until the main queue receives its completion.
     ocr_export_request: u64,
+    /// A later open must supersede an unfinished OCR location request.
+    ocr_open_request: u64,
     pending_ocr_export: Option<u64>,
     refresh_running: bool,
     refresh_again: bool,
@@ -203,6 +205,8 @@ pub struct HistoryState {
     last_rename: Option<history::RenameUndo>,
     /// A confirmed OCR batch has its own undo slot, independent of file renames.
     last_ocr_replace: Option<Arc<history::ocr_replace::ReplacePlan>>,
+    last_templates: Option<history::annotation::TemplatePlan>,
+    reviewing_templates: bool,
     integrity_running: bool,
     palette_running: bool,
     long_image_running: bool,
@@ -700,8 +704,10 @@ impl App {
             }
             HistoryAction::NeedThumbnails(reqs) => self.history_thumbnails(reqs),
             HistoryAction::Reopen(path) => self.history_reopen(&path, None),
+            HistoryAction::LocateOcr(request) => self.history_locate_ocr(*request),
             HistoryAction::AnnotateWith(path, template) => self.history_reopen(&path, Some(template)),
-            HistoryAction::ApplyTemplates(targets, initial) => self.history_apply_templates(targets, initial),
+            HistoryAction::ApplyTemplates(targets, initial) => self.history_apply_templates(Some((targets, initial))),
+            HistoryAction::UndoTemplates => self.history_apply_templates(None),
             HistoryAction::AnnotationHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::RenameScreenshots(plan) => self.history_rename_screenshots(plan),
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
@@ -1549,61 +1555,127 @@ impl App {
 
     fn history_apply_templates(
         self: &Rc<Self>,
-        targets: history::annotation::CheckedAnnotations,
-        initial: Option<AnnotationTemplate>,
+        selection: Option<(history::annotation::CheckedAnnotations, Option<AnnotationTemplate>)>,
     ) {
         use lumora_core::annotate::template::{TemplateLibrary, TEMPLATE_FILE};
         use lumora_ui::history_window::batch_templates;
-        if targets.eligible() == 0 {
-            let reason = if targets.is_empty() { Msg::HistoryAnnotateOne } else { Msg::HistoryAnnotateRecording };
-            self.notify(Notice::Warning(reason), None);
-            return;
-        }
         let generation = {
-            let h = self.history.borrow();
+            let mut h = self.history.borrow_mut();
             if h.window.is_none() {
                 return;
             }
-            if h.pending_preferences != 0 {
+            if h.reviewing_templates
+                || h.pending_preferences != 0
+                || h.refresh_running
+                || h.cleanup_running
+                || h.integrity_running
+            {
                 drop(h);
                 self.notify(Notice::Warning(Msg::HistoryBatchPending), None);
                 return;
             }
+            h.reviewing_templates = true;
             h.generation.load(Ordering::SeqCst)
         };
-        let library = self
-            .settings_path
-            .as_ref()
-            .map(|path| TemplateLibrary::load(&path.with_file_name(TEMPLATE_FILE), tr(Msg::TemplateMine)))
-            .transpose();
-        let library = match library {
-            Ok(saved) => saved.unwrap_or_default(),
-            Err(_) => {
-                self.notify(Notice::Warning(Msg::HistoryBatchLibraryFailed), None);
-                TemplateLibrary::default()
+        let plan = if let Some((targets, initial)) = selection {
+            if targets.eligible() == 0 {
+                self.history.borrow_mut().reviewing_templates = false;
+                let reason = if targets.is_empty() { Msg::HistoryAnnotateOne } else { Msg::HistoryAnnotateRecording };
+                return self.notify(Notice::Warning(reason), None);
             }
+            let library = self
+                .settings_path
+                .as_ref()
+                .map(|path| TemplateLibrary::load(&path.with_file_name(TEMPLATE_FILE), tr(Msg::TemplateMine)))
+                .transpose();
+            let library = match library {
+                Ok(saved) => saved.unwrap_or_default(),
+                Err(_) => {
+                    self.notify(Notice::Warning(Msg::HistoryBatchLibraryFailed), None);
+                    TemplateLibrary::default()
+                }
+            };
+            let Some(style) = batch_templates::choose(self.mtm, &targets, initial, &library) else {
+                self.history.borrow_mut().reviewing_templates = false;
+                return;
+            };
+            targets.plan(style)
+        } else {
+            let previous = self.history.borrow().last_templates.clone();
+            let Some(previous) = previous else {
+                self.history.borrow_mut().reviewing_templates = false;
+                return self.notify(Notice::Warning(Msg::HistoryBatchUndoNone), None);
+            };
+            previous
         };
-        let Some(style) = batch_templates::choose(self.mtm, &targets, initial, &library) else { return };
-        let shared = {
+        self.history_template_page(generation, plan, 0);
+    }
+
+    /// Like duplicate review, decode one bounded page away from the main queue.
+    fn history_template_page(
+        self: &Rc<Self>,
+        generation: u64,
+        mut plan: history::annotation::TemplatePlan,
+        start: usize,
+    ) {
+        use history::annotation::TemplatePlan;
+        use lumora_ui::history_window::batch_templates::{review, Choice};
+        let live = self.history.borrow().generation.clone();
+        user_initiated().exec_async(move || {
+            let decoder = Thumbnailer::new(272);
+            let images = plan.review_page(start, |path, kind| {
+                if live.load(Ordering::SeqCst) != generation {
+                    return None;
+                }
+                make_thumbnail(&ThumbRequest { path: path.to_owned(), kind, key: String::new() }, &decoder)
+            });
+            on_main(move |app| {
+                if live.load(Ordering::SeqCst) != generation || !app.history_open() {
+                    app.history.borrow_mut().reviewing_templates = false;
+                    return;
+                }
+                let choice = review(app.mtm, &plan, start, &images);
+                if live.load(Ordering::SeqCst) == generation && app.history_open() {
+                    match choice {
+                        Choice::Previous if start >= TemplatePlan::PAGE => {
+                            return app.history_template_page(generation, plan, start - TemplatePlan::PAGE)
+                        }
+                        Choice::Next if start + images.len() < plan.changes().len() => {
+                            return app.history_template_page(generation, plan, start + images.len())
+                        }
+                        Choice::Confirm if start + images.len() == plan.changes().len() => {
+                            return app.history_commit_templates(generation, plan)
+                        }
+                        _ => {}
+                    }
+                }
+                app.history.borrow_mut().reviewing_templates = false;
+            });
+        });
+    }
+
+    fn history_commit_templates(self: &Rc<Self>, generation: u64, plan: history::annotation::TemplatePlan) {
+        use lumora_ui::history_window::batch_templates;
+        let (shared, live) = {
             let mut h = self.history.borrow_mut();
-            if h.window.is_none() || h.generation.load(Ordering::SeqCst) != generation {
-                return;
-            }
-            if h.pending_preferences != 0 {
+            h.reviewing_templates = false;
+            if h.pending_preferences != 0 || h.refresh_running || h.cleanup_running || h.integrity_running {
                 drop(h);
-                self.notify(Notice::Warning(Msg::HistoryBatchPending), None);
-                return;
+                return self.notify(Notice::Warning(Msg::HistoryBatchPending), None);
             }
             h.pending_preferences += 1;
-            h.index.clone()
+            (h.index.clone(), h.generation.clone())
         };
         let path = self.history_index_path();
         preference_queue().exec_async(move || {
-            let (report, snapshot) = {
+            let (mut report, snapshot) = {
                 let mut state = shared.lock().unwrap_or_else(|p| p.into_inner());
                 let mut report = None;
                 let saved = state.save_preferences(|index| {
-                    let outcomes = targets.apply(index, &path, style);
+                    if live.load(Ordering::SeqCst) != generation {
+                        return Ok(0);
+                    }
+                    let outcomes = plan.apply(index, &path);
                     let changed = outcomes.count(history::annotation::Outcome::Applied);
                     report = Some(outcomes);
                     Ok(changed)
@@ -1617,6 +1689,8 @@ impl App {
             on_main(move |app| {
                 app.history.borrow_mut().pending_preferences -= 1;
                 if let Some(snapshot) = snapshot {
+                    // Cancellations, conflicts and no-ops keep the last usable undo.
+                    app.history.borrow_mut().last_templates = report.as_mut().and_then(|r| r.undo.take());
                     app.history_loaded(snapshot);
                 }
                 if !app.history_open() || app.history.borrow().generation.load(Ordering::SeqCst) != generation {
@@ -1631,7 +1705,49 @@ impl App {
         });
     }
 
+    fn history_locate_ocr(self: &Rc<Self>, request: history::ocr_hits::Request) {
+        let (generation, serial) = {
+            let mut h = self.history.borrow_mut();
+            if h.window.is_none() {
+                return;
+            }
+            h.ocr_open_request += 1;
+            (h.generation.load(Ordering::SeqCst), h.ocr_open_request)
+        };
+        user_initiated().exec_async(move || {
+            let item = request.source();
+            let preview = objc2::rc::autoreleasepool(|_| {
+                item.check_source().ok()?;
+                let image = full_image(&item.path, item.kind)?;
+                let boxes = lumora_capture::ocr::recognize_boxes_sync(&image).ok()?;
+                let (w, h) = lumora_capture::image::pixel_size(&image);
+                let hits = request.locate(&boxes, w, h)?;
+                Some((image, hits))
+            });
+            on_main(move |app| {
+                let item = request.source();
+                let current =
+                    || app.history.borrow().ocr_open_request == serial && app.history_ocr_current(generation, item);
+                if !current() {
+                    return;
+                }
+                if let Some((image, hits)) = preview {
+                    if let Err(reason) = item.check_source() {
+                        return app.notify(Notice::Warning(reason), None);
+                    }
+                    if !lumora_ui::history_window::ocr_hits::show(app.mtm, &image, hits) || !current() {
+                        return;
+                    }
+                }
+                // Missing coordinates, changed OCR text and Vision failures
+                // keep the standard whole-image / linked-document route.
+                app.history_reopen(&item.path, None);
+            });
+        });
+    }
+
     fn history_reopen(self: &Rc<Self>, path: &Path, template: Option<AnnotationTemplate>) {
+        self.history.borrow_mut().ocr_open_request += 1;
         if !self.history_check_exists(path) {
             return;
         }

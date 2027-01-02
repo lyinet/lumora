@@ -75,6 +75,7 @@ use crate::ai_sheet::{AiSheet, Phase, SheetEvent, SheetHandler};
 use self::layers::{LayerUpdate, Layers};
 use self::render::{annotation_font, build_layer, flatten, LayerContext, RedactionCache};
 pub use self::templates::TemplateAction;
+pub(crate) use self::toolbar::tool_tip;
 pub use self::toolbar::ToolbarAction;
 use self::toolbar::{Toolbar, ToolbarHandler};
 pub use self::versions::VersionReview;

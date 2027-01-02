@@ -32,7 +32,7 @@ methods() {
     sed -n '/^    AnnotationVersions {/p; /^    Save(Box<EditorImage>),/p' "$events"
     echo '}'
     echo 'mod toolbar { use super::*;'
-    sed -n '/^pub(super) fn tool_tip(/,/^}/p' "$ui/toolbar.rs"
+    sed -n '/^pub(crate) fn tool_tip(/,/^}/p' "$ui/toolbar.rs"
     echo '} mod layer_manager; #[allow(dead_code)] mod layers;'
     echo 'enum ToolbarAction { Versions, Layers }'
     echo 'fn click(app: &Rc<App>, this: &Rc<State>) { invoke(app, this, ToolbarAction::Versions) }'
