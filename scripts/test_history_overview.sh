@@ -32,8 +32,14 @@ sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/calendar.rs
 cp scripts/test_history_calendar.rs "$out/calendar_tests.rs"
 cp scripts/test_history_archive.rs "$out/archive_tests.rs"
 cp scripts/test_history_maintenance.rs "$out/maintenance_tests.rs"
+cp scripts/test_history_near.rs "$out/near_tests.rs"
+sed -n '/^pub enum Choice {/,/^}/p; /^fn suggestions(/,/^}/p; /^fn guidance(/,/^}/p' \
+    crates/lumora-ui/src/history_window/duplicates.rs >"$out/near_labels.rs"
 cp scripts/test_history_ocr_replace.rs "$out/ocr_replace_tests.rs"
 cp scripts/test_history_ocr_entities.rs "$out/ocr_entities_tests.rs"
+cp scripts/test_history_ocr_table.rs "$out/ocr_table_tests.rs"
+sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn edit(/,/^}/d' \
+    crates/lumora-ui/src/history_window/ocr_table.rs >"$out/ocr_table_dialog.rs"
 sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn choose(/,/^}/d' \
     crates/lumora-ui/src/history_window/ocr_entities.rs >"$out/ocr_entities_dialog.rs"
 sed '/^\/\/!/d; /^use objc2_app_kit/d; /^fn edit(/,/^}/d' \
@@ -91,8 +97,14 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     sed -n '/^fn content(/,/^}/p' crates/lumora-ui/src/history_window/statistics.rs
     echo 'include!("archive_tests.rs");'
     echo 'include!("maintenance_tests.rs");'
+    echo 'include!("near_tests.rs");'
+    echo 'mod near_flow {'
+    sed '/^\/\/!/d; s/^use lumora_ui::history_window::duplicates/use super::near_dialog/; s/^use lumora_capture::image::bgra_pixels/use super::near_mock::bgra_pixels/' \
+        apps/lumora/src/history_flow/duplicates.rs
+    echo '}'
     echo 'include!("ocr_replace_tests.rs");'
     echo 'include!("ocr_entities_tests.rs");'
+    echo 'include!("ocr_table_tests.rs");'
     echo 'mod ocr_entities_flow {'
     sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/ocr_entities.rs
     echo '}'
@@ -158,7 +170,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
         copy_favorite_list copy_ocr_markdown ocr_selection_action update_selection_summary update_selection_controls
     echo '}'
     echo 'impl HistoryWindow {'
-    methods "$window" relabel set_ocr_export_busy set_snapshot set_snapshot_with_tag_change try_patch_ocr
+    methods "$window" relabel set_ocr_export_busy set_snapshot set_snapshot_with_tag_change try_patch_ocr set_duplicate_busy
     echo '}'
     echo 'impl History {'
     methods "$flow" close_window begin_ocr_export finish_ocr_export
@@ -177,7 +189,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'fn dispatch_text(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::CopyText(/p' "$flow"
     echo '_ => panic!("unexpected single OCR action"), } }'
-    methods "$flow" history_item history_copy_text
+    methods "$flow" history_item history_copy_text history_table
     methods "$flow" history_copy_visible_text history_copy_plain_text
     methods apps/lumora/src/capture_flow.rs copy_recognition
     echo 'fn dispatch_preset(self: &Rc<Self>, action: HistoryAction) { match action {'

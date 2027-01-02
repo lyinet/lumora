@@ -967,6 +967,18 @@ messages! {
     HistoryAnnotateRecording => "Recordings can’t be annotated. Check a screenshot or document.", "录屏不支持标注，请勾选截图或文档。", "錄影無法標註，請勾選截圖或文件。";
     HistoryAnnotateBusy => "Finish the current edit before applying a preset.", "请先完成当前编辑，再应用标注预设。", "請先完成目前的編輯，再套用標註預設。";
     HistoryOrganize => "Organize…", "批量整理…", "批次整理…";
+    HistoryTable => "Extract OCR Table…", "提取 OCR 表格…", "擷取 OCR 表格…";
+    HistoryTableSelect => "Check one capture to extract a table.", "请只勾选一张截图来提取表格。", "請只勾選一張截圖來擷取表格。";
+    HistoryTableEmpty => "No table found. Look for at least two rows with aligned columns.", "未检测到表格。请选择至少有两行且列对齐的截图。", "未偵測到表格。請選擇至少有兩列且欄位對齊的截圖。";
+    HistoryTableLarge => "This table exceeds 1,024 cells. Capture a smaller area.", "表格超过 1,024 个单元格，请截取较小区域。", "表格超過 1,024 個儲存格，請擷取較小的範圍。";
+    HistoryTableTitle => "Review OCR table", "核对 OCR 表格", "核對 OCR 表格";
+    HistoryTableSummary => "{0} · {1} rows × {2} columns\nEdit cells for this copy only. Markdown uses the first row as the header.", "{0} · {1} 行 × {2} 列\n可逐格修正，仅影响本次复制。Markdown 将首行用作表头。", "{0} · {1} 列 × {2} 欄\n可逐格修正，僅影響本次複製。Markdown 會將第一列用作標題列。";
+    HistoryTableCell => "Row {0}, column {1}", "第 {0} 行，第 {1} 列", "第 {0} 列，第 {1} 欄";
+    HistoryTableFormat => "Copy format", "复制格式", "複製格式";
+    HistoryTableTsv => "TSV (spreadsheet)", "TSV（电子表格）", "TSV（試算表）";
+    HistoryTableMarkdown => "Markdown table", "Markdown 表格", "Markdown 表格";
+    HistoryTableCopy => "Copy Table", "复制表格", "複製表格";
+    HistoryTableCopied => "OCR table copied", "已复制 OCR 表格", "已複製 OCR 表格";
     HistoryEntities => "Extract OCR Entities…", "提取 OCR 实体…", "擷取 OCR 實體…";
     HistoryEntitiesTitle => "Review OCR entities", "核对 OCR 实体", "核對 OCR 實體";
     HistoryEntitiesNone => "Check one or more captures first.", "请先勾选要提取的截图。", "請先勾選要擷取的截圖。";
@@ -1064,7 +1076,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Extract OCR entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "提取 OCR 实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "擷取 OCR 實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Group similar screenshots, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "为近重复截图分组、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "為近似截圖分組、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1327,6 +1339,17 @@ messages! {
     HistoryPlay => "Play", "播放", "播放";
     HistoryShowInFinder => "Show in Finder", "在访达中显示", "在訪達中顯示";
     HistoryDuplicates => "Find Duplicates…", "查找重复截图…", "尋找重複截圖…";
+    HistoryNear => "Group Similar Screenshots…", "近重复截图分组…", "近似截圖分組…";
+    HistoryNearNone => "No visually similar screenshots found outside the archive.", "未归档的截图中没有找到相似画面。", "未封存的截圖中找不到相似畫面。";
+    HistoryNearScore => "Lowest hash similarity in this group · {0}%\nCheck the images carefully. Similar images can contain different details.", "组内最低哈希相似度为 {0}%。\n画面相似的截图可能有不同细节，请逐张核对。", "組內最低雜湊相似度為 {0}%。\n畫面相似的截圖可能有不同細節，請逐張核對。";
+    HistoryNearRule => "Choose a keeper, then check only the screenshots to move to Trash. Favorites and tagged items are protected ({0}).", "先选一张保留，再勾选要移到废纸篓的截图。收藏和带标签的截图受保护（{0} 张）。", "先選一張保留，再勾選要移到垃圾桶的截圖。收藏和有標籤的截圖受到保護（{0} 張）。";
+    HistoryNearFavorite => "Favorite first · #{0}", "优先保留收藏 · 第 {0} 张", "優先保留收藏 · 第 {0} 張";
+    HistoryNearLargest => "Largest file · #{0}", "保留最大文件 · 第 {0} 张", "保留最大檔案 · 第 {0} 張";
+    HistoryNearCheck => "Move #{0} to Trash · {1}", "将第 {0} 张移到废纸篓 · {1}", "將第 {0} 張移到垃圾桶 · {1}";
+    HistoryNearUse => "Include Checked", "加入勾选项", "加入勾選項目";
+    HistoryNearUndo => "Undo Moves ({0})", "撤销移除（{0} 项）", "復原移除（{0} 項）";
+    HistoryNearRecovery => "Undo now to restore complete moves with their history details. You can also use Put Back in the Finder Trash.", "现在撤销可恢复完整移走的截图及其历史详情。也可在访达的废纸篓中选择「放回原处」。", "立即復原可還原完整移走的截圖及其歷史詳細資料。也可在 Finder 的垃圾桶中選擇「放回原處」。";
+    HistoryNearRestored => "Restored {0} of {1} screenshots. Check the Trash for any remaining files. Existing files were kept.", "已恢复 {1} 张中的 {0} 张。未覆盖现有文件，请在废纸篓中检查其余文件。", "已還原 {1} 張中的 {0} 張。未覆寫現有檔案，請在垃圾桶中檢查其餘檔案。";
     HistoryDuplicatesHelp => "Review identical and similar screenshots outside the archive.", "检查未归档的相同或相似截图。", "檢查未封存的相同或相似截圖。";
     HistoryDuplicatesNone => "No matching screenshots found", "未找到重复或相似截图", "找不到重複或相似的截圖";
     HistoryDuplicatesEmpty => "Capture History is empty. Save a screenshot before looking for duplicates.", "截图历史为空，请先保存截图再查重。", "截圖歷史為空，請先儲存截圖再尋找重複項目。";
@@ -1543,6 +1566,33 @@ mod tests {
                 assert_eq!(placeholders(key.text(lang)), ["{0}", "{1}", "{2}"]);
             }
             assert_eq!(placeholders(Msg::HistoryOcrReplaceUndoReview.text(lang)), ["{0}"]);
+        }
+    }
+
+    #[test]
+    fn near_duplicate_labels_match_review_arguments() {
+        for lang in Language::ALL {
+            for key in [
+                Msg::HistoryNearScore,
+                Msg::HistoryNearRule,
+                Msg::HistoryNearFavorite,
+                Msg::HistoryNearLargest,
+                Msg::HistoryNearUndo,
+            ] {
+                assert_eq!(placeholders(key.text(lang)), ["{0}"]);
+            }
+            for key in [Msg::HistoryNearCheck, Msg::HistoryNearRestored] {
+                assert_eq!(placeholders(key.text(lang)), ["{0}", "{1}"]);
+            }
+        }
+    }
+
+    #[test]
+    fn table_dialog_arguments_match_the_grid() {
+        for lang in Language::ALL {
+            assert_eq!(placeholders(Msg::HistoryTableSummary.text(lang)), ["{0}", "{1}", "{2}"]);
+            assert_eq!(placeholders(Msg::HistoryTableCell.text(lang)), ["{0}", "{1}"]);
+            assert!(Msg::HistoryTableLarge.text(lang).contains("1,024"));
         }
     }
 

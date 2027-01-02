@@ -12,8 +12,39 @@ const ROW: f64 = 82.0;
 
 pub enum Choice {
     Keep(usize),
+    Checked(usize, Vec<bool>),
     Skip,
     Cancel,
+}
+
+fn suggestions(group: &Group) -> Vec<(usize, String)> {
+    let mut options = Vec::new();
+    let mut add = |key, index: usize| options.push((index, trf(key, &[&(index + 1)])));
+    if group.visual_score().is_some() && group.members().iter().any(|m| m.item().favorite) {
+        add(Msg::HistoryNearFavorite, group.favorite_first_index());
+    }
+    add(Msg::HistoryDuplicatesNewest, group.newest_index());
+    if group.visual_score().is_some() {
+        add(Msg::HistoryNearLargest, group.largest_index());
+    }
+    options
+}
+
+fn guidance(group: &Group) -> String {
+    let protected = group.protected_count();
+    let visual = group.visual_score();
+    let reason = match visual {
+        Some(score) => trf(Msg::HistoryNearScore, &[&score]),
+        None if group.similar() => tr(Msg::HistoryDuplicatesSimilar).to_owned(),
+        None => tr(Msg::HistoryDuplicatesExact).to_owned(),
+    };
+    let rule = if protected == group.members().len() {
+        tr(Msg::HistoryDuplicatesAllProtected).to_owned()
+    } else {
+        let key = if visual.is_some() { Msg::HistoryNearRule } else { Msg::HistoryDuplicatesRule };
+        trf(key, &[&protected])
+    };
+    format!("{reason}\n{rule}")
 }
 
 pub fn review(
@@ -25,15 +56,9 @@ pub fn review(
 ) -> Choice {
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(&trf(Msg::HistoryDuplicatesGroup, &[&number, &total])));
-    let reason = if group.similar() { Msg::HistoryDuplicatesSimilar } else { Msg::HistoryDuplicatesExact };
-    let protected = group.protected_count();
-    let all_protected = protected == group.members().len();
-    let rule = if all_protected {
-        tr(Msg::HistoryDuplicatesAllProtected).to_owned()
-    } else {
-        trf(Msg::HistoryDuplicatesRule, &[&protected])
-    };
-    alert.setInformativeText(&NSString::from_str(&format!("{}\n{rule}", tr(reason))));
+    let visual = group.visual_score().is_some();
+    let all_protected = group.protected_count() == group.members().len();
+    alert.setInformativeText(&NSString::from_str(&guidance(group)));
 
     let height = ROW * group.members().len() as f64;
     let viewport = height.min(3.0 * ROW);
@@ -54,17 +79,33 @@ pub fn review(
         false,
     );
     popup.setAccessibilityLabel(Some(&keep));
-    let newest = group.newest_index();
-    popup.addItemWithTitle(&NSString::from_str(&trf(Msg::HistoryDuplicatesNewest, &[&(newest + 1)])));
+    let mut keepers = Vec::new();
+    for (index, label) in suggestions(group) {
+        popup.addItemWithTitle(&NSString::from_str(&label));
+        keepers.push(index);
+    }
+    let mut checks = Vec::new();
+    let offset = if visual { 26.0 } else { 0.0 };
     for (i, member) in group.members().iter().enumerate() {
         let item = member.item();
         let y = i as f64 * ROW;
+        if visual {
+            let hint = trf(Msg::HistoryNearCheck, &[&(i + 1), &item.display_title()]);
+            // SAFETY: a standard untargeted checkbox, initially off.
+            let check = unsafe { NSButton::checkboxWithTitle_target_action(&NSString::new(), None, None, mtm) };
+            check.setState(NSControlStateValueOff);
+            check.setFrame(cg_rect(Rect::new(0.0, y + 28.0, 24.0, 24.0)));
+            check.setAccessibilityLabel(Some(&NSString::from_str(&hint)));
+            check.setToolTip(Some(&NSString::from_str(&hint)));
+            rows.addSubview(&check);
+            checks.push((check, member.protected()));
+        }
         if let Some(Some(image)) = thumbnails.get(i) {
             let (w, h) = lumora_capture::image::pixel_size(image);
             let ns = NSImage::initWithCGImage_size(NSImage::alloc(), image, CGSize::new(w as f64, h as f64));
             let thumb = NSImageView::imageViewWithImage(&ns, mtm);
             thumb.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
-            thumb.setFrame(cg_rect(Rect::new(0.0, y + 5.0, 102.0, ROW - 10.0)));
+            thumb.setFrame(cg_rect(Rect::new(offset, y + 5.0, 102.0, ROW - 10.0)));
             rows.addSubview(&thumb);
         }
         // Numbering also disambiguates identical names in different directories.
@@ -80,6 +121,7 @@ pub fn review(
         }
         title.push_str(&item.display_title());
         popup.addItemWithTitle(&NSString::from_str(&title));
+        keepers.push(i);
         let meta = metadata(item, format_utc(item.created_at));
         let path = if item.details.note.is_empty() {
             item.path.display().to_string()
@@ -95,28 +137,54 @@ pub fn review(
                 field.setFont(Some(&NSFont::systemFontOfSize(typography::CAPTION)));
                 field.setTextColor(Some(&NSColor::secondaryLabelColor()));
             }
-            field.setFrame(cg_rect(Rect::new(112.0, y + 10.0 + line as f64 * 21.0, WIDTH - 136.0, 20.0)));
+            field.setFrame(cg_rect(Rect::new(offset + 112.0, y + 10.0 + line as f64 * 21.0, WIDTH - 136.0 - offset, 20.0)));
             rows.addSubview(&field);
         }
     }
     popup.selectItemAtIndex(0);
     popup.setEnabled(!all_protected);
+    let selected = {
+        let popup = popup.clone();
+        Rc::new(move || keepers.get(popup.indexOfSelectedItem() as usize).copied())
+    };
+    let sync = {
+        let selected = selected.clone();
+        let checks = checks.clone();
+        move || {
+            let keeper = selected();
+            for (i, (check, protected)) in checks.iter().enumerate() {
+                let enabled = !protected && keeper != Some(i);
+                check.setEnabled(enabled);
+                if !enabled {
+                    check.setState(NSControlStateValueOff);
+                }
+            }
+        }
+    };
+    sync();
+    let target = ActionTarget::new(mtm, move |_| sync());
+    // SAFETY: the popup target lives until the modal loop returns.
+    unsafe {
+        popup.setTarget(Some(&target));
+        popup.setAction(Some(ActionTarget::action()));
+    }
     panel.addSubview(&popup);
     alert.setAccessoryView(Some(&panel));
     if !all_protected {
         alert.window().setInitialFirstResponder(Some(&popup));
     }
     alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryDuplicatesSkip)));
-    alert.addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryDuplicatesUse))).setEnabled(!all_protected);
+    let use_key = if visual { Msg::HistoryNearUse } else { Msg::HistoryDuplicatesUse };
+    alert.addButtonWithTitle(&NSString::from_str(tr(use_key))).setEnabled(!all_protected);
     alert
         .addButtonWithTitle(&NSString::from_str(tr(Msg::HistoryCancel)))
         .setKeyEquivalent(&NSString::from_str("\u{1b}"));
     let response = alert.runModal();
     if response == NSAlertSecondButtonReturn {
-        match usize::try_from(popup.indexOfSelectedItem()) {
-            Ok(0) => Choice::Keep(newest),
-            Ok(i) if i <= group.members().len() => Choice::Keep(i - 1),
-            _ => Choice::Cancel,
+        match selected() {
+            Some(i) if visual => Choice::Checked(i, checks.iter().map(|(b, _)| b.state() == NSControlStateValueOn).collect()),
+            Some(i) => Choice::Keep(i),
+            None => Choice::Cancel,
         }
     } else if response == NSAlertFirstButtonReturn {
         Choice::Skip
@@ -175,15 +243,20 @@ pub fn message(mtm: MainThreadMarker, msg: Msg) {
     alert.runModal();
 }
 
-pub fn result(mtm: MainThreadMarker, report: &Report, saved: bool) {
+pub fn result(mtm: MainThreadMarker, report: &Report, saved: bool, undo: usize) -> bool {
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(&trf(
         Msg::HistoryDuplicatesResult,
         &[&report.moved, &report.failures.len()],
     )));
-    if !saved {
-        alert.setInformativeText(&NSString::from_str(tr(Msg::HistoryCleanupSaveFailed)));
+    let mut details = Vec::new();
+    if undo != 0 {
+        details.push(tr(Msg::HistoryNearRecovery));
     }
+    if !saved {
+        details.push(tr(Msg::HistoryCleanupSaveFailed));
+    }
+    alert.setInformativeText(&NSString::from_str(&details.join("\n")));
     let lines: Vec<_> = report
         .failures
         .iter()
@@ -197,6 +270,19 @@ pub fn result(mtm: MainThreadMarker, report: &Report, saved: bool) {
         })
         .collect();
     list(mtm, &alert, &lines);
+    alert.addButtonWithTitle(&NSString::from_str(tr(Msg::ResetPermissionClose)));
+    if undo != 0 {
+        alert.addButtonWithTitle(&NSString::from_str(&trf(Msg::HistoryNearUndo, &[&undo])));
+    }
+    alert.runModal() == NSAlertSecondButtonReturn && undo != 0
+}
+
+pub fn restored(mtm: MainThreadMarker, count: usize, total: usize, saved: bool) {
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&trf(Msg::HistoryNearRestored, &[&count, &total])));
+    if !saved {
+        alert.setInformativeText(&NSString::from_str(tr(Msg::HistoryCleanupSaveFailed)));
+    }
     alert.addButtonWithTitle(&NSString::from_str(tr(Msg::ResetPermissionClose)));
     alert.runModal();
 }

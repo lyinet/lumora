@@ -299,7 +299,7 @@ fn validate_entries(index: &HistoryIndex, entries: &[RenameEntry], undo: bool) -
 
 // All moves stay on the same volume. Link first so a late destination
 // (including a dangling symlink) is never replaced by rename(2).
-fn move_exclusive(from: &Path, to: &Path) -> Result<(), RenameError> {
+pub(super) fn move_exclusive(from: &Path, to: &Path) -> Result<(), RenameError> {
     fs::hard_link(from, to).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             RenameError::Conflict

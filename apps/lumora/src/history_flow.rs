@@ -698,6 +698,8 @@ impl App {
             HistoryAction::RenameScreenshots(plan) => self.history_rename_screenshots(plan),
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::UndoRename => self.history_undo_rename(),
+            HistoryAction::ReviewOcrTable(path) => self.history_table(path),
+            HistoryAction::FindNearDuplicates => self.history_find_duplicates(true),
             HistoryAction::ExtractEntities(checked) => self.history_entities(checked),
             HistoryAction::ReplaceCheckedOcr(None) => self.notify(Notice::Warning(Msg::HistoryOcrReplaceNone), None),
             HistoryAction::ReplaceCheckedOcr(Some(checked)) => self.history_replace_ocr(Some(checked)),
@@ -813,7 +815,7 @@ impl App {
                 }
             }
             HistoryAction::TrashExpired => self.history_trash_expired(),
-            HistoryAction::FindDuplicates => self.history_find_duplicates(),
+            HistoryAction::FindDuplicates => self.history_find_duplicates(false),
         }
     }
 
@@ -1184,6 +1186,66 @@ impl App {
         } else {
             self.notify(Notice::Warning(Msg::TextCopyFailed), None);
         }
+    }
+
+    fn history_table(&self, path: Option<PathBuf>) {
+        // A modal can outlive the original window or an OCR edit. Consult
+        // the committed row without blocking the UI behind an index write.
+        fn current(app: &App, generation: u64, item: &HistoryItem) -> bool {
+            let h = app.history.borrow();
+            if h.window.is_none() || h.generation.load(Ordering::SeqCst) != generation {
+                return false;
+            }
+            let reason = match h.index.try_lock() {
+                Ok(state) if state.index.as_ref().and_then(|index| index.get(&item.path)) == Some(item) => return true,
+                Ok(_) => Msg::HistoryTextChanged,
+                Err(_) => Msg::HistoryOcrReplaceBusy,
+            };
+            drop(h);
+            app.notify(Notice::Warning(reason), None);
+            false
+        }
+
+        let Some(path) = path else {
+            return self.notify(Notice::Warning(Msg::HistoryTableSelect), None);
+        };
+        let Some(item) = self.history_item(&path) else {
+            return self.notify(Notice::Warning(Msg::HistoryMissingFile), None);
+        };
+        let generation = self.history.borrow().generation.load(Ordering::SeqCst);
+        user_initiated().exec_async(move || {
+            let result = item.ocr_table(|| {
+                objc2::rc::autoreleasepool(|_| {
+                    let image = full_image(&item.path, item.kind)?;
+                    lumora_capture::ocr::recognize_boxes_sync(&image).ok()
+                })
+            });
+            on_main(move |app| {
+                if !current(app, generation, &item) {
+                    return;
+                }
+                let review = result.and_then(|table| {
+                    lumora_ui::history_window::ocr_table::review(app.mtm, &item.file_name_lossy(), table)
+                });
+                let (table, format) = match review {
+                    Ok(Some(confirmed)) => confirmed,
+                    Ok(None) => return,
+                    Err(reason) => return app.notify(Notice::Warning(reason), None),
+                };
+                let can_copy = app.history_copy_guard();
+                let source = item.clone();
+                Self::history_copy_list(
+                    Msg::HistoryTableCopied,
+                    None,
+                    move |app| can_copy(app) && current(app, generation, &item),
+                    move || {
+                        let text = table.render(format);
+                        source.check_source()?;
+                        Ok(text)
+                    },
+                );
+            });
+        });
     }
 
     fn history_copy_selected_ocr(&self, list: history::SelectedOcrList, lang: Language, clipboard: isize) {

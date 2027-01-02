@@ -11,6 +11,11 @@ use std::path::{Path, PathBuf};
 use super::{classify, FileClass, FileMeta, HistoryIndex, HistoryItem, ItemKind, SourceFile};
 use crate::lumora_doc::doc_path_for;
 
+mod undo;
+mod visual;
+pub use undo::{TrashMove, Undo};
+pub use visual::{find_visual, PerceptualHash};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Files {
     image: SourceFile,
@@ -102,6 +107,7 @@ fn unique(item: &HistoryItem, owners: &HashMap<PathBuf, usize>) -> bool {
 }
 
 /// A reviewed row together with the on-disk identities seen during discovery.
+#[derive(Clone)]
 pub struct Member {
     item: HistoryItem,
     files: Files,
@@ -194,6 +200,7 @@ impl Text {
 pub struct Group {
     members: Vec<Member>,
     similar: bool,
+    visual_score: Option<u8>,
 }
 
 impl Group {
@@ -201,7 +208,7 @@ impl Group {
         &self.members
     }
 
-    /// At least two distinct files matched by dimensions, size and OCR.
+    /// Fuzzy matches require the user to review the images.
     pub fn similar(&self) -> bool {
         self.similar
     }
@@ -217,6 +224,35 @@ impl Group {
             .enumerate()
             .min_by(|(_, a), (_, b)| a.item.cmp_newest_first(&b.item))
             .expect("a duplicate group has at least two members")
+            .0
+    }
+
+    /// Lowest pairwise hash similarity, only for a visual review.
+    pub fn visual_score(&self) -> Option<u8> {
+        self.visual_score
+    }
+
+    /// Largest PNG in bytes. Resolve ties by capture time, then path.
+    pub fn largest_index(&self) -> usize {
+        self.members
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                b.item.size_bytes.cmp(&a.item.size_bytes).then_with(|| a.item.cmp_newest_first(&b.item))
+            })
+            .unwrap()
+            .0
+    }
+
+    /// The newest favorite if available, otherwise the newest screenshot.
+    pub fn favorite_first_index(&self) -> usize {
+        self.members
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                b.item.favorite.cmp(&a.item.favorite).then_with(|| a.item.cmp_newest_first(&b.item))
+            })
+            .unwrap()
             .0
     }
 
@@ -251,7 +287,7 @@ pub fn find(items: &[HistoryItem]) -> Vec<Group> {
             buckets.clear();
             size = Some(len);
             if !rows.peek().is_some_and(|next| next.item.size_bytes == len) {
-                exact.push(Group { members: vec![row], similar: false });
+                exact.push(Group { members: vec![row], similar: false, visual_score: None });
                 continue;
             }
         }
@@ -263,7 +299,7 @@ pub fn find(items: &[HistoryItem]) -> Vec<Group> {
             continue;
         }
         bucket.push(exact.len());
-        exact.push(Group { members: vec![row], similar: false });
+        exact.push(Group { members: vec![row], similar: false, visual_score: None });
     }
 
     // Compare against every distinct content in a group. A≈B and B≈C must
@@ -313,13 +349,21 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub fn keep(&mut self, mut group: Group, index: usize) {
-        if index >= group.members.len() {
+    pub fn keep(&mut self, group: Group, index: usize) {
+        let all = vec![true; group.members.len()];
+        self.keep_checked(group, index, &all);
+    }
+
+    /// Checkboxes mark removal candidates in the original display order.
+    /// The keeper and protected rows always win over a checkbox.
+    pub fn keep_checked(&mut self, mut group: Group, index: usize, checked: &[bool]) {
+        if index >= group.members.len() || checked.len() != group.members.len() {
             return;
         }
         let protected = group.protected_count();
         let keeper = group.members.remove(index);
-        group.members.retain(|m| !m.protected());
+        let mut flags = checked[..index].iter().chain(&checked[index + 1..]);
+        group.members.retain(|m| flags.next() == Some(&true) && !m.protected());
         if !group.members.is_empty() {
             self.protected += protected;
             self.groups.push((keeper, group.members));

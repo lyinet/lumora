@@ -5,7 +5,8 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
-use lumora_core::history::duplicates::{find, Group, Plan, Report};
+use lumora_capture::image::bgra_pixels;
+use lumora_core::history::duplicates::{find, find_visual, Group, PerceptualHash, Plan, Report, TrashMove, Undo};
 use lumora_core::i18n::Msg;
 use lumora_ui::history_window::duplicates::{self as dialogs, Choice};
 
@@ -13,6 +14,7 @@ use super::{on_main, system, user_initiated, App, Thumbnailer, VersionedIndex};
 
 struct Review {
     generation: u64,
+    visual: bool,
     groups: std::vec::IntoIter<Group>,
     total: usize,
     plan: Plan,
@@ -23,17 +25,27 @@ impl VersionedIndex {
         &mut self,
         plan: Plan,
         path: &Path,
-        trash: impl FnMut(&Path) -> bool,
-    ) -> Result<(Report, bool), Msg> {
+        trash: impl FnMut(&Path) -> TrashMove,
+    ) -> Result<(Report, bool, Undo), Msg> {
         let index = self.index.as_mut().ok_or(Msg::HistoryCleanupChanged)?;
-        let report = plan.apply(index, trash);
+        let (report, undo) = plan.apply_recoverable(index, trash);
         let mut saved = true;
         if report.index_changed() {
             self.revision += 1;
             // Keep individual failures visible even if saving the index fails.
             saved = index.save(path).is_ok();
         }
-        Ok((report, saved))
+        Ok((report, saved, undo))
+    }
+
+    fn restore_duplicates(&mut self, undo: Undo, path: &Path) -> (usize, bool) {
+        let Some(index) = self.index.as_mut() else { return (0, false) };
+        let count = undo.restore(index);
+        if count == 0 {
+            return (0, true);
+        }
+        self.revision += 1;
+        (count, index.save(path).is_ok())
     }
 }
 
@@ -50,7 +62,8 @@ impl Review {
             on_main(move |app| {
                 app.end_duplicate_review();
                 if self.current(app) {
-                    dialogs::message(app.mtm, Msg::HistoryDuplicatesNone);
+                    let key = if self.visual { Msg::HistoryNearNone } else { Msg::HistoryDuplicatesNone };
+                    dialogs::message(app.mtm, key);
                 }
             });
             return;
@@ -70,6 +83,7 @@ impl Review {
             }
             match choice {
                 Choice::Keep(i) => self.plan.keep(group, i),
+                Choice::Checked(i, flags) => self.plan.keep_checked(group, i, &flags),
                 Choice::Skip => {}
                 Choice::Cancel => {
                     app.end_duplicate_review();
@@ -101,32 +115,58 @@ impl Review {
             return;
         }
         let shared = app.history.borrow().index.clone();
+        let live = app.history.borrow().generation.clone();
         let path = app.history_index_path();
         let generation = self.generation;
         user_initiated().exec_async(move || {
-            let result = shared.lock().unwrap_or_else(|p| p.into_inner()).apply_duplicates(
-                self.plan,
-                &path,
-                system::move_to_trash,
-            );
-            on_main(move |app| {
-                app.end_duplicate_review();
-                if app.history_open() {
-                    app.refresh_history();
+            let result = {
+                let mut state = shared.lock().unwrap_or_else(|p| p.into_inner());
+                if live.load(Ordering::SeqCst) != generation {
+                    Err(Msg::HistoryCleanupChanged)
+                } else {
+                    state.apply_duplicates(self.plan, &path, |p| {
+                        if self.visual {
+                            system::trash_with_receipt(p)
+                        } else if system::move_to_trash(p) {
+                            TrashMove::Moved(None)
+                        } else {
+                            TrashMove::Failed
+                        }
+                    })
                 }
+            };
+            on_main(move |app| {
                 if app.history.borrow().generation.load(Ordering::SeqCst) == generation {
                     match result {
-                        Ok((report, saved)) => dialogs::result(app.mtm, &report, saved),
+                        Ok((report, saved, undo)) => {
+                            let total = undo.count();
+                            if dialogs::result(app.mtm, &report, saved, total)
+                                && total > 0 && app.history.borrow().generation.load(Ordering::SeqCst) == generation
+                            {
+                                user_initiated().exec_async(move || {
+                                    let (count, saved) = shared.lock().unwrap_or_else(|p| p.into_inner())
+                                        .restore_duplicates(undo, &path);
+                                    on_main(move |app| {
+                                        app.finish_duplicate_moves();
+                                        if app.history.borrow().generation.load(Ordering::SeqCst) == generation {
+                                            dialogs::restored(app.mtm, count, total, saved);
+                                        }
+                                    });
+                                });
+                                return;
+                            }
+                        }
                         Err(msg) => dialogs::message(app.mtm, msg),
                     }
                 }
+                app.finish_duplicate_moves();
             });
         });
     }
 }
 
 impl App {
-    pub(super) fn history_find_duplicates(self: &Rc<Self>) {
+    pub(super) fn history_find_duplicates(self: &Rc<Self>, visual: bool) {
         let (shared, generation) = {
             let mut h = self.history.borrow_mut();
             if h.window.is_none() || h.cleanup_running {
@@ -146,6 +186,14 @@ impl App {
         user_initiated().exec_async(move || {
             let items = shared.lock().unwrap_or_else(|p| p.into_inner()).index.as_ref().map(|idx| idx.items.clone());
             let groups = match items {
+                Some(rows) if !rows.is_empty() && visual => {
+                    let decoder = Thumbnailer::new(144);
+                    find_visual(&rows, |path| {
+                        let image = decoder.file(path)?;
+                        let (width, height, pixels) = bgra_pixels(&image)?;
+                        PerceptualHash::from_bgra(width, height, &pixels)
+                    })
+                }
                 Some(rows) if !rows.is_empty() => find(&rows),
                 other => {
                     let msg =
@@ -159,8 +207,15 @@ impl App {
                     return;
                 }
             };
-            Review { generation, total: groups.len(), groups: groups.into_iter(), plan: Plan::default() }.next();
+            Review { generation, visual, total: groups.len(), groups: groups.into_iter(), plan: Plan::default() }.next();
         });
+    }
+
+    fn finish_duplicate_moves(self: &Rc<Self>) {
+        self.end_duplicate_review();
+        if self.history_open() {
+            self.refresh_history();
+        }
     }
 
     fn end_duplicate_review(&self) {
@@ -204,9 +259,13 @@ mod tests {
         let file = dir.join("history.json");
         index.save(&file).unwrap();
         let mut state = VersionedIndex { index: Some(index), revision: 1 };
-        let (report, saved) = state
+        let (report, saved, _) = state
             .apply_duplicates(plan, &file, |p| {
-                p.ends_with("old.png") && fs::rename(p, dir.join("synthetic-trash")).is_ok()
+                if p.ends_with("old.png") && fs::rename(p, dir.join("synthetic-trash")).is_ok() {
+                    TrashMove::Moved(None)
+                } else {
+                    TrashMove::Failed
+                }
             })
             .unwrap();
         assert_eq!((report.moved, report.failures.len(), saved, state.revision), (0, 1, true, 2));
@@ -239,7 +298,9 @@ mod tests {
             plan.keep(find(&index.items).pop().unwrap(), 0);
             let mut state = VersionedIndex { index: Some(index), revision: 7 };
             let file = if save_ok { dir.join("history.json") } else { dir.clone() };
-            let (report, saved) = state.apply_duplicates(plan, &file, |p| p.ends_with("c.png")).unwrap();
+            let (report, saved, _) = state.apply_duplicates(plan, &file, |p| {
+                if p.ends_with("c.png") { TrashMove::Moved(None) } else { TrashMove::Failed }
+            }).unwrap();
             assert_eq!(report.moved, 1);
             assert_eq!(report.failures.len(), 1);
             assert_eq!(saved, save_ok);

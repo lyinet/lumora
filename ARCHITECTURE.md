@@ -227,12 +227,11 @@ Replace go through the editor's command stack as one undoable edit.
 
 ## Localisation
 
-`lumora_core::i18n` holds every user-facing string in one
-`messages!` table (`Msg` → en / zh-Hans), so a missing translation does not
-compile; tests check placeholders, ellipses and shortcut glyphs. The
-process-wide language comes from `general.language` (`system` follows
-`NSLocale.preferredLanguages`, any Chinese → zh-Hans). Changing it
-re-titles the menu and rebuilds the Settings window in place.
+`lumora_core::i18n` defines each `Msg` in English, Simplified Chinese
+and Traditional Chinese. Tests check coverage, placeholders, ellipses and
+shortcut glyphs. New installs default to English. The saved
+`general.language` takes precedence. The optional system mode resolves
+`NSLocale.preferredLanguages` through `Language::from_preferred`.
 
 ### Recording
 
@@ -271,9 +270,60 @@ window open ─▶ OCR backfill in batches of 12 (Vision, newest first) ─▶ h
 captures, editor saves, .lumora writes, recordings, Quick Access Save ─▶ history_note
 ```
 
-The index sits behind a mutex and is only touched off the main thread.
-Deleting moves files (and a recording's sidecars) to the Trash after a
-confirmation; it never falls back to deleting.
+Index writes run on workers under the index mutex. The main thread uses
+snapshots and nonblocking checks. History deletion requires confirmation
+and uses the system Trash. See the [three-language history guide](docs/history-keyboard.md).
+
+#### OCR table review
+
+**Organize… → Extract OCR Table…** sends `HistoryAction::ReviewOcrTable`
+for exactly one checked path. `App::history_table` runs
+`HistoryItem::ocr_table` on a worker. The detector in
+`crates/lumora-core/src/history/ocr_table/detect.rs` handles tabs and
+visual spacing. It can also group Vision rectangles with
+`ocr::for_each_line` when the assembled text agrees with the indexed
+excerpt. A missing entry can trigger recognition. A stored blank stays
+blank. At the 20,000-character limit the flow requests the full reading.
+
+Column positions use median left and right edges from complete rows.
+The largest block by multi-column row count wins, with the first winning
+ties. At least two rows must show alignment. The 1,024-cell limit applies
+after padding. `history_window::ocr_table::review` returns row-major edits
+and a format. `Table::render` produces TSV or a Markdown table with a
+header. The copy guard checks the window, committed row and pasteboard.
+The worker rechecks file identity. Corrections never write to history.
+
+#### Visual duplicate review
+
+**Organize… → Group Similar Screenshots…** sends
+`HistoryAction::FindNearDuplicates`. The app calls
+`history_find_duplicates(true)` for all unarchived screenshots. The
+separate **Find Duplicates…** button passes `false` for byte and OCR
+matching. Both flows review groups on the main thread without holding
+the index lock.
+
+The visual flow decodes a thumbnail with a 144-pixel maximum edge.
+`history::duplicates::PerceptualHash` pools premultiplied BGRA pixels
+by area for 9×8 dHash and 8×8 aHash. Each 64-bit hash permits at most
+six differing bits. Aspect ratios must be within 5% and each mean RGB
+channel within 24 levels. `find_visual` walks newest first and requires
+every pair in a group to pass. The displayed score is the lowest integer
+percentage of equal bits across the two hashes. Hashes stay in memory.
+
+`Plan::keep_checked` excludes the keeper, favorites, tagged and unchecked
+items. The default is the newest favorite or the newest image. Largest
+uses file bytes. After final confirmation, `Plan::apply_recoverable`
+rechecks sources and records system Trash destinations for complete
+moves. `Undo::restore` runs only from the result dialog, verifies content
+and identity, and refuses occupied image or document paths. Finder
+recovery remains available for files still in the Trash but cannot
+reconstruct removed history details.
+
+For targeted verification, run `cargo test -p lumora-core -- history::ocr_table:: history::duplicates:: i18n::tests:: --test-threads=1`.
+After building the current core library, exercise both Organize commands with
+`bash scripts/test_history_overview.sh target/debug/liblumora_core.rlib target/debug/deps history_table:: history_near::`.
+The harness uses synthetic images and substitutes platform dialogs, Vision,
+the pasteboard and Trash. Check native interactions separately on macOS.
 
 ### Trim, GIF and burned-in subtitles
 

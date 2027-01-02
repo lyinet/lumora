@@ -12,6 +12,10 @@ Use spaces or `AND` to require every keyword. Separate alternatives with `OR`. F
 
 Click **Copy Text** below a screenshot or a standalone document to copy plain text with line breaks. If the text is missing or may be truncated, Lumora recognizes the saved image again. History keeps up to 20,000 characters per item in the local `history.json` index. Recordings have no Copy Text action.
 
+For a table, check one screenshot with **Space**, then choose **Organize… → Extract OCR Table…**. In **Review OCR table**, correct cells and choose **TSV (spreadsheet)** or **Markdown table** before **Copy Table**. The first row becomes the Markdown header. Corrections affect this copy only.
+
+**Organize… → Group Similar Screenshots…** compares all unarchived screenshots. Pick a keeper by favorite, time, file size or number. Check only the images to remove, then choose **Include Checked** or **Skip Group**. Favorites and tagged items stay protected. Confirm **Move to Trash** after reviewing paths. Use **Undo Moves** in the result window when available, or restore files from the Finder Trash.
+
 | With a thumbnail focused | Action |
 | --- | --- |
 | ← / → | Move in reading order, including across rows |
@@ -38,6 +42,10 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 点按截图或独立文档下方的**复制文字**，可复制保留换行的纯文本。若缺少识别结果或文字可能被截断，Lumora 会重新识别已保存的图像。本地 `history.json` 索引每项最多保存 20,000 个字符。录屏不提供复制文字操作。
 
+按**空格**勾选一张截图，选择**批量整理… → 提取 OCR 表格…**。在**核对 OCR 表格**中修正单元格，选择 **TSV（电子表格）** 或 **Markdown 表格**，再点**复制表格**。Markdown 使用首行作为表头。修正仅影响本次复制。
+
+**批量整理… → 近重复截图分组…** 会比较全部未归档截图。按收藏、时间、文件大小或编号选择保留项，只勾选要移走的截图，再点**加入勾选项**或**跳过此组**。收藏和带标签的截图始终受保护。核对路径后确认**移到废纸篓**。可用时请在结果窗口点**撤销移除**，也可从访达的废纸篓恢复文件。
+
 | 聚焦缩略图时 | 操作 |
 | --- | --- |
 | ← / → | 按阅读顺序移动，可跨行 |
@@ -61,6 +69,10 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 以空格分隔關鍵字，每個詞可比對檔名、截圖時記錄的視窗標題、自訂標題、備註、標籤或 OCR 全文。清空搜尋會保留其他篩選。勾選**僅搜尋文字**後，所有關鍵字都須在辨識文字中出現。搜尋欄留空可列出有文字的影像。切換此選項會清除選取，背景辨識完成後會自動顯示新符合的項目。
 
 按一下截圖或獨立文件下方的**複製文字**，即可複製保留換行的純文字。若缺少辨識結果或文字可能遭到截斷，Lumora 會重新辨識已儲存的影像。本機 `history.json` 索引每個項目最多儲存 20,000 個字元。錄影不提供複製文字操作。
+
+按**空白鍵**勾選一張截圖，選擇**批次整理… → 擷取 OCR 表格…**。在**核對 OCR 表格**中修正儲存格，選擇 **TSV（試算表）** 或 **Markdown 表格**，再按**複製表格**。Markdown 會將第一列用作標題列。修正僅影響本次複製。
+
+**批次整理… → 近似截圖分組…** 會比較全部未封存的截圖。依收藏、時間、檔案大小或編號選擇保留項目，只勾選要移走的截圖，再按**加入勾選項目**或**略過此組**。收藏和有標籤的截圖一律保留。核對路徑後確認**移到垃圾桶**。若結果視窗提供**復原移除**，可立即復原，也可從 Finder 的垃圾桶還原檔案。
 
 | 聚焦縮圖時 | 操作 |
 | --- | --- |

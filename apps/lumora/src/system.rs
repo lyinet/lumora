@@ -126,6 +126,18 @@ pub fn move_to_trash(path: &Path) -> bool {
         .is_some_and(|url| NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).is_ok())
 }
 
+/// Capture Finder's actual destination for a single review. A missing
+/// receipt must never trigger another move or a permanent deletion.
+pub fn trash_with_receipt(path: &Path) -> lumora_core::history::duplicates::TrashMove {
+    use lumora_core::history::duplicates::TrashMove;
+    let Some(url) = lumora_capture::clipboard::file_url(path) else { return TrashMove::Failed };
+    let mut destination = None;
+    if NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, Some(&mut destination)).is_err() {
+        return TrashMove::Failed;
+    }
+    TrashMove::Moved(destination.and_then(|u| u.path()).map(|s| PathBuf::from(s.to_string())))
+}
+
 /// Move a file to the Trash (recoverable), falling back to deletion.
 pub fn trash(path: &Path) {
     if let Some(url) = lumora_capture::clipboard::file_url(path) {

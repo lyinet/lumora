@@ -374,6 +374,12 @@ fn tsv_field(out: &mut String, value: impl serde::Serialize) -> Result<(), Msg> 
     Ok(())
 }
 
+pub(super) fn looks_like_formula(value: &str) -> bool {
+    let significant =
+        value.trim_start_matches(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '\u{feff}' | '\u{200b}'));
+    significant.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
+}
+
 /// Quoting protects cell boundaries, but spreadsheets can still evaluate the
 /// decoded value. Put the text marker inside the quotes, before any whitespace.
 fn csv_field(out: &mut String, value: &str) {
@@ -381,10 +387,7 @@ fn csv_field(out: &mut String, value: &str) {
     if quoted {
         out.push('"');
     }
-    let significant =
-        value.trim_start_matches(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '\u{feff}' | '\u{200b}'));
-    let formula = significant.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']);
-    if formula || value.starts_with(['\t', '\r', '\n']) {
+    if looks_like_formula(value) || value.starts_with(['\t', '\r', '\n']) {
         out.push('\'');
     }
     for part in value.split_inclusive('"') {

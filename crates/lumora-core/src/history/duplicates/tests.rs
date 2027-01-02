@@ -1,6 +1,8 @@
 use super::*;
 use crate::history::FileMeta;
 
+mod visual;
+
 struct Fixture(PathBuf);
 
 impl Fixture {

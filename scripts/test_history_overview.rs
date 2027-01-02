@@ -292,6 +292,8 @@ impl State {
             | HistoryAction::RenameHint(_)
             | HistoryAction::RenameScreenshots(_)
             | HistoryAction::UndoRename
+            | HistoryAction::ReviewOcrTable(_)
+            | HistoryAction::FindNearDuplicates
             | HistoryAction::ExtractEntities(_)
             | HistoryAction::ReplaceCheckedOcr(_)
             | HistoryAction::UndoOcrReplace
@@ -1468,7 +1470,7 @@ impl App {
     }
 
     fn refresh_history(&self) {
-        panic!("unexpected scan in synthetic OCR test");
+        assert!(near_mock::EXPECT_REFRESH.replace(false), "unexpected scan in synthetic history test");
     }
 
     fn notify(&self, notice: Notice, detail: Option<String>) {
@@ -1502,6 +1504,7 @@ mod lumora_ui {
         pub use super::super::mock_statistics as statistics;
         pub use super::super::ocr_entities;
         pub use super::super::ocr_replace;
+        pub use super::super::ocr_table;
         pub use super::super::rename;
     }
     pub mod quick_access {
@@ -1561,6 +1564,9 @@ thread_local! {
 }
 mod lumora_capture {
     pub mod ocr {
+        pub fn recognize_boxes_sync(_: &()) -> Result<Vec<lumora_core::ocr::TextBox>, ()> {
+            super::super::ocr_table::BOXES.take().ok_or(())
+        }
         pub fn recognize_sync(_: &()) -> Result<String, ()> {
             super::super::RECOGNIZED.with(|value| value.take().ok_or(()))
         }

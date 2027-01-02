@@ -168,6 +168,7 @@ struct Settings {
     history_filters: history::SavedHistoryFilters,
 }
 mod system {
+    pub use super::near_mock::{move_to_trash, trash_with_receipt};
     pub fn unix_now() -> u64 {
         super::NOW.with(std::cell::Cell::get)
     }
@@ -381,6 +382,8 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
+            Msg::HistoryNear,
+            Msg::HistoryTable,
             Msg::HistoryEntities,
             Msg::HistoryOcrReplace,
             Msg::HistoryOcrReplaceUndo,

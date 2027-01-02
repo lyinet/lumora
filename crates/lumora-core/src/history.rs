@@ -49,6 +49,7 @@ pub use rename::{RenameEntry, RenameError, RenamePlan, RenameUndo};
 mod markdown;
 pub mod ocr_entities;
 pub mod ocr_replace;
+pub mod ocr_table;
 mod organize;
 mod query;
 pub use query::SearchSnippet;

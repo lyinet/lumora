@@ -23,6 +23,7 @@ mod keyboard;
 pub mod notes;
 pub mod ocr_entities;
 pub mod ocr_replace;
+pub mod ocr_table;
 pub mod rename;
 mod saved_filters;
 pub mod statistics;

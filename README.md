@@ -112,6 +112,14 @@ Lumora stores rules for up to 64 albums in `smart-albums.json` beside the histor
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
 
+### Extract an OCR table
+
+In Capture History (⌥⇧H), check one screenshot and choose **Organize… → Extract OCR Table…**. Lumora looks for tabs or columns separated by at least two spaces of visual width. If spacing was lost, it can check the positions of text runs locally with Vision. A new reading must match the stored excerpt. An explicitly blank OCR entry stays blank.
+
+In **Review OCR table**, scroll across the grid and click any cell to correct it. Check blank cells and merged labels in particular. Choose **TSV (spreadsheet)** or **Markdown table**, then **Copy Table**. Markdown uses the first row as the header. TSV adds an apostrophe before formula-like text and cells starting with a double quote. Edits apply only to this copy.
+
+The preview picks the block with the most multi-column rows, taking the first in a tie. A table needs at least two rows with aligned columns. A merged label occupies one cell and skipped columns stay blank. If no table qualifies or the grid exceeds 1,024 cells, Lumora explains why and leaves the clipboard unchanged. To isolate one table, capture just that area.
+
 ### Extract OCR entities
 
 In Capture History (⌥⇧H), check captures across pages and choose **Organize… → Extract OCR Entities…**. Lumora scans indexed OCR locally for HTTP(S) and www links, email addresses, year-first dates such as `2024-02-29` or `2024年2月29日`, and currency amounts such as `$12.50`, `CNY 100` or `30元`. Recordings and blank OCR are skipped. Recognition uses patterns and can miss values or include false matches.
@@ -177,6 +185,16 @@ Numbered files keep similar tag names separate. An existing folder is preserved 
 Check screenshots across filtered pages, choose **Organize… → Export Screenshot Package…** and select a destination. Lumora creates a new `Lumora` folder. Existing names get a number such as `Lumora (2)` or `Capture (2).png`. Nothing is overwritten. The panel shows how many recordings and documents will be skipped. An empty selection or a selection without screenshots shows a message before the panel opens.
 
 Each PNG has a UTF-8 `.txt` file with its full indexed OCR text, empty if no text is available. In click-time display order, `manifest.json` lists the final relative names (`file_name`, `text_file`), capture time (`created_at`, Unix seconds), display title (`title`), `note` and `ocr_text`. Review notes and OCR before sharing. If a source changes or a write fails, Lumora stops and attempts to remove only the files it just created.
+
+### Group similar screenshots
+
+Open Capture History (⌥⇧H) and choose **Organize… → Group Similar Screenshots…**. This scans all unarchived screenshots, including those outside the current filter. No selection or OCR is required. Lumora compares thumbnails locally using dHash and aHash. The percentage shows the lowest pairwise hash similarity in a group. Even a 100% match can hide small differences.
+
+1. Review the thumbnails, file paths and notes. The default keeper is the newest favorite if present, otherwise the newest screenshot. You can choose the largest PNG by file size or select a numbered screenshot.
+2. Check only the screenshots to remove. Every box starts empty. The keeper, favorites and tagged screenshots are protected. Choose **Include Checked** or **Skip Group**. Cancelling discards the pending batch.
+3. Review the final paths, including linked `.lumora` files, before choosing **Move to Trash**. Changed files may be skipped. The result window offers **Undo Moves** with a count for complete moves whose Trash paths the system returned. Undo also restores history details and skips occupied destinations.
+
+After closing the result window, use **Put Back** in the Finder Trash for files still there. Restore both the PNG and its editable document. Finder restores files only. For byte-identical PNGs or matches based on OCR, use the separate **Find Duplicates…** button.
 
 ### Organize and clean up
 
