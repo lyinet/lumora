@@ -116,8 +116,11 @@ pub struct HistoryState {
     refresh_again: bool,
     cleanup_running: bool,
     pending_preferences: usize,
-    /// A newer star action, including an empty click, supersedes earlier feedback.
+    /// Only actual star edits supersede earlier snapshots.
     favorite_request: u64,
+    /// A hint supersedes the notification only. A committed save must still
+    /// refresh the window even if no later save will publish its snapshot.
+    favorite_hint_after: u64,
     editing_library_tag: bool,
     deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
 }
@@ -597,14 +600,11 @@ impl App {
                     move |index, file| index.save_favorite(file, &path, favorite).map(usize::from),
                 );
             }
+            HistoryAction::FavoriteHint(message) => self.history_favorite_hint(message),
+            HistoryAction::SetFavorites { paths, .. } if paths.is_empty() => {
+                self.history_favorite_hint(Msg::HistoryFavoriteNone);
+            }
             HistoryAction::SetFavorites { paths, favorite } => {
-                if paths.is_empty() {
-                    self.history.borrow_mut().favorite_request += 1;
-                    if self.history_open() && !self.pending_history_favorite_or_close() {
-                        self.notify(Notice::Warning(Msg::HistoryFavoriteNone), None);
-                    }
-                    return;
-                }
                 self.history_save_preferences(
                     Msg::HistoryFavoriteFailed,
                     PreferenceEdit::BatchFavorites { favorite },
@@ -677,6 +677,15 @@ impl App {
         });
     }
 
+    fn history_favorite_hint(&self, message: Msg) {
+        let mut h = self.history.borrow_mut();
+        h.favorite_hint_after = h.favorite_request;
+        drop(h);
+        if self.history_open() && !self.pending_history_favorite_or_close(true) {
+            self.notify(Notice::Warning(message), None);
+        }
+    }
+
     fn history_save_preferences(
         &self,
         failure: Msg,
@@ -728,7 +737,7 @@ impl App {
                         // A click or close may already be queued but not yet handled.
                         if !same_window
                             || h.favorite_request != request
-                            || app.pending_history_favorite_or_close()
+                            || app.pending_history_favorite_or_close(false)
                             || revision < h.snapshot_revision
                             || h.deferred_snapshot.as_ref().is_some_and(|(_, rev)| revision < *rev)
                         {
@@ -754,7 +763,12 @@ impl App {
                     };
                     app.publish_history(snapshot, change);
                 }
-                if !same_window {
+                if !same_window
+                    || favorite_request.is_some_and(|(request, _)| {
+                        app.history.borrow().favorite_hint_after == request
+                            || app.pending_history_favorite_or_close(true)
+                    })
+                {
                     return;
                 }
                 match (result, edit) {

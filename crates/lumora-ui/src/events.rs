@@ -275,6 +275,8 @@ pub enum HistoryAction {
         paths: Vec<std::path::PathBuf>,
         favorite: bool,
     },
+    /// Explain an empty batch without queuing a preference write.
+    FavoriteHint(lumora_core::i18n::Msg),
     /// Set membership of one tag without replacing the rows' other tags.
     SetTag {
         paths: Vec<std::path::PathBuf>,

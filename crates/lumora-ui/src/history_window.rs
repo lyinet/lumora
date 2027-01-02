@@ -221,6 +221,7 @@ struct State {
     clear_filters: Retained<NSButton>,
     select_all: Retained<NSButton>,
     favorite_selected: Retained<NSButton>,
+    unfavorite_checked: Retained<NSButton>,
     copy_list: Retained<NSButton>,
     ocr_copy_selected: Retained<NSButton>,
     selected_ocr_list_copy: Retained<NSButton>,
@@ -439,6 +440,15 @@ impl State {
         self.favorite_selected.setToolTip(Some(&help));
         self.favorite_selected.setAccessibilityHelp(Some(&help));
         self.favorite_selected.setEnabled(!self.loading.get());
+        let (count, help) = match Self::unfavorite_targets(visible) {
+            Ok(paths) => (paths.count(), Msg::HistoryUnfavoriteCheckedHelp),
+            Err(reason) => (0, reason),
+        };
+        self.unfavorite_checked.setTitle(&NSString::from_str(&trf(Msg::HistoryUnfavoriteChecked, &[&count])));
+        let help = NSString::from_str(tr(help));
+        self.unfavorite_checked.setToolTip(Some(&help));
+        self.unfavorite_checked.setAccessibilityHelp(Some(&help));
+        self.unfavorite_checked.setEnabled(!self.loading.get());
         self.tags.set_editable(has_selection);
         self.copy_list.setEnabled(has_selection);
         self.ocr_copy_selected.setEnabled(has_selection);
@@ -920,6 +930,33 @@ impl State {
         drop(search);
         // An empty click still supersedes pending feedback and explains how to select.
         self.emit(HistoryAction::SetFavorites { favorite, paths });
+    }
+
+    fn unfavorite_targets(visible: &HistorySearch) -> Result<impl Iterator<Item = &std::path::Path>, Msg> {
+        if visible.is_empty() {
+            return Err(Msg::HistoryUnfavoriteCheckedNoMatches);
+        }
+        if visible.selected().is_empty() {
+            return Err(Msg::HistoryUnfavoriteCheckedNone);
+        }
+        let mut paths = visible.selected_paths_with_favorite(true).peekable();
+        if paths.peek().is_none() {
+            return Err(Msg::HistoryUnfavoriteCheckedNoFavorites);
+        }
+        Ok(paths)
+    }
+
+    fn unfavorite_checked(self: &Rc<Self>) {
+        if self.loading.get() {
+            return;
+        }
+        // Refresh relative dates before freezing the checked, starred subset.
+        self.refresh_overview();
+        let action = match Self::unfavorite_targets(&self.search.borrow()) {
+            Ok(paths) => HistoryAction::SetFavorites { paths: paths.map(PathBuf::from).collect(), favorite: false },
+            Err(reason) => HistoryAction::FavoriteHint(reason),
+        };
+        self.emit(action);
     }
 
     fn copy_favorite_list(self: &Rc<Self>) {
@@ -1604,8 +1641,7 @@ impl HistoryWindow {
         let tag_x = PAD + saved_filters::MENU_WIDTH + 10.0;
         let (tags, tag_min_w) = tags::TagControls::new(mtm, &filter_target_slot, &content, tag_x, w, h - TOOLBAR);
 
-        // The overview is read-only and deliberately separate from the
-        // editable tag row. Both lines use the same snapshot and local clock.
+        // Both overview lines use the same snapshot and local clock.
         let overview_bar =
             NSView::initWithFrame(NSView::alloc(mtm), cg_rect(Rect::new(0.0, h - BAR - OVERVIEW_H, w, OVERVIEW_H)));
         overview_bar.setAutoresizingMask(top_pin | NSAutoresizingMaskOptions::ViewWidthSizable);
@@ -1653,6 +1689,28 @@ impl HistoryWindow {
         selected_paths_copy.setFrame(cg_rect(Rect::new(paths_x, 7.0, paths_w, 30.0)));
         selected_paths_copy.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         overview_bar.addSubview(&selected_paths_copy);
+        // Measure counted actions in every language, including a multi-page count.
+        let favorite_width = |button: &NSButton, titles: &[Msg]| {
+            let mut width: f64 = 0.0;
+            for lang in Language::ALL {
+                for &msg in titles {
+                    let sample = lumora_core::i18n::format_args_into(msg.text(lang), &[&999_999]);
+                    button.setTitle(&NSString::from_str(&sample));
+                    button.sizeToFit();
+                    width = width.max(button.frame().size.width.ceil());
+                }
+            }
+            button.setTitle(&NSString::from_str(&trf(titles[0], &[&0])));
+            width
+        };
+        // Keep the explicit removal action reachable even with no matches.
+        let (unfavorite_checked, unfavorite_target) =
+            list_button(Msg::HistoryUnfavoriteChecked, State::unfavorite_checked);
+        let unfavorite_w = favorite_width(&unfavorite_checked, &[Msg::HistoryUnfavoriteChecked]);
+        let unfavorite_x = paths_x - 8.0 - unfavorite_w;
+        unfavorite_checked.setFrame(cg_rect(Rect::new(unfavorite_x, 7.0, unfavorite_w, 30.0)));
+        unfavorite_checked.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+        overview_bar.addSubview(&unfavorite_checked);
         let slot = filter_target_slot.clone();
         let reset_target = ActionTarget::new(mtm, move |_| {
             if let Some(s) = slot.borrow().upgrade() {
@@ -1672,7 +1730,9 @@ impl HistoryWindow {
         };
         clear_filters.setBezelStyle(NSBezelStyle::Push);
         let clear_w = localized_button_width(&clear_filters, Msg::HistoryClearFilters);
-        let clear_x = paths_x - 8.0 - clear_w;
+        let clear_x = unfavorite_x - 8.0 - clear_w;
+        // Leave room for the overview counts when all commands are visible.
+        let min_w = min_w.max(w - clear_x + PAD + 8.0 + 240.0);
         clear_filters.setFrame(cg_rect(Rect::new(clear_x, 7.0, clear_w, 30.0)));
         clear_filters.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
         clear_filters.setHidden(true);
@@ -1764,33 +1824,9 @@ impl HistoryWindow {
         let (ocr_export_selected, ocr_export_target) = list_button(Msg::HistoryExportOcr, State::export_ocr_selection);
         let ocr_export_w = localized_button_width(&ocr_export_selected, Msg::HistoryExportOcr).max(132.0);
 
-        let slot = filter_target_slot.clone();
-        let favorite_target = ActionTarget::new(mtm, move |_| {
-            if let Some(s) = slot.borrow().upgrade() {
-                s.set_favorites();
-            }
-        });
-        // SAFETY: the target is retained in _bar_targets.
-        let favorite_selected = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(&trf(Msg::HistoryFavoriteSelected, &[&0])),
-                Some(&favorite_target),
-                Some(ActionTarget::action()),
-                mtm,
-            )
-        };
-        favorite_selected.setBezelStyle(NSBezelStyle::Push);
-        // Measure both actions with room for a multi-page count in every language.
-        let mut favorite_w: f64 = 0.0;
-        for lang in Language::ALL {
-            for msg in [Msg::HistoryFavoriteSelected, Msg::HistoryUnfavoriteSelected] {
-                let sample = lumora_core::i18n::format_args_into(msg.text(lang), &[&999_999]);
-                favorite_selected.setTitle(&NSString::from_str(&sample));
-                favorite_selected.sizeToFit();
-                favorite_w = favorite_w.max(favorite_selected.frame().size.width.ceil());
-            }
-        }
-        favorite_selected.setTitle(&NSString::from_str(&trf(Msg::HistoryFavoriteSelected, &[&0])));
+        let (favorite_selected, favorite_target) = list_button(Msg::HistoryFavoriteSelected, State::set_favorites);
+        let favorite_w =
+            favorite_width(&favorite_selected, &[Msg::HistoryFavoriteSelected, Msg::HistoryUnfavoriteSelected]);
 
         let slot = filter_target_slot.clone();
         let trash_selected_target = ActionTarget::new(mtm, move |_| {
@@ -1860,7 +1896,6 @@ impl HistoryWindow {
                 x += width;
             }
         }
-        favorite_selected.setEnabled(false);
         export_selected.setEnabled(false);
         trash_selected.setEnabled(false);
         selection_bar.setHidden(true);
@@ -1988,6 +2023,7 @@ impl HistoryWindow {
             clear_filters,
             select_all,
             favorite_selected,
+            unfavorite_checked,
             copy_list,
             ocr_copy_selected,
             selected_ocr_list_copy,
@@ -2034,6 +2070,7 @@ impl HistoryWindow {
                 overview_copy_target,
                 filtered_ocr_target,
                 selected_paths_target,
+                unfavorite_target,
                 select_all_target,
                 favorite_target,
                 copy_list_target,

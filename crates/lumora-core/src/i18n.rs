@@ -849,6 +849,11 @@ messages! {
     HistoryFavoriteSelectedHelp => "Add checked items on all pages to Favorites. The count excludes items already in Favorites.", "收藏所有页面的勾选项。计数不含已收藏的项目。", "將所有頁面勾選的項目加入最愛。計數不含已加入最愛的項目。";
     HistoryUnfavoriteSelectedHelp => "Remove checked items on all pages from Favorites.", "取消收藏所有页面的勾选项。", "從最愛移除所有頁面勾選的項目。";
     HistoryFavoriteNone => "Check at least one item to change Favorites.", "请至少勾选一项再更改收藏状态。", "請至少勾選一個項目再變更最愛狀態。";
+    HistoryUnfavoriteChecked => "Unfavorite Checked ({0})", "取消收藏勾选项（{0}）", "從最愛移除勾選項目（{0}）";
+    HistoryUnfavoriteCheckedHelp => "Remove only starred, checked items that match the current filters across all pages.", "仅取消收藏所有页面中符合当前筛选且已收藏的勾选项。", "只從最愛移除所有頁面中符合目前篩選條件且已加入最愛的勾選項目。";
+    HistoryUnfavoriteCheckedNone => "Check at least one item to remove it from Favorites.", "请先勾选要取消收藏的项目。", "請先勾選要從最愛移除的項目。";
+    HistoryUnfavoriteCheckedNoMatches => "No items match the current filters. Favorites are unchanged.", "当前筛选无匹配项，收藏状态未变。", "目前沒有符合篩選條件的項目，最愛狀態未變。";
+    HistoryUnfavoriteCheckedNoFavorites => "None of the checked items are in Favorites.", "勾选项均未收藏。", "勾選的項目均未加入最愛。";
     HistoryFavoritesAdded => "Added to Favorites", "已收藏", "已加入最愛";
     HistoryFavoritesRemoved => "Removed from Favorites", "已取消收藏", "已從最愛移除";
     HistoryFavoritesUnchanged => "Favorites unchanged", "收藏状态未变", "最愛狀態未變";

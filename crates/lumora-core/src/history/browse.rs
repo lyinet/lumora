@@ -2,7 +2,7 @@
 //! Search results store positions, never copies of OCR text.
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
@@ -583,22 +583,26 @@ impl HistorySearch {
         !self.selected_favorite_change().0
     }
 
+    /// Checked captures in display order across all filtered pages. A
+    /// repeated path can have both starred and unstarred rows. Keep the
+    /// first row in the requested state, once per capture.
+    pub fn selected_paths_with_favorite(&self, favorite: bool) -> impl Iterator<Item = &Path> {
+        let mut seen = HashSet::new();
+        self.iter()
+            .filter(move |row| row.favorite == favorite && self.selected.contains(&row.path))
+            .map(|row| row.path.as_path())
+            .filter(move |&path| seen.insert(path))
+            .take(self.selected.len())
+    }
+
     /// Target state and preview count across all checked pages. Mixed
     /// selections add missing stars. Only an entirely starred set removes them.
     pub fn selected_favorite_change(&self) -> (bool, usize) {
-        if self.selected.is_empty() {
-            return (true, 0);
-        }
-        // The checkboxes and the committed count both identify captures by path.
-        let missing: HashSet<_> = self
-            .iter()
-            .filter(|row| !row.favorite && self.selected.contains(&row.path))
-            .map(|row| row.path.as_path())
-            .collect();
-        if missing.is_empty() {
+        let missing = self.selected_paths_with_favorite(false).count();
+        if !self.selected.is_empty() && missing == 0 {
             (false, self.selected.len())
         } else {
-            (true, missing.len())
+            (true, missing)
         }
     }
 
@@ -2698,6 +2702,25 @@ mod tests {
         assert!(search.iter().eq(&items[..2]));
         search.set_query("");
         assert_eq!(search.len(), 2);
+    }
+
+    #[test]
+    fn checked_favorites_filter_before_deduplicating_across_pages() {
+        let mut items = sample();
+        let first = items[0].path.clone();
+        items[1].favorite = true; // not checked
+        items[2].path = first.clone();
+        items[2].favorite = true; // later, starred row for the same capture
+        let mut search = HistorySearch::new(Rc::new(items), Filter::All, "");
+        assert!(search.selected_paths_with_favorite(true).next().is_none());
+        search.set_selected(0, true);
+        for favorite in [false, true] {
+            assert!(search.selected_paths_with_favorite(favorite).eq([first.as_path()]));
+        }
+        search.set_filter(Filter::Screenshots);
+        search.set_selected(0, true);
+        assert!(search.selected_paths_with_favorite(false).eq([first.as_path()]));
+        assert!(search.selected_paths_with_favorite(true).next().is_none());
     }
 
     #[test]

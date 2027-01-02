@@ -199,6 +199,7 @@ struct State {
     selection_label: Control,
     select_all: Control,
     favorite_selected: Control,
+    unfavorite_checked: Control,
     favorite_event: RefCell<Option<HistoryAction>>,
     tiles: RefCell<Vec<Tile>>,
     tags: TagControls,
@@ -269,7 +270,9 @@ impl State {
                 assert_eq!(*self.saved_filters.saved.borrow(), previous);
                 self.saved_filters.saved.replace(updated);
             }
-            HistoryAction::SetFavorites { .. } => *self.favorite_event.borrow_mut() = Some(action),
+            HistoryAction::SetFavorites { .. } | HistoryAction::FavoriteHint(_) => {
+                *self.favorite_event.borrow_mut() = Some(action)
+            }
             HistoryAction::SetTag { .. } | HistoryAction::DeleteTag { .. } => {
                 *self.tag_event.borrow_mut() = Some(action)
             }
@@ -1325,6 +1328,7 @@ struct History {
     snapshot_revision: u64,
     pending_preferences: usize,
     favorite_request: u64,
+    favorite_hint_after: u64,
     editing_library_tag: bool,
     deferred_snapshot: Option<(Vec<HistoryItem>, u64)>,
     window: Option<HistoryWindow>,
@@ -1456,6 +1460,322 @@ fn deliver(app: &Rc<App>, index: usize) {
 fn click_favorites(app: &Rc<App>, s: &Rc<State>) {
     s.set_favorites();
     app.dispatch_favorite(s.favorite_event.take().unwrap());
+}
+
+fn click_unfavorite(app: &Rc<App>, s: &Rc<State>) {
+    s.unfavorite_checked();
+    app.dispatch_favorite(s.favorite_event.take().unwrap());
+}
+
+fn assert_unfavorite_button(s: &State, count: usize, help: Msg) {
+    assert!(s.unfavorite_checked.enabled.get());
+    assert_eq!(s.unfavorite_checked.stringValue(), trf(Msg::HistoryUnfavoriteChecked, &[&count]));
+    assert_eq!(*s.unfavorite_checked.tip.borrow(), tr(help));
+    assert_eq!(*s.unfavorite_checked.help.borrow(), tr(help));
+}
+
+#[test]
+fn unfavorite_checked_removes_only_filtered_stars_across_mixed_pages() {
+    for lang in Language::ALL {
+        set_language(lang);
+        let total = PAGE * 2 + 4;
+        let (app, s) = tag_window(total, false);
+        let mut expected = (*app.history.borrow().snapshot).clone();
+        s.choose_tag(3); // alpha excludes the first star
+        assert_eq!(s.search.borrow().len(), total - 1);
+        for index in [0, 1, PAGE + 1, PAGE * 2] {
+            s.search.borrow_mut().set_selected(index, true);
+        }
+        s.update_selection_summary(&s.search.borrow());
+        assert_eq!(s.limit.get(), PAGE);
+        assert_unfavorite_button(&s, 2, Msg::HistoryUnfavoriteCheckedHelp);
+        assert_eq!(s.favorite_selected.stringValue(), trf(Msg::HistoryFavoriteSelected, &[&2]));
+        s.unfavorite_checked();
+        let action = s.favorite_event.take().unwrap();
+        let HistoryAction::SetFavorites { paths, favorite: false } = &action else { panic!("expected removal") };
+        assert_eq!(paths.len(), 2);
+        for index in [2, PAGE + 2] {
+            assert!(paths.contains(&expected[index].path));
+            expected[index].favorite = false;
+        }
+        app.dispatch_favorite(action);
+        finish_work();
+        assert!(app.notices.borrow().is_empty());
+        deliver(&app, 0);
+        assert_eq!(HistoryIndex::load(&app.index_path).unwrap().items, expected);
+        assert_eq!(*app.history.borrow().snapshot, expected);
+        assert_eq!(
+            app.notices.take(),
+            [(tr(Msg::HistoryFavoritesRemoved), trf(Msg::HistoryFavoritesChangedCount, &[&2]))]
+        );
+        assert_status(&s, 0, [total - 1, total / 2 - 3, 0, total - 1]);
+        assert_eq!(s.selection_label.stringValue(), trf(Msg::HistorySelectedCount, &[&4]));
+        assert_eq!(s.favorite_selected.stringValue(), trf(Msg::HistoryFavoriteSelected, &[&4]));
+        assert_unfavorite_button(&s, 0, Msg::HistoryUnfavoriteCheckedNoFavorites);
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn unfavorite_checked_refreshes_both_favorite_filters_and_overview() {
+    for checkbox in [false, true] {
+        let total = PAGE * 2 + 3;
+        let (app, s) = tag_window(total, false);
+        if checkbox {
+            s.search.borrow_mut().set_favorites_only(true);
+            s.rebuild();
+        } else {
+            s.update_status(HistoryStatus::Favorites);
+        }
+        let count = PAGE + 2;
+        assert_eq!(s.search.borrow().len(), count);
+        s.select_all(true);
+        s.toggle_selection(PAGE, false);
+        assert_unfavorite_button(&s, count - 1, Msg::HistoryUnfavoriteCheckedHelp);
+        click_unfavorite(&app, &s);
+        finish_work();
+        deliver(&app, 0);
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCountOne, &[&1]));
+        assert_eq!(s.search.borrow().get(0).unwrap().path, app.history.borrow().snapshot[PAGE * 2].path);
+        assert!(s.search.borrow().selected().is_empty());
+        assert_unfavorite_button(&s, 0, Msg::HistoryUnfavoriteCheckedNone);
+        if checkbox {
+            assert_status(&s, 0, [1, 1, 0, 1]);
+        } else {
+            assert_status(&s, 1, [total, 1, 0, total]);
+        }
+        let (now, day) = local_clock();
+        let overview = s.search.borrow().overview(now, day);
+        assert_eq!((overview.library.favorites, overview.filtered.favorites), (1, 1));
+        assert_eq!(
+            s.overview_library.stringValue(),
+            State::overview_line(Msg::HistoryOverviewLibrary, overview.library)
+        );
+        assert_eq!(
+            s.overview_filtered.stringValue(),
+            State::overview_line(Msg::HistoryOverviewFiltered, overview.filtered)
+        );
+        s.select_all(true);
+        click_unfavorite(&app, &s);
+        finish_work();
+        deliver(&app, 0);
+        assert!(s.selection_bar.hidden.get());
+        assert_eq!(s.count.stringValue(), trf(Msg::HistoryCount, &[&0]));
+        assert_eq!(s.overview_filtered.stringValue(), tr(Msg::HistoryOverviewNoResults));
+        assert_unfavorite_button(&s, 0, Msg::HistoryUnfavoriteCheckedNoMatches);
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn unfavorite_checked_distinguishes_empty_states_without_writing_in_all_languages() {
+    let (app, s) = tag_window(PAGE + 3, false);
+    let before = app.history.borrow().snapshot.clone();
+    s.loading.set(true);
+    s.update_selection_summary(&s.search.borrow());
+    assert!(!s.unfavorite_checked.enabled.get());
+    s.unfavorite_checked();
+    assert!(s.favorite_event.borrow().is_none());
+    s.loading.set(false);
+    for lang in Language::ALL {
+        set_language(lang);
+        s.show_all_captures();
+        app.relabel_history();
+        let mut messages = HashSet::new();
+        for reason in [
+            Msg::HistoryUnfavoriteCheckedNone,
+            Msg::HistoryUnfavoriteCheckedNoFavorites,
+            Msg::HistoryUnfavoriteCheckedNoMatches,
+        ] {
+            if reason == Msg::HistoryUnfavoriteCheckedNoFavorites {
+                s.toggle_selection(1, true);
+                s.toggle_selection(PAGE + 1, true);
+            } else if reason == Msg::HistoryUnfavoriteCheckedNoMatches {
+                s.update_query("absent-from-every-capture");
+                assert!(s.selection_bar.hidden.get());
+            }
+            assert_unfavorite_button(&s, 0, reason);
+            assert!(messages.insert(tr(reason)));
+            click_unfavorite(&app, &s);
+            assert_eq!(app.warnings.take(), [tr(reason)]);
+            assert!(WORK.with(|work| work.borrow().is_empty()));
+            assert!(MAIN.with(|main| main.borrow().is_empty()));
+        }
+    }
+    assert!(!app.index_path.exists());
+    assert!(app.notices.borrow().is_empty());
+    assert_eq!(app.history.borrow().snapshot_revision, 1);
+    assert!(Rc::ptr_eq(&before, &app.history.borrow().snapshot));
+    assert_eq!(app.history.borrow().index.lock().unwrap().index.as_ref().unwrap().items, *before);
+    finish_tag_test(&app);
+}
+
+#[test]
+fn unfavorite_checked_rechecks_dates_and_counts_repeated_paths_once() {
+    let (app, s) = tag_window(PAGE + 3, false);
+    let mut rows = (*app.history.borrow().snapshot).clone();
+    rows[PAGE].path = rows[0].path.clone();
+    rows[PAGE + 2].created_at = MIDNIGHT - 6 * 86400 - 1;
+    {
+        let h = app.history.borrow();
+        let mut shared = h.index.lock().unwrap();
+        shared.index.as_mut().unwrap().items = rows.clone();
+        shared.revision = 2;
+    }
+    app.history_loaded((rows.clone(), 2));
+    s.update_time_range(HistoryTimeRange::Last7Days);
+    s.show_more(s.grid_revision.get());
+    for index in [0, PAGE, PAGE + 1, PAGE + 2] {
+        s.toggle_selection(index, true);
+    }
+    assert_unfavorite_button(&s, 2, Msg::HistoryUnfavoriteCheckedHelp);
+    NOW.with(|now| now.set(MIDNIGHT));
+    click_unfavorite(&app, &s);
+    assert_eq!(s.search.borrow().selected().len(), 2);
+    assert_unfavorite_button(&s, 1, Msg::HistoryUnfavoriteCheckedHelp);
+    finish_work();
+    deliver(&app, 0);
+    rows[0].favorite = false;
+    rows[PAGE].favorite = false;
+    assert_eq!(HistoryIndex::load(&app.index_path).unwrap().items, rows);
+    assert_eq!(app.notices.take(), [(tr(Msg::HistoryFavoritesRemoved), trf(Msg::HistoryFavoritesChangedCount, &[&1]))]);
+    finish_tag_test(&app);
+}
+
+#[test]
+fn unfavorite_checked_freezes_display_order_and_preserves_literal_paths_and_index_order() {
+    for (sort, order) in [
+        (HistorySort::NewestFirst, [0, PAGE, PAGE + 2]),
+        // The duplicate at PAGE + 4 appears first when sorted oldest first.
+        (HistorySort::OldestFirst, [0, PAGE + 2, PAGE]),
+        (HistorySort::FileName, [PAGE, PAGE + 2, 0]),
+    ] {
+        let (app, s) = tag_window(PAGE + 5, false);
+        let mut rows = (*app.history.borrow().snapshot).clone();
+        rows[0].path = "virtual/z\\name\t\"圖\"\r\n.png".into();
+        rows[PAGE].path = "virtual/b/a\u{2028}same.png".into();
+        rows[PAGE + 2].path = "virtual/a/a\u{2028}same.png".into();
+        rows[PAGE + 4].path = rows[0].path.clone();
+        // Duplicate the later path in an unstarred row. It must not decide
+        // where the starred copy appears in the command.
+        rows[1].path = rows[PAGE + 2].path.clone();
+        {
+            let h = app.history.borrow();
+            let mut index = h.index.lock().unwrap();
+            index.index.as_mut().unwrap().items = rows.clone();
+            index.revision = 2;
+        }
+        app.history_loaded((rows.clone(), 2));
+        for index in [PAGE + 2, 3, 0, PAGE] {
+            s.toggle_selection(index, true);
+        }
+        choose_sort(&s, sort);
+        assert_unfavorite_button(&s, 3, Msg::HistoryUnfavoriteCheckedHelp);
+        s.unfavorite_checked();
+        let action = s.favorite_event.take().unwrap();
+        let HistoryAction::SetFavorites { paths, favorite: false } = &action else { panic!("expected removal") };
+        let expected = order.map(|i| rows[i].path.clone());
+        assert_eq!(paths, &expected, "{sort:?}");
+        s.select_all(false);
+        choose_sort(&s, HistorySort::OldestFirst);
+        s.toggle_selection(6, true); // a different star after queuing
+        app.dispatch_favorite(action);
+        finish_work();
+        deliver(&app, 0);
+        for i in [0, PAGE, PAGE + 2, PAGE + 4] {
+            rows[i].favorite = false;
+        }
+        assert_eq!(HistoryIndex::load(&app.index_path).unwrap().items, rows);
+        assert_eq!(*app.history.borrow().snapshot, rows);
+        assert_eq!(s.search.borrow().selected(), &HashSet::from([rows[PAGE - 2].path.clone()]));
+        assert_unfavorite_button(&s, 1, Msg::HistoryUnfavoriteCheckedHelp);
+        assert_eq!(
+            app.notices.take(),
+            [(tr(Msg::HistoryFavoritesRemoved), trf(Msg::HistoryFavoritesChangedCount, &[&3]))]
+        );
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn unfavorite_checked_reports_committed_changes_even_when_preview_is_stale() {
+    for already_removed in [1, 2] {
+        let (app, s) = tag_window(4, false);
+        s.select_all(true);
+        let paths =
+            app.history.borrow().snapshot.iter().step_by(2).take(already_removed).map(|r| r.path.clone()).collect();
+        app.dispatch_favorite(HistoryAction::SetFavorites { paths, favorite: false });
+        finish_work(); // first save committed, but the window still shows two stars
+        assert_unfavorite_button(&s, 2, Msg::HistoryUnfavoriteCheckedHelp);
+        click_unfavorite(&app, &s);
+        finish_work();
+        deliver(&app, 1);
+        deliver(&app, 0);
+        let changed = 2 - already_removed;
+        let title = if changed == 0 { Msg::HistoryFavoritesUnchanged } else { Msg::HistoryFavoritesRemoved };
+        assert_eq!(app.notices.take(), [(tr(title), trf(Msg::HistoryFavoritesChangedCount, &[&changed]))]);
+        assert_status(&s, 0, [4, 0, 0, 4]);
+        assert_unfavorite_button(&s, 0, Msg::HistoryUnfavoriteCheckedNoFavorites);
+        finish_tag_test(&app);
+    }
+}
+
+#[test]
+fn unfavorite_checked_failed_save_preserves_stars_and_counts() {
+    let (app, s) = tag_window(PAGE + 2, true);
+    let before = app.history.borrow().snapshot.clone();
+    for index in [0, 1, PAGE] {
+        s.toggle_selection(index, true);
+    }
+    click_unfavorite(&app, &s);
+    finish_work();
+    deliver(&app, 0);
+    assert_eq!(app.warnings.take(), [tr(Msg::HistoryFavoriteFailed)]);
+    assert!(app.notices.borrow().is_empty());
+    assert_eq!(app.history.borrow().snapshot_revision, 1);
+    assert_eq!(app.history.borrow().index.lock().unwrap().index.as_ref().unwrap().items, *before);
+    assert!(Rc::ptr_eq(&before, &app.history.borrow().snapshot));
+    assert_unfavorite_button(&s, 2, Msg::HistoryUnfavoriteCheckedHelp);
+    assert_status(&s, 0, [PAGE + 2, PAGE / 2 + 1, 0, PAGE + 2]);
+    finish_tag_test(&app);
+}
+
+#[test]
+fn unfavorite_checked_empty_hint_does_not_hide_a_committed_removal() {
+    for use_toggle in [false, true] {
+        for queued in [false, true] {
+            let (app, s) = tag_window(4, false);
+            s.update_status(HistoryStatus::Favorites);
+            s.select_all(true);
+            click_unfavorite(&app, &s);
+            finish_work();
+            s.select_all(false);
+            if use_toggle {
+                s.set_favorites();
+            } else {
+                s.unfavorite_checked();
+            }
+            let hint = s.favorite_event.take().unwrap();
+            if queued {
+                app.events.borrow_mut().push(UiEvent::History(hint));
+                deliver(&app, 0);
+                let UiEvent::History(hint) = app.events.borrow_mut().pop().unwrap();
+                app.dispatch_favorite(hint);
+            } else {
+                app.dispatch_favorite(hint);
+                deliver(&app, 0);
+            }
+            let message = if use_toggle { Msg::HistoryFavoriteNone } else { Msg::HistoryUnfavoriteCheckedNone };
+            assert_eq!(app.warnings.take(), [tr(message)]);
+            assert!(WORK.with(|work| work.borrow().is_empty()));
+            assert_eq!(s.search.borrow().len(), 0, "committed removal missing, toggle={use_toggle}, queued={queued}");
+            assert!(app.notices.borrow().is_empty());
+            assert_status(&s, 1, [4, 0, 0, 4]);
+            assert_unfavorite_button(&s, 0, Msg::HistoryUnfavoriteCheckedNoMatches);
+            assert_eq!(app.history.borrow().snapshot_revision, 2);
+            finish_tag_test(&app);
+        }
+    }
 }
 
 #[test]
@@ -1871,7 +2191,7 @@ fn checked_favorites_reject_stale_success_and_failure_on_empty_close_or_queued_c
                     let action = match kind {
                         "queued close" => HistoryAction::Closed,
                         "queued star" => HistoryAction::SetFavorite { path: before[0].path.clone(), favorite: false },
-                        _ => HistoryAction::SetFavorites { paths: vec![], favorite: true },
+                        _ => HistoryAction::SetFavorites { paths: vec![before[1].path.clone()], favorite: true },
                     };
                     app.events.borrow_mut().push(UiEvent::History(action));
                 }
@@ -1884,7 +2204,14 @@ fn checked_favorites_reject_stale_success_and_failure_on_empty_close_or_queued_c
                 assert_eq!(shared.revision, 1);
                 assert_eq!(shared.index.as_ref().unwrap().items, *before);
             }
-            if interrupt != "current" {
+            if interrupt == "empty" && !fail {
+                // The empty click suppresses feedback, but has no save of
+                // its own to replace the committed snapshot.
+                let h = app.history.borrow();
+                assert_eq!(h.snapshot_revision, 2);
+                assert_eq!(*h.snapshot, HistoryIndex::load(&app.index_path).unwrap().items);
+                assert!(h.snapshot.iter().all(|row| row.favorite));
+            } else if interrupt != "current" {
                 let h = app.history.borrow();
                 assert_eq!(h.snapshot_revision, if interrupt == "rescan" { 3 } else { 1 }, "{interrupt}");
                 assert_eq!(*h.snapshot, *before);

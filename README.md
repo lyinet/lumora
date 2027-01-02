@@ -81,11 +81,14 @@ Use **Sort by** beside **Tag status** to switch from **Newest first** (the defau
 
 ### Organize and clean up
 
-Star individual captures as you browse, check items across pages, or use **Select All** for every filtered match. If two of four checked items already have stars, **Favorite Selected (2)** adds the two missing stars. Once all four are starred, **Unfavorite Selected (4)** removes all four stars.
+Star individual captures as you browse, check items across pages, or use **Select All** for every filtered match. Suppose two of four checked items already have stars.
 
-After saving, Lumora reports how many items actually changed. If a previous click already made the change, the latest result shows **Favorites unchanged** and a count of **0**. If you change Favorites again or close the window, earlier saves won't trigger late notifications.
+- **Unfavorite Checked (2)** in the summary bar removes just those two stars. It includes checked items on every page that still match the filters when you click. The other two stay unstarred.
+- **Favorite Selected (2)** in the selection bar adds the two missing stars. Once all four are starred, **Unfavorite Selected (4)** removes all four stars.
 
-With nothing checked, **Favorite Selected (0)** prompts you to select an item and leaves Favorites unchanged. The selection bar is hidden when there are no results.
+After saving, Lumora reports how many items actually changed and refreshes the summary and filter counts. Removed items leave the **Favorites** and **Favorites only** views. If a previous click already made the change, the latest result shows **Favorites unchanged** and a count of **0**. If you change Favorites again or close the window, earlier saves won't trigger late notifications.
+
+**Unfavorite Checked (0)** explains whether no items match the filters, nothing is checked, or none of the checked items are favorites. It leaves Favorites unchanged in all three cases. **Favorite Selected (0)** also prompts you to check an item. When there are no results, the selection bar hides and the summary bar stays available.
 
 You can also add or remove case-sensitive tags or move checked items to the Trash after confirmation. Renaming, merging or deleting a tag affects the **entire library**, including hidden results. Saved filters keep the original tag name.
 

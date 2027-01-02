@@ -741,15 +741,14 @@ impl App {
         })
     }
 
-    // A queued click or close can precede its main-thread event handler.
-    pub(crate) fn pending_history_favorite_or_close(&self) -> bool {
-        self.events.borrow().iter().any(|event| {
-            matches!(
-                event,
-                UiEvent::History(
-                    HistoryAction::SetFavorite { .. } | HistoryAction::SetFavorites { .. } | HistoryAction::Closed
-                )
-            )
+    // Both empty actions supersede feedback, but neither will publish a
+    // replacement snapshot. Only a later edit or close can supersede that.
+    pub(crate) fn pending_history_favorite_or_close(&self, include_hints: bool) -> bool {
+        self.events.borrow().iter().any(|event| match event {
+            UiEvent::History(HistoryAction::SetFavorite { .. } | HistoryAction::Closed) => true,
+            UiEvent::History(HistoryAction::SetFavorites { paths, .. }) => include_hints || !paths.is_empty(),
+            UiEvent::History(HistoryAction::FavoriteHint(_)) => include_hints,
+            _ => false,
         })
     }
 

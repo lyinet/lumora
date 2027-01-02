@@ -50,6 +50,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     methods "$window" update_status update_tag_status update_ocr_length sync_status
     methods "$window" update_result_status show_all_captures sync_filters sync_filter_checkboxes update_text_filter update_query
     methods "$window" selected_paths toggle_cell toggle_selection show_more select_all set_favorites export_selection export_ocr_selection
+    methods "$window" unfavorite_targets unfavorite_checked
     methods "$window" overview_line show_overview item_at restored_index refresh_overview refresh_grid watch_clock rebuild rebuild_at \
         update_time_range rebuild_filtered \
         copy_overview copy_filtered_ocr copy_selected_ocr copy_selected_json copy_selected_tsv copy_selected_csv copy_selected_paths selected_list_action \
@@ -74,7 +75,7 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
     echo 'fn dispatch_tag(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::SetTag {/,/^            HistoryAction::DeleteTag /p' "$flow"
     echo '_ => panic!("unexpected tag action"), } }'
-    methods "$flow" history_open history_edit_tag history_save_preferences history_loaded publish_history show_history_snapshot finish_history_ocr
+    methods "$flow" history_open history_edit_tag history_favorite_hint history_save_preferences history_loaded publish_history show_history_snapshot finish_history_ocr
     methods "$flow" relabel_history history_copy_guard history_copy_guard_at history_copy_overview history_copy_filtered_ocr history_copy_selected_ocr \
         history_copy_selected_json history_copy_selected_tsv history_copy_selected_csv history_copy_selected_paths \
         history_copy_list history_copy_favorite_list history_copy_ocr_markdown history_export_ocr_markdown
