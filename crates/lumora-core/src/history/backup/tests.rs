@@ -314,3 +314,37 @@ fn legacy_index_missing_optional_fields_can_be_backed_up_and_searched_after_rest
     assert_eq!(restored.text_for_copy(|| None).unwrap(), "alpha 旧内容");
     assert_eq!(search.snippet(restored).unwrap().highlights.len(), 2);
 }
+
+#[test]
+fn project_links_survive_replace_and_merge_with_colliding_local_ids() {
+    use crate::history::projects::Project;
+    let project = |id, name: &str| Project { id, name: name.into(), pinned: true, archived: false };
+    let source = Fixture::new();
+    let mut shot = source.row("test.png", 123);
+    shot.project_ids.extend([1, 2]);
+    let incoming = HistoryIndex {
+        items: vec![shot],
+        projects: vec![project(1, "Incoming"), project(2, "Shared")],
+        ..Default::default()
+    };
+    incoming.save_backup(&source.backup(), &source.live()).unwrap();
+    for strategy in [Strategy::Merge, Strategy::Replace] {
+        let dest = Fixture::new();
+        let mut current = HistoryIndex {
+            projects: vec![project(1, "Local"), Project { pinned: false, ..project(5, "shared") }],
+            ..Default::default()
+        };
+        let backup = Backup::read(&source.backup(), &dest.live()).unwrap();
+        assert_eq!(backup.restore(&mut current, &dest.live(), &dest.0, strategy), Ok(1));
+        let restored = HistoryIndex::load(&dest.live()).unwrap();
+        if strategy == Strategy::Merge {
+            assert_eq!(restored.projects.len(), 3);
+            assert!(!restored.projects[1].pinned);
+            assert_eq!(restored.projects[2], project(6, "Incoming"));
+            assert_eq!(restored.items[0].project_ids, [5, 6].into());
+        } else {
+            assert_eq!(restored.projects, incoming.projects);
+            assert_eq!(restored.items[0].project_ids, [1, 2].into());
+        }
+    }
+}

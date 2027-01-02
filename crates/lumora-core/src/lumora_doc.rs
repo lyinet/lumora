@@ -487,6 +487,19 @@ pub struct Header {
     /// Optional extension. The current layers remain in the ordinary header.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub versions: Option<versions::VersionHistory>,
+    /// One ongoing review for the original capture, shared across layer restores.
+    #[serde(default, skip_serializing_if = "crate::annotate::review::Review::is_empty")]
+    pub review: crate::annotate::review::Review,
+}
+
+impl Header {
+    fn validate_review(&self) -> Result<(), DocError> {
+        self.image.validate()?;
+        if !self.review.valid(Rect { origin: Point::ZERO, size: self.image.size_points() }) {
+            return Err(DocError::Invalid("invalid review thread".into()));
+        }
+        Ok(())
+    }
 }
 
 /// A decoded `.lumora` document.
@@ -517,6 +530,7 @@ impl LumoraDoc {
                 beautify,
                 crop: doc.crop().map(RectDto::from),
                 versions: None,
+                review: doc.review().clone(),
             },
             png,
         }
@@ -530,8 +544,9 @@ impl LumoraDoc {
     /// A fresh editor document (empty undo history) holding the saved
     /// annotations and crop; hand it to [`crate::annotate::Editor::with_document`].
     pub fn to_document(&self) -> Result<Document, DocError> {
-        self.header.image.validate()?;
+        self.header.validate_review()?;
         Document::from_parts(self.header.image.size_points(), self.to_annotations()?, self.header.crop.map(Rect::from))
+            .map(|doc| doc.with_review(self.header.review.clone()))
             .ok_or_else(|| DocError::Invalid("duplicate annotation ids".into()))
     }
 
@@ -594,7 +609,7 @@ pub fn parse_header(json: &[u8]) -> Result<Header, DocError> {
     let value = migrate(value, from)?;
     check_kinds(&value)?;
     let header: Header = serde_json::from_value(value).map_err(|e| DocError::Json(e.to_string()))?;
-    header.image.validate()?;
+    header.validate_review()?;
     if let Some(history) = &header.versions {
         history.validate()?;
     }

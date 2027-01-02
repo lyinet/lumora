@@ -286,6 +286,13 @@ impl Editor {
         e
     }
 
+    pub fn edit_review(&mut self, edit: super::review::Edit) -> Result<usize, crate::i18n::Msg> {
+        if self.is_interacting() || self.pending_crop.is_some() {
+            return Err(crate::i18n::Msg::ReviewBusy);
+        }
+        self.doc.edit_review(edit)
+    }
+
     pub fn document(&self) -> &Document {
         &self.doc
     }

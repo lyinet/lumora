@@ -19,6 +19,7 @@ pub mod document;
 pub mod editor;
 pub mod path;
 pub mod render;
+pub mod review;
 pub mod shape;
 pub mod style;
 pub mod template;

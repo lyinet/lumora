@@ -509,6 +509,31 @@ messages! {
     Undo => "Undo (⌘Z)", "撤销（⌘Z）", "復原（⌘Z）";
     Redo => "Redo (⇧⌘Z)", "重做（⇧⌘Z）", "重做（⇧⌘Z）";
     CopyImage => "Copy (⌘C)", "拷贝（⌘C）", "複製（⌘C）";
+    ReviewTitle => "Review Comments", "审阅评论", "審閱留言";
+    ReviewHelp => "Click the original to comment. Shift-click to overlap pins. Select a comment to locate it.", "点击原图添加评论。按住 Shift 点击可叠放图钉。选择评论定位图钉。", "按一下原圖新增留言。按住 Shift 點按可重疊圖釘。選取留言定位圖釘。";
+    ReviewEmpty => "No comments yet. Click anywhere on the image to start a discussion.", "暂无评论。点击图片上的任意位置发起讨论。", "尚無留言。按一下圖片上的任意位置開始討論。";
+    ReviewOrigin => "Positions are in points from the top left of the original image.", "位置以原图左上角为原点，单位为点。", "位置以原圖左上角為原點，單位為點。";
+    ReviewPosition => "Position ({0}, {1})", "位置（{0}，{1}）", "位置（{0}，{1}）";
+    ReviewOpen => "Open", "未解决", "未解決";
+    ReviewResolved => "Resolved", "已解决", "已解決";
+    ReviewResolve => "Resolve", "标记已解决", "標記已解決";
+    ReviewReopen => "Reopen", "重新打开", "重新開啟";
+    ReviewReply => "Reply…", "回复…", "回覆…";
+    ReviewAdd => "Add Comment", "添加评论", "新增留言";
+    ReviewSend => "Post Reply", "发送回复", "送出回覆";
+    ReviewAuthor => "Author (optional)", "作者（可选）", "作者（選填）";
+    ReviewAnonymous => "Anonymous", "匿名", "匿名";
+    ReviewBody => "Comment", "评论内容", "留言內容";
+    ReviewInvalid => "Enter 1–4096 characters. The optional author name can have up to 80 characters on one line.", "请输入 1 至 4096 个字符。作者可留空，限一行，最多 80 个字符。", "請輸入 1 至 4096 個字元。作者可留空，限一行，最多 80 個字元。";
+    ReviewFull => "This document has reached its review limit of 999 pins or 2048 messages.", "本文档已达到 999 个图钉或 2048 条消息的审阅上限。", "此文件已達 999 個圖釘或 2048 則訊息的審閱上限。";
+    ReviewChanged => "The document changed. Check the selected pin and try again.", "文档已更改，请核对所选图钉后重试。", "文件已變更，請核對所選圖釘後再試。";
+    ReviewBusy => "Finish the current edit or crop before reviewing.", "请先完成当前编辑或裁剪再审阅。", "請先完成目前的編輯或裁切再審閱。";
+    ReviewExport => "Export Markdown…", "导出 Markdown…", "匯出 Markdown…";
+    ReviewFile => "review.md", "审阅清单.md", "審閱清單.md";
+    ReviewExported => "Review checklist exported", "审阅清单已导出", "審閱清單已匯出";
+    ReviewFailed => "Could not export the review checklist.", "无法导出审阅清单。", "無法匯出審閱清單。";
+    ReviewCount => "{0} open · {1} resolved", "未解决 {0} · 已解决 {1}", "未解決 {0} · 已解決 {1}";
+    ReviewClose => "Close", "关闭", "關閉";
     LayersTitle => "Annotation Layers…", "标注图层…", "標註圖層…";
     LayersHeading => "Annotation layers", "标注图层", "標註圖層";
     LayersHelp => "Frontmost first. Changes apply immediately. Hidden layers, including redactions, are excluded from copies and exports.", "最上层排在首行，更改立即生效。复制和导出时会忽略隐藏图层，包括打码图层。", "最上層排在首行，變更立即生效。複製和匯出時會忽略隱藏圖層，包括遮蔽圖層。";
@@ -1077,6 +1102,36 @@ messages! {
     TagRulesUndoNone => "No auto-tag batch to undo in this session.", "本次运行暂无可撤销的自动标签批次。", "本次執行尚無可復原的自動標籤批次。";
     TagRulesConflict => "A screenshot or its history changed. No tags changed in this operation.", "截图或历史记录已更改，本次操作未更改任何标签。", "截圖或歷史記錄已變更，本次操作未變更任何標籤。";
     TagRulesWrite => "Couldn’t save the batch. All tags are unchanged.", "无法保存批次，所有标签保持不变。", "無法儲存批次，所有標籤維持不變。";
+    ProjectMenu => "Project Workspace…", "项目工作区…", "專案工作區…";
+    ProjectTitle => "Project Workspace", "项目工作区", "專案工作區";
+    ProjectHelp => "Check screenshots in History to add or remove them here. A screenshot can belong to several projects. Save applies all changes.", "在历史库勾选截图后，可在这里加入或移出项目。一张截图可属于多个项目。点击「保存」应用全部更改。", "在歷史庫勾選截圖後，可在這裡加入或移出專案。一張截圖可屬於多個專案。按「儲存」套用全部變更。";
+    ProjectPicker => "Choose a project", "选择项目", "選擇專案";
+    ProjectNone => "Create your first project", "创建第一个项目", "建立第一個專案";
+    ProjectNew => "New Project…", "新建项目…", "新增專案…";
+    ProjectRename => "Rename…", "重命名…", "重新命名…";
+    ProjectName => "Project name", "项目名称", "專案名稱";
+    ProjectUseName => "Use Name", "使用此名称", "使用此名稱";
+    ProjectNameHint => "Use a unique name of 1–64 characters.", "请输入 1 至 64 个字符的唯一名称。", "請輸入 1 至 64 個字元的唯一名稱。";
+    ProjectDuplicate => "A project already has this name. Choose another.", "已有同名项目，请换个名称。", "已有同名專案，請換個名稱。";
+    ProjectPin => "Pin", "置顶", "置頂";
+    ProjectUnpin => "Unpin", "取消置顶", "取消置頂";
+    ProjectPinned => "Pinned · {0}", "置顶 · {0}", "置頂 · {0}";
+    ProjectArchive => "Archive", "归档", "封存";
+    ProjectRestore => "Unarchive", "取消归档", "取消封存";
+    ProjectArchived => "Archived · {0}", "已归档 · {0}", "已封存 · {0}";
+    ProjectReadOnly => "Unarchive this project to change its members.", "取消归档后可更改项目成员。", "取消封存後可變更專案成員。";
+    ProjectAdd => "Add Checked Screenshots", "加入勾选的截图", "加入勾選的截圖";
+    ProjectRemove => "Remove Checked Screenshots", "移出勾选的截图", "移出勾選的截圖";
+    ProjectChecked => "Checked screenshots · {0}", "已勾选截图 · {0}", "已勾選截圖 · {0}";
+    ProjectSummary => "Screenshots · {0}    Total size · {1}    Newest first", "截图 · {0}    总大小 · {1}    最新在前", "截圖 · {0}    總大小 · {1}    最新在前";
+    ProjectEmpty => "No screenshots in this project yet.", "此项目还没有截图。", "此專案還沒有截圖。";
+    ProjectDelete => "Delete Project…", "删除项目…", "刪除專案…";
+    ProjectDeleteTitle => "Delete “{0}”?", "删除「{0}」？", "刪除「{0}」？";
+    ProjectDeleteHelp => "All screenshots and their other project memberships will be kept.", "所有截图及其与其他项目的关联都会保留。", "所有截圖及其與其他專案的關聯都會保留。";
+    ProjectConfirmDelete => "Delete Project", "删除项目", "刪除專案";
+    ProjectSaved => "Projects saved", "项目已保存", "專案已儲存";
+    ProjectConflict => "History changed. Refresh History and reopen Project Workspace.", "历史记录已更改，请刷新历史库并重新打开项目工作区。", "歷史記錄已變更，請重新整理歷史庫並重新開啟專案工作區。";
+    ProjectWriteFailed => "Could not save project changes.", "无法保存项目更改。", "無法儲存專案變更。";
     TimelineMenu => "Window Timeline…", "窗口时间线…", "視窗時間軸…";
     TimelineTitle => "Window Timeline", "窗口时间线", "視窗時間軸";
     TimelineSelect => "Check one screenshot to view its window timeline.", "请只勾选一张截图以查看窗口时间线。", "請只勾選一張截圖以檢視視窗時間軸。";
@@ -1417,7 +1472,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Review auto-tag rules and window timelines, pick colors, manage palettes, watermark, compare or stitch screenshots, redact batches, group similar screenshots, review or undo screenshot cleanup, review OCR words, translate OCR text offline, open the OCR extraction workbench, extract a table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "查看自动标签规则和窗口时间线、取色、管理配色板、批量水印、多图拼版对比、拼接长图、批量打码、为近重复截图分组、清理近似截图或撤销清理、核对 OCR 词语、离线翻译 OCR 文字、打开 OCR 结构化提取工作台、提取表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "檢視自動標籤規則和視窗時間軸、取色、管理調色盤、批次浮水印、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、清理近似截圖或復原清理、核對 OCR 詞語、離線翻譯 OCR 文字、開啟 OCR 結構化擷取工作臺、擷取表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Manage projects, review auto-tag rules and window timelines, pick colors, manage palettes, watermark, compare or stitch screenshots, redact batches, group similar screenshots, review or undo screenshot cleanup, review OCR words, translate OCR text offline, open the OCR extraction workbench, extract a table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "管理项目、查看自动标签规则和窗口时间线、取色、管理配色板、批量水印、多图拼版对比、拼接长图、批量打码、为近重复截图分组、清理近似截图或撤销清理、核对 OCR 词语、离线翻译 OCR 文字、打开 OCR 结构化提取工作台、提取表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "管理專案、檢視自動標籤規則和視窗時間軸、取色、管理調色盤、批次浮水印、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、清理近似截圖或復原清理、核對 OCR 詞語、離線翻譯 OCR 文字、開啟 OCR 結構化擷取工作臺、擷取表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1893,6 +1948,11 @@ mod tests {
         // The three translations could all lose the same argument. Check
         // against the calling dialogs as well as against one another.
         for (key, count) in [
+            (Msg::ProjectPinned, 1),
+            (Msg::ProjectArchived, 1),
+            (Msg::ProjectChecked, 1),
+            (Msg::ProjectSummary, 2),
+            (Msg::ProjectDeleteTitle, 1),
             (Msg::WorkbenchTitle, 1),
             (Msg::WorkbenchHelp, 1),
             (Msg::WorkbenchCopyItem, 1),
@@ -1920,6 +1980,8 @@ mod tests {
             (Msg::HistoryBatchBefore, 1),
             (Msg::HistoryBatchAfter, 1),
             (Msg::HistoryBatchUndoSummary, 2),
+            (Msg::ReviewPosition, 2),
+            (Msg::ReviewCount, 2),
             (Msg::LayersRange, 3),
             (Msg::GridValue, 1),
             (Msg::GridHelp, 1),

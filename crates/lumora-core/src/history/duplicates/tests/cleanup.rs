@@ -218,3 +218,40 @@ fn changed_ocr_new_favorite_or_replaced_index_aborts_before_the_first_move() {
         assert_eq!(index.items.len(), 3);
     }
 }
+
+#[test]
+fn project_links_on_undo_follow_renames_but_never_deleted_or_recreated_projects() {
+    use crate::history::projects::Workspace;
+    let f = Fixture::new("project-undo");
+    let mut index = f.index(&["kept", "moved"]);
+    index.items[0].favorite = true;
+    let moved = index.items[1].path.clone();
+    let file = moved.with_file_name("history.json");
+    index.save(&file).unwrap();
+    let mut draft = Workspace::new(&index, std::slice::from_ref(&moved)).unwrap();
+    let kept = draft.name(None, "Keep").unwrap();
+    let removed = draft.name(None, "Remove").unwrap();
+    let replaced = draft.name(None, "Return").unwrap();
+    for id in [kept, removed, replaced] {
+        draft.set_membership(id, true).unwrap();
+    }
+    draft.save(&mut index, &file).unwrap();
+    let batch = plan(&index).recycle(&mut index, &file, trash).unwrap();
+    assert_eq!(batch.count(), 1);
+    let mut draft = Workspace::new(&index, &[]).unwrap();
+    draft.name(Some(kept), "Renamed").unwrap();
+    draft.delete(removed).unwrap();
+    draft.delete(replaced).unwrap();
+    draft.save(&mut index, &file).unwrap();
+    let mut index = HistoryIndex::load(&file).unwrap();
+    let mut draft = Workspace::new(&index, &[]).unwrap();
+    let new = draft.name(None, "Return").unwrap();
+    assert!(new > replaced);
+    draft.save(&mut index, &file).unwrap();
+    batch.restore(&mut index, &file).unwrap();
+    let loaded = HistoryIndex::load(&file).unwrap();
+    assert_eq!(loaded.get(&moved).unwrap().project_ids, [kept].into());
+    let reopened = Workspace::new(&loaded, &[]).unwrap();
+    assert_eq!(reopened.view(kept).unwrap().members.len(), 1);
+    assert!(reopened.view(new).unwrap().members.is_empty());
+}

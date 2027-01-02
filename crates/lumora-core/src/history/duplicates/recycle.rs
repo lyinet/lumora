@@ -181,16 +181,20 @@ impl CleanupBatch {
         let mut next = index.clone();
         let claimed: HashSet<_> =
             index.items.iter().flat_map(|item| std::iter::once(&item.path).chain(&item.document)).collect();
+        let projects: HashSet<_> = index.projects.iter().map(|p| p.id).collect();
         for (position, row) in &self.rows {
             if claimed.contains(&row.path) || claimed.contains(&doc_path_for(&row.path)) {
                 return Err(CleanupError::Changed);
             }
+            // A project may have been deleted while the capture was in Trash.
+            let mut row = row.clone();
+            row.project_ids.retain(|id| projects.contains(id));
             if self.sorted {
-                next.items.push(row.clone());
+                next.items.push(row);
             } else {
                 // An imported or manually ordered index must round-trip in
                 // its own order, even when that differs from display order.
-                next.items.insert((*position).min(next.items.len()), row.clone());
+                next.items.insert((*position).min(next.items.len()), row);
             }
         }
         // Preserve independent new captures, stars and edits added since cleanup.

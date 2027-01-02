@@ -4,6 +4,10 @@
 
 ## English
 
+**Organize… → Project Workspace…**  Check screenshots with **Space**. Pick a project or choose **New Project…**, then **Add Checked Screenshots** or **Remove Checked Screenshots** and **Save**. **Pin**, **Rename…**, **Archive** and **Unarchive** keep the members. **Delete Project…** preserves all files and other memberships.
+
+**Review Comments**  Press **Return** to open a screenshot in the editor. Click the toolbar speech bubbles, then click the original to comment. Shift-click to overlap pins. Click a sidebar row to locate a pin. Choose **Reply…**, **Resolve**, **Reopen** or **Export Markdown…**. Save the editable document with **⌘S**. **Esc** closes the sidebar. [QA checklist](projects-review-qa.md)
+
 Open Capture History with **⌥⇧H**. The first thumbnail gets a thicker focus border when the first results arrive, unless you have already focused another control. **⌘F** selects the search text. **⌘⇧F** moves to the first result. While composing text, finish the composition first.
 
 Use spaces or `AND` to require every keyword. Separate alternatives with `OR`. For example, `font AND missing OR error` finds items containing both “font” and “missing”, or items containing “error”. Each word can match a file name, captured window title, custom title, note, tag or any part of the indexed OCR text. Operators are case-insensitive and need spaces on both sides. Cards highlight the matching context, preferring OCR. Hover over a clipped snippet to read it.
@@ -102,6 +106,10 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 ## 简体中文
 
+**批量整理… → 项目工作区…**  用**空格键**勾选截图，选择项目或**新建项目…**，点击**加入勾选的截图**或**移出勾选的截图**，再点**保存**。**置顶**、**重命名…**、**归档**和**取消归档**均保留成员。**删除项目…**保留所有文件和其他项目关联。
+
+**审阅评论**  按**回车键**在编辑器打开截图。点击工具栏对话气泡，再点原图添加评论。按住 Shift 点击可叠放图钉。点侧栏评论定位图钉，选择**回复…**、**标记已解决**、**重新打开**或**导出 Markdown…**。按 **⌘S** 保存可编辑文档，按 **Esc** 关闭侧栏。[验收清单](projects-review-qa.md)
+
 按 **⌥⇧H** 打开截图历史。首批结果到达时，第一张缩略图的焦点边框会加粗。若你已聚焦其他控件，焦点会留在原处。按 **⌘F** 选中搜索文字，按 **⌘⇧F** 转到首个结果。输入法正在组字时，请先完成输入。
 
 用空格或 `AND` 要求同时匹配，用 `OR` 分隔备选组合。例如 `字体 AND 缺少 OR 错误` 可以找到同时包含「字体」与「缺少」的项目，或含「错误」的项目。每个关键词可匹配文件名、截图时记录的窗口标题、自定义标题、备注、标签或 OCR 全文。运算符不区分大小写，两侧需留空格。卡片优先显示 OCR 上下文并高亮命中词，悬停可查看被截短的片段。
@@ -199,6 +207,10 @@ Lumora 根据本机识别的文字框估算词语位置。高亮不会写入原�
 VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择状态。复选框和缩略图是两个独立控件。使用缩略图的标准按下操作即可打开项目。
 
 ## 繁體中文
+
+**批次整理… → 專案工作區…**  用**空白鍵**勾選截圖，選取專案或**新增專案…**，按**加入勾選的截圖**或**移出勾選的截圖**，再按**儲存**。同一張截圖可加入多個專案。專案依時間由新到舊列出全部截圖，顯示數量及總大小。**置頂**、**重新命名…**、**封存**和**取消封存**都會保留成員。**刪除專案…**保留所有檔案和其他專案關聯。
+
+**審閱留言**  按 **Return** 在編輯器開啟截圖。按工具列的對話氣泡，再按原圖新增留言，作者可留空。按住 Shift 點按可重疊圖釘。按側欄留言定位圖釘，選擇**回覆…**、**標記已解決**、**重新開啟**或**匯出 Markdown…**。清單含原圖位置、狀態、作者與回覆。新截圖請啟用儲存至磁碟及同時儲存可編輯文件，按 **⌘S** 儲存，重開 `.lumora` 可繼續審閱。按 **Esc** 關閉側欄。[驗收清單](projects-review-qa.md)
 
 按 **⌥⇧H** 開啟截圖歷史。第一批結果載入時，第一張縮圖的焦點框會加粗。若已聚焦其他控制項，焦點會留在原處。按 **⌘F** 選取搜尋文字，按 **⌘⇧F** 移至第一個結果。輸入法正在組字時，請先完成輸入。
 

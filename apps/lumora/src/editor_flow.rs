@@ -67,6 +67,7 @@ impl App {
             EditorAction::ExportTemplates { library } => self.export_templates(library),
             EditorAction::ImportTemplates { previous, origin } => self.import_templates(id, previous, origin),
             EditorAction::Copied(_) => self.notify(Notice::Success(Msg::ToastCopied), None),
+            EditorAction::ExportReview(review) => self.export_review(review),
             EditorAction::AnnotationVersions { origin, revision } => self.annotation_versions(id, origin, revision),
             EditorAction::Save(img) => self.write_annotated(id, *img, true),
             EditorAction::AiWrite(req) => self.on_ai_write(id, *req),
@@ -130,6 +131,19 @@ impl App {
         } else {
             self.notify(Notice::Error(Msg::TemplateStoreFailed), None);
         }
+    }
+
+    fn export_review(&self, review: lumora_core::annotate::review::Review) {
+        let language = lumora_core::i18n::language();
+        let dir = self.settings.borrow().save_folder(&self.home);
+        let Some(path) = choose_save_path(self.mtm, &dir, Msg::ReviewFile.text(language), "md") else { return };
+        crate::doc_flow::document_queue().exec_async(move || {
+            let saved = review.export(&path, language).is_ok();
+            on_main(move |app| {
+                let notice = if saved { Notice::Success(Msg::ReviewExported) } else { Notice::Error(Msg::ReviewFailed) };
+                app.notify(notice, None);
+            });
+        });
     }
 
     fn export_templates(self: &Rc<Self>, library: TemplateLibrary) {

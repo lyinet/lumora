@@ -65,7 +65,7 @@ fn validate(index: &HistoryIndex) -> Result<(), BackupError> {
     if index.schema_version != SCHEMA_VERSION {
         return Err(BackupError::Version);
     }
-    if !index.archive_rules.valid() {
+    if !index.archive_rules.valid() || !super::projects::valid(index) {
         return Err(BackupError::Corrupt);
     }
     if index.items.is_empty() {
@@ -236,8 +236,13 @@ impl Backup {
             return Ok(0);
         }
         let mut candidate = if merge { current.clone() } else { HistoryIndex::default() };
-        if !merge {
+        if merge {
+            super::projects::merge_catalog(&mut candidate, &mut self.manifest.index)
+                .map_err(|_| BackupError::Corrupt)?;
+        } else {
             candidate.archive_rules = self.manifest.index.archive_rules;
+            candidate.projects = self.manifest.index.projects;
+            candidate.last_project_id = self.manifest.index.last_project_id;
         }
         let before = candidate.items.len();
         let mut output = Output::new(folder)?;

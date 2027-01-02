@@ -379,6 +379,7 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
         app.relabel_history();
         let labels = [
             Msg::HistoryOrganize,
+            Msg::ProjectMenu,
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,

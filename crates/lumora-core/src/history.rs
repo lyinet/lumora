@@ -58,6 +58,7 @@ pub mod ocr_table;
 pub mod ocr_translation;
 mod organize;
 pub mod palette;
+pub mod projects;
 mod query;
 pub use query::SearchSnippet;
 mod saved_filters;
@@ -241,6 +242,9 @@ pub struct HistoryItem {
     /// Literal tag names, kept unique and in a stable display order.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub tags: BTreeSet<String>,
+    /// Manual memberships follow the capture through renames and rescans.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub project_ids: BTreeSet<u64>,
     /// User-entered history metadata, independent of source titles and file names.
     #[serde(default, skip_serializing_if = "HistoryDetails::is_empty")]
     pub details: HistoryDetails,
@@ -280,6 +284,7 @@ impl HistoryItem {
             favorite: false,
             archived: false,
             tags: BTreeSet::new(),
+            project_ids: BTreeSet::new(),
             details: HistoryDetails::default(),
             annotation_template: None,
             source: None,
@@ -316,6 +321,7 @@ impl HistoryItem {
         self.archived = previous.archived;
         self.restored_from.clone_from(&previous.restored_from);
         self.tags.extend(previous.tags.iter().cloned());
+        self.project_ids.clone_from(&previous.project_ids);
         self.details.clone_from(&previous.details);
         self.annotation_template = previous.annotation_template;
     }
@@ -1706,6 +1712,11 @@ pub struct HistoryIndex {
     pub schema_version: u32,
     #[serde(default, skip_serializing_if = "ArchiveRules::disabled")]
     pub archive_rules: ArchiveRules,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<projects::Project>,
+    /// Do not reassign IDs referenced by an outstanding cleanup receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_project_id: Option<u64>,
     #[serde(default)]
     pub items: Vec<HistoryItem>,
 }
@@ -1716,7 +1727,13 @@ pub struct OcrPatch(Vec<(usize, HistoryItem, String)>);
 
 impl Default for HistoryIndex {
     fn default() -> Self {
-        HistoryIndex { schema_version: SCHEMA_VERSION, items: Vec::new(), archive_rules: ArchiveRules::default() }
+        HistoryIndex {
+            schema_version: SCHEMA_VERSION,
+            items: Vec::new(),
+            archive_rules: ArchiveRules::default(),
+            projects: Vec::new(),
+            last_project_id: None,
+        }
     }
 }
 
@@ -2207,6 +2224,7 @@ impl HistoryIndex {
                 i.favorite
                     || i.archived
                     || !i.tags.is_empty()
+                    || !i.project_ids.is_empty()
                     || !i.details.is_empty()
                     || i.annotation_template.is_some()
                     || i.source.is_some()

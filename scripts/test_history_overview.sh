@@ -37,6 +37,8 @@ methods() {
 cp scripts/test_history_overview.rs "$out/tests.rs"
 cp scripts/test_history_tags.rs "$out/tags.rs"
 cp scripts/test_history_tag_rules.rs "$out/tag_rules_tests.rs"
+cp scripts/test_history_projects.rs "$out/project_tests.rs"
+sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/projects.rs >"$out/project_ui.rs"
 cp scripts/test_history_timeline.rs "$out/timeline_tests.rs"
 sed '/^\/\/!/d; /^mod dialog;/d; /^pub use dialog::show;/d' \
     crates/lumora-ui/src/history_window/timeline.rs >"$out/timeline_ui.rs"
@@ -131,6 +133,10 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo '} use history_labels::HistoryLabels;'
     echo 'include!("tags.rs");'
     echo 'include!("tag_rules_tests.rs");'
+    echo 'include!("project_tests.rs");'
+    echo 'mod projects_flow {'
+    sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/projects.rs
+    echo '}'
     echo 'include!("timeline_tests.rs");'
     echo 'mod tag_rules_flow {'
     sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/tag_rules.rs

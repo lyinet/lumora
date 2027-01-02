@@ -29,6 +29,7 @@
 //! [`EditorAction`]s; the editor never writes the capture file itself.
 
 mod beautify_panel;
+mod comments;
 mod composite;
 mod layer_manager;
 mod layers;
@@ -114,6 +115,8 @@ pub(crate) struct State {
     /// drag-out exports (when enabled); mirrored to Settings on change.
     beautify: RefCell<BeautifyStyle>,
     panel: BeautifyPanel,
+    comments: comments::Session,
+    review_panel: comments::Panel,
     bg: Retained<CALayer>,
     bg_gradient: Retained<CAGradientLayer>,
     frame: Retained<CALayer>,
@@ -417,6 +420,16 @@ impl EditorWindow {
             panel.sync(&beautify);
             container.addSubview(&panel.view);
             let w = weak.clone();
+            let review_panel = comments::Panel::new(
+                mtm, canvas_frame.width(), canvas_frame.height(),
+                Rc::new(move |action| {
+                    if let Some(state) = w.upgrade() {
+                        comments::act(&state, action);
+                    }
+                }),
+            );
+            container.addSubview(&review_panel.view);
+            let w = weak.clone();
             let sheet_handler: SheetHandler = Rc::new(move |e| {
                 if let Some(s) = w.upgrade() {
                     State::sheet_event(&s, e);
@@ -460,6 +473,8 @@ impl EditorWindow {
                 file_name: file_name.to_string(),
                 beautify: RefCell::new(beautify.clone()),
                 panel,
+                comments: comments::Session::default(),
+                review_panel,
                 bg,
                 bg_gradient,
                 frame: frame_layer,
@@ -586,7 +601,7 @@ impl State {
     /// the crop.
     fn wanted_shown(&self) -> Rect {
         let ed = self.editor.borrow();
-        if ed.tool() == Tool::Crop {
+        if self.comments.open.get() || ed.tool() == Tool::Crop {
             ed.document().canvas()
         } else {
             ed.document().visible_rect()
@@ -611,14 +626,14 @@ impl State {
             return;
         }
         let mut avail = b.inset(size::EDITOR_CANVAS_MARGIN, size::EDITOR_CANVAS_MARGIN);
-        if self.panel.is_open() {
-            avail = Rect::new(
-                avail.min_x(),
-                avail.min_y(),
-                (avail.width() - beautify_panel::WIDTH).max(1.0),
-                avail.height(),
-            );
-        }
+        let panel_width = if self.comments.open.get() {
+            comments::WIDTH
+        } else if self.panel.is_open() {
+            beautify_panel::WIDTH
+        } else {
+            0.
+        };
+        avail.size.width = (avail.width() - panel_width).max(1.);
         let style = self.beautify.borrow().clone();
         let g = preview_geometry(shown.size, &style, avail, radius::EDITOR_IMAGE);
         let zoom = g.zoom;
@@ -764,6 +779,12 @@ impl State {
             return;
         }
         let at = this.to_doc(p);
+        if this.comments.open.get() {
+            if phase == Pointer::Down {
+                comments::click(this, at, shift);
+            }
+            return;
+        }
         let input = match phase {
             Pointer::Down => Input::Down { at, clicks, shift },
             Pointer::Drag => Input::Drag { at, shift },
@@ -788,6 +809,12 @@ impl State {
         };
         if key == Some(Key::Escape) && this.ai_sheet.is_open() {
             return State::sheet_event(this, SheetEvent::Close);
+        }
+        if this.comments.open.get() && key.is_some() {
+            if key == Some(Key::Escape) {
+                comments::toggle(this);
+            }
+            return;
         }
         if let Some(key) = key {
             let effect = this.editor.borrow_mut().handle(Input::Key { key, shift });
@@ -831,6 +858,9 @@ impl State {
             }
             return false;
         }
+        if this.comments.open.get() && matches!(c.as_str(), "[" | "]") {
+            return true;
+        }
         match c.as_str() {
             "z" => State::toolbar_action(this, if shift { ToolbarAction::Redo } else { ToolbarAction::Undo }),
             "c" => State::toolbar_action(this, ToolbarAction::Copy),
@@ -864,6 +894,11 @@ impl State {
         }
         if !matches!(action, ToolbarAction::Copy | ToolbarAction::Save | ToolbarAction::Versions) {
             State::end_text_edit(this);
+        }
+        if this.comments.open.get() && !matches!(action,
+            ToolbarAction::Review | ToolbarAction::Undo | ToolbarAction::Redo | ToolbarAction::Save | ToolbarAction::Copy
+        ) {
+            comments::toggle(this);
         }
         let send = |action| (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(action) });
         let effect = {
@@ -956,6 +991,11 @@ impl State {
                     drop(ed);
                     this.copy();
                     Effect::None
+                }
+                ToolbarAction::Review => {
+                    drop(ed);
+                    comments::toggle(this);
+                    return;
                 }
                 ToolbarAction::Layers => {
                     drop(ed);
@@ -1213,6 +1253,20 @@ impl State {
 
     // -- beautify -------------------------------------------------------------
 
+    fn set_review_layout(&self, open: bool) {
+        if open && self.panel.is_open() {
+            self.panel.set_open(false);
+            self.toolbar.set_beautify_state(false, self.beautify.borrow().enabled);
+        }
+        self.review_panel.view.setHidden(!open);
+        self.layout();
+        self.window.makeFirstResponder(Some(&self.canvas));
+    }
+
+    fn export_review(&self, snapshot: lumora_core::annotate::review::Review) {
+        (self.sink)(UiEvent::Editor { id: self.id, action: Box::new(EditorAction::ExportReview(snapshot)) });
+    }
+
     fn toggle_panel(this: &Rc<State>) {
         let open = !this.panel.is_open();
         this.panel.set_open(open);
@@ -1370,6 +1424,7 @@ impl State {
                 ed.style_target(),
             );
         }
+        comments::sync(self);
         self.draw_chrome();
     }
 
@@ -1377,7 +1432,19 @@ impl State {
     fn draw_chrome(&self) {
         let ed = self.editor.borrow();
         let mut parts: Vec<Retained<CALayer>> = Vec::new();
-        if let Some(crop) = ed.pending_crop() {
+        if self.comments.open.get() {
+            let review = ed.document().review();
+            let selected = self.comments.active(review);
+            // Draw the selected pin last, including for coincident points.
+            let indices = (0..review.threads().len()).filter(|&i| Some(i) != selected).chain(selected);
+            for i in indices {
+                let thread = &review.threads()[i];
+                let center = self.to_view(thread.point());
+                let r = comments::radius(i, selected);
+                let frame = Rect::new(center.x-r, center.y-r, r*2., r*2.);
+                parts.push(render::review_pin(frame, i+1, thread.resolved, Some(i) == selected, self.window.backingScaleFactor()));
+            }
+        } else if let Some(crop) = ed.pending_crop() {
             let stage = self.stage_rect.get();
             let c = self.rect_to_view(crop);
             let dim = CAShapeLayer::new();

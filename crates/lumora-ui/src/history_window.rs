@@ -33,6 +33,7 @@ pub mod ocr_table;
 pub mod ocr_translation;
 pub mod ocr_workbench;
 pub mod palette;
+pub mod projects;
 pub mod rename;
 mod saved_filters;
 pub mod statistics;

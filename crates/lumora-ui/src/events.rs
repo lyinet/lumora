@@ -148,6 +148,7 @@ pub enum EditorAction {
     Copied(Box<EditorImage>),
     /// ⌘S: write this over the capture's file.
     Save(Box<EditorImage>),
+    ExportReview(lumora_core::annotate::review::Review),
     /// Retain the editor session and revision while reading saved versions.
     AnnotationVersions { origin: std::sync::Arc<()>, revision: u64 },
     /// The window closed. Carries the flattened image if there were
@@ -276,6 +277,7 @@ pub enum HistoryAction {
     RenameScreenshots(lumora_core::history::RenamePlan),
     RenameHint(lumora_core::i18n::Msg),
     UndoRename,
+    ProjectWorkspace(Vec<std::path::PathBuf>),
     AutoTagRules,
     UndoAutoTags,
     WindowTimeline(Option<std::path::PathBuf>),

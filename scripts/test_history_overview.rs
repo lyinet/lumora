@@ -299,6 +299,7 @@ impl State {
             | HistoryAction::RenameHint(_)
             | HistoryAction::RenameScreenshots(_)
             | HistoryAction::UndoRename
+            | HistoryAction::ProjectWorkspace(_)
             | HistoryAction::AutoTagRules
             | HistoryAction::UndoAutoTags
             | HistoryAction::WindowTimeline(_)
@@ -1538,6 +1539,7 @@ mod lumora_ui {
         pub use super::super::ocr_table;
         pub use super::super::ocr_translation;
         pub use super::super::ocr_workbench;
+        pub use super::super::projects;
         pub use super::super::rename;
         pub use super::super::tag_rules;
         pub use super::super::timeline;

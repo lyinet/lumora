@@ -183,6 +183,12 @@ In **Review OCR table**, scroll across the grid and click any cell to correct it
 
 The preview picks the block with the most multi-column rows, taking the first in a tie. A table needs at least two rows with aligned columns. Repeating positions can reveal columns even when every row has gaps. A merged label goes in the leftmost covered cell. Skipped columns stay blank and editable. For example, a row with an item and a price but no quantity copies as `Tea,,4.50` in CSV. Filling in the quantity updates all three formats without changing the indexed OCR text. If no table qualifies or the grid exceeds 1,024 cells, Lumora explains why and leaves the clipboard unchanged. To isolate one table, capture just that area.
 
+### Project workspace
+
+In Capture History (⌥⇧H), check screenshots with **Space**, then choose **Organize… → Project Workspace…**. Choose **New Project…** or pick an existing project. **Add Checked Screenshots** and **Remove Checked Screenshots** act on that project only. Choose **Save** to apply all changes. You can also create an empty project.
+
+One screenshot can belong to several projects without duplicating files. Each project lists all its screenshots newest first with a count and total size, even when History is filtered. **Pin** moves an active project to the top. **Rename…** keeps its members. **Archive** makes membership read-only until **Unarchive**. **Delete Project…** keeps the screenshots and their other projects.
+
 ### OCR extraction workbench
 
 In Capture History (⌥⇧H), check one screenshot with indexed text and choose **Organize… → OCR Extraction Workbench…**. The workbench groups links, email addresses, dates, amounts, code blocks and table rows. A fenced snippet keeps its indentation. Adjacent lines with matching columns can form a table. Check the results, especially when OCR has lost spacing.
@@ -317,6 +323,14 @@ For new screenshots, enable **Save to disk** and **Also save an editable .lumora
 4. Press **⌘Z** to undo the entire restore or **⇧⌘Z** to redo it. **⌘S** saves a new version. Closing with unsaved document edits also saves. Comparing alone leaves the files unchanged.
 
 [繁體中文操作指南](docs/history-keyboard.md#繁體中文)
+
+## Review comments
+
+In the editor toolbar, choose **Review Comments**. Click the original image to place a numbered pin, enter a comment and optionally add an author. Shift-click to place a pin over another one. Select a comment in the sidebar to highlight its pin and read the conversation. Use **Reply…**, **Resolve** or **Reopen**. Press **Esc** to return to editing.
+
+Save with **⌘S**. For new captures, keep **Save to disk** and **Also save an editable .lumora document** enabled. Reopen the `.lumora` file to continue the review. Pins stay out of PNG and clipboard images. **Export Markdown…** saves a checklist with original-image coordinates, status, authors and replies. Check the text before sharing it.
+
+[Project and review QA](docs/projects-review-qa.md) · [繁體中文操作指南](docs/history-keyboard.md#繁體中文)
 
 ## Annotation layers
 

@@ -45,6 +45,7 @@ mod ocr_replace;
 mod ocr_translation;
 mod ocr_workbench;
 mod palette;
+mod projects;
 mod retention;
 mod tag_rules;
 mod trash;
@@ -165,6 +166,7 @@ impl VersionedIndex {
 }
 
 enum PreferenceEdit {
+    Projects,
     Details,
     Favorite,
     BatchFavorites { favorite: bool },
@@ -719,6 +721,7 @@ impl App {
             HistoryAction::RenameScreenshots(plan) => self.history_rename_screenshots(plan),
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::UndoRename => self.history_undo_rename(),
+            HistoryAction::ProjectWorkspace(checked) => self.history_projects(checked),
             HistoryAction::AutoTagRules => self.history_tag_rules(false),
             HistoryAction::UndoAutoTags => self.history_tag_rules(true),
             HistoryAction::WindowTimeline(path) => self.history_window_timeline(path),
@@ -1046,6 +1049,7 @@ impl App {
                     h.editing_library_tag = true;
                     (None, None)
                 }
+                PreferenceEdit::Projects => (None, None),
                 PreferenceEdit::BatchTag { .. } | PreferenceEdit::Details => {
                     if h.window.is_none() {
                         return;
@@ -1122,6 +1126,8 @@ impl App {
                 }
                 match (result, edit) {
                     (Err(_), _) => app.notify(Notice::Error(failure), None),
+                    (Ok(0), PreferenceEdit::Projects) => app.notify(Notice::Warning(Msg::ProjectConflict), None),
+                    (Ok(_), PreferenceEdit::Projects) => app.notify(Notice::Success(Msg::ProjectSaved), None),
                     (Ok(0), PreferenceEdit::Details) => app.notify(Notice::Warning(Msg::HistoryDetailsStale), None),
                     (Ok(_), PreferenceEdit::Details) => app.notify(Notice::Success(Msg::HistoryDetailsSaved), None),
                     (Ok(_), PreferenceEdit::LibraryTag(_, success)) => app.notify(Notice::Success(success), None),

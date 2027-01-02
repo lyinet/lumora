@@ -235,6 +235,30 @@ fn text_layer(op: &TextOp, scale: f64) -> Retained<CATextLayer> {
     t
 }
 
+/// View-space chrome only. The export renderer never sees a review pin.
+pub(super) fn review_pin(frame: Rect, number: usize, resolved: bool, selected: bool, scale: f64) -> Retained<CALayer> {
+    use crate::tokens::{color, Rgba};
+    use crate::util::cg_color;
+    let pin = CALayer::new();
+    pin.setFrame(cg_rect(frame));
+    pin.setCornerRadius(frame.width()/2.);
+    let fill = if resolved { Rgba::hex(0x23734a, 1.) } else { Rgba::hex(0x1558b3, 1.) };
+    pin.setBackgroundColor(Some(&cg_color(fill)));
+    pin.setBorderWidth(if selected { 3. } else { 1. });
+    let stroke = if selected { Rgba::hex(0xffce43, 1.) } else { color::PILL_TEXT };
+    pin.setBorderColor(Some(&cg_color(stroke)));
+    apply_shadow(&pin);
+    let label = TextOp {
+        rect: Rect::new(0., 0., frame.width(), frame.height()),
+        text: number.to_string(),
+        color: lumora_core::color::Rgb8 { r: 255, g: 255, b: 255 },
+        font_size: if number >= 100 { 10. } else { 12. },
+        alpha: 1., centered: true, bold: true, shadow: false,
+    };
+    pin.addSublayer(&text_layer(&label, scale));
+    pin
+}
+
 /// A container layer (frame = canvas) drawing `ops`.
 pub fn build_layer(ops: &[RenderOp], ctx: &mut LayerContext<'_>) -> Retained<CALayer> {
     let container = CALayer::new();

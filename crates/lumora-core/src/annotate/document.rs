@@ -106,6 +106,7 @@ impl Command {
 /// Caller-supplied commands retain both snapshots and their validation.
 #[derive(Debug, Clone)]
 enum Step {
+    Review(super::review::Change),
     Command(Command),
     Replace {
         index: usize,
@@ -352,6 +353,7 @@ pub struct Document {
 /// Replay borrows the live state and a single history entry independently.
 #[derive(Debug, Clone)]
 struct DocumentState {
+    review: super::review::Review,
     /// Image size in points.
     size: Size,
     /// Bottom → top.
@@ -368,6 +370,7 @@ struct DocumentState {
 impl Document {
     pub fn new(size: Size) -> Self {
         let state = DocumentState {
+            review: Default::default(),
             size,
             items: Vec::new(),
             crop: None,
@@ -420,7 +423,26 @@ impl Document {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.items().is_empty() && self.crop().is_none()
+        self.items().is_empty() && self.crop().is_none() && self.review().is_empty()
+    }
+
+    pub fn review(&self) -> &super::review::Review {
+        &self.state.review
+    }
+
+    pub(crate) fn with_review(mut self, review: super::review::Review) -> Self {
+        self.state.review = review;
+        self
+    }
+
+    pub(super) fn edit_review(&mut self, edit: super::review::Edit) -> Result<usize, crate::i18n::Msg> {
+        let canvas = self.canvas();
+        let (index, change) = self.state.review.apply(edit, canvas)?;
+        self.state.revision += 1;
+        let revision = self.state.revision;
+        self.history.verified.pushed_edit(revision);
+        self.history.push(Step::Review(change), Some((revision - 1, revision)));
+        Ok(index)
     }
 
     pub fn revision(&self) -> u64 {
@@ -809,6 +831,17 @@ impl DocumentState {
     fn replay(&mut self, history: &mut History, slot: usize, undo: bool) -> bool {
         match &mut history.steps[slot] {
             Step::Command(cmd) => self.replay_command(cmd, undo, slot, &mut history.stroke, &mut history.verified),
+            Step::Review(change) => {
+                if !self.review.swap(change) {
+                    return false;
+                }
+                self.revision += 1;
+                if let Some(stroke) = &mut history.stroke {
+                    stroke.follow(self.revision - 1, self.revision);
+                }
+                history.verified.replayed_edit(self.revision, undo);
+                true
+            }
             Step::Replace { index, other } => {
                 // Untracked edits can shift a layer without changing its id.
                 if self.items.get(*index).map(|a| a.id) != Some(other.id) {

@@ -201,8 +201,25 @@ persisted in Settings and applied only when enabled.
 
 The container holds magic bytes, a length-prefixed JSON header and one
 original PNG. The header stores the current annotation DTOs, crop, optional
-beautify style and optional version history. `migrate` upgrades older
-schemas. The live annotation model remains independent of serde.
+beautify style, optional version history and optional review threads. `migrate`
+upgrades older schemas. The review uses serde directly. Drawing layers keep
+their separate DTOs.
+
+**Review Comments** · **审阅评论** · **審閱留言**
+
+`annotate::review::Review` stores threads in insertion order. Positions use
+uncropped image points, measured from the top left. The editor maps pointer
+coordinates through `State::to_doc` and back through `to_view`. The sidebar
+shows the full original, including areas outside a crop. The active pin draws
+last in the chrome overlay. Flattening uses only drawing layers and crop.
+
+`Document::edit_review` advances the document revision and records a
+`Step::Review` for undo and redo. `Header.review` defaults to an empty list
+and is omitted when empty. Loading validates positions, authors, messages
+and limits of 999 pins and 2,048 messages including replies. The live review
+survives layer-version restores. `ExportReview` freezes a snapshot and
+`Review::export` writes a localized Markdown checklist atomically on the
+document queue. A blank author stays empty on disk.
 
 For a new capture, `Settings::writes_editable_document` requires both
 **Save to disk** and **Also save an editable .lumora document**.
@@ -339,6 +356,26 @@ poster frame via `AVAssetImageGenerator` → Quick Access card.
   7 days (never when that folder overlaps the save folder).
 
 ### Capture history
+
+**Project Workspace…** · **项目工作区…** · **專案工作區…**
+
+`HistoryIndex.projects` stores IDs, names, pin and archive flags.
+`HistoryItem.project_ids` is a set so a screenshot can be reused across projects
+without copying media or double-counting within a project. All three project
+fields, including `last_project_id`, default safely in older indexes.
+`Workspace` freezes checked screenshots from the filtered grid and builds views
+from the complete index. Each view sorts by descending capture time then path
+and sums indexed screenshot bytes. Archived projects retain their members.
+
+`history_flow::projects` checks the window generation and displayed revision.
+The preference queue commits the staged catalog and links together through
+`checked_edit::persist`. It preserves concurrent OCR changes. Deletion removes
+only the project and its links. Rescans retain links through PNG/document
+transitions. Cleanup undo filters out deleted IDs, and the allocation counter
+prevents their reuse. Backup merge remaps IDs by case-insensitive project name
+and preserves local flags. Replace loads the source catalog.
+
+[Project and review QA](docs/projects-review-qa.md)
 
 ```
 ⌥⇧H / status menu ─▶ apps/lumora::history_flow::show_history ─▶ lumora_ui::history_window

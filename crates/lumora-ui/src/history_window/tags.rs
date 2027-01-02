@@ -233,9 +233,10 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 34] {
+    fn organize_commands() -> [Msg; 35] {
         [
             Msg::HistoryOrganize,
+            Msg::ProjectMenu,
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
@@ -301,6 +302,17 @@ impl State {
         match command {
             Msg::HistoryRenameScreenshots => return self.rename_screenshots(),
             Msg::HistoryRenameUndo => return self.emit(HistoryAction::UndoRename),
+            Msg::ProjectMenu => {
+                self.refresh_overview();
+                let checked = self
+                    .search
+                    .borrow()
+                    .checked_items()
+                    .filter(|row| row.kind == ItemKind::Screenshot)
+                    .map(|row| row.path.clone())
+                    .collect();
+                return self.emit(HistoryAction::ProjectWorkspace(checked));
+            }
             Msg::TagRulesMenu => return self.emit(HistoryAction::AutoTagRules),
             Msg::TagRulesUndo => return self.emit(HistoryAction::UndoAutoTags),
             Msg::HistoryPalette => {

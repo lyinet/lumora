@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod comments;
 mod versions;
 include!("production.rs");
 
@@ -84,6 +85,10 @@ fn flush(app: &Rc<App>) {
 }
 
 struct State {
+    comments: comments::Session,
+    review_panel: comments::Panel,
+    zoom: Cell<f64>,
+    review_export: RefCell<Option<EditorAction>>,
     window_session: Arc<()>,
     closed: Cell<bool>,
     editor: RefCell<Editor>,
@@ -98,8 +103,15 @@ struct State {
     change_during_preview: Cell<bool>,
 }
 impl State {
+    fn set_review_layout(&self, _: bool) {}
+    fn draw_chrome(&self) {}
+    fn export_review(&self, snapshot: lumora_core::annotate::review::Review) {
+        self.review_export.replace(Some(EditorAction::ExportReview(snapshot)));
+    }
+
     fn sync(&self, _: Option<u64>) {
         assert!(self.editor.try_borrow().is_ok());
+        comments::sync(self);
         self.syncs.set(self.syncs.get() + 1);
     }
 }
@@ -127,6 +139,10 @@ struct Settings {
     enabled: bool,
 }
 impl Settings {
+    fn save_folder(&self, home: &std::path::Path) -> PathBuf {
+        home.to_owned()
+    }
+
     fn writes_editable_document(&self) -> bool {
         self.enabled
     }
@@ -155,7 +171,19 @@ enum Notice {
     Warning(Msg),
     Error(Msg),
 }
+thread_local! {
+    static REVIEW_OUTPUT: RefCell<Option<PathBuf>> = RefCell::default();
+}
+fn choose_save_path(_: (), dir: &std::path::Path, name: &str, ext: &str) -> Option<PathBuf> {
+    assert_eq!(dir, std::env::temp_dir());
+    assert_eq!(name, tr(Msg::ReviewFile));
+    assert_eq!(ext, "md");
+    REVIEW_OUTPUT.take()
+}
+
 struct App {
+    mtm: (),
+    home: PathBuf,
     settings: RefCell<Settings>,
     captures: RefCell<HashMap<u64, CaptureRecord>>,
     editors: RefCell<HashMap<u64, EditorWindow>>,
@@ -185,6 +213,10 @@ impl Case {
         let image = std::env::temp_dir().join("drawing.png");
         let path = lumora_doc::doc_path_for(&image);
         let state = Rc::new(State {
+            comments: Default::default(),
+            review_panel: Default::default(),
+            zoom: Cell::new(1.),
+            review_export: Default::default(),
             window_session: Arc::new(()),
             editor: RefCell::new(Editor::new(SIZE)),
             closed: Cell::new(false),
@@ -217,6 +249,8 @@ impl Case {
             scale: 2.,
         };
         let app = Rc::new(App {
+            mtm: (),
+            home: std::env::temp_dir(),
             settings: RefCell::new(Settings { enabled: true, ..Default::default() }),
             editors: RefCell::new(HashMap::from([(1, EditorWindow { state: state.clone() })])),
             captures: RefCell::new(HashMap::from([(1, record)])),
