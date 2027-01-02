@@ -233,13 +233,14 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 21] {
+    fn organize_commands() -> [Msg; 22] {
         [
             Msg::HistoryOrganize,
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
             Msg::HistoryNear,
+            Msg::HistoryReview,
             Msg::HistoryTable,
             Msg::HistoryEntities,
             Msg::HistoryOcrReplace,
@@ -289,7 +290,7 @@ impl State {
             Msg::HistoryRenameScreenshots => return self.rename_screenshots(),
             Msg::HistoryRenameUndo => return self.emit(HistoryAction::UndoRename),
             Msg::HistoryNear => return self.emit(HistoryAction::FindNearDuplicates),
-            Msg::HistoryTable => {
+            Msg::HistoryReview | Msg::HistoryTable => {
                 self.refresh_overview();
                 let path = self
                     .search
@@ -297,7 +298,11 @@ impl State {
                     .ocr_selection()
                     .filter(|paths| paths.len() == 1)
                     .and_then(|paths| paths.iter().next().cloned());
-                return self.emit(HistoryAction::ReviewOcrTable(path));
+                return self.emit(if command == Msg::HistoryReview {
+                    HistoryAction::ReviewOcrWords(path)
+                } else {
+                    HistoryAction::ReviewOcrTable(path)
+                });
             }
             Msg::HistoryEntities | Msg::HistoryOcrReplace => {
                 self.refresh_overview();

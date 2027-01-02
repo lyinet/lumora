@@ -35,6 +35,7 @@ mod render;
 pub mod template_import;
 mod templates;
 mod toolbar;
+mod versions;
 mod views;
 
 use std::cell::{Cell, RefCell};
@@ -75,6 +76,7 @@ use self::render::{annotation_font, build_layer, flatten, LayerContext, Redactio
 pub use self::templates::TemplateAction;
 pub use self::toolbar::ToolbarAction;
 use self::toolbar::{Toolbar, ToolbarHandler};
+pub use self::versions::VersionReview;
 use self::views::{CanvasView, DragTile, EditorWindowDelegate, Pointer};
 use crate::events::{AiWriteRequest, EditorAction, EditorImage, EventSink, SmartRedactRequest, UiEvent};
 use crate::tokens::{color, motion, radius, size};
@@ -858,7 +860,7 @@ impl State {
         if this.closed.get() || (matches!(action, ToolbarAction::SmartRedact) && this.redact_job.borrow().is_some()) {
             return;
         }
-        if !matches!(action, ToolbarAction::Copy | ToolbarAction::Save) {
+        if !matches!(action, ToolbarAction::Copy | ToolbarAction::Save | ToolbarAction::Versions) {
             State::end_text_edit(this);
         }
         let send = |action| (this.sink)(UiEvent::Editor { id: this.id, action: Box::new(action) });
@@ -952,6 +954,12 @@ impl State {
                     drop(ed);
                     this.copy();
                     Effect::None
+                }
+                ToolbarAction::Versions => {
+                    let revision = ed.document().revision();
+                    drop(ed);
+                    send(EditorAction::AnnotationVersions { origin: this.window_session.clone(), revision });
+                    return;
                 }
                 ToolbarAction::Save => {
                     drop(ed);

@@ -35,7 +35,7 @@ pub fn preview(mtm: MainThreadMarker, checked: CheckedOcr) -> Result<Option<Repl
     ReplacePlan::preview(checked, &find, &replace).map(Some)
 }
 
-fn lines(plan: &ReplacePlan) -> Vec<String> {
+pub(super) fn lines(plan: &ReplacePlan) -> Vec<String> {
     let mut lines = Vec::new();
     for (i, row) in plan.rows().iter().enumerate() {
         let item = &row.source;

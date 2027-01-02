@@ -293,6 +293,7 @@ impl State {
             | HistoryAction::RenameScreenshots(_)
             | HistoryAction::UndoRename
             | HistoryAction::ReviewOcrTable(_)
+            | HistoryAction::ReviewOcrWords(_)
             | HistoryAction::FindNearDuplicates
             | HistoryAction::ExtractEntities(_)
             | HistoryAction::ReplaceCheckedOcr(_)
@@ -1504,6 +1505,7 @@ mod lumora_ui {
         pub use super::super::mock_statistics as statistics;
         pub use super::super::ocr_entities;
         pub use super::super::ocr_replace;
+        pub use super::super::ocr_review;
         pub use super::super::ocr_table;
         pub use super::super::rename;
     }

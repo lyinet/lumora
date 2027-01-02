@@ -19,11 +19,13 @@ pub const RECOGNITION_LANGUAGES: [&str; 4] = ["en-US", "zh-Hans", "zh-Hant", "ja
 pub struct TextBox {
     pub text: String,
     pub rect: Rect,
+    /// Confidence for the entire recognised run, when the engine supplies it.
+    pub confidence: Option<f32>,
 }
 
 impl TextBox {
     pub fn new(text: impl Into<String>, rect: Rect) -> Self {
-        TextBox { text: text.into(), rect }
+        TextBox { text: text.into(), rect, confidence: None }
     }
 }
 

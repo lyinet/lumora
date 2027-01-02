@@ -148,6 +148,8 @@ pub enum EditorAction {
     Copied(Box<EditorImage>),
     /// ⌘S: write this over the capture's file.
     Save(Box<EditorImage>),
+    /// Retain the editor session and revision while reading saved versions.
+    AnnotationVersions { origin: std::sync::Arc<()>, revision: u64 },
     /// The window closed. Carries the flattened image if there were
     /// unsaved edits (so the card thumbnail can follow).
     Closed(Option<Box<EditorImage>>),
@@ -272,6 +274,7 @@ pub enum HistoryAction {
     RenameScreenshots(lumora_core::history::RenamePlan),
     RenameHint(lumora_core::i18n::Msg),
     UndoRename,
+    ReviewOcrWords(Option<std::path::PathBuf>),
     ReviewOcrTable(Option<std::path::PathBuf>),
     FindNearDuplicates,
     ExtractEntities(Option<lumora_core::history::CheckedOcr>),

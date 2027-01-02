@@ -414,7 +414,7 @@ impl App {
         // Encode once off the main thread; the same PNG bytes feed the
         // clipboard (as PNG data, not an `NSImage` serialised to TIFF on
         // main), the file and the `.lumora` document.
-        background().exec_async(move || {
+        crate::doc_flow::document_queue().exec_async(move || {
             let image = lumora_capture::beautify_render::beautify_for_export(image, &style, scale);
             let png = match lumora_capture::image::png_bytes(&image, scale) {
                 Ok(png) => std::sync::Arc::new(png),
@@ -450,7 +450,7 @@ impl App {
             if result.is_ok() {
                 if let Some(job) = shared_job {
                     let png = png.clone();
-                    on_main(move |app| app.spawn_doc_write(job.with_png(png)));
+                    job.with_png(png).write_queued();
                 }
             }
             on_main(move |app| match result {

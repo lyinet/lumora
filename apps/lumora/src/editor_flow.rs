@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 
-use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use lumora_core::annotate::template::{AnnotationTemplate, ImportCommit, TemplateLibrary, TEMPLATE_FILE};
 use lumora_core::geometry::{Rect, Size};
 use lumora_core::i18n::{tr, trf, Msg};
@@ -68,6 +67,7 @@ impl App {
             EditorAction::ExportTemplates { library } => self.export_templates(library),
             EditorAction::ImportTemplates { previous, origin } => self.import_templates(id, previous, origin),
             EditorAction::Copied(_) => self.notify(Notice::Success(Msg::ToastCopied), None),
+            EditorAction::AnnotationVersions { origin, revision } => self.annotation_versions(id, origin, revision),
             EditorAction::Save(img) => self.write_annotated(id, *img, true),
             EditorAction::AiWrite(req) => self.on_ai_write(id, *req),
             EditorAction::AiCancel(request) => self.on_ai_cancel(id, request),
@@ -239,35 +239,33 @@ impl App {
             }
             (rec.file.clone(), self.doc_job(rec), rec.source.clone())
         };
-        if let Some(job) = job {
-            self.spawn_doc_write(job);
-        }
         let image = img.image;
         let scale = img.scale;
         // The record keeps the plain annotated image (card, pin); re-editing
         // starts from the original + document; only the file gets the
         // beautified version, in the editor's style.
         let style = img.beautify;
-        DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::UserInitiated)).exec_async(
-            move || {
-                let image = lumora_capture::beautify_render::beautify_for_export(image, &style, scale);
-                let result = lumora_capture::image::write_png(&image, &file, scale);
-                let source = source.and_then(|s| s.for_image(&file));
-                on_main(move |app| match result {
-                    Ok(()) => {
-                        log::info!("saved annotated {}", file.display());
-                        app.history_note_with_source(file.clone(), source);
-                        if notify {
-                            app.notify(Notice::Success(Msg::ToastSaved), None);
-                        }
+        crate::doc_flow::document_queue().exec_async(move || {
+            if job.is_some_and(|job| !job.write_queued()) {
+                return;
+            }
+            let image = lumora_capture::beautify_render::beautify_for_export(image, &style, scale);
+            let result = lumora_capture::image::write_png(&image, &file, scale);
+            let source = source.and_then(|s| s.for_image(&file));
+            on_main(move |app| match result {
+                Ok(()) => {
+                    log::info!("saved annotated {}", file.display());
+                    app.history_note_with_source(file.clone(), source);
+                    if notify {
+                        app.notify(Notice::Success(Msg::ToastSaved), None);
                     }
-                    Err(e) => {
-                        log::error!("{e}");
-                        app.notify(Notice::Error(Msg::ToastSaveFailed), Some(crate::capture_flow::error_text(&e)));
-                    }
-                });
-            },
-        );
+                }
+                Err(e) => {
+                    log::error!("{e}");
+                    app.notify(Notice::Error(Msg::ToastSaveFailed), Some(crate::capture_flow::error_text(&e)));
+                }
+            });
+        });
     }
 
     /// After editing, show the (annotated) capture's card again. The record

@@ -454,6 +454,39 @@ impl Editor {
         Effect::Redraw
     }
 
+    /// Replace the saved layer stack and crop as one ordinary undo step.
+    /// Keep the current drawing defaults and all earlier live undo entries.
+    pub fn restore_version(&mut self, saved: &Document) -> Effect {
+        use super::document::Command;
+        let current = &self.doc;
+        if self.is_interacting()
+            || self.pending_crop.is_some()
+            || current.size() != saved.size()
+            || (current.items() == saved.items() && current.crop() == saved.crop())
+            || current.items().iter().chain(saved.items()).any(|a| a.id == AnnotationId::MAX)
+        {
+            return Effect::None;
+        }
+        // Delete from the top so the inverse can reinsert at the same
+        // indices. Old and new states may have overlapping annotation IDs.
+        let mut commands = Vec::new();
+        if current.items() != saved.items() {
+            commands.extend(
+                current.items().iter().cloned().enumerate().rev().map(|(index, item)| Command::Delete { index, item }),
+            );
+            commands
+                .extend(saved.items().iter().cloned().enumerate().map(|(index, item)| Command::Insert { index, item }));
+        }
+        if current.crop() != saved.crop() {
+            commands.push(Command::Crop { before: current.crop(), after: saved.crop() });
+        }
+        if !self.doc.execute(Command::Batch(commands)) {
+            return Effect::None;
+        }
+        self.selected = None;
+        Effect::Redraw
+    }
+
     pub fn undo(&mut self) -> Effect {
         self.replay(Document::undo)
     }

@@ -72,11 +72,14 @@ primary display's height). Overlay views are flipped (`isFlipped = YES`,
   serialised on it (plus the writer's own completion), which is what makes
   the `SendBox` wrappers sound. `stop()` hops onto the same queue so
   finalisation is ordered after in-flight samples.
-* **Background work** — PNG encoding, `.lumora` writes, Vision OCR / face
-  detection, AI requests, Keychain reads, tutorial frame rendering, audio
-  export + transcription, HTML export and the launch-time scratch cleanup
-  run on user-initiated global queues. Results hop back with `on_main`,
-  tagged with a request id so stale or cancelled work is dropped.
+* **Capture and editor saves** use the serial `com.lumora.document.saves`
+  queue returned by `doc_flow::document_queue`. Initial capture writes,
+  later editor exports and version reads observe submission order. A plain
+  capture can reuse its encoded PNG in `DocJob::write_queued`.
+* **Other background work** includes Vision recognition, face detection,
+  AI requests, Keychain reads, tutorial frame rendering, audio export,
+  transcription, HTML export and launch-time scratch cleanup. Results
+  return through `on_main`.
 
 ## Control flow
 
@@ -167,7 +170,7 @@ Quick Access “Annotate” / double-click / “open editor after capture”
           NSEvent ─▶ lumora_core::annotate::Editor (FSM) ─▶ Effect
           Effect ─▶ sync(): document ─▶ display list ─▶ layers / chrome / toolbar
           ⌘C/⌘S/close ─▶ render::flatten (CGBitmapContext) ─▶ UiEvent::Editor
-   App writes the PNG over the capture file, card returns with the result
+   Save or close with a changed document ─▶ App::write_annotated ─▶ PNG and optional .lumora
 ```
 
 * **Model** (`lumora-core::annotate`): shapes in document points (y down,
@@ -196,14 +199,57 @@ persisted in Settings and applied only when enabled.
 
 ### Editable documents (`.lumora`)
 
-`lumora_core::lumora_doc` defines the file: magic + length-prefixed JSON
-header (schema version, annotations as DTOs, beautify style) + the
-original PNG. The live `annotate` model has no serde; DTOs convert both
-ways, and `migrate` upgrades old schemas while newer ones are rejected.
-`apps/lumora::doc_flow` writes the document atomically on a background
-queue next to every saved PNG and reopens it (Open…, Finder via
-`application:openURLs:`, Quick Access Annotate) into the editor with every
-annotation still editable.
+The container holds magic bytes, a length-prefixed JSON header and one
+original PNG. The header stores the current annotation DTOs, crop, optional
+beautify style and optional version history. `migrate` upgrades older
+schemas. The live annotation model remains independent of serde.
+
+For a new capture, `Settings::writes_editable_document` requires both
+**Save to disk** and **Also save an editable .lumora document**.
+`App::doc_job` skips temporary captures and recordings. Documents opened
+from disk remain editable even when automatic document creation is off.
+Capture History prefers the associated document in `App::history_reopen`.
+**Open…** and Finder can also open a document directly.
+
+#### Annotation versions
+
+| Language | Editor toolbar | Preview | Restore |
+| --- | --- | --- | --- |
+| English | **Annotation Versions…** | **Compare** | **Restore Version** |
+| 简体中文 | **标注版本历史…** | **对比** | **恢复此版本** |
+| 繁體中文 | **標註版本記錄…** | **比較** | **還原此版本** |
+
+`DocJob::run` calls `LumoraDoc::save_versioned` for each document write,
+including the initial capture, explicit saves and closing a changed
+document. `Versions::read_for` checks the original PNG bytes, image geometry,
+scale and capture time. A mismatched or unreadable document blocks version
+publication. `write_atomic_with` publishes the document after validating
+its header. When an editor save includes a document, `App::write_annotated`
+exports the PNG only after the document succeeds. A failed document save
+leaves the PNG untouched. A later PNG failure cannot roll back the document.
+
+Version numbers increase even for identical saves within a second.
+`Header::into_versions` puts the current state first. An older document
+without history provides version 1 with an unknown save time. The newest
+32 states, including the current one, share the original PNG. The 64 MiB
+header budget may shorten the list. An oversized current state fails
+without truncating layers.
+
+`ToolbarAction::Versions` sends `EditorAction::AnnotationVersions` with
+the window session and document revision. `App::annotation_versions`
+loads on the document queue and releases the editor map before
+`VersionReview::show` runs on main. Each row reports UTC time when known,
+layer count, pen and highlighter strokes, and crop status.
+`editor::versions::dialog::compare` displays the original on the left and
+`flatten_document` for the selected version on the right. Matching states
+offer no restore button. The review rechecks the editor after modal input.
+`Editor::restore_version` replaces layers and crop as one `Command::Batch`,
+preserving current beautify settings. ⌘Z and ⇧⌘Z operate on the live
+editor. Saving the result creates a new version.
+
+简体中文 · 在截图历史中按回车键打开关联文档，点击编辑器工具栏的时钟图标。版本列表按保存顺序从新到旧排列。原图在左，选中版本的标注在右。恢复只替换图层和裁剪，按 ⌘Z 可撤销。每次保存文档都会新增版本，含当前版本最多 32 个，受 64 MiB 文件头上限约束。
+
+繁體中文 · 在截圖歷史中按 Return 開啟關聯文件，按一下編輯器工具列的時鐘圖示。版本清單依儲存順序由新到舊排列。原圖在左，選取版本的標註在右。還原只取代圖層和裁切範圍，按 ⌘Z 可復原。每次儲存文件都會新增版本，含目前版本最多 32 個，受 64 MiB 檔頭上限限制。
 
 ### AI writing
 
@@ -273,6 +319,58 @@ captures, editor saves, .lumora writes, recordings, Quick Access Save ─▶ his
 Index writes run on workers under the index mutex. The main thread uses
 snapshots and nonblocking checks. History deletion requires confirmation
 and uses the system Trash. See the [three-language history guide](docs/history-keyboard.md).
+
+#### OCR word review
+
+| Language | One checked screenshot with indexed text | Save | Session undo |
+| --- | --- | --- | --- |
+| English | **Organize… → Review OCR Words…** | **Apply OCR Changes** | **Organize… → Undo Last OCR Replacement** |
+| 简体中文 | **批量整理… → OCR 词语质检…** | **确认修改 OCR** | **批量整理… → 撤销上次 OCR 替换** |
+| 繁體中文 | **批次整理… → OCR 詞語檢查…** | **確認修改 OCR** | **批次整理… → 復原上次 OCR 取代** |
+
+`HistoryAction::ReviewOcrWords` reaches `App::history_review_ocr`.
+`ReviewQueue::prepare` checks the capture identity before and after the
+local Vision pass. Only an exact match between `ocr::assemble` and the
+indexed string permits run scores in [0, 0.80) to flag overlapping words.
+The lowest overlapping score belongs to a run, which can span several
+words. Character rules also work without scores and catch damaged glyphs,
+digits inside letters and lookalike letters inside numbers. Multiple flags
+on one source range yield one decision. Repeated words remain independent.
+
+`history_window::ocr_review::review` shows progress and editable context.
+`ReviewQueue::decide` builds a corrected prefix while keeping later offsets
+in the original string. A nonblank correction is limited to 256 characters
+on one line. Each indexed result must fit 20,000 characters. Accepting the
+remainder keeps the current word and all following words. Cancelling,
+ignoring or confirming without corrections never writes an index.
+
+`ReviewQueue::into_plan` builds a preview with `ReplacePlan::corrections`.
+Explicit approval sends it to `App::commit_ocr_edit`. The checked edit
+transaction verifies the row, source and disk index before replacing
+`history.json`. The updated snapshot refreshes search. Review and literal
+replacement share one in-memory undo slot. The original image and editable
+document stay unchanged.
+
+简体中文 · 先搜索再勾选一张有 OCR 索引文字的截图。字符规则始终生效。仅当本机复核文字与索引完全一致时，才加入置信度低于 80% 的片段中的词。同一位置只核对一次。确认和忽略只在本次有效，修正写入 `history.json`，与查找替换共用一次撤销。
+
+繁體中文 · 先搜尋再勾選一張有 OCR 索引文字的截圖。字元規則持續生效。只有本機辨識文字與索引完全一致時，才加入信賴度低於 80% 的片段中的詞。同一位置只核對一次。確認與忽略只在本次有效，修正寫入 `history.json`，與尋找及取代共用一次復原。
+
+#### Targeted checks for word review and annotation versions
+
+Run from the repository root. The two scripts use an up-to-date
+`lumora_core` library and its matching dependency directory. Pass their
+actual paths if the build uses a different target directory.
+
+```sh
+cargo test -p lumora-core --lib -- --test-threads=1 history::ocr_review:: history::ocr_replace:: lumora_doc::versions::tests:: i18n::tests::every_key_has_all_languages i18n::tests::placeholders_match_across_languages
+cargo build -p lumora-core
+bash scripts/test_history_overview.sh target/debug/liblumora_core.rlib target/debug/deps history_review:: history_ocr_replace::
+bash scripts/test_annotation_versions.sh target/debug/liblumora_core.rlib target/debug/deps
+```
+
+The tests use synthetic captures. Verify Vision confidence, the native
+picker, side-by-side image rendering and keyboard undo separately on macOS.
+See the [trilingual guide](docs/history-keyboard.md) for the exact actions.
 
 #### OCR table review
 

@@ -12,6 +12,14 @@ Use spaces or `AND` to require every keyword. Separate alternatives with `OR`. F
 
 Click **Copy Text** below a screenshot or a standalone document to copy plain text with line breaks. If the text is missing or may be truncated, Lumora recognizes the saved image again. History keeps up to 20,000 characters per item in the local `history.json` index. Recordings have no Copy Text action.
 
+**Review indexed OCR text.** Finish your search, check one screenshot with **Space** and choose **Organize… → Review OCR Words…**. Damaged characters and letter–digit mix-ups such as `he11o` are flagged. If the local Vision reading exactly matches the stored text, words in runs scoring below 80% are also flagged. The score covers the run. Without matching scores, character checks still work. Each occurrence appears once, even when both rules match.
+
+Watch the progress count and check the highlighted word in context. **Confirm** keeps it or accepts your edit. Enter one nonblank line of up to 256 characters. **Ignore** skips just this occurrence. **Accept Remaining** keeps this and all following words unchanged. Confirmations and skips last for this review. If you made corrections, compare the text and choose **Apply OCR Changes** to update `history.json` and refresh search. The result must fit within 20,000 characters. Cancelling or a source or index conflict leaves the review unsaved. **Organize… → Undo Last OCR Replacement** reverses the latest successful review or find-and-replace edit in this session.
+
+**Compare saved annotations.** Focus a screenshot with an editable `.lumora` document and press **Return**. Click **Annotation Versions…** on the editor toolbar next to Save. For new captures, enable **Save to disk** and **Also save an editable .lumora document** in **Settings… → General**. Each document shares one original image across up to 32 versions, including the current save, within a 64 MiB header.
+
+Pick a version and choose **Compare**. The list shows the newest version first, UTC time, layers, pen and highlighter strokes, and crop status. **Earlier document** marks a save with no recorded time. Compare **Original image** on the left with **Saved annotations** on the right. **Back to Versions** keeps the selection. When the editor differs, **Restore Version** replaces the layers and crop while keeping beautify settings. **⌘Z** undoes the restore and **⇧⌘Z** redoes it. **⌘S** saves a new version. Closing with unsaved document edits also saves. Merely comparing makes no changes.
+
 For a table, check one screenshot with **Space**, then choose **Organize… → Extract OCR Table…**. In **Review OCR table**, correct cells and choose **TSV (spreadsheet)** or **Markdown table** before **Copy Table**. The first row becomes the Markdown header. Corrections affect this copy only.
 
 **Organize… → Group Similar Screenshots…** compares all unarchived screenshots. Pick a keeper by favorite, time, file size or number. Check only the images to remove, then choose **Include Checked** or **Skip Group**. Favorites and tagged items stay protected. Confirm **Move to Trash** after reviewing paths. Use **Undo Moves** in the result window when available, or restore files from the Finder Trash.
@@ -42,6 +50,14 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 点按截图或独立文档下方的**复制文字**，可复制保留换行的纯文本。若缺少识别结果或文字可能被截断，Lumora 会重新识别已保存的图像。本地 `history.json` 索引每项最多保存 20,000 个字符。录屏不提供复制文字操作。
 
+**核对 OCR 索引文字。** 先完成搜索，用**空格**勾选一张已有 OCR 文字的截图，选择**批量整理… → OCR 词语质检…**。队列会标出损坏的字符和疑似字母数字混淆的词，例如 `he11o`。本机 Vision 复核结果与索引文字完全一致时，也会标出置信度低于 80% 的识别片段中的词。分数属于整个片段。缺少分数或文字不一致时仍按字符规则筛选。同一处只核对一次，同词在不同位置可分别处理。
+
+查看进度与高亮词的上下文。点**确认**保留原文，先编辑再确认即可修正。修正限一行，不能为空，最多 256 个字符。**忽略**只跳过此处，**接受剩余项**保留当前及后续词的原文。确认与忽略只对本次质检有效。有修正时核对修改前后的文字，点**确认修改 OCR**写入 `history.json` 并刷新搜索。单项结果最多 20,000 个字符。取消、源文件变更或索引冲突时不写入。**批量整理… → 撤销上次 OCR 替换**可撤销本次运行中最近一次成功的质检修正或查找替换。
+
+**对比标注版本。** 聚焦有关联可编辑 `.lumora` 文档的截图，按**回车键**。点击编辑器工具栏保存按钮旁的**标注版本历史…**。要为新截图保留版本，请在**设置… → 通用**中勾选**保存到磁盘**和**同时保存可编辑的 .lumora 文档**。每份文档共用一份原图，含当前版本在内最多保留 32 个版本，受 64 MiB 文件头上限约束。
+
+选择版本并点**对比**。列表从新到旧显示版本号、UTC 时间、图层数、画笔与荧光笔总笔画数和裁剪标记。缺少保存时间时显示**旧版文档**。左侧是**原图**，右侧是**已保存的标注**。点**返回版本列表**可保留当前选择。图层或裁剪有差异时，点**恢复此版本**替换两者，当前美化设置保持不变。按 **⌘Z** 撤销整次恢复，按 **⇧⌘Z** 重做。按 **⌘S** 会保存为新版本，关闭窗口时若有未保存的文档修改也会保存。仅查看对比不会修改文件。
+
 按**空格**勾选一张截图，选择**批量整理… → 提取 OCR 表格…**。在**核对 OCR 表格**中修正单元格，选择 **TSV（电子表格）** 或 **Markdown 表格**，再点**复制表格**。Markdown 使用首行作为表头。修正仅影响本次复制。
 
 **批量整理… → 近重复截图分组…** 会比较全部未归档截图。按收藏、时间、文件大小或编号选择保留项，只勾选要移走的截图，再点**加入勾选项**或**跳过此组**。收藏和带标签的截图始终受保护。核对路径后确认**移到废纸篓**。可用时请在结果窗口点**撤销移除**，也可从访达的废纸篓恢复文件。
@@ -69,6 +85,14 @@ VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择�
 以空格分隔關鍵字，每個詞可比對檔名、截圖時記錄的視窗標題、自訂標題、備註、標籤或 OCR 全文。清空搜尋會保留其他篩選。勾選**僅搜尋文字**後，所有關鍵字都須在辨識文字中出現。搜尋欄留空可列出有文字的影像。切換此選項會清除選取，背景辨識完成後會自動顯示新符合的項目。
 
 按一下截圖或獨立文件下方的**複製文字**，即可複製保留換行的純文字。若缺少辨識結果或文字可能遭到截斷，Lumora 會重新辨識已儲存的影像。本機 `history.json` 索引每個項目最多儲存 20,000 個字元。錄影不提供複製文字操作。
+
+**核對 OCR 索引文字。** 先完成搜尋，用**空白鍵**勾選一張已有 OCR 文字的截圖，選擇**批次整理… → OCR 詞語檢查…**。佇列會標出損壞的字元，以及字母和數字可能混淆的詞，例如 `he11o`。本機 Vision 辨識結果與索引文字完全一致時，也會標出信賴度低於 80% 的辨識片段中的詞。分數屬於整個片段。缺少分數或文字不一致時，仍會依字元規則篩選。同一處只核對一次，相同的詞在不同位置可分別處理。
+
+查看進度與反白詞的上下文。按**確認**保留原文，先編輯再確認即可修正。修正限一行，不能留白，最多 256 個字元。**忽略**只略過此處，**接受剩餘項目**保留目前及後續詞的原文。確認與忽略只對本次檢查有效。有修正時，核對修改前後的文字，按**確認修改 OCR**寫入 `history.json` 並更新搜尋結果。單筆結果最多 20,000 個字元。取消、來源檔案變更或索引衝突時不會寫入。**批次整理… → 復原上次 OCR 取代**可復原本次執行中最近一次成功的詞語修正或尋找與取代。
+
+**比較標註版本。** 將焦點移到有關聯可編輯 `.lumora` 文件的截圖，按 **Return**。按一下編輯器工具列儲存按鈕旁的**標註版本記錄…**。若要為新截圖保留版本，請在**設定… → 一般**勾選**儲存到磁盤**和**同時儲存可編輯的 .lumora 文檔**。每份文件的版本共用一份原圖，含目前版本在內最多保留 32 個版本，受 64 MiB 檔頭上限限制。
+
+選擇版本後按**比較**。清單由新到舊顯示版本號、UTC 時間、圖層數、畫筆與螢光筆總筆畫數和裁切標記。缺少儲存時間時顯示**舊版文件**。左側是**原圖**，右側是**已儲存的標註**。按**返回版本列表**可保留目前的選擇。圖層或裁切範圍有差異時，按**還原此版本**取代兩者，保留目前的美化設定。按 **⌘Z** 復原整次還原，按 **⇧⌘Z** 重做。按 **⌘S** 會儲存為新版本，關閉視窗時若有未儲存的文件修改也會儲存。只查看比較不會修改檔案。
 
 按**空白鍵**勾選一張截圖，選擇**批次整理… → 擷取 OCR 表格…**。在**核對 OCR 表格**中修正儲存格，選擇 **TSV（試算表）** 或 **Markdown 表格**，再按**複製表格**。Markdown 會將第一列用作標題列。修正僅影響本次複製。
 

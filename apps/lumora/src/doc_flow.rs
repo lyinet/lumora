@@ -6,17 +6,36 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
+use dispatch2::DispatchQueue;
 use lumora_core::annotate::template::AnnotationTemplate;
 use lumora_core::annotate::Document;
 use lumora_core::beautify::BeautifyStyle;
 use lumora_core::geometry::Rect;
 use lumora_core::i18n::{tr, trf, Msg};
-use lumora_core::lumora_doc::{self, DocError, ImageInfo, LumoraDoc};
+use lumora_core::lumora_doc::{self, versions::Versions, DocError, ImageInfo, LumoraDoc};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGImage;
 
 use crate::app::{on_main, App, CaptureRecord, Editable, Notice};
+
+/// Initial capture, subsequent saves and history reads must observe click order.
+/// In particular an initial empty document must never arrive after an edit.
+pub(crate) fn document_queue() -> &'static DispatchQueue {
+    static QUEUE: std::sync::OnceLock<dispatch2::DispatchRetained<DispatchQueue>> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| DispatchQueue::new("com.lumora.document.saves", None))
+}
+
+fn original_png(image: &CGImage, scale: f64, cached: Option<Arc<Vec<u8>>>) -> Result<Arc<Vec<u8>>, String> {
+    match cached {
+        Some(png) => Ok(png),
+        None => lumora_capture::image::png_bytes(image, scale).map(Arc::new).map_err(|e| e.to_string()),
+    }
+}
+
+fn image_info(image: &CGImage, scale: f64) -> ImageInfo {
+    let (w, h) = lumora_capture::image::pixel_size(image);
+    ImageInfo { width_px: w as u32, height_px: h as u32, scale }
+}
 
 /// Everything a background `.lumora` write needs (all `Send`).
 pub struct DocJob {
@@ -40,15 +59,42 @@ impl DocJob {
     /// Encode and write atomically. Returns the original's PNG bytes (to
     /// cache on the record).
     fn run(self) -> Result<Arc<Vec<u8>>, String> {
-        let png = match self.png {
-            Some(p) => p,
-            None => Arc::new(lumora_capture::image::png_bytes(&self.original, self.scale).map_err(|e| e.to_string())?),
-        };
-        let (w, h) = lumora_capture::image::pixel_size(&self.original);
-        let info = ImageInfo { width_px: w as u32, height_px: h as u32, scale: self.scale };
+        let png = original_png(&self.original, self.scale, self.png)?;
+        let info = image_info(&self.original, self.scale);
         let doc = LumoraDoc::from_editor_state(&self.document, png.to_vec(), info, self.beautify, self.created_at);
-        lumora_doc::write_atomic(&self.path, &doc.encode()).map_err(|e| e.to_string())?;
+        doc.save_versioned(&self.path, crate::system::unix_now()).map_err(|e| e.to_string())?;
         Ok(png)
+    }
+
+    /// Already running on document_queue, including the shared PNG path.
+    /// Return whether the document was published. A failed editor save must
+    /// not overwrite the associated PNG or emit a second success notice.
+    pub(crate) fn write_queued(self) -> bool {
+        let path = self.path.clone();
+        let created_at = self.created_at;
+        let result = self.run();
+        let saved = result.is_ok();
+        on_main(move |app| match result {
+            Ok(png) => {
+                log::info!("saved document {}", path.display());
+                app.history_note(path.clone());
+                for rec in app.captures.borrow_mut().values_mut() {
+                    if lumora_doc::doc_path_for(&rec.file) == path {
+                        if let Some(ed) =
+                            rec.editable.as_mut().filter(|e| e.png.is_none() && e.created_at == created_at)
+                        {
+                            ed.png = Some(png.clone());
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                log::error!("writing {}: {e}", path.display());
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                app.notify(Notice::Error(Msg::ToastSaveFailed), Some(trf(Msg::ErrWrite, &[&name])));
+            }
+        });
+        saved
     }
 }
 
@@ -112,30 +158,42 @@ impl App {
     /// Run `job` in the background; cache the PNG on success, toast on
     /// failure.
     pub fn spawn_doc_write(self: &Rc<Self>, job: DocJob) {
-        let path = job.path.clone();
-        DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::UserInitiated)).exec_async(
-            move || {
-                let result = job.run();
-                on_main(move |app| match result {
-                    Ok(png) => {
-                        log::info!("saved document {}", path.display());
-                        app.history_note(path.clone());
-                        for rec in app.captures.borrow_mut().values_mut() {
-                            if lumora_doc::doc_path_for(&rec.file) == path {
-                                if let Some(ed) = rec.editable.as_mut().filter(|e| e.png.is_none()) {
-                                    ed.png = Some(png.clone());
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        log::error!("writing {}: {e}", path.display());
-                        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        app.notify(Notice::Error(Msg::ToastSaveFailed), Some(trf(Msg::ErrWrite, &[&name])));
-                    }
-                });
-            },
-        );
+        document_queue().exec_async(move || {
+            job.write_queued();
+        });
+    }
+
+    /// Release the captures and editor maps before entering AppKit modal loops.
+    pub(crate) fn annotation_versions(&self, id: u64, origin: Arc<()>, revision: u64) {
+        let source = self.captures.borrow().get(&id).and_then(|rec| {
+            let ed = rec.editable.as_ref()?;
+            if rec.temp || rec.video {
+                return None;
+            }
+            Some((lumora_doc::doc_path_for(&rec.file), ed.original.clone(), ed.scale, ed.created_at, ed.png.clone()))
+        });
+        let Some((path, image, scale, created_at, cached)) = source else {
+            return self.notify(Notice::Warning(Msg::VersionsNone), None);
+        };
+        document_queue().exec_async(move || {
+            let result = original_png(&image, scale, cached).and_then(|png| {
+                Versions::read_for(&path, image_info(&image, scale), created_at, &png).map_err(|e| e.to_string())
+            });
+            on_main(move |app| {
+                let review = app.editors.borrow().get(&id).and_then(|e| e.version_review(&origin, revision));
+                let Some(review) = review else { return };
+                let outcome = match result {
+                    Ok(Some(versions)) => review.show(versions),
+                    Ok(None) => Err(Msg::VersionsNone),
+                    Err(_) => Err(Msg::VersionsFailed),
+                };
+                match outcome {
+                    Ok(true) => app.notify(Notice::Success(Msg::VersionsRestored), None),
+                    Ok(false) => {}
+                    Err(key) => app.notify(Notice::Warning(key), None),
+                }
+            });
+        });
     }
 
     /// Status menu "Open…": choose documents and reopen them.

@@ -67,7 +67,8 @@ pub fn recognize_boxes_sync(image: &CGImage) -> Result<Vec<TextBox>, CaptureErro
         .map(|obs| {
             // Dropping an observation would let auto-redaction publish a
             // partial scan as though all text had been checked.
-            let text = obs.topCandidates(1).firstObject().ok_or_else(failed)?.string().to_string();
+            let candidate = obs.topCandidates(1).firstObject().ok_or_else(failed)?;
+            let text = candidate.string().to_string();
             // SAFETY: plain property read on a live observation.
             let b = unsafe { obs.boundingBox() };
             // Vision boxes are normalised with a bottom-left origin.
@@ -82,7 +83,9 @@ pub fn recognize_boxes_sync(image: &CGImage) -> Result<Vec<TextBox>, CaptureErro
             {
                 return Err(failed());
             }
-            Ok(TextBox::new(text, rect))
+            let mut run = TextBox::new(text, rect);
+            run.confidence = Some(candidate.confidence());
+            Ok(run)
         })
         .collect()
 }

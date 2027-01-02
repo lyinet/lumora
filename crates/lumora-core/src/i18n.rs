@@ -509,6 +509,22 @@ messages! {
     Undo => "Undo (⌘Z)", "撤销（⌘Z）", "復原（⌘Z）";
     Redo => "Redo (⇧⌘Z)", "重做（⇧⌘Z）", "重做（⇧⌘Z）";
     CopyImage => "Copy (⌘C)", "拷贝（⌘C）", "複製（⌘C）";
+    VersionsTitle => "Annotation Versions…", "标注版本历史…", "標註版本記錄…";
+    VersionsHelp => "Choose a save to compare with the original image. Newest first. Times are in UTC.", "选择一个保存版本与原图对比。最新版本在前，时间为 UTC。", "選擇一個儲存版本與原圖比較。最新版本在前，時間為 UTC。";
+    VersionsRow => "v{0} · {1} · {2} layers · {3} strokes", "v{0} · {1} · {2} 个图层 · {3} 笔", "v{0} · {1} · {2} 個圖層 · {3} 筆";
+    VersionsCropped => "Cropped", "已裁剪", "已裁切";
+    VersionsLegacy => "Earlier document", "旧版文档", "舊版文件";
+    VersionsCompare => "Compare", "对比", "比較";
+    VersionsOriginal => "Original image", "原图", "原圖";
+    VersionsAnnotated => "Saved annotations", "已保存的标注", "已儲存的標註";
+    VersionsBack => "Back to Versions", "返回版本列表", "返回版本列表";
+    VersionsRestore => "Restore Version", "恢复此版本", "還原此版本";
+    VersionsWarning => "Restoring replaces the editor’s layers and crop. Press ⌘Z to undo. Saving keeps a new version.", "恢复将替换编辑器中的图层和裁剪区域。按 ⌘Z 可撤销，保存会生成新版本。", "還原會取代編輯器中的圖層和裁切範圍。按 ⌘Z 可復原，儲存會建立新版本。";
+    VersionsMatch => "The editor already matches this version.", "当前标注与此版本一致。", "目前標註與此版本一致。";
+    VersionsNone => "No saved annotation versions. Save an editable .lumora document to keep versions.", "暂无标注版本。保存可编辑的 .lumora 文档即可保留版本。", "尚無標註版本。儲存可編輯的 .lumora 文件即可保留版本。";
+    VersionsFailed => "Couldn’t compare this version. Check that the original document is available and unchanged.", "无法对比此版本。请检查原始文档是否可用且未被替换。", "無法比較此版本。請檢查原始文件是否可用且未被取代。";
+    VersionsBusy => "Finish the current edit and reopen annotation versions.", "请完成当前编辑后重新打开标注版本历史。", "請完成目前的編輯後重新開啟標註版本記錄。";
+    VersionsRestored => "Version restored in the editor. Press ⌘Z to undo.", "已在编辑器中恢复此版本，按 ⌘Z 可撤销。", "已在編輯器中還原此版本，按 ⌘Z 可復原。";
     SaveImage => "Save (⌘S)", "保存（⌘S）", "儲存（⌘S）";
     DragImage => "Drag to share", "拖出以分享", "拖出以分享";
     ApplyCrop => "Apply Crop (↩)", "应用裁剪（↩）", "應用程式裁切（↩）";
@@ -967,6 +983,21 @@ messages! {
     HistoryAnnotateRecording => "Recordings can’t be annotated. Check a screenshot or document.", "录屏不支持标注，请勾选截图或文档。", "錄影無法標註，請勾選截圖或文件。";
     HistoryAnnotateBusy => "Finish the current edit before applying a preset.", "请先完成当前编辑，再应用标注预设。", "請先完成目前的編輯，再套用標註預設。";
     HistoryOrganize => "Organize…", "批量整理…", "批次整理…";
+    HistoryReview => "Review OCR Words…", "OCR 词语质检…", "OCR 詞語檢查…";
+    HistoryReviewSelect => "Check one capture to review its OCR text.", "请只勾选一张截图进行 OCR 质检。", "請只勾選一張截圖進行 OCR 檢查。";
+    HistoryReviewNoText => "This capture has no indexed OCR text to review.", "此截图没有可核对的 OCR 索引文字。", "此截圖沒有可核對的 OCR 索引文字。";
+    HistoryReviewEmpty => "No words flagged for review.", "未发现需要核对的词。", "未發現需要核對的詞。";
+    HistoryReviewProgress => "{0} · {1} of {2} reviewed", "{0} · 已核对 {1}/{2} 个词", "{0} · 已核對 {1}/{2} 個詞";
+    HistoryReviewScore => "Low confidence in this text run ({0}%)", "此识别片段的置信度较低（{0}%）", "此辨識片段的信賴度較低（{0}%）";
+    HistoryReviewRule => "Possible character recognition error", "可能存在字符识别错误", "可能有字元辨識錯誤";
+    HistoryReviewHelp => "Edit the highlighted word and confirm to correct it. Ignore skips this occurrence. Accept Remaining keeps the current and all following words unchanged.", "修改高亮词后点确认即可修正。忽略仅跳过此处。接受剩余项会保留当前及后续词的原文。", "修改反白詞後按確認即可修正。忽略只會略過此處。接受剩餘項目會保留目前及後續詞的原文。";
+    HistoryReviewWord => "Word to review", "待核对词", "待核對詞";
+    HistoryReviewConfirm => "Confirm", "确认", "確認";
+    HistoryReviewIgnore => "Ignore", "忽略", "忽略";
+    HistoryReviewAccept => "Accept Remaining", "接受剩余项", "接受剩餘項目";
+    HistoryReviewInvalid => "Enter a different, nonblank correction on one line, up to 256 characters.", "请输入不同于原文的非空修正，限一行，最多 256 个字符。", "請輸入與原文不同的非空修正，限一行，最多 256 個字元。";
+    HistoryReviewSummary => "Reviewed {0} · Confirmed {1} · Corrected {2} · Ignored {3}", "已核对 {0} · 确认 {1} · 修正 {2} · 忽略 {3}", "已核對 {0} · 確認 {1} · 修正 {2} · 忽略 {3}";
+    HistoryReviewSave => "Save corrections to the searchable OCR text? The original image stays unchanged.", "将修正保存到可搜索的 OCR 文字中吗？原图保持不变。", "要將修正儲存至可搜尋的 OCR 文字嗎？原圖保持不變。";
     HistoryTable => "Extract OCR Table…", "提取 OCR 表格…", "擷取 OCR 表格…";
     HistoryTableSelect => "Check one capture to extract a table.", "请只勾选一张截图来提取表格。", "請只勾選一張截圖來擷取表格。";
     HistoryTableEmpty => "No table found. Look for at least two rows with aligned columns.", "未检测到表格。请选择至少有两行且列对齐的截图。", "未偵測到表格。請選擇至少有兩列且欄位對齊的截圖。";
@@ -1076,7 +1107,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Group similar screenshots, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "为近重复截图分组、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "為近似截圖分組、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Group similar screenshots, review OCR words, extract an OCR table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "为近重复截图分组、核对 OCR 词语、提取 OCR 表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "為近似截圖分組、核對 OCR 詞語、擷取 OCR 表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1556,6 +1587,15 @@ mod tests {
             assert!(coverage.contains("66.7%") && coverage.contains("2/3"));
             let conflict = format_args_into(Msg::TemplateConflict.text(lang), &[&"Style {1}"]);
             assert!(conflict.contains("Style {1}"));
+        }
+    }
+
+    #[test]
+    fn history_review_arguments_match_the_queue() {
+        for lang in Language::ALL {
+            assert_eq!(placeholders(Msg::HistoryReviewProgress.text(lang)), ["{0}", "{1}", "{2}"]);
+            assert_eq!(placeholders(Msg::HistoryReviewScore.text(lang)), ["{0}"]);
+            assert_eq!(placeholders(Msg::HistoryReviewSummary.text(lang)), ["{0}", "{1}", "{2}", "{3}"]);
         }
     }
 

@@ -37,6 +37,8 @@ use crate::beautify::BeautifyStyle;
 use crate::color::Rgb8;
 use crate::geometry::{Point, Rect, Size};
 
+pub mod versions;
+
 /// File magic; the last byte is the container version.
 pub const MAGIC: [u8; 8] = *b"LUMORA\0\x01";
 /// The header schema this build writes.
@@ -460,6 +462,9 @@ pub struct Header {
     pub beautify: Option<BeautifyStyle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<RectDto>,
+    /// Optional extension. The current layers remain in the ordinary header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub versions: Option<versions::VersionHistory>,
 }
 
 /// A decoded `.lumora` document.
@@ -489,6 +494,7 @@ impl LumoraDoc {
                 annotations: doc.items().iter().map(AnnotationDto::from).collect(),
                 beautify,
                 crop: doc.crop().map(RectDto::from),
+                versions: None,
             },
             png,
         }
@@ -567,6 +573,9 @@ pub fn parse_header(json: &[u8]) -> Result<Header, DocError> {
     check_kinds(&value)?;
     let header: Header = serde_json::from_value(value).map_err(|e| DocError::Json(e.to_string()))?;
     header.image.validate()?;
+    if let Some(history) = &header.versions {
+        history.validate()?;
+    }
     Ok(header)
 }
 

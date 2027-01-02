@@ -6,6 +6,7 @@
   <b>English</b> · <a href="README.zh-CN.md">简体中文</a> &nbsp;|&nbsp;
   <a href="#install">Install</a> ·
   <a href="#capture-history">Capture History</a> ·
+  <a href="#annotation-versions">Annotation versions</a> ·
   <a href="#annotation-templates">Annotation templates</a> ·
   <a href="#screen-recording">Screen recording</a> ·
   <a href="#keyboard-shortcuts">Shortcuts</a> ·
@@ -112,6 +113,16 @@ Lumora stores rules for up to 64 albums in `smart-albums.json` beside the histor
 | All filtered results | **Copy OCR List** copies local dates, file names and indexed text from every page as Markdown. No selection is needed. It marks missing text and requires at least one result with text. **Copy Summary** compares totals, favorites, OCR coverage and distinct tags for the current section before and after filtering in Markdown. |
 | Original media files | Select screenshots or recordings and choose **Export…**. The [export queue](docs/export-queue.md#english) copies the files and writes `Lumora Export.json` with final names, capture times, tags and indexed OCR. Editable documents and sidecar files stay behind. Retry failures from **Export Queue…**. |
 
+### Review OCR words
+
+In Capture History (⌥⇧H), finish your search, check one screenshot with indexed text and choose **Organize… → Review OCR Words…**. Lumora flags damaged characters and possible mix-ups such as `he11o` or `2OO1`. It also checks the image locally with Vision. When the reading exactly matches the indexed text, words in text runs with confidence below 80% join the queue. The score applies to the whole run. If scores are unavailable or the text differs, character checks still work.
+
+1. Follow the progress count and check the highlighted word in context. Each occurrence appears once even if both checks flag it. Repeated words at different positions can be corrected independently.
+2. Choose **Confirm** to keep the word, or edit it first to correct it. Use one nonblank line of up to 256 characters. **Ignore** counts this occurrence as skipped. **Accept Remaining** keeps the current and following words unchanged.
+3. If you made corrections, compare the before and after text and choose **Apply OCR Changes**. This updates `history.json` and refreshes search. The image stays untouched. Cancelling discards the review. Confirmations and skips last only for this review.
+
+The result must fit within 20,000 characters. A changed source or conflicting index blocks the save. **Organize… → Undo Last OCR Replacement** reverses the most recent successful review or find-and-replace edit in this app session. [繁體中文操作指南](docs/history-keyboard.md#繁體中文)
+
 ### Extract an OCR table
 
 In Capture History (⌥⇧H), check one screenshot and choose **Organize… → Extract OCR Table…**. Lumora looks for tabs or columns separated by at least two spaces of visual width. If spacing was lost, it can check the positions of text runs locally with Vision. A new reading must match the stored excerpt. An explicitly blank OCR entry stays blank.
@@ -138,7 +149,7 @@ Choose **Preview OCR Changes** and scroll through the checked items in display o
 
 **Apply OCR Changes** saves the reviewed text in `history.json`. Searches and smart albums update automatically. Original images and documents stay unchanged. The separate OCR correction rules in Settings apply only when copying text.
 
-Choose **Organize… → Undo Last OCR Replacement** to review and reverse the last successful batch during this app session, even if the edited items have disappeared from the current filter. A conflicting row, changed source or divergent index blocks the whole batch in either direction. Canceling or a failed save preserves the last undo. Each input accepts a single line of up to 256 characters. Results over 20,000 characters per item or a preview over 4 MiB are rejected without truncation.
+Choose **Organize… → Undo Last OCR Replacement** to review and reverse the last successful OCR edit during this app session, including a word review, even if the edited items have disappeared from the current filter. A conflicting row, changed source or divergent index blocks the whole batch in either direction. Canceling or a failed save preserves the last undo. Each input accepts a single line of up to 256 characters. Results over 20,000 characters per item or a preview over 4 MiB are rejected without truncation.
 
 ### Rename checked screenshots
 
@@ -224,6 +235,17 @@ You can also move checked items to the Trash after confirmation. The tag menu’
 - **Find Duplicates…** scans unarchived history. Lumora checks same-size PNGs by content hash and verifies matching bytes. Similar images need identical pixel dimensions, file sizes within 5% and at least 90% OCR text similarity. Review each group, use **Keep Newest** or pick a numbered image, then choose **Use Choice**. You can also skip a group. Favorites and tagged images stay protected. Check the final list before confirming **Move to Trash**. Identical PNGs may have different editable documents. If only the PNG moves, the surviving document stays in history.
 - **Settings → General → Keep history** defaults to **Keep everything**. Choose 30, 90 or 180 days to review older items. Favorites and tagged items are protected by default. **Preview Cleanup…** shows the count and size of eligible unarchived items, including associated files. Only confirmation moves files to the Trash.
 
+## Annotation versions
+
+For new screenshots, enable **Save to disk** and **Also save an editable .lumora document** in **Settings… → General**. You can also reopen an existing `.lumora` document with **Open…**. The editable document holds the original image and up to 32 versions, including the latest save. Large drawings can reach the 64 MiB header limit sooner.
+
+1. In Capture History, focus a screenshot with an editable document and press **Return**. In the editor toolbar, click the clock next to Save, **Annotation Versions…**.
+2. Pick a version and choose **Compare**. Newest saves appear first with a version number, UTC time, layer count, pen and highlighter stroke count, and a crop indicator when relevant. Older documents without a save time show **Earlier document**.
+3. Compare **Original image** on the left with **Saved annotations** on the right. **Back to Versions** keeps your selection. **Restore Version** is available when the layers or crop differ. It replaces both in the editor and keeps the current beautify settings.
+4. Press **⌘Z** to undo the entire restore or **⇧⌘Z** to redo it. **⌘S** saves a new version. Closing with unsaved document edits also saves. Comparing alone leaves the files unchanged.
+
+[繁體中文操作指南](docs/history-keyboard.md#繁體中文)
+
 ## Annotation templates
 
 <p align="center">
@@ -269,7 +291,7 @@ Press **⌥⇧R** to choose an area, window or display. Record H.264 or HEVC vid
 
 ## Privacy and local files
 
-**Before sharing**, review the exported PNG. In the editor, **Smart Redact** (**⌘⇧R**) uses on-device text and face detection. You can enable automatic redaction before copying or saving. Editable `.lumora` documents retain the original image. Check exported tags and OCR text as well.
+**Before sharing**, review the exported PNG. In the editor, **Smart Redact** (**⌘⇧R**) uses on-device text and face detection. You can enable automatic redaction before copying or saving. Editable `.lumora` documents retain the original image and earlier annotations, which can reveal content hidden in the current export. Check exported tags and OCR text as well.
 
 Lumora stores `settings.toml`, `history.json`, `smart-albums.json`, `Thumbnails/` and `annotation-template.json` under `~/Library/Application Support/Lumora/`. Deleting the history index loses favorites, tags and manual OCR edits. A `.lumorabackup` includes the indexed OCR text. Keep a separate copy of `smart-albums.json` to preserve album rules. Recordings can have click logs (`.events.json`) and transcripts (`.transcript.json`) alongside the video.
 

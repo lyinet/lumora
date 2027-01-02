@@ -698,6 +698,7 @@ impl App {
             HistoryAction::RenameScreenshots(plan) => self.history_rename_screenshots(plan),
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::UndoRename => self.history_undo_rename(),
+            HistoryAction::ReviewOcrWords(path) => self.history_review_ocr(path),
             HistoryAction::ReviewOcrTable(path) => self.history_table(path),
             HistoryAction::FindNearDuplicates => self.history_find_duplicates(true),
             HistoryAction::ExtractEntities(checked) => self.history_entities(checked),
@@ -1188,24 +1189,24 @@ impl App {
         }
     }
 
-    fn history_table(&self, path: Option<PathBuf>) {
-        // A modal can outlive the original window or an OCR edit. Consult
-        // the committed row without blocking the UI behind an index write.
-        fn current(app: &App, generation: u64, item: &HistoryItem) -> bool {
-            let h = app.history.borrow();
-            if h.window.is_none() || h.generation.load(Ordering::SeqCst) != generation {
-                return false;
-            }
-            let reason = match h.index.try_lock() {
-                Ok(state) if state.index.as_ref().and_then(|index| index.get(&item.path)) == Some(item) => return true,
-                Ok(_) => Msg::HistoryTextChanged,
-                Err(_) => Msg::HistoryOcrReplaceBusy,
-            };
-            drop(h);
-            app.notify(Notice::Warning(reason), None);
-            false
+    // A modal can outlive the original window or an OCR edit. Consult
+    // the committed row without blocking the UI behind an index write.
+    fn history_ocr_current(&self, generation: u64, item: &HistoryItem) -> bool {
+        let h = self.history.borrow();
+        if h.window.is_none() || h.generation.load(Ordering::SeqCst) != generation {
+            return false;
         }
+        let reason = match h.index.try_lock() {
+            Ok(state) if state.index.as_ref().and_then(|index| index.get(&item.path)) == Some(item) => return true,
+            Ok(_) => Msg::HistoryTextChanged,
+            Err(_) => Msg::HistoryOcrReplaceBusy,
+        };
+        drop(h);
+        self.notify(Notice::Warning(reason), None);
+        false
+    }
 
+    fn history_table(&self, path: Option<PathBuf>) {
         let Some(path) = path else {
             return self.notify(Notice::Warning(Msg::HistoryTableSelect), None);
         };
@@ -1221,7 +1222,7 @@ impl App {
                 })
             });
             on_main(move |app| {
-                if !current(app, generation, &item) {
+                if !app.history_ocr_current(generation, &item) {
                     return;
                 }
                 let review = result.and_then(|table| {
@@ -1237,7 +1238,7 @@ impl App {
                 Self::history_copy_list(
                     Msg::HistoryTableCopied,
                     None,
-                    move |app| can_copy(app) && current(app, generation, &item),
+                    move |app| can_copy(app) && app.history_ocr_current(generation, &item),
                     move || {
                         let text = table.render(format);
                         source.check_source()?;

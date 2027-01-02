@@ -45,6 +45,12 @@ impl std::fmt::Debug for ReplacePlan {
 }
 
 impl ReplacePlan {
+    /// The review queue has already validated the individual edits and the
+    /// final length. Reuse the same conflict checks and one-step undo.
+    pub(super) fn corrections(source: HistoryItem, result: String, hits: usize) -> Self {
+        Self { rows: vec![Replacement { source, hits, result: Some(result) }] }
+    }
+
     pub fn preview(checked: CheckedOcr, find: &str, replace: &str) -> Result<Self, ReplaceError> {
         if find.is_empty()
             || find == replace

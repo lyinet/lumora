@@ -74,6 +74,7 @@ pub enum ToolbarAction {
     Redo,
     Copy,
     Save,
+    Versions,
     /// Show / hide the beautify panel.
     Beautify,
     /// Open the AI writing menu.
@@ -528,6 +529,7 @@ impl Toolbar {
             b
         };
         let _save = trailing("square.and.arrow.down", Msg::SaveImage, ToolbarAction::Save, &mut targets);
+        let _versions = trailing("clock.arrow.circlepath", Msg::VersionsTitle, ToolbarAction::Versions, &mut targets);
         let _copy = trailing("doc.on.doc", Msg::CopyImage, ToolbarAction::Copy, &mut targets);
         right.set(right.get() - 8.0);
         let beautify = trailing("wand.and.stars", Msg::Beautify, ToolbarAction::Beautify, &mut targets);
