@@ -380,6 +380,8 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
         let labels = [
             Msg::HistoryOrganize,
             Msg::ProjectMenu,
+            Msg::InboxMenu,
+            Msg::MetadataMenu,
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
@@ -408,6 +410,8 @@ fn organize_clear_checked_tags_requires_confirmation_and_recounts_the_active_sea
             Msg::HistoryArchiveView,
             Msg::HistoryArchiveRestore,
             Msg::HistoryStatistics,
+            Msg::AuditMenu,
+            Msg::AuditUndo,
             Msg::HistoryIntegrity,
             Msg::HistoryExportNotes,
             Msg::TagRulesMenu,

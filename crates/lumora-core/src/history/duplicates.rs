@@ -159,7 +159,7 @@ fn protected(item: &HistoryItem) -> bool {
 
 // Only compare equal-length candidates. A thumbnail key includes the path,
 // so it cannot establish equality between independently saved copies.
-fn equal_bytes(a: &Path, b: &Path, mut remaining: u64) -> io::Result<bool> {
+pub(super) fn equal_bytes(a: &Path, b: &Path, mut remaining: u64) -> io::Result<bool> {
     let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
     let (mut left, mut right) = ([0; 8192], [0; 8192]);
     while remaining > 0 {
@@ -273,8 +273,9 @@ impl Group {
     }
 }
 
-/// Discover groups over the entire index, independent of filters and paging.
-pub fn find(items: &[HistoryItem]) -> Vec<Group> {
+/// One bucket per distinct PNG payload, including singletons. Audit needs
+/// exact duplicates before the separate OCR similarity pass merges groups.
+pub(super) fn exact_buckets(items: &[HistoryItem]) -> Vec<Group> {
     let counts = owners(items);
     let mut rows: Vec<_> = items
         .iter()
@@ -314,6 +315,12 @@ pub fn find(items: &[HistoryItem]) -> Vec<Group> {
         exact.push(Group { members: vec![row], similar: false, visual_score: None, evidence: None });
     }
 
+    exact
+}
+
+/// Discover groups over the entire index, independent of filters and paging.
+pub fn find(items: &[HistoryItem]) -> Vec<Group> {
+    let exact = exact_buckets(items);
     // Compare against every distinct content in a group. A≈B and B≈C must
     // never be enough to delete C when A is chosen as the keeper.
     let mut groups: Vec<(Group, Vec<Text>)> = Vec::new();

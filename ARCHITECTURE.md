@@ -357,6 +357,70 @@ poster frame via `AVAssetImageGenerator` → Quick Access card.
 
 ### Capture history
 
+**Screenshot Metadata Inspector…** · **截图元数据检查器…** · **截圖中繼資料檢查器…**
+
+`HistoryAction::InspectMetadata` carries one checked PNG identity and its
+matching capture fields. Off the main thread, `history::metadata` reads the
+bounded original and `image::validate_screenshot_png` checks the static
+pixel stream one row at a time. Inspection counts embedded fields without
+displaying private text or EXIF payloads. The two size previews use the
+same bytes and PNG chunk rules as the export. The stripped copy keeps
+IHDR, IDAT, IEND, indexed PLTE and tRNS. APNG is rejected. The save worker
+stages the selected copy before taking the index lock. `Staged::publish_copy`
+rechecks the source and exclusively links the copy without registering it
+or writing history.
+
+简体中文 · 检查器仅接受一张勾选的静态 PNG。后台通过文件身份核对来源，逐行检查像素流。预览与导出共用同一份已读字节和筛选规则。剥离副本保留像素、必需调色板和透明度。发布前复核来源与目标，独占创建副本，不登记到历史索引。
+
+繁體中文 · 檢查器只接受一張勾選的靜態 PNG。背景工作依檔案識別資訊核對來源，逐列檢查像素串流。預覽與匯出共用相同的已讀位元組與篩選規則。移除中繼資料後保留像素、必要的調色盤與透明度。發布前再次核對來源與目的地，以獨佔方式建立副本，不登錄至歷史索引。
+
+**Screenshot Library Audit…** · **截图库智能巡检台…** · **截圖庫智慧巡檢臺…**
+
+`HistoryAction::AuditLibrary` takes an index snapshot. The worker releases the
+index lock before `history::audit::Report::scan` inspects active screenshots.
+`integrity::missing` requires a reachable parent. `duplicates::exact_buckets`
+checks equal-size candidates by content before OCR similarity grouping.
+The report counts broken references, untagged screenshots, extra copies and
+files of at least 10 MiB. It also totals duplicate groups and large-file bytes.
+Favorites and group keepers cannot be archived here.
+
+`history_window::audit` retains checkbox state across groups and six-row pages.
+`Report::queue` merges repeated archive requests. Each confirmation dispatches
+one `Queue::apply_next` through the preference queue. It rechecks the reviewed
+row, files and any duplicate keeper, then uses `checked_edit::persist` for an
+atomic index update. A successful write advances the snapshot revision and
+adds a session receipt. `HistoryAction::UndoAudit` restores the last entry via
+`Receipt::undo`. A conflict preserves the receipt. Neither direction writes
+image or document files.
+
+简体中文 · 巡检在锁外检查未归档截图的索引快照，按失效引用、未标注、完全重复、超大文件（至少 10 MiB）分组，并统计重复组数和超大文件总大小。失效判断要求上级目录可访问，查重在 OCR 相似度合并之前核对文件字节。收藏项和保留副本受归档保护。报告每页六项，跨页和分组保留勾选，合并同图归档请求。每次确认只提交一项，复核索引、文件和保留副本后原子写入。成功才更新快照和本次运行的撤销记录。撤销冲突保留记录，原图和文档不变。
+
+繁體中文 · 巡檢在釋放鎖定後檢查未封存截圖的索引快照，依失效參照、未標註、完全重複、超大檔案（至少 10 MiB）分組，並統計重複群組數與超大檔案總大小。判定檔案遺失前須確認上層目錄可存取，查重在 OCR 相似度合併前核對檔案位元組。最愛項目和保留副本受到封存保護。報告每頁六項，跨頁和群組保留勾選，合併同圖封存要求。每次確認只提交一項，再次核對索引、檔案與保留副本後以原子方式寫入。成功後才更新快照與本次執行的復原記錄。復原衝突時保留記錄，原圖和文件維持不變。
+
+**Screenshot Inbox…** · **截图收件箱…** · **截圖收件匣…**
+
+`HistoryAction::ScreenshotInbox` opens `history_flow::inbox` against the
+displayed revision. `history::inbox::Inbox` takes eligible screenshots from
+the entire index, ordered by descending capture time then path. A favorite,
+archive flag, tag or project link removes a row from consideration. The app
+decodes one preview off the main thread and drops callbacks from closed
+windows. Each step advances the cursor. Undo pops a step, including a skip
+or a newly staged project. Nothing is persisted until Save.
+
+`Inbox::save` merges the reviewed changes into the live index, checks for
+ambiguous or stale targets and verifies project identity for project edits.
+`checked_edit::persist` rechecks source files before atomic publication.
+Unrelated OCR changes survive. Skips have no persistent marker. Archiving
+changes the index flag and leaves the PNG and its editable document in place.
+
+**Metadata inspection status** · **元数据检查进度** · **中繼資料檢查進度**
+
+`HistoryItem::current_source` associates a recorded app and window title
+with a file identity. `history::long_image::read_png` checks identity around
+a bounded read. Neither operation inventories embedded PNG metadata. The
+inspector, export preview and stripping workflow are pending.
+See the [QA checklist](docs/inbox-metadata-qa.md) for the acceptance criteria.
+
 **Project Workspace…** · **项目工作区…** · **專案工作區…**
 
 `HistoryIndex.projects` stores IDs, names, pin and archive flags.

@@ -233,10 +233,12 @@ impl TagControls {
 }
 
 impl State {
-    fn organize_commands() -> [Msg; 35] {
+    fn organize_commands() -> [Msg; 39] {
         [
             Msg::HistoryOrganize,
             Msg::ProjectMenu,
+            Msg::InboxMenu,
+            Msg::MetadataMenu,
             Msg::HistoryEditDetails,
             Msg::HistoryRenameScreenshots,
             Msg::HistoryRenameUndo,
@@ -265,6 +267,8 @@ impl State {
             Msg::HistoryArchiveView,
             Msg::HistoryArchiveRestore,
             Msg::HistoryStatistics,
+            Msg::AuditMenu,
+            Msg::AuditUndo,
             Msg::HistoryIntegrity,
             Msg::HistoryExportNotes,
             Msg::TagRulesMenu,
@@ -302,6 +306,12 @@ impl State {
         match command {
             Msg::HistoryRenameScreenshots => return self.rename_screenshots(),
             Msg::HistoryRenameUndo => return self.emit(HistoryAction::UndoRename),
+            Msg::InboxMenu => return self.emit(HistoryAction::ScreenshotInbox),
+            Msg::MetadataMenu => {
+                self.refresh_overview();
+                let selection = self.search.borrow().checked_metadata();
+                return self.emit(HistoryAction::InspectMetadata(selection));
+            }
             Msg::ProjectMenu => {
                 self.refresh_overview();
                 let checked = self
@@ -369,6 +379,8 @@ impl State {
                 });
             }
             Msg::HistoryOcrReplaceUndo => return self.emit(HistoryAction::UndoOcrReplace),
+            Msg::AuditMenu => return self.emit(HistoryAction::AuditLibrary),
+            Msg::AuditUndo => return self.emit(HistoryAction::UndoAudit),
             Msg::HistoryIntegrity => return self.emit(HistoryAction::CheckIntegrity),
             Msg::HistoryExportNotes => return self.emit(HistoryAction::ExportNotes),
             Msg::HistoryStatistics => return self.emit(HistoryAction::LibraryStatistics),

@@ -34,11 +34,14 @@ use crate::system;
 
 mod archive;
 mod backup;
+mod audit;
 mod cleanup;
 mod duplicates;
+mod inbox;
 mod integrity;
 mod long_image;
 mod mask;
+mod metadata;
 mod notes;
 mod ocr_entities;
 mod ocr_replace;
@@ -167,6 +170,7 @@ impl VersionedIndex {
 
 enum PreferenceEdit {
     Projects,
+    Inbox,
     Details,
     Favorite,
     BatchFavorites { favorite: bool },
@@ -216,6 +220,9 @@ pub struct HistoryState {
     /// Finder destinations for the latest confirmed cleanup in this process.
     last_cleanup: Option<Arc<history::duplicates::CleanupBatch>>,
     reviewing_auto_tags: bool,
+    reviewing_inbox: bool,
+    reviewing_audit: bool,
+    audit_undo: Vec<Arc<history::audit::Receipt>>,
     integrity_running: bool,
     palette_running: bool,
     long_image_running: bool,
@@ -234,6 +241,7 @@ impl HistoryState {
     fn close_window(&mut self) -> Option<HistoryWindow> {
         self.copy_request += 1;
         self.ocr_export_request += 1;
+        self.reviewing_inbox = false;
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.window.take()
     }
@@ -722,6 +730,10 @@ impl App {
             HistoryAction::RenameHint(reason) => self.notify(Notice::Warning(reason), None),
             HistoryAction::UndoRename => self.history_undo_rename(),
             HistoryAction::ProjectWorkspace(checked) => self.history_projects(checked),
+            HistoryAction::ScreenshotInbox => self.history_inbox(),
+            HistoryAction::AuditLibrary => self.history_audit(false),
+            HistoryAction::UndoAudit => self.history_audit(true),
+            HistoryAction::InspectMetadata(selection) => self.history_metadata(selection),
             HistoryAction::AutoTagRules => self.history_tag_rules(false),
             HistoryAction::UndoAutoTags => self.history_tag_rules(true),
             HistoryAction::WindowTimeline(path) => self.history_window_timeline(path),
@@ -1049,7 +1061,7 @@ impl App {
                     h.editing_library_tag = true;
                     (None, None)
                 }
-                PreferenceEdit::Projects => (None, None),
+                PreferenceEdit::Projects | PreferenceEdit::Inbox => (None, None),
                 PreferenceEdit::BatchTag { .. } | PreferenceEdit::Details => {
                     if h.window.is_none() {
                         return;
@@ -1128,6 +1140,10 @@ impl App {
                     (Err(_), _) => app.notify(Notice::Error(failure), None),
                     (Ok(0), PreferenceEdit::Projects) => app.notify(Notice::Warning(Msg::ProjectConflict), None),
                     (Ok(_), PreferenceEdit::Projects) => app.notify(Notice::Success(Msg::ProjectSaved), None),
+                    (Ok(0), PreferenceEdit::Inbox) => app.notify(Notice::Warning(Msg::InboxConflict), None),
+                    (Ok(count), PreferenceEdit::Inbox) => {
+                        app.notify(Notice::Success(Msg::ToastSaved), Some(trf(Msg::InboxSaved, &[&count])));
+                    }
                     (Ok(0), PreferenceEdit::Details) => app.notify(Notice::Warning(Msg::HistoryDetailsStale), None),
                     (Ok(_), PreferenceEdit::Details) => app.notify(Notice::Success(Msg::HistoryDetailsSaved), None),
                     (Ok(_), PreferenceEdit::LibraryTag(_, success)) => app.notify(Notice::Success(success), None),

@@ -59,11 +59,29 @@ impl Selection {
 }
 
 impl Staged {
+    /// A standalone export uses the same source and destination checks as a
+    /// composition, but never registers a capture or writes the index.
+    pub fn publish_copy(self, index: &HistoryIndex) -> Result<(), Error> {
+        self.publish(index, &crate::lumora_doc::doc_path_for(&self.path))
+    }
+
     /// Publish exclusively, then atomically register the new file. A failed
     /// index update must never discard a replacement written by someone else.
     pub fn commit(self, index: &mut HistoryIndex, index_path: &Path) -> Result<(), Error> {
         let document = crate::lumora_doc::doc_path_for(&self.path);
-        if index.get(&self.path).is_some() || index.get(&document).is_some() || !vacant(&document) {
+        self.publish(index, &document)?;
+        let result = self.register(index, index_path, &document);
+        if result.is_err()
+            && !vacant(&self.path)
+            && (identity(&self.path) != Some(self.identity) || fs::remove_file(&self.path).is_err())
+        {
+            return Err(Error::Rollback);
+        }
+        result
+    }
+
+    fn publish(&self, index: &HistoryIndex, document: &Path) -> Result<(), Error> {
+        if index.get(&self.path).is_some() || index.get(document).is_some() || !vacant(document) {
             return Err(Error::Destination);
         }
         for (path, id) in &self.selection.0 {
@@ -80,15 +98,7 @@ impl Staged {
         fs::hard_link(&self.temp.0, &self.path).map_err(|e| match e.kind() {
             io::ErrorKind::AlreadyExists => Error::Destination,
             _ => Error::Write,
-        })?;
-        let result = self.register(index, index_path, &document);
-        if result.is_err()
-            && !vacant(&self.path)
-            && (identity(&self.path) != Some(self.identity) || fs::remove_file(&self.path).is_err())
-        {
-            return Err(Error::Rollback);
-        }
-        result
+        })
     }
 
     fn register(&self, index: &mut HistoryIndex, index_path: &Path, document: &Path) -> Result<(), Error> {

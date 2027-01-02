@@ -99,6 +99,29 @@ fn bad_trims_and_large_or_sparse_canvases_are_rejected_before_writing() {
 }
 
 #[test]
+fn bounded_read_preserves_bytes_and_rejects_a_replacement() {
+    let dir = std::env::temp_dir().join(format!("png-read-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("synthetic.png");
+    let header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x03";
+    fs::write(&path, header).unwrap();
+    let expected = identity(&path).unwrap();
+    let bytes = read_png(&path, expected).unwrap();
+    assert_eq!(png_dimensions(&bytes), Some((2, 3)));
+    assert_eq!(bytes, header);
+    assert_eq!(fs::read(&path).unwrap(), header);
+    assert_eq!(identity(&path), Some(expected));
+    let prior = dir.join("prior.png");
+    fs::rename(&path, &prior).unwrap();
+    fs::write(&path, b"replacement").unwrap();
+    assert_eq!(read_png(&path, expected), Err(Error::Changed));
+    assert_eq!(fs::read(&prior).unwrap(), header);
+    fs::remove_file(prior).unwrap();
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn decoder_is_bounded_by_headers_and_must_match_them_exactly() {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);

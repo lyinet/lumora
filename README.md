@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>English</b> · <a href="README.zh-CN.md">简体中文</a> &nbsp;|&nbsp;
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> &nbsp;|&nbsp;
   <a href="#install">Install</a> ·
   <a href="#capture-history">Capture History</a> ·
   <a href="#annotation-versions">Annotation versions</a> ·
@@ -182,6 +182,37 @@ In Capture History (⌥⇧H), check one screenshot and choose **Organize… → 
 In **Review OCR table**, scroll across the grid and click any cell to correct it. Under **Copy format**, keep the default **TSV (spreadsheet)** or select **Markdown table** or **CSV (comma-separated)**. Choose **Copy Table** to put the edited grid on the clipboard. Cancel to leave the clipboard unchanged. Markdown uses the first row as the header. TSV and CSV prefix potential formulas with an apostrophe. TSV also protects leading double quotes. CSV quotes fields containing commas, quotes or line breaks. Edits apply only to this copy.
 
 The preview picks the block with the most multi-column rows, taking the first in a tie. A table needs at least two rows with aligned columns. Repeating positions can reveal columns even when every row has gaps. A merged label goes in the leftmost covered cell. Skipped columns stay blank and editable. For example, a row with an item and a price but no quantity copies as `Tea,,4.50` in CSV. Filling in the quantity updates all three formats without changing the indexed OCR text. If no table qualifies or the grid exceeds 1,024 cells, Lumora explains why and leaves the clipboard unchanged. To isolate one table, capture just that area.
+
+### Screenshot Metadata Inspector
+
+Check one PNG in Capture History and choose **Organize… → Screenshot Metadata Inspector…**. Review the source app, window, capture time (UTC), pixel dimensions and embedded data. Compare the byte counts before choosing **Export Stripped Copy…** or **Export Exact Copy…**.
+
+The stripped copy removes text, EXIF, resolution, color profiles and other optional PNG data. It preserves pixel samples and transparency. Colors may look different without a profile. Visible text remains. The exact copy preserves every byte. Choose a new PNG name. Neither option adds library fields or changes the source or history index.
+
+Use a static PNG. A missing or mismatched source appears as **Not recorded**. The inspector counts embedded text and EXIF blocks without displaying their contents. Choose a destination with no existing file or matching .lumora document.
+
+### Screenshot Library Audit
+
+In Capture History, choose **Organize… → Screenshot Library Audit…**. The report covers all unarchived screenshots, even those hidden by filters. A screenshot can appear in several groups.
+
+- **Broken references** shows missing files and document links. Remove a missing entry only when both files are absent, or clear a missing document link while keeping its PNG. Uncertain references are read-only.
+- **Untagged screenshots** lists screenshots with no tags. Enter a tag when reviewing the action.
+- **Exact duplicates** counts byte-identical PNG groups and extra copies. Review the retained copy before archiving another. Favorites take priority, followed by tagged screenshots and then the newest capture.
+- **Large files** lists PNGs of **10 MiB or more** and their combined size. Archiving hides an item from the active library and leaves the file in place. Favorites and retained copies are protected from archiving.
+
+Check findings across groups and pages, then choose **Review Queue…**. Choose **Apply This Action** or **Skip** for each item. Two archive requests for the same screenshot run once. **Stop Queue** discards pending actions. Each completed action is saved separately. Use **Organize… → Undo Last Audit Action…** and confirm **Undo Action** to reverse one step at a time during this session.
+
+[Metadata and audit QA](docs/inbox-metadata-qa.md#english)
+
+### Screenshot Inbox
+
+Open Capture History (⌥⇧H) and choose **Organize… → Screenshot Inbox…**. No selection is needed. The inbox looks across the library, even when a search hides some captures. It shows the newest screenshots first and excludes archived items and anything already starred, tagged or assigned to a project.
+
+Press **P** for **Add to Project…**, **T** for **Add Tag…**, **F** for **Favorite**, **A** for **Archive**, **S** for **Skip** or **U** for **Undo Last Step**. Type a new project name to create it when you save. Each choice advances one screenshot. The counters show how many you sorted, skipped and still have to review.
+
+Choose **Save** after sorting one or more screenshots, even partway through. Skipped and unreviewed screenshots return next time. Undo works through the final review screen, until you save. Archiving leaves the original file in place.
+
+[Keyboard guide](docs/history-keyboard.md#english) · [Inbox QA](docs/inbox-metadata-qa.md) · [繁體中文操作指南](docs/history-keyboard.md#繁體中文)
 
 ### Project workspace
 

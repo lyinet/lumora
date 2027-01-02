@@ -64,7 +64,7 @@ pub enum IntegrityError {
 
 // An offline folder, broken symlink, directory or permission error does
 // not establish that a file has been removed.
-fn missing(path: &Path) -> bool {
+pub(super) fn missing(path: &Path) -> bool {
     path.parent().is_some_and(Path::is_dir)
         && matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }

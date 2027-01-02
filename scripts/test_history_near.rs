@@ -13,7 +13,7 @@ mod near_mock {
     pub struct Thumbnailer;
     impl Thumbnailer {
         pub fn new(size: u32) -> Self {
-            assert!([144, 204, 272].contains(&size));
+            assert!([144, 204, 272, 1080].contains(&size));
             Self
         }
         pub fn file(&self, path: &Path) -> Option<Vec<u8>> {

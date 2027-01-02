@@ -14,16 +14,19 @@
 
 mod albums;
 pub mod archive;
+pub mod audit;
 pub mod backup;
 pub mod batch_templates;
 mod calendar;
 pub mod collage;
 pub mod duplicates;
 mod image_controls;
+pub mod inbox;
 pub mod integrity;
 mod keyboard;
 pub mod long_image;
 pub mod mask;
+pub mod metadata_inspector;
 pub mod notes;
 pub mod ocr_entities;
 pub mod ocr_hits;

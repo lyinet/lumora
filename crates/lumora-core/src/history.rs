@@ -30,6 +30,7 @@ use crate::i18n::Msg;
 pub mod albums;
 pub mod annotation;
 pub mod archive;
+pub mod audit;
 pub use archive::{ArchiveError, ArchivePlan, ArchiveRules};
 pub mod backup;
 mod browse;
@@ -40,9 +41,11 @@ mod cleanup;
 pub mod collage;
 mod details;
 pub mod duplicates;
+pub mod inbox;
 pub mod integrity;
 pub mod long_image;
 pub mod mask;
+pub mod metadata;
 pub use integrity::{
     IntegrityError, IntegrityIssue, IntegrityKind, IntegrityPlan, IntegrityRepairReport, IntegrityReport,
     IntegritySeverity, RepairAction,
@@ -172,6 +175,12 @@ impl SourceFile {
     fn modified_seconds(self) -> u64 {
         self.modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
     }
+}
+
+/// A reviewed path must still name a regular file. Following a link to a
+/// moved original would give the old identity even after the path changed.
+fn regular_file_identity(path: &Path) -> Option<SourceFile> {
+    SourceFile::from_metadata(&std::fs::symlink_metadata(path).ok()?)
 }
 
 /// Only the window explicitly chosen for this capture. Never infer a

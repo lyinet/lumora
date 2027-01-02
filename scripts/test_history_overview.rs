@@ -300,6 +300,10 @@ impl State {
             | HistoryAction::RenameScreenshots(_)
             | HistoryAction::UndoRename
             | HistoryAction::ProjectWorkspace(_)
+            | HistoryAction::ScreenshotInbox
+            | HistoryAction::AuditLibrary
+            | HistoryAction::UndoAudit
+            | HistoryAction::InspectMetadata(_)
             | HistoryAction::AutoTagRules
             | HistoryAction::UndoAutoTags
             | HistoryAction::WindowTimeline(_)
@@ -1446,6 +1450,9 @@ struct History {
     last_auto_tags: Option<Arc<history::tag_rules::Batch>>,
     last_cleanup: Option<Arc<history::duplicates::CleanupBatch>>,
     reviewing_auto_tags: bool,
+    reviewing_inbox: bool,
+    reviewing_audit: bool,
+    audit_undo: Vec<Arc<history::audit::Receipt>>,
     integrity_running: bool,
     palette_running: bool,
     long_image_running: bool,
@@ -1526,6 +1533,8 @@ impl Settings {
 mod lumora_ui {
     pub use crate::ocr_rules;
     pub mod history_window {
+        pub use super::super::inbox;
+        pub use super::super::audit;
         pub use super::super::integrity;
         pub use super::super::mock_archive as archive;
         pub use super::super::mock_backup as backup;

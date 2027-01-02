@@ -4,6 +4,23 @@
 
 ## English
 
+**Organize… → Screenshot Inbox…**  Review unclassified screenshots across the library, newest first. **P** opens **Add to Project…** and **T** opens **Add Tag…**. Choose a name or type one, then press **Add and Continue**. While editing, letters enter text and Esc returns to the card.
+
+Check one PNG in Capture History and choose **Organize… → Screenshot Metadata Inspector…**. Review the source app, window, capture time (UTC), pixel dimensions and embedded data. Compare the byte counts before choosing **Export Stripped Copy…** or **Export Exact Copy…**. The stripped copy removes text, EXIF, resolution, color profiles and other optional PNG data. It preserves pixel samples and transparency. Colors may look different without a profile. Visible text remains. The exact copy preserves every byte. Choose a new PNG name. Neither option adds library fields or changes the source or history index.
+
+Use a static PNG. A missing or mismatched source appears as **Not recorded**. The inspector counts embedded text and EXIF blocks without displaying their contents. Choose a destination with no existing file or matching .lumora document.
+
+In Capture History, choose **Organize… → Screenshot Library Audit…**. The report covers all unarchived screenshots, even those hidden by filters. A screenshot can appear in several groups.
+
+- **Broken references** shows missing files and document links. Remove a missing entry only when both files are absent, or clear a missing document link while keeping its PNG. Uncertain references are read-only.
+- **Untagged screenshots** lists screenshots with no tags. Enter a tag when reviewing the action.
+- **Exact duplicates** counts byte-identical PNG groups and extra copies. Review the retained copy before archiving another. Favorites take priority, followed by tagged screenshots and then the newest capture.
+- **Large files** lists PNGs of **10 MiB or more** and their combined size. Archiving hides an item from the active library and leaves the file in place. Favorites and retained copies are protected from archiving.
+
+Check findings across groups and pages, then choose **Review Queue…**. Choose **Apply This Action** or **Skip** for each item. Two archive requests for the same screenshot run once. **Stop Queue** discards pending actions. Each completed action is saved separately. Use **Organize… → Undo Last Audit Action…** and confirm **Undo Action** to reverse one step at a time during this session.
+
+On a card, use **F** for **Favorite**, **A** for **Archive**, **S** for **Skip** and **U** for **Undo Last Step**. Undo also works after the last card. After sorting at least one screenshot, Return activates **Save**. Esc with pending edits offers **Continue Review** or **Discard Changes**. Skips return next time. [QA checklist](inbox-metadata-qa.md)
+
 **Organize… → Project Workspace…**  Check screenshots with **Space**. Pick a project or choose **New Project…**, then **Add Checked Screenshots** or **Remove Checked Screenshots** and **Save**. **Pin**, **Rename…**, **Archive** and **Unarchive** keep the members. **Delete Project…** preserves all files and other memberships.
 
 **Review Comments**  Press **Return** to open a screenshot in the editor. Click the toolbar speech bubbles, then click the original to comment. Shift-click to overlap pins. Click a sidebar row to locate a pin. Choose **Reply…**, **Resolve**, **Reopen** or **Export Markdown…**. Save the editable document with **⌘S**. **Esc** closes the sidebar. [QA checklist](projects-review-qa.md)
@@ -106,6 +123,23 @@ VoiceOver labels identify the action and file name. The thumbnail label includes
 
 ## 简体中文
 
+**批量整理… → 截图收件箱…**  按最新优先逐张查看全库未归类截图。按 **P** 打开**加入项目…**，按 **T** 打开**打标签…**。选择或输入名称后点**添加并继续**。输入时字母键用于打字，Esc 返回当前截图。
+
+在截图历史中勾选一张 PNG，选择**批量整理… → 截图元数据检查器…**。查看来源应用、窗口、截图时间（UTC）、像素尺寸和内嵌信息。对比预览中的字节数后，选择**导出剥离副本…**或**导出原样副本…**。 剥离副本会移除文本、EXIF、分辨率、色彩配置等可选 PNG 信息，保留像素与透明度。移除色彩配置可能影响显示效果，画面中的可见文字仍会保留。原样副本逐字节复制。请选择全新的 PNG 文件名。两种方式均不添加历史记录字段，原图和历史索引保持不变。
+
+请使用静态 PNG。来源缺失或不匹配时显示**未记录**。检查器只统计内嵌文本和 EXIF 块数，不展示其内容。请选择没有已有文件或同名 .lumora 文档的目标位置。
+
+在截图历史中选择**批量整理… → 截图库智能巡检台…**。报告覆盖所有未归档截图，包括被筛选条件隐藏的截图。同一张图可以出现在多个分组中。
+
+- **失效引用**列出缺失文件和异常文档关联。确认原图与文档都不存在时可移除索引行。只有文档缺失时可清除关联并保留 PNG。无法确认的引用仅供查看。
+- **未标注（无标签）**列出没有标签的截图。逐项确认时输入要添加的标签。
+- **完全重复的截图**统计 PNG 文件字节完全相同的组数和多余副本数。归档前核对保留项，依次优先保留收藏项、有标签项和最新截图。
+- **超大文件**列出**至少 10 MiB** 的 PNG 及其总大小。归档后截图移出活动列表，原文件留在原处。收藏项和保留副本受归档保护。
+
+跨分组、跨页勾选问题后，选择**查看处理队列…**。逐项选择**执行本项**或**跳过**。同一截图的两次归档请求只执行一次。**停止队列**会丢弃待处理项。已执行的操作逐项保存，本次运行期间可反复选择**批量整理… → 撤销上次巡检操作…**，再确认**撤销操作**，按相反顺序逐项恢复。
+
+在截图页按 **F** **收藏**、**A** **归档**、**S** **跳过**、**U** **撤销上一步**。完成页也可以撤销。已分拣至少一张后，按回车键**保存**。有未保存的更改时，按 Esc 可选择**继续分拣**或**放弃更改**。跳过的截图下次仍会出现。[验收清单](inbox-metadata-qa.md)
+
 **批量整理… → 项目工作区…**  用**空格键**勾选截图，选择项目或**新建项目…**，点击**加入勾选的截图**或**移出勾选的截图**，再点**保存**。**置顶**、**重命名…**、**归档**和**取消归档**均保留成员。**删除项目…**保留所有文件和其他项目关联。
 
 **审阅评论**  按**回车键**在编辑器打开截图。点击工具栏对话气泡，再点原图添加评论。按住 Shift 点击可叠放图钉。点侧栏评论定位图钉，选择**回复…**、**标记已解决**、**重新打开**或**导出 Markdown…**。按 **⌘S** 保存可编辑文档，按 **Esc** 关闭侧栏。[验收清单](projects-review-qa.md)
@@ -207,6 +241,23 @@ Lumora 根据本机识别的文字框估算词语位置。高亮不会写入原�
 VoiceOver 标签包含操作和文件名，缩略图标签也会标出已选择状态。复选框和缩略图是两个独立控件。使用缩略图的标准按下操作即可打开项目。
 
 ## 繁體中文
+
+**批次整理… → 截圖收件匣…**  從最新的截圖開始，逐張檢視整個歷史庫中尚未分類的截圖。按 **P** 開啟**加入專案…**，按 **T** 開啟**加標籤…**。選取或輸入名稱後按**加入並繼續**。輸入時字母鍵用於打字，Esc 會返回目前的截圖。
+
+在截圖歷史中勾選一張 PNG，選擇**批次整理… → 截圖中繼資料檢查器…**。檢視來源應用程式、視窗、截圖時間（UTC）、像素尺寸及內嵌資訊。比較預覽中的位元組數後，選擇**匯出移除中繼資料的副本…**或**匯出原樣副本…**。 移除中繼資料會清除文字、EXIF、解析度、色彩描述檔等選用 PNG 資訊，保留像素與透明度。移除色彩描述檔可能影響顯示效果，畫面中的可見文字仍會保留。原樣副本逐位元組複製。請選取全新的 PNG 檔名。兩種方式均不加入歷史記錄欄位，原圖與歷史索引保持不變。
+
+請使用靜態 PNG。來源遺失或不符時會顯示**未記錄**。檢查器只統計內嵌文字與 EXIF 區塊數，不顯示內容。請選取沒有現有檔案或同名 .lumora 文件的目的地。
+
+在截圖歷史中選擇**批次整理… → 截圖庫智慧巡檢臺…**。報告涵蓋所有未封存截圖，包括篩選條件隱藏的截圖。同一張圖可出現在多個群組。
+
+- **失效參照**列出遺失的檔案與異常文件關聯。確認原圖與文件都不存在時可移除索引列。只有文件遺失時可清除關聯並保留 PNG。無法確認的參照僅供檢視。
+- **未標註（無標籤）**列出沒有標籤的截圖。逐項確認時輸入要加入的標籤。
+- **完全重複的截圖**統計 PNG 檔案位元組完全相同的群組數與多餘副本數。封存前請核對保留項目，依序優先保留最愛項目、有標籤的項目及最新截圖。
+- **超大檔案**列出**至少 10 MiB** 的 PNG 與總大小。封存後截圖會移出使用中的清單，原檔留在原處。最愛項目與保留副本受到封存保護。
+
+跨群組、跨頁勾選問題後，選擇**檢視處理佇列…**。逐項選擇**執行此項**或**略過**。同一張截圖的兩次封存要求只執行一次。**停止佇列**會捨棄待處理項目。已執行的操作逐項儲存，本次執行期間可重複選擇**批次整理… → 復原上次巡檢操作…**，再確認**復原操作**，依相反順序逐項還原。
+
+在截圖頁按 **F** **加入最愛**、**A** **封存**、**S** **略過**、**U** **復原上一步**。完成頁也可復原。已分類至少一張後，按 Return **儲存**。有未儲存的變更時，按 Esc 可選擇**繼續分類**或**捨棄變更**。略過的截圖下次仍會出現。[驗收清單](inbox-metadata-qa.md)
 
 **批次整理… → 專案工作區…**  用**空白鍵**勾選截圖，選取專案或**新增專案…**，按**加入勾選的截圖**或**移出勾選的截圖**，再按**儲存**。同一張截圖可加入多個專案。專案依時間由新到舊列出全部截圖，顯示數量及總大小。**置頂**、**重新命名…**、**封存**和**取消封存**都會保留成員。**刪除專案…**保留所有檔案和其他專案關聯。
 

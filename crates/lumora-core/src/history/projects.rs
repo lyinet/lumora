@@ -24,7 +24,7 @@ pub enum Error {
     Write,
 }
 
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.trim() == name && !name.chars().any(char::is_control) && name.chars().count() <= 64
 }
 
@@ -41,7 +41,7 @@ pub(super) fn valid(index: &HistoryIndex) -> bool {
         })
 }
 
-fn last_id(index: &HistoryIndex) -> u64 {
+pub(super) fn last_id(index: &HistoryIndex) -> u64 {
     index.projects.iter().map(|p| p.id).chain(index.last_project_id).max().unwrap_or(0)
 }
 

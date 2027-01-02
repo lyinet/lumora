@@ -3,7 +3,7 @@
 # Pass a freshly built lumora_core rlib and its dependency directory, for example
 # bash scripts/test_history_overview.sh target/debug/liblumora_core.rlib target/debug/deps
 # Optional arguments after the dependency directory select tests by name.
-# The history_watermark, history_palette, history_collage, history_long_image and history_mask cases use the capture crate's png dependency. If
+# The history_metadata, history_watermark, history_palette, history_collage, history_long_image and history_mask cases use the capture crate's png dependency. If
 # built separately from core, pass PNG_RLIB=path/to/libpng-*.rlib (one file).
 # No Cargo invocation, network access, AppKit or user data is required.
 set -euo pipefail
@@ -15,7 +15,7 @@ png_libs=("$deps"/libpng-*.rlib)
 png_lib=${PNG_RLIB:-${png_libs[0]}}
 if [[ -f "$png_lib" ]]; then
     png_flags=(--cfg long_png_tests --extern "png=$png_lib" -L "dependency=$(dirname "$png_lib")")
-elif [[ -n ${PNG_RLIB:-} || "${*:3}" == *history_watermark* || "${*:3}" == *history_palette* || "${*:3}" == *history_collage* || "${*:3}" == *history_long_image* || "${*:3}" == *history_mask* ]]; then
+elif [[ -n ${PNG_RLIB:-} || "${*:3}" == *history_metadata* || "${*:3}" == *history_watermark* || "${*:3}" == *history_palette* || "${*:3}" == *history_collage* || "${*:3}" == *history_long_image* || "${*:3}" == *history_mask* ]]; then
     echo 'Set PNG_RLIB to the png rlib used by lumora-capture.' >&2
     exit 2
 fi
@@ -39,6 +39,10 @@ cp scripts/test_history_tags.rs "$out/tags.rs"
 cp scripts/test_history_tag_rules.rs "$out/tag_rules_tests.rs"
 cp scripts/test_history_projects.rs "$out/project_tests.rs"
 sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/projects.rs >"$out/project_ui.rs"
+cp scripts/test_history_inbox.rs "$out/inbox_tests.rs"
+cp scripts/test_history_audit.rs "$out/audit_tests.rs"
+sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/audit.rs >"$out/audit_ui.rs"
+sed '/^\/\/!/d; /^mod dialog;/d' crates/lumora-ui/src/history_window/inbox.rs >"$out/inbox_ui.rs"
 cp scripts/test_history_timeline.rs "$out/timeline_tests.rs"
 sed '/^\/\/!/d; /^mod dialog;/d; /^pub use dialog::show;/d' \
     crates/lumora-ui/src/history_window/timeline.rs >"$out/timeline_ui.rs"
@@ -58,6 +62,11 @@ sed -n '/^pub enum Choice {/,/^}/p; /^fn suggestions(/,/^}/p; /^fn guidance(/,/^
 cp scripts/test_history_ocr_replace.rs "$out/ocr_replace_tests.rs"
 cp scripts/test_history_ocr_review.rs "$out/ocr_review_tests.rs"
 if (( ${#png_flags[@]} )); then
+    cp scripts/test_history_metadata.rs "$out/metadata_tests.rs"
+    sed '/^\/\/!/d; /^use objc2_app_kit/d' crates/lumora-ui/src/history_window/metadata_inspector.rs >"$out/metadata_inspector.rs"
+    sed '/^\/\/!/d' crates/lumora-capture/src/image/metadata.rs >"$out/metadata_png.rs"
+    sed '/^\/\/!/d; s/^use lumora_capture::image;/use super::{metadata_png as image, lumora_ui};/; s/^use lumora_ui::history_window::metadata_inspector;/use super::metadata_inspector;/' \
+        apps/lumora/src/history_flow/metadata.rs >"$out/metadata_flow.rs"
     cp scripts/test_history_mask.rs "$out/mask_tests.rs"
     sed '/^\/\/!/d; s/^use lumora_capture::{image, ocr};/use super::{mask_pixels as image, mask_ocr as ocr};/; s/^use lumora_ui::history_window::mask;/use super::{mask, lumora_ui, objc2};/' \
         apps/lumora/src/history_flow/mask.rs >"$out/mask_flow.rs"
@@ -134,6 +143,14 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'include!("tags.rs");'
     echo 'include!("tag_rules_tests.rs");'
     echo 'include!("project_tests.rs");'
+    echo 'include!("inbox_tests.rs");'
+    echo 'include!("audit_tests.rs");'
+    echo 'mod audit_flow {'
+    sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/audit.rs
+    echo '}'
+    echo 'mod inbox_flow {'
+    sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/inbox.rs
+    echo '}'
     echo 'mod projects_flow {'
     sed '/^\/\/!/d; s/^use lumora_ui::/use super::lumora_ui::/' apps/lumora/src/history_flow/projects.rs
     echo '}'
@@ -158,6 +175,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     echo 'include!("archive_tests.rs");'
     echo 'include!("maintenance_tests.rs");'
     if (( ${#png_flags[@]} )); then
+        echo 'include!("metadata_tests.rs");'
         echo 'include!("mask_tests.rs");'
         echo 'mod mask_flow { include!("mask_flow.rs"); }'
         echo 'include!("long_image_tests.rs");'
@@ -268,7 +286,7 @@ cp scripts/test_template_transfer.rs "$out/template_transfer.rs"
     methods apps/lumora/src/app.rs pending_history_copy_or_close pending_history_favorite_or_close pending_history_batch_tag_or_close
     echo 'fn dispatch_maintenance(self: &Rc<Self>, action: HistoryAction) { match action {'
     sed -n '/^            HistoryAction::RenameScreenshots(/,/^            HistoryAction::CheckIntegrity /p' "$flow" |
-        sed '/HistoryAction::PickColors\|HistoryAction::WatermarkScreenshots\|HistoryAction::CompareScreenshots\|HistoryAction::StitchScreenshots\|HistoryAction::MaskScreenshots/i\            #[cfg(long_png_tests)]'
+        sed '/HistoryAction::InspectMetadata\|HistoryAction::PickColors\|HistoryAction::WatermarkScreenshots\|HistoryAction::CompareScreenshots\|HistoryAction::StitchScreenshots\|HistoryAction::MaskScreenshots/i\            #[cfg(long_png_tests)]'
     echo '_ => panic!("unexpected maintenance action"), } }'
     methods "$flow" history_rename_screenshots history_undo_rename history_window_timeline
     echo 'fn dispatch_checked_copy(&self, action: HistoryAction) { match action {'

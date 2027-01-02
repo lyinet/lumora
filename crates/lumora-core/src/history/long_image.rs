@@ -1,6 +1,8 @@
 //! Vertical composition of checked PNGs. Keep only identities in the window
 //! event. Decode once off main, then stream the reviewed rows into the encoder.
-use super::{classify, png_dimensions, FileClass, HistorySearch, ItemKind, SourceFile};
+use super::{
+    classify, png_dimensions, regular_file_identity as identity, FileClass, HistorySearch, ItemKind, SourceFile,
+};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -30,8 +32,32 @@ pub enum Error {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection(pub(super) Vec<(PathBuf, SourceFile)>);
 
-fn identity(path: &Path) -> Option<SourceFile> {
-    SourceFile::from_metadata(&fs::symlink_metadata(path).ok()?)
+/// Only read the regular file observed by the index. Check its identity
+/// at open and after the bounded read. The caller validates the PNG.
+pub(super) fn read_png(path: &Path, id: SourceFile) -> Result<Vec<u8>, Error> {
+    if identity(path) != Some(id) {
+        return Err(Error::Changed);
+    }
+    if id.len > MAX_INPUT_BYTES as u64 {
+        return Err(Error::Size);
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).map_err(|_| Error::Changed)?;
+    if file.metadata().ok().as_ref().and_then(SourceFile::from_metadata) != Some(id) {
+        return Err(Error::Changed);
+    }
+    let mut bytes = Vec::with_capacity(id.len as usize);
+    file.take(id.len + 1).read_to_end(&mut bytes).map_err(|_| Error::Decode)?;
+    if bytes.len() as u64 != id.len || identity(path) != Some(id) {
+        return Err(Error::Changed);
+    }
+    Ok(bytes)
 }
 
 impl HistorySearch {
@@ -107,28 +133,7 @@ impl Selection {
         let mut remaining = MAX_INPUT_BYTES;
         let mut frames = Vec::with_capacity(self.0.len());
         for (path, id) in &self.0 {
-            if identity(path) != Some(*id) {
-                return Err(Error::Changed);
-            }
-            if id.len > MAX_INPUT_BYTES as u64 {
-                return Err(Error::Size);
-            }
-            let mut opts = fs::OpenOptions::new();
-            opts.read(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-            }
-            let file = opts.open(path).map_err(|_| Error::Changed)?;
-            if file.metadata().ok().as_ref().and_then(SourceFile::from_metadata) != Some(*id) {
-                return Err(Error::Changed);
-            }
-            let mut bytes = Vec::with_capacity(id.len as usize);
-            file.take(id.len + 1).read_to_end(&mut bytes).map_err(|_| Error::Decode)?;
-            if bytes.len() as u64 != id.len || identity(path) != Some(*id) {
-                return Err(Error::Changed);
-            }
+            let bytes = read_png(path, *id)?;
             let (w, h) = png_dimensions(&bytes).ok_or(Error::Decode)?;
             let (width, height) = (w as usize, h as usize);
             if width == 0 || height == 0 || width.max(height) > MAX_SIDE {

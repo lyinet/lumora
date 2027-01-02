@@ -1102,6 +1102,85 @@ messages! {
     TagRulesUndoNone => "No auto-tag batch to undo in this session.", "本次运行暂无可撤销的自动标签批次。", "本次執行尚無可復原的自動標籤批次。";
     TagRulesConflict => "A screenshot or its history changed. No tags changed in this operation.", "截图或历史记录已更改，本次操作未更改任何标签。", "截圖或歷史記錄已變更，本次操作未變更任何標籤。";
     TagRulesWrite => "Couldn’t save the batch. All tags are unchanged.", "无法保存批次，所有标签保持不变。", "無法儲存批次，所有標籤維持不變。";
+    InboxMenu => "Screenshot Inbox…", "截图收件箱…", "截圖收件匣…";
+    MetadataMenu => "Screenshot Metadata Inspector…", "截图元数据检查器…", "截圖中繼資料檢查器…";
+    MetadataSelect => "Check one PNG screenshot to inspect its metadata.", "请勾选一张 PNG 截图查看元数据。", "請勾選一張 PNG 截圖檢視中繼資料。";
+    MetadataTitle => "Screenshot Metadata", "截图元数据", "截圖中繼資料";
+    MetadataImage => "{0}  ·  {1} × {2} pixels", "{0}  ·  {1} × {2} 像素", "{0}  ·  {1} × {2} 像素";
+    MetadataApp => "Source app  ·  {0}", "来源应用  ·  {0}", "來源應用程式  ·  {0}";
+    MetadataWindow => "Window  ·  {0}", "窗口  ·  {0}", "視窗  ·  {0}";
+    MetadataTime => "Captured  ·  {0}", "截图时间  ·  {0}", "截圖時間  ·  {0}";
+    MetadataUnknown => "Not recorded", "未记录", "未記錄";
+    MetadataEmbedded => "Embedded in the PNG", "PNG 内嵌信息", "PNG 內嵌資訊";
+    MetadataNone => "No embedded metadata", "无内嵌元数据", "無內嵌中繼資料";
+    MetadataCounts => "Text blocks {0}  ·  EXIF {1}  ·  Color data blocks {2}  ·  Other {3}", "文本块 {0}  ·  EXIF {1}  ·  色彩数据块 {2}  ·  其他 {3}", "文字區塊 {0}  ·  EXIF {1}  ·  色彩資料區塊 {2}  ·  其他 {3}";
+    MetadataResolution => "Resolution  ·  {0} × {1} pixels per meter", "分辨率  ·  每米 {0} × {1} 像素", "解析度  ·  每公尺 {0} × {1} 像素";
+    MetadataRatio => "Pixel density ratio  ·  {0} ∶ {1}", "像素密度比  ·  {0} ∶ {1}", "像素密度比  ·  {0} ∶ {1}";
+    MetadataPreview => "Export preview", "导出预览", "匯出預覽";
+    MetadataStripPreview => "Stripped copy  ·  {0} bytes  ·  No embedded metadata", "剥离副本  ·  {0} 字节  ·  无内嵌元数据", "移除後的副本  ·  {0} 位元組  ·  無內嵌中繼資料";
+    MetadataKeepPreview => "Exact copy  ·  {0} bytes  ·  Keeps all PNG data", "原样副本  ·  {0} 字节  ·  保留全部 PNG 数据", "原樣副本  ·  {0} 位元組  ·  保留所有 PNG 資料";
+    MetadataHelp => "Both copies preserve pixels and transparency. Lumora adds no history fields. Visible text stays in the image.", "两种副本均保留像素和透明度，不添加历史记录字段。画面中的可见文字仍会保留。", "兩種副本均保留像素與透明度，不加入歷史記錄欄位。畫面中的可見文字仍會保留。";
+    MetadataColor => "Removing color information may change how the image looks.", "移除色彩信息可能影响显示效果。", "移除色彩資訊可能影響顯示效果。";
+    MetadataStrip => "Export Stripped Copy…", "导出剥离副本…", "匯出移除中繼資料的副本…";
+    MetadataKeep => "Export Exact Copy…", "导出原样副本…", "匯出原樣副本…";
+    MetadataStripName => "Screenshot Stripped.png", "截图（已剥离）.png", "截圖（已移除中繼資料）.png";
+    MetadataKeepName => "Screenshot Copy.png", "截图副本.png", "截圖副本.png";
+    MetadataDecode => "Choose a valid, non-animated PNG screenshot.", "请选择有效的静态 PNG 截图。", "請選取有效的靜態 PNG 截圖。";
+    MetadataSize => "This screenshot is too large to inspect.", "这张截图过大，无法检查。", "這張截圖過大，無法檢查。";
+    MetadataWrite => "Couldn’t save the PNG copy. Choose another location.", "无法保存 PNG 副本，请选择其他位置。", "無法儲存 PNG 副本，請選取其他位置。";
+    MetadataSaved => "PNG copy saved", "已保存 PNG 副本", "已儲存 PNG 副本";
+    AuditMenu => "Screenshot Library Audit…", "截图库智能巡检台…", "截圖庫智慧巡檢臺…";
+    AuditUndo => "Undo Last Audit Action…", "撤销上次巡检操作…", "復原上次巡檢操作…";
+    AuditTitle => "Library audit report", "截图库巡检报告", "截圖庫巡檢報告";
+    AuditTotals => "{0} active screenshots  ·  {1} findings", "未归档截图 {0} 张  ·  发现 {1} 项问题", "未封存截圖 {0} 張  ·  發現 {1} 個問題";
+    AuditBroken => "Broken references", "失效引用", "失效參照";
+    AuditUntagged => "Untagged screenshots", "未标注（无标签）", "未標註（無標籤）";
+    AuditDuplicate => "Exact duplicates", "完全重复的截图", "完全重複的截圖";
+    AuditLarge => "Large files", "超大文件", "超大檔案";
+    AuditGroups => "{0} groups  ·  {1} extra copies", "{0} 组  ·  多余副本 {1} 张", "{0} 組  ·  多餘副本 {1} 張";
+    AuditVolume => "{0} files ≥ {1} MiB  ·  {2} total", "{0} 个文件 ≥ {1} MiB  ·  共 {2}", "{0} 個檔案 ≥ {1} MiB  ·  共 {2}";
+    AuditPage => "Findings {0}–{1} of {2}", "问题 {0}–{1}，共 {2} 项", "問題 {0}–{1}，共 {2} 項";
+    AuditHelp => "Check findings to queue them, then review each action. Duplicate archive requests for the same file run once.", "勾选问题加入队列，再逐项确认操作。同一文件的重复归档请求只执行一次。", "勾選問題加入佇列，再逐項確認操作。同一檔案的重複封存要求只執行一次。";
+    AuditEmpty => "No issues found in active screenshots.", "未归档截图中未发现问题。", "未封存截圖中未發現問題。";
+    AuditUnavailable => "Report only · Check the file or refresh History", "仅报告 · 请检查文件或刷新历史库", "僅報告 · 請檢查檔案或重新整理歷史庫";
+    AuditProtected => "Report only · Favorite or retained copy", "仅报告 · 收藏项或保留副本", "僅報告 · 最愛項目或保留的副本";
+    AuditKeep => "Keep  ·  {0}", "保留  ·  {0}", "保留  ·  {0}";
+    AuditLink => "Document  ·  {0}", "关联文档  ·  {0}", "關聯文件  ·  {0}";
+    AuditReview => "Review Queue…", "查看处理队列…", "檢視處理佇列…";
+    AuditNone => "Check at least one actionable finding first.", "请先勾选至少一项可处理的问题。", "請先勾選至少一個可處理的問題。";
+    AuditProgress => "Queue  ·  {0} remaining  ·  {1} applied  ·  {2} skipped", "处理队列  ·  剩余 {0}  ·  已执行 {1}  ·  已跳过 {2}", "處理佇列  ·  剩餘 {0}  ·  已執行 {1}  ·  已略過 {2}";
+    AuditScope => "Only History changes. Files stay in place. Stop discards pending actions. You can undo completed actions from Organize.", "只修改历史索引，文件保留在原处。停止会丢弃待处理项，已执行的操作可从批量整理菜单撤销。", "只修改歷史索引，檔案保留在原處。停止會捨棄待處理項目，已執行的操作可從批次整理選單復原。";
+    AuditStop => "Stop Queue", "停止队列", "停止佇列";
+    AuditRun => "Apply This Action", "执行本项", "執行此項";
+    AuditUndoConfirm => "Undo this audit action? The previous history entry will be restored.", "撤销这次巡检操作并恢复原历史记录？", "復原這次巡檢操作並還原原本的歷史記錄？";
+    AuditRestore => "Undo Action", "撤销操作", "復原操作";
+    AuditUndoNone => "No audit actions to undo in this session.", "本次运行暂无可撤销的巡检操作。", "本次執行尚無可復原的巡檢操作。";
+    AuditUndone => "Audit action undone", "已撤销巡检操作", "已復原巡檢操作";
+    AuditDone => "Audit queue finished", "巡检队列已处理完毕", "巡檢佇列已處理完畢";
+    AuditStopped => "Audit queue stopped", "巡检队列已停止", "巡檢佇列已停止";
+    AuditConflict => "History or a file changed. This action was not applied. Run the audit again.", "历史记录或文件已变更，本项未执行。请重新巡检。", "歷史記錄或檔案已變更，此項未執行。請重新巡檢。";
+    AuditWrite => "Couldn’t save this audit action. History is unchanged.", "无法保存本次巡检操作，历史记录未变。", "無法儲存本次巡檢操作，歷史記錄未變。";
+    InboxTitle => "Screenshot Inbox · {0} of {1}", "截图收件箱 · 第 {0} 张，共 {1} 张", "截圖收件匣 · 第 {0} 張，共 {1} 張";
+    InboxProgress => "Sorted · {0}    Skipped · {1}    Remaining · {2}", "已分拣 · {0}    已跳过 · {1}    剩余 · {2}", "已分類 · {0}    已略過 · {1}    剩餘 · {2}";
+    InboxHelp => "Press a letter to sort one screenshot at a time. Save after sorting at least one. Skipped screenshots stay in the inbox.", "按字母键逐张分拣截图。分拣至少一张后即可保存，跳过的截图会留在收件箱。", "按字母鍵逐張分類截圖。分類至少一張後即可儲存，略過的截圖會留在收件匣。";
+    InboxEmpty => "Inbox empty. Only unarchived screenshots without a project, tag or favorite star appear here.", "收件箱为空。这里只显示未加入项目、无标签、未收藏且未归档的截图。", "收件匣是空的。這裡只顯示未加入專案、無標籤、未加入最愛且未封存的截圖。";
+    InboxComplete => "Screenshot Inbox · Review complete", "截图收件箱 · 已全部查看", "截圖收件匣 · 已全部檢視";
+    InboxUnavailable => "Preview unavailable. Skip this screenshot or refresh History and try again.", "无法预览。请跳过此截图，或刷新历史库后重试。", "無法預覽。請略過這張截圖，或重新整理歷史庫後再試。";
+    InboxProject => "Add to Project…", "加入项目…", "加入專案…";
+    InboxTag => "Add Tag…", "打标签…", "加標籤…";
+    InboxFavorite => "Favorite", "收藏", "加入最愛";
+    InboxArchive => "Archive", "归档", "封存";
+    InboxSkip => "Skip", "跳过", "略過";
+    InboxUndo => "Undo Last Step", "撤销上一步", "復原上一步";
+    InboxProjectHelp => "Choose an active project or type a new name to create one when you save.", "选择未归档的项目，或输入新名称，保存时创建项目。", "選擇未封存的專案，或輸入新名稱，儲存時建立專案。";
+    InboxTagHelp => "Choose or enter one tag. A tag cannot be blank or contain control characters.", "选择或输入一个标签。标签不能为空或包含控制字符。", "選擇或輸入一個標籤。標籤不能空白或包含控制字元。";
+    InboxAdd => "Add and Continue", "添加并继续", "加入並繼續";
+    InboxDiscardTitle => "Discard unsaved inbox changes?", "放弃未保存的分拣结果？", "捨棄未儲存的分類結果？";
+    InboxDiscard => "Discard Changes", "放弃更改", "捨棄變更";
+    InboxResume => "Continue Review", "继续分拣", "繼續分類";
+    InboxSaved => "Screenshots sorted · {0}", "已分拣截图 · {0}", "已分類截圖 · {0}";
+    InboxConflict => "History changed. Nothing was saved. Refresh History and reopen Screenshot Inbox.", "历史记录已更改，未保存本次分拣。请刷新历史库后重新打开截图收件箱。", "歷史記錄已變更，未儲存這次分類。請重新整理歷史庫後再開啟截圖收件匣。";
+    InboxWriteFailed => "Couldn’t save the inbox changes. History is unchanged.", "无法保存分拣结果，历史记录保持不变。", "無法儲存分類結果，歷史記錄維持不變。";
     ProjectMenu => "Project Workspace…", "项目工作区…", "專案工作區…";
     ProjectTitle => "Project Workspace", "项目工作区", "專案工作區";
     ProjectHelp => "Check screenshots in History to add or remove them here. A screenshot can belong to several projects. Save applies all changes.", "在历史库勾选截图后，可在这里加入或移出项目。一张截图可属于多个项目。点击「保存」应用全部更改。", "在歷史庫勾選截圖後，可在這裡加入或移出專案。一張截圖可屬於多個專案。按「儲存」套用全部變更。";
@@ -1472,7 +1551,7 @@ messages! {
     HistoryArchiveBusy => "Wait for the history update, then try again.", "请在历史库更新完成后重试。", "請在歷史庫更新完成後再試。";
     HistoryArchiveChanged => "The items or rules changed. Review them again.", "项目或规则已变更，请重新核对。", "項目或規則已變更，請重新核對。";
     HistoryArchiveFailed => "Couldn’t save archive changes. History and rules are unchanged.", "无法保存归档更改，历史库和规则未变。", "無法儲存封存變更，歷史庫和規則未變。";
-    HistoryOrganizeHelp => "Manage projects, review auto-tag rules and window timelines, pick colors, manage palettes, watermark, compare or stitch screenshots, redact batches, group similar screenshots, review or undo screenshot cleanup, review OCR words, translate OCR text offline, open the OCR extraction workbench, extract a table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "管理项目、查看自动标签规则和窗口时间线、取色、管理配色板、批量水印、多图拼版对比、拼接长图、批量打码、为近重复截图分组、清理近似截图或撤销清理、核对 OCR 词语、离线翻译 OCR 文字、打开 OCR 结构化提取工作台、提取表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "管理專案、檢視自動標籤規則和視窗時間軸、取色、管理調色盤、批次浮水印、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、清理近似截圖或復原清理、核對 OCR 詞語、離線翻譯 OCR 文字、開啟 OCR 結構化擷取工作臺、擷取表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
+    HistoryOrganizeHelp => "Sort the screenshot inbox, inspect screenshot metadata, audit the library and undo audit actions, manage projects, review auto-tag rules and window timelines, pick colors, manage palettes, watermark, compare or stitch screenshots, redact batches, group similar screenshots, review or undo screenshot cleanup, review OCR words, translate OCR text offline, open the OCR extraction workbench, extract a table or entities, find and replace OCR text, rename screenshots, undo replacements or renames, check integrity, view statistics, edit details, selections and tags, export, archive or back up and restore history.", "分拣截图收件箱、检查截图元数据、巡检截图库和撤销巡检操作、管理项目、查看自动标签规则和窗口时间线、取色、管理配色板、批量水印、多图拼版对比、拼接长图、批量打码、为近重复截图分组、清理近似截图或撤销清理、核对 OCR 词语、离线翻译 OCR 文字、打开 OCR 结构化提取工作台、提取表格或实体、查找替换 OCR 文字、重命名截图、撤销替换或重命名、检查完整性、查看统计、编辑详情、勾选和标签、导出、归档或备份与恢复历史库。", "分類截圖收件匣、檢查截圖中繼資料、巡檢截圖庫和復原巡檢操作、管理專案、檢視自動標籤規則和視窗時間軸、取色、管理調色盤、批次浮水印、多圖拼版對比、拼接長圖、批次打碼、為近似截圖分組、清理近似截圖或復原清理、核對 OCR 詞語、離線翻譯 OCR 文字、開啟 OCR 結構化擷取工作臺、擷取表格或實體、尋找與取代 OCR 文字、重新命名截圖、復原取代或重新命名、檢查完整性、檢視統計、編輯詳細資料、勾選和標籤、匯出、封存或備份與還原歷史庫。";
     HistoryExportNotes => "Export OCR Notes by Tag…", "按标签导出 OCR 笔记包…", "依標籤匯出 OCR 筆記包…";
     HistoryNotesTitle => "OCR Notes by Tag", "按标签分组的 OCR 笔记", "依標籤分組的 OCR 筆記";
     HistoryNotesNoTags => "No tagged screenshots in the library. Add a tag to a screenshot first.", "历史库中没有带标签的截图，请先给截图添加标签。", "歷史庫中沒有含標籤的截圖，請先為截圖加入標籤。";
@@ -1948,6 +2027,25 @@ mod tests {
         // The three translations could all lose the same argument. Check
         // against the calling dialogs as well as against one another.
         for (key, count) in [
+            (Msg::InboxTitle, 2),
+            (Msg::InboxProgress, 3),
+            (Msg::InboxSaved, 1),
+            (Msg::MetadataImage, 3),
+            (Msg::MetadataApp, 1),
+            (Msg::MetadataWindow, 1),
+            (Msg::MetadataTime, 1),
+            (Msg::MetadataCounts, 4),
+            (Msg::MetadataResolution, 2),
+            (Msg::MetadataRatio, 2),
+            (Msg::MetadataStripPreview, 1),
+            (Msg::MetadataKeepPreview, 1),
+            (Msg::AuditTotals, 2),
+            (Msg::AuditGroups, 2),
+            (Msg::AuditVolume, 3),
+            (Msg::AuditPage, 3),
+            (Msg::AuditKeep, 1),
+            (Msg::AuditLink, 1),
+            (Msg::AuditProgress, 3),
             (Msg::ProjectPinned, 1),
             (Msg::ProjectArchived, 1),
             (Msg::ProjectChecked, 1),
